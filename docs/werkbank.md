@@ -10,7 +10,7 @@ sucht.
 **Die Nummern bleiben, wo sie sind.** Nie umnummerieren, auch nicht bei
 Erledigtem oder Gestrichenem: Ein späterer «Punkt 273» zeigte sonst auf
 etwas anderes als gemeint. Neues bekommt die nächste freie Nummer -
-zurzeit **740**. Ist ein Punkt gebaut, wandert er samt Begründung ins
+zurzeit **751**. Ist ein Punkt gebaut, wandert er samt Begründung ins
 Archiv; er wird nicht hier abgehakt. Dass jede Nummer genau einmal
 vorkommt, prüft `scripts/werkbank.py` (und mit ihr der Prüflauf).
 
@@ -26,7 +26,7 @@ vorkommt, prüft `scripts/werkbank.py` (und mit ihr der Prüflauf).
 | Abläufe | 9 | 468, 469, 697, 699, 701, 702, 703, 705, 706 |
 | Push-Benachrichtigungen | 12 | 473, 474, 476, 707, 708, 709, 710, 711, 713, 714, 715, 716 |
 | Alarmanlage | 7 | 483, 717, 718, 719, 721, 723, 725 |
-| Selbst gewählt | 22 | 492, 493, 494, 496, 499, 500, 501, 502, 726, 727, 728, 729, 730, 731, 732, 733, 735, 736, 737, 738, 739, 748 |
+| Selbst gewählt | 24 | 492, 493, 494, 496, 499, 500, 501, 502, 726, 727, 728, 729, 730, 731, 732, 733, 735, 736, 737, 738, 739, 748, 749, 750 |
 | Aus früheren Runden | 4 | 223, 237, 268, 353 |
 | Nützlich im Alltag | 1 | 588 |
 | App und Hub | 1 | 589 |
@@ -756,3 +756,48 @@ Aufwand: gross · Hub+App.
   `docs/nintendo.md`.
 - **Bewusst noch nicht:** PIN beim Anmelden (damit kein Geschwister
   mitläuft), Knöpfe unter der Push-Meldung («15 min geben»).
+
+**749. Beamer-Ambiente für den XGIMI Halo+** - der Beamer zeigt statt
+eines Films eine Szene an die Wand (Schlossfenster im Schneesturm,
+Kaminfeuer, Aquarium …), gesteuert aus einem eigenen Reiter. Aufwand:
+gross · Hub+App.
+
+- **Hub - gebaut:** Regeln (`core/beamer.py`, rein), Dienst
+  (`core/beamerdienst.py`: Start mit Wecken über Wake-on-LAN und ADB,
+  Sleep-Timer mit Ausblenden, Wachhund über `dumpsys window`, Reset auf
+  «Film» mit Wiederholung, wenn der Beamer nicht erreichbar war,
+  Raumlicht), ADB ohne Zusatzprogramm (`integrations/xgimi_adb.py`,
+  Extra `xgimi`, im Abbild dabei), Routen (`api/routes/beamer.py`),
+  Prüfwerkzeug `python -m homepilot.xgimicheck`.
+- **App - gebaut:** Reiter «Beamer» (`screens/BeamerScreen.tsx`,
+  `screens/beamer/`: Ausrichten mit vier Eckpunkten je Format,
+  Baukasten für eigene Szenen, Einrichten samt «Schlüssel finden»), die
+  Anzeige `/beamer-display` (`screens/BeamerDisplay.web.tsx`) und die
+  Zeichenmaschine mit acht Szenen, Partikeln, Rahmen und Ton
+  (`app/src/beamer/`).
+- **Offen, weil nur am Gerät zu klären:** die Bildrate auf dem Halo+, ob
+  er im Standby auf ADB antwortet, und welche Bildwerte sich über ADB
+  setzen lassen - die Schlüssel sind nirgends dokumentiert, darum trägt
+  man die Befehle selbst ein («Schlüssel finden» zeigt sie). Geprüft ist
+  bisher alles gegen Attrappen und im Browser, nichts am Beamer.
+  Übersicht und Einrichtung: `docs/beamer.md`.
+- **Bewusst noch nicht:** Taktabgleich mit der Hausmusik, der Reiter für
+  Gäste und auf der Kinderseite.
+
+**750. Was die Browser-Probe fand, als sie wieder lief.** Vom
+15. September bis Ende November brach die Probe in jedem Prüflauf beim
+ersten Schritt ab: Die Seitenhilfe (Punkt 672) legte sich über die
+Leiste, und der nächste Klick lief ins Leere. Seit sie das Blatt
+wegtippt (`seitenhilfeWegtippen` in `scripts/probe.mjs`), misst sie
+wieder - und zwei Messungen sind rot, die in der Zeit niemand sah.
+Aufwand: klein · App.
+
+- **«2 Storen zu» auf der Startseite ist 34 Punkte hoch** statt 44
+  (`components/TagesZeile.tsx`, Stil `griff`). Der Knopf steht nur
+  abends da - eine Probe am Tag sieht ihn nie.
+- **Im Ablauf-Editor ragt auf dem iPhone etwas aus seinem Kasten:** die
+  Zeile «seit mindestens … Min» (`screens/automations/felder.tsx`,
+  290 Punkte Platz für 302) und eine Aktionszeile (316 für 320).
+- Dazu, nicht aus der Probe: `tests/test_homematic_live.py::
+  test_command_reaches_the_ccu` wackelt (`ResponseNotReady: Idle`,
+  etwa jeder zweite Lauf, auch im Prüflauf auf GitHub).

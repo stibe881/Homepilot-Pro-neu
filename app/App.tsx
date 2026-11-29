@@ -13,7 +13,9 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { HubSettings } from './src/api/types';
 import { Auffangnetz } from './src/components/Auffangnetz';
+import { BeamerDisplay } from './src/screens/BeamerDisplay';
 import { DashboardScreen } from './src/screens/DashboardScreen';
+import { istAnzeige } from './src/lib/beamer';
 import { kanaeleAnlegen } from './src/lib/kanaele';
 import { knoepfeAnmelden } from './src/lib/mitteilungsknoepfe';
 import { LoginScreen } from './src/screens/LoginScreen';
@@ -110,7 +112,38 @@ if (Platform.OS !== 'web') {
 
 const STORAGE_KEY = 'homepilot.settings';
 
+/**
+ * Ist diese Seite die Vollbild-Ansicht für den Beamer (Punkt 749)?
+ *
+ * Einmal beim Laden entschieden, an der Adresse: `/beamer-display` öffnet
+ * der Hub auf dem Beamer. Dort gibt es keine Anmeldung, keine Leiste und
+ * keinen Hintergrundverlauf - nur die Szene, oder Schwarz.
+ */
+const ANZEIGE =
+  Platform.OS === 'web' &&
+  typeof window !== 'undefined' &&
+  istAnzeige(window.location.pathname, window.location.hash);
+
 export default function App() {
+  return ANZEIGE ? <Anzeige /> : <HauptApp />;
+}
+
+/**
+ * Die Beamer-Ansicht meldet den Start selbst als gelungen.
+ *
+ * Sonst hält die Startwache sie für eine App, die hängt: «bereit» setzt
+ * nur die Haupt-App, und nach sieben Sekunden lag der Startbericht in
+ * heller Schrift über der Wand - genau dort, wo im Ruhezustand nichts als
+ * Schwarz stehen darf. Aufgefallen im Browser, nicht am Beamer.
+ */
+function Anzeige() {
+  useEffect(() => {
+    startmarke('bereit');
+  }, []);
+  return <BeamerDisplay />;
+}
+
+function HauptApp() {
   // undefined = lädt noch, null = noch nie konfiguriert
   const [settings, setSettings] = useState<HubSettings | null | undefined>(undefined);
   // Ohne dieses Warten zeichnet das erste Symbol, bevor die Icon-Schrift da

@@ -133,6 +133,9 @@ export function useHub(url: string | null, token: string | null) {
   // zeigt, lädt neu, wenn sich dieser Wert ändert – statt im Minutentakt
   // zu fragen, ob sich etwas geändert haben könnte.
   const [familyChangedAt, setFamilyChangedAt] = useState(0);
+  // Die Version des Beamer-Zustands, wie der Hub sie zuletzt meldete
+  // (Punkt 749) - ändert sie sich, lädt der Reiter «Beamer» neu.
+  const [beamerVersion, setBeamerVersion] = useState(0);
   // Bis wann die Pause ausserhalb des Zeitfensters dauert (Punkt 624
   // der Werkbank) - der Balken nennt die Uhrzeit.
   const [pausiertBis, setPausiertBis] = useState<number | null>(null);
@@ -442,6 +445,8 @@ export function useHub(url: string | null, token: string | null) {
           flushPlanen();
         } else if (message.type === 'family_changed') {
           setFamilyChangedAt(Date.now());
+        } else if (message.type === 'beamer_changed') {
+          setBeamerVersion(message.version);
         } else if (message.type === 'pong') {
           pongAt = Date.now();
           pongTimerRaeumen();
@@ -902,6 +907,7 @@ export function useHub(url: string | null, token: string | null) {
     stale,
     cachedAt,
     familyChangedAt,
+    beamerVersion,
     pausiertBis,
     undo,
     undoLast,

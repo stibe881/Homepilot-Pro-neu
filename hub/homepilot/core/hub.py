@@ -59,6 +59,7 @@ from . import users as users_module
 from .aenderungen import Aenderungsprotokoll
 from .audit import AuditLog
 from .automation import AutomationEngine
+from .beamerdienst import Beamerdienst
 from .config import HubConfig
 from .entity import remote_scenes_lesen
 from .eventlog import EventLog
@@ -160,6 +161,9 @@ class Hub:
         # Konsolenzeit der Kinder (core/konsolenwache.py): zählt, warnt und
         # legt die PlayStation schlafen.
         self.konsolenwache = Konsolenwache(self)
+        # Beamer-Ambiente (core/beamerdienst.py): Szenen auf der Wand,
+        # und der sichere Rückweg des Beamers auf «Film».
+        self.beamer = Beamerdienst(self)
         # Wandelt Kamerabilder in HLS um – läuft nur, solange jemand zuschaut.
         # Bevorzugt über mediamtx (Low-Latency), sonst über ffmpeg.
         self.streams = StreamManager(
@@ -267,6 +271,7 @@ class Hub:
         self.musik.start()
         self.lautplan.start()
         self.konsolenwache.start()
+        self.beamer.start()
         self._backup_task = asyncio.create_task(self._backup_loop())
         # Gesammelte Schreibvorgänge nachholen: Der DataStore schreibt bei
         # einem Schwall nur den ersten sofort (siehe persistence.FLUSH_DELAY);
@@ -930,6 +935,7 @@ class Hub:
         await self.watchdog.stop()
         await self.timers.stop()
         await self.musik.stop()
+        await self.beamer.stop()
         await self.konsolenwache.stop()
         await self.lautplan.stop()
         await self.automations.stop()

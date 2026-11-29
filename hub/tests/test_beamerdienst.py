@@ -1,0 +1,411 @@
+"""Beamer-Ambiente: der Dienst mit einem Beamer aus Pappe.
+
+Der wichtigste Teil sind die Wege zurück auf «Film» - Knopf, Sleep-Timer,
+Wachhund - und dass ein Rückweg, der am ausgeschalteten Beamer scheitert,
+nachgeholt wird.
+"""
+
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from homepilot.core import beamer, beamerdienst
+from homepilot.core.entity import Entity, EntityKind
+from homepilot.core.errors import HomePilotError
+
+BROWSER = "de.ozerov.fully"
+EINST = {
+    "host": "192.168.1.80",
+    "mac": "aa:bb:cc:dd:ee:ff",
+    "browser": BROWSER,
+    "adresse": "http://192.168.1.10:8123",
+    "film": ["settings put system bild film"],
+    "profile": {"nacht": ["settings put system bild nacht"], "warm": ["settings put system bild warm"]},
+}
+FOKUS_ANZEIGE = f"mCurrentFocus=Window{{1 u0 {BROWSER}/.MainActivity}}"
+FOKUS_NETFLIX = "mCurrentFocus=Window{2 u0 com.netflix.ninja/.MainActivity}"
+
+
+class Pappbeamer:
+    """Nimmt Befehle an, merkt sie sich - und kann ausfallen."""
+
+    def __init__(self) -> None:
+        self.befehle: list[str] = []
+        self.aus = False
+        self.fokus = FOKUS_ANZEIGE
+
+    async def shell(self, befehl: str) -> str:
+        if self.aus:
+            raise HomePilotError("Der Beamer antwortet nicht.")
+        self.befehle.append(befehl)
+        return self.fokus if befehl.startswith("dumpsys") else ""
+
+    async def schliessen(self) -> None:
+        pass
+
+    def bild(self) -> list[str]:
+        return [b.rsplit(" ", 1)[1] for b in self.befehle if "bild" in b]
+
+
+@pytest.fixture
+async def dienst(hub):
+    d = hub.beamer
+    d.pappe = Pappbeamer()
+    d._kanal_fabrik = lambda host, port, datei: d.pappe
+    d.geweckt = []
+    d._wecken = lambda mac: d.geweckt.append(mac) or True
+    d._pause = 0.0
+    d.einstellungen_setzen(EINST)
+    return d
+
+
+async def hochgefahren(dienst, szene="kamin", **mehr):
+    await dienst.starten({"szene": szene, **mehr})
+    await dienst._hochfahren_task
+    return dienst
+
+
+# ── Starten ────────────────────────────────────────────────────────────
+
+
+async def test_starting_wakes_the_projector_opens_the_display_and_sets_the_picture(dienst):
+    await hochgefahren(dienst, bild="warm")
+    assert dienst.geweckt == ["aa:bb:cc:dd:ee:ff"]
+    assert dienst.pappe.befehle[0] == "input keyevent KEYCODE_WAKEUP"
+    oeffnen = next(b for b in dienst.pappe.befehle if b.startswith("am start"))
+    assert "/beamer-display#key=" in oeffnen and oeffnen.endswith(f"-p {BROWSER}")
+    # Erst Film, dann das Profil: Sonst bliebe das Bild der vorigen Szene stehen.
+    assert dienst.pappe.bild() == ["film", "warm"]
+    assert dienst.sicht()["geraet"]["lage"] == "bereit"
+
+
+async def test_the_app_gets_its_answer_before_the_projector_is_awake(dienst):
+    sicht = await dienst.starten({"szene": "kamin"})
+    assert sicht["zustand"]["aktiv"] is True
+    assert sicht["geraet"]["lage"] in ("verbinde", "ruhe")
+    await dienst._hochfahren_task
+
+
+async def test_a_sleeping_projector_is_knocked_on_until_it_answers(dienst, monkeypatch):
+    dienst.pappe.aus = True
+    await dienst.starten({"szene": "kamin"})
+    await asyncio.sleep(0.01)
+    dienst.pappe.aus = False
+    await dienst._hochfahren_task
+    assert dienst.sicht()["geraet"]["lage"] == "bereit"
+
+
+async def test_a_projector_that_stays_off_is_reported_with_a_reason(dienst, monkeypatch):
+    monkeypatch.setattr(beamerdienst, "WECK_FRIST", 0.0)
+    dienst.pappe.aus = True
+    await hochgefahren(dienst)
+    geraet = dienst.sicht()["geraet"]
+    assert geraet["lage"] == "fehler"
+    assert "antwortet nicht" in geraet["text"]
+    # Die Szene läuft trotzdem - die Anzeige geht in jedem Browser auf.
+    assert dienst.sicht()["zustand"]["aktiv"] is True
+
+
+async def test_switching_scenes_does_not_reload_a_display_that_is_already_showing(dienst):
+    await hochgefahren(dienst)
+    dienst.anzeigen = 1
+    dienst.pappe.befehle.clear()
+    await hochgefahren(dienst, "aquarium", bild="nacht")
+    assert not any(b.startswith("am start") for b in dienst.pappe.befehle)
+    assert dienst.pappe.bild() == ["film", "nacht"]
+
+
+async def test_without_an_address_scenes_still_run_and_nothing_is_touched(hub):
+    sicht = await hub.beamer.starten({"szene": "kamin"})
+    assert sicht["eingerichtet"] is False
+    assert sicht["zustand"]["aktiv"] is True
+    assert hub.beamer._hochfahren_task is None
+
+
+async def test_an_unknown_scene_shape_is_refused_with_a_sentence(dienst):
+    with pytest.raises(HomePilotError):
+        await dienst.starten({"szene": "Nicht Erlaubt!"})
+
+
+# ── Regler ─────────────────────────────────────────────────────────────
+
+
+async def test_a_slider_reaches_the_display_at_once(dienst):
+    await hochgefahren(dienst, parameter={"flammen": 0.5})
+    vorher = dienst.anzeige()["version"]
+    stand = dienst.aendern({"parameter": {"flammen": 0.9}, "helligkeit": 0.6})
+    assert stand["parameter"]["flammen"] == 0.9
+    assert stand["helligkeit"] == 0.6
+    assert stand["version"] > vorher
+
+
+async def test_corners_are_kept_per_format(dienst):
+    schief = [[0.1, 0.0], [1.0, 0.05], [0.95, 1.0], [0.0, 0.9]]
+    dienst.ecken_setzen("fenster", schief)
+    await hochgefahren(dienst, typ="fenster")
+    assert dienst.anzeige()["ecken"] == schief
+    await hochgefahren(dienst, typ="panorama")
+    assert dienst.anzeige()["ecken"] == beamer.ECKEN_STANDARD
+
+
+# ── Zurück auf Film ────────────────────────────────────────────────────
+
+
+async def test_the_film_button_resets_the_picture_and_goes_home(dienst):
+    await hochgefahren(dienst, bild="warm")
+    dienst.pappe.befehle.clear()
+    sicht = await dienst.zuruecksetzen("App")
+    assert dienst.pappe.bild() == ["film"]
+    assert dienst.pappe.befehle[-1] == "input keyevent KEYCODE_HOME"
+    assert sicht["zustand"]["aktiv"] is False
+    assert sicht["reset_offen"] is False
+
+
+async def test_the_watchdog_resets_when_someone_leaves_with_the_remote(dienst):
+    await hochgefahren(dienst, bild="warm")
+    start = dienst._zustand["gestartet"]
+    dienst.pappe.fokus = FOKUS_NETFLIX
+    dienst.pappe.befehle.clear()
+    await dienst.tick(start + 30)
+    assert dienst._zustand["aktiv"] is True  # einmal ist noch kein Urteil
+    await dienst.tick(start + 36)
+    assert dienst._zustand["aktiv"] is False
+    assert dienst.pappe.bild() == ["film"]
+    # Wer zu Netflix gewechselt hat, wird nicht auf den Startbildschirm geworfen.
+    assert "input keyevent KEYCODE_HOME" not in dienst.pappe.befehle
+
+
+async def test_the_watchdog_keeps_quiet_while_the_display_is_in_front(dienst):
+    await hochgefahren(dienst)
+    start = dienst._zustand["gestartet"]
+    for sekunde in (30, 36, 42, 48):
+        await dienst.tick(start + sekunde)
+    assert dienst._zustand["aktiv"] is True
+
+
+async def test_the_watchdog_waits_while_the_browser_is_still_coming_up(dienst):
+    await hochgefahren(dienst)
+    start = dienst._zustand["gestartet"]
+    dienst.pappe.fokus = "mCurrentFocus=Window{3 u0 com.google.android.tvlauncher/.MainActivity}"
+    await dienst.tick(start + 5)
+    await dienst.tick(start + 11)
+    assert dienst._zustand["aktiv"] is True
+
+
+async def test_a_brief_system_dialog_is_not_a_reason_to_reset(dienst):
+    await hochgefahren(dienst)
+    start = dienst._zustand["gestartet"]
+    dienst.pappe.fokus = FOKUS_NETFLIX
+    await dienst.tick(start + 30)
+    dienst.pappe.fokus = FOKUS_ANZEIGE
+    await dienst.tick(start + 36)
+    dienst.pappe.fokus = FOKUS_NETFLIX
+    await dienst.tick(start + 42)
+    assert dienst._zustand["aktiv"] is True
+
+
+async def test_without_a_named_browser_the_watchdog_stays_off(dienst):
+    """Dann weiss niemand, welche App «die Anzeige» ist."""
+    dienst.einstellungen_setzen({"browser": ""})
+    await hochgefahren(dienst)
+    start = dienst._zustand["gestartet"]
+    dienst.pappe.fokus = FOKUS_NETFLIX
+    await dienst.tick(start + 30)
+    await dienst.tick(start + 36)
+    assert dienst._zustand["aktiv"] is True
+
+
+async def test_a_reset_that_cannot_reach_the_projector_is_caught_up_later(dienst):
+    await hochgefahren(dienst, bild="warm")
+    dienst.pappe.aus = True
+    sicht = await dienst.zuruecksetzen("App")
+    assert sicht["reset_offen"] is True
+    assert sicht["geraet"]["lage"] == "fehler"
+    dienst.pappe.aus = False
+    dienst.pappe.befehle.clear()
+    await dienst.tick(1_000_000.0)
+    assert dienst.pappe.bild() == ["film"]
+    assert dienst.sicht()["reset_offen"] is False
+
+
+async def test_an_open_reset_survives_a_hub_restart(dienst, hub):
+    await hochgefahren(dienst, bild="warm")
+    dienst.pappe.aus = True
+    await dienst.zuruecksetzen("App")
+    neu = beamerdienst.Beamerdienst(hub)
+    neu.restore()
+    assert neu._reset_offen is True
+
+
+async def test_a_projector_switched_off_mid_scene_ends_the_scene_and_owes_the_film_values(dienst):
+    await hochgefahren(dienst, bild="warm")
+    start = dienst._zustand["gestartet"]
+    dienst.pappe.aus = True
+    for n in range(beamerdienst.WACH_STUMM):
+        await dienst.tick(start + 30 + n * 6)
+    assert dienst._zustand["aktiv"] is False
+    assert dienst.sicht()["reset_offen"] is True
+
+
+async def test_starting_a_new_scene_clears_an_open_reset(dienst):
+    dienst._reset_offen = True
+    await hochgefahren(dienst)
+    assert dienst.sicht()["reset_offen"] is False
+
+
+# ── Sleep-Timer ────────────────────────────────────────────────────────
+
+
+async def test_the_sleep_timer_fades_out_then_resets(dienst):
+    await hochgefahren(dienst)
+    stand = dienst.schlaf_setzen(30)
+    bis = stand["schlaf"]["bis"]
+    await dienst.tick(bis - 60)
+    assert dienst._zustand["ausblenden"] is None
+    await dienst.tick(bis - 10)
+    assert dienst._zustand["ausblenden"] == {"von": bis - beamer.AUSBLENDEN_SEKUNDEN, "bis": bis}
+    await dienst.tick(bis + 1)
+    assert dienst._zustand["aktiv"] is False
+    assert dienst.pappe.befehle[-1] == "input keyevent KEYCODE_HOME"
+
+
+async def test_the_sleep_timer_can_put_the_projector_to_standby(dienst):
+    dienst.einstellungen_setzen({"schlaf_standby": True})
+    await hochgefahren(dienst)
+    bis = dienst.schlaf_setzen(15)["schlaf"]["bis"]
+    await dienst.tick(bis + 1)
+    assert dienst.pappe.befehle[-1] == "input keyevent KEYCODE_SLEEP"
+
+
+async def test_the_sleep_timer_survives_a_scene_change_and_can_be_cancelled(dienst):
+    await hochgefahren(dienst)
+    dienst.schlaf_setzen(60)
+    await hochgefahren(dienst, "aquarium")
+    assert dienst._zustand["schlaf"]["minuten"] == 60
+    assert dienst.schlaf_setzen(None)["schlaf"] is None
+
+
+async def test_the_sleep_timer_needs_a_running_scene(dienst):
+    with pytest.raises(HomePilotError, match="laufende Szene"):
+        dienst.schlaf_setzen(30)
+
+
+# ── Licht ──────────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+async def mit_lampe(dienst, hub, monkeypatch):
+    await hub.registry.add(
+        Entity(
+            id="hue.stehlampe", kind=EntityKind.LIGHT, name="Stehlampe", integration="hue",
+            state={"state": "on", "brightness": 80, "color": "#ffffff"},
+            commands=["turn_on", "turn_off", "set_brightness", "set_color"],
+        )
+    )
+    befehle: list[tuple[str, str, dict]] = []
+
+    async def dispatch(entity_id, command, data=None):
+        befehle.append((entity_id, command, data or {}))
+
+    monkeypatch.setattr(hub.integrations, "dispatch_command", dispatch)
+    dienst.einstellungen_setzen({"licht_sync": True, "lichter": ["hue.stehlampe"]})
+    dienst.licht = befehle
+    return dienst
+
+
+async def test_the_room_light_follows_the_scene_and_returns_afterwards(mit_lampe):
+    d = mit_lampe
+    await hochgefahren(d, licht={"farbe": "#ff8a3d", "helligkeit": 35})
+    assert ("hue.stehlampe", "set_color", {"color": "#ff8a3d"}) in d.licht
+    assert ("hue.stehlampe", "set_brightness", {"brightness": 35}) in d.licht
+    d.licht.clear()
+    await d.zuruecksetzen("App")
+    assert d.licht == [
+        ("hue.stehlampe", "set_color", {"color": "#ffffff"}),
+        ("hue.stehlampe", "set_brightness", {"brightness": 80}),
+    ]
+
+
+async def test_switching_scenes_remembers_the_light_from_before_the_first_one(mit_lampe):
+    d = mit_lampe
+    await hochgefahren(d, licht={"farbe": "#ff8a3d", "helligkeit": 35})
+    await hochgefahren(d, "aquarium", licht={"farbe": "#2a6cff", "helligkeit": 20})
+    assert d._licht_vorher["hue.stehlampe"]["color"] == "#ffffff"
+
+
+async def test_with_light_sync_off_no_lamp_is_touched(mit_lampe):
+    d = mit_lampe
+    d.einstellungen_setzen({"licht_sync": False})
+    await hochgefahren(d, licht={"farbe": "#ff8a3d", "helligkeit": 35})
+    assert d.licht == []
+
+
+# ── Einstellungen, eigene Szenen, Medien ───────────────────────────────
+
+
+async def test_changing_one_setting_keeps_the_rest(dienst):
+    dienst.einstellungen_setzen({"port": 5556})
+    einst = dienst.einstellungen()
+    assert einst["port"] == 5556
+    assert einst["host"] == "192.168.1.80"
+    assert einst["profile"]["warm"] == ["settings put system bild warm"]
+
+
+async def test_a_bad_address_is_refused_instead_of_silently_dropped(dienst):
+    with pytest.raises(HomePilotError, match="keine Adresse"):
+        dienst.einstellungen_setzen({"host": "das ist keine"})
+    with pytest.raises(HomePilotError, match="MAC"):
+        dienst.einstellungen_setzen({"mac": "falsch"})
+
+
+async def test_the_display_key_stays_the_same_and_opens_nothing_else(dienst):
+    schluessel = dienst.schluessel()
+    assert dienst.schluessel() == schluessel
+    assert dienst.schluessel_passt(schluessel) is True
+    assert dienst.schluessel_passt("geraten") is False
+    assert dienst.schluessel_passt(None) is False
+
+
+async def test_custom_scenes_can_be_saved_changed_and_removed(dienst):
+    szene = dienst.eigene_setzen({"name": "Strand", "partikel": "blasen"})
+    assert szene["id"]
+    dienst.eigene_setzen({**szene, "name": "Strand am Abend"})
+    assert [s["name"] for s in dienst.eigene()] == ["Strand am Abend"]
+    assert dienst.eigene_entfernen(szene["id"]) is True
+    assert dienst.eigene() == []
+
+
+async def test_media_are_stored_next_to_the_data_file_under_safe_names(dienst, hub, tmp_path, monkeypatch):
+    monkeypatch.setattr(hub.config, "data_file", str(tmp_path / "data.json"))
+    abgelegt = dienst.medium_speichern(b"\x89PNG....", "image/png", "../../Böser Name.png")
+    assert abgelegt["datei"].startswith("b-ser-name-") and abgelegt["datei"].endswith(".png")
+    assert dienst.medium_pfad(abgelegt["datei"]).read_bytes() == b"\x89PNG...."
+    assert dienst.medium_pfad("../data.json") is None
+    assert [m["datei"] for m in dienst.medien()] == [abgelegt["datei"]]
+    assert dienst.medium_entfernen(abgelegt["datei"]) is True
+    with pytest.raises(HomePilotError, match="Möglich sind"):
+        dienst.medium_speichern(b"x", "application/zip", "a.zip")
+    with pytest.raises(HomePilotError, match="leer"):
+        dienst.medium_speichern(b"", "image/png", "a.png")
+
+
+async def test_the_key_of_a_picture_setting_is_found_by_comparing_before_and_after(dienst):
+    """Wie ein XGIMI sein Bild über ADB entgegennimmt, steht nirgends -
+    der Vergleich findet den Schlüssel am eigenen Gerät."""
+    listen = {"system": "screen_brightness=120\nfoo=1\n", "secure": "a=1\n", "global": "b=2\n"}
+
+    async def shell(befehl):
+        return listen[befehl.rsplit(" ", 1)[1]]
+
+    dienst.pappe.shell = shell
+    with pytest.raises(HomePilotError, match="Stand merken"):
+        await dienst.diagnose_vergleich()
+    assert (await dienst.diagnose_merken())["zeilen"] == 4
+    listen["system"] = "screen_brightness=60\nfoo=1\n"
+    assert await dienst.diagnose_vergleich() == [{
+        "bereich": "system", "schluessel": "screen_brightness", "alt": "120", "neu": "60",
+        "befehl_alt": "settings put system screen_brightness 120",
+        "befehl_neu": "settings put system screen_brightness 60",
+    }]

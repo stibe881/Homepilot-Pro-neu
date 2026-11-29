@@ -159,6 +159,7 @@ import { GaesteWlanKarte } from '../components/GaesteWlan';
 import { Auftritt } from '../components/Auftritt';
 import { AutomationsScreen } from './AutomationsScreen';
 import { BereichRiegel } from '../components/BereichRiegel';
+import { BeamerScreen } from './BeamerScreen';
 import { FamilyScreen } from './FamilyScreen';
 import { OverviewScreen } from './OverviewScreen';
 import { SettingsScreen } from './SettingsScreen';
@@ -336,6 +337,7 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
     error,
     cachedAt,
     familyChangedAt,
+    beamerVersion,
     pausiertBis,
     pending,
     queued,
@@ -1689,7 +1691,7 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
     // kein Rest der Wohnung. Die Einstellungen bleiben, sonst käme man
     // am Gerät nie wieder aus dem Modus heraus.
     if ((settings.kindPanel ?? '').trim()) {
-      return ['start', 'home', 'light', 'covers', 'cameras'];
+      return ['start', 'home', 'light', 'covers', 'cameras', 'beamer'];
     }
     const result: Section[] = [];
     // Ohne Kameras kein Kamera-Reiter – ein leerer Bereich hilft niemandem.
@@ -1701,6 +1703,9 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
     if (!features.includes('storen')) result.push('covers');
     if (!features.includes('familie')) result.push('family');
     if (!features.includes('kameras')) result.push('cameras');
+    // Der Beamer ist kein Lichtschalter: Wer ihn umstellt, unterbricht
+    // jemandes Film. Gäste sehen den Reiter nicht (und der Hub lehnt ab).
+    result.push('beamer');
     return result;
   }, [user, entities, settings.kindPanel]);
 
@@ -1711,7 +1716,7 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
   useEffect(() => {
     if (!kindPanelName) return;
     setSection((bisher) =>
-      (['start', 'home', 'light', 'covers', 'cameras'] as Section[]).includes(bisher)
+      (['start', 'home', 'light', 'covers', 'cameras', 'beamer'] as Section[]).includes(bisher)
         ? 'family'
         : bisher
     );
@@ -2927,6 +2932,11 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
             onCommand={guardedCommand}
           />
         </View>
+      );
+    }
+    if (section === 'beamer') {
+      return (
+        <BeamerScreen settings={settings} entities={entities} user={user} version={beamerVersion} />
       );
     }
     if (section === 'family') {

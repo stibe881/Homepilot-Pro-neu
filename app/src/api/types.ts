@@ -196,6 +196,9 @@ export type ServerMessage =
   /** Nur der Fingerzeig «Liste X hat sich geändert» – die Daten holt die
    *  App über REST, derselbe Weg wie bisher. */
   | { type: 'family_changed'; collection: string }
+  /** Der Zustand des Beamers hat sich geändert (Punkt 749) - der Reiter
+   *  holt ihn neu; die Version sagt, ob er ihn schon hat. */
+  | { type: 'beamer_changed'; version: number }
   | { type: 'pong' }
   | { type: 'result'; ok: boolean; error?: string; entity_id?: string };
 

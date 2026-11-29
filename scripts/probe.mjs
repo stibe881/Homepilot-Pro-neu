@@ -103,7 +103,40 @@ async function angemeldeteSeite(browser, groesse) {
   await seite.goto(WEB);
   await seite.waitForTimeout(2500);
   await einfuehrungWegtippen(seite);
+  await seitenhilfeWegtippen(seite);
   return seite;
+}
+
+/** Die Seitenhilfe wegtippen, wann immer sie aufgeht.
+ *
+ *  Seit Punkt 672 öffnet jeder Bereich beim allerersten Besuch von
+ *  selbst sein Hilfeblatt - und die Probe ist immer die erste Person,
+ *  auf jeder Seite. Das Blatt legte sich über die Leiste, der nächste
+ *  Klick lief dreissig Sekunden ins Leere, und die Probe brach beim
+ *  ersten Schritt ab: Vom 15. September bis Ende November war sie in
+ *  jedem Prüflauf rot und hat in der Zeit nichts gemessen. Aufgefallen
+ *  erst, als eine neue Messung dazukam und nie an die Reihe kam.
+ *
+ *  Ein Wächter statt einer festen Stelle im Ablauf: Welcher Bereich
+ *  seine Hilfe wann zeigt, weiss die Probe nicht im Voraus, und mit
+ *  jedem neuen Bereich käme eine Stelle dazu. Playwright ruft ihn auf,
+ *  sobald der Knopf vor einem Klick im Weg steht - sie tippt also wie
+ *  ein Mensch auf «Verstanden» und macht dann weiter. */
+async function seitenhilfeWegtippen(seite) {
+  const verstanden = seite.getByText('Verstanden', { exact: true }).first();
+  // Die Hilfe der Startseite steht schon, bevor der erste Klick kommt -
+  // und die erste Messung ist keine mit Klick, sondern eine mit Massband.
+  // Vor dem Wächter, nicht danach: Ein Klick auf «Verstanden» von hier
+  // aus riefe sonst den Wächter für genau diesen Knopf, und beide
+  // warteten aufeinander.
+  if (await verstanden.isVisible().catch(() => false)) {
+    await verstanden.click();
+    await seite.waitForTimeout(300);
+  }
+  await seite.addLocatorHandler(verstanden, async () => {
+    await verstanden.click();
+    await seite.waitForTimeout(300);
+  });
 }
 
 /** Das Einführungsblatt wegtippen, falls es steht.
@@ -1613,6 +1646,84 @@ async function wandpanelSchreibtGross(browser) {
   await seite.close();
 }
 
+/** Wie hell ein Bildschirmfoto ist: die Summe aller Farbwerte. Null
+ *  heisst: kein einziger Bildpunkt leuchtet. Entschlüsselt wird im
+ *  Browser selbst - so braucht die Probe kein Bildpaket. */
+async function helligkeit(browser, png) {
+  const seite = await browser.newPage();
+  const summe = await seite.evaluate(async (base64) => {
+    const bytes = Uint8Array.from(atob(base64), (z) => z.charCodeAt(0));
+    const bild = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+    const flaeche = new OffscreenCanvas(bild.width, bild.height);
+    const g = flaeche.getContext('2d');
+    g.drawImage(bild, 0, 0);
+    const daten = g.getImageData(0, 0, bild.width, bild.height).data;
+    let gesamt = 0;
+    for (let i = 0; i < daten.length; i += 4) gesamt += daten[i] + daten[i + 1] + daten[i + 2];
+    return gesamt;
+  }, png.toString('base64'));
+  await seite.close();
+  return summe;
+}
+
+/** Die Beamer-Ansicht (Punkt 749): schwarz in Ruhe, Bild nach dem Start.
+ *
+ *  Der Anlass: Die Startwache der App hielt die Ansicht für eine App,
+ *  die hängt - «bereit» meldete nur die Haupt-App. Nach sieben Sekunden
+ *  lag darum «HomePilot hängt beim Start» in heller Schrift auf der
+ *  Wand, genau dort, wo im Ruhezustand nichts leuchten darf. Wer nach
+ *  drei Sekunden hinsah, sah Schwarz; deshalb wartet die Messung länger
+ *  als die Wache.
+ *
+ *  Dazu der Weg im Ganzen: Eine Szene, die der Hub setzt, muss an der
+ *  Wand ankommen, und der Reset muss sie wieder wegnehmen. */
+async function beamerRuhtSchwarz(browser) {
+  const kopf = { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' };
+  const ruf = (pfad, body) =>
+    fetch(`${HUB}${pfad}`, { method: 'POST', headers: kopf, body: JSON.stringify(body ?? {}) });
+  let schluessel = '';
+  try {
+    await ruf('/api/beamer/reset');
+    const sicht = await (await fetch(`${HUB}/api/beamer`, { headers: kopf })).json();
+    schluessel = String(sicht.adresse ?? '').split('#key=')[1] ?? '';
+  } catch {
+    schluessel = '';
+  }
+  if (!schluessel) {
+    pruefe(false, 'Beamer: der Hub nennt die Adresse der Anzeige');
+    return;
+  }
+  const seite = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  const seitenfehler = [];
+  seite.on('pageerror', (e) => seitenfehler.push(e.message));
+  await seite.goto(`${WEB}/#/beamer-display?hub=${encodeURIComponent(HUB)}&key=${schluessel}`);
+  // Länger als die sieben Sekunden der Startwache.
+  await seite.waitForTimeout(9000);
+  const text = (await seite.evaluate(() => document.body.innerText)).trim();
+  const ruhe = await helligkeit(browser, await seite.screenshot());
+  pruefe(
+    text === '' && ruhe === 0,
+    'Beamer: die Anzeige ist in Ruhe schwarz und leer, auch nach neun Sekunden',
+    text ? `es steht Text darauf: «${text.slice(0, 40)}»` : `Helligkeit ${ruhe}`
+  );
+
+  await ruf('/api/beamer/start', { szene: 'kamin', typ: 'panorama', parameter: {}, rahmen: false });
+  await seite.waitForTimeout(3000);
+  const bild = await helligkeit(browser, await seite.screenshot());
+  pruefe(bild > 0, 'Beamer: eine gestartete Szene steht an der Wand', 'die Anzeige blieb schwarz');
+
+  await ruf('/api/beamer/reset');
+  await seite.waitForTimeout(1500);
+  const danach = await helligkeit(browser, await seite.screenshot());
+  pruefe(danach === 0, 'Beamer: nach dem Reset ist die Wand wieder schwarz', `Helligkeit ${danach}`);
+  pruefe(
+    seitenfehler.length === 0,
+    'Beamer: die Anzeige zeichnet ohne Fehler',
+    seitenfehler.slice(0, 2).join(' | ')
+  );
+  await seite.close();
+}
+
 const { chromium } = playwrightLaden();
 const browser = await chromium.launch({ executablePath: browserOrt() });
 try {
@@ -1635,6 +1746,7 @@ try {
   await smokerLaeuftOeffnetBlatt(browser);
   await treffflaechen(browser);
   await wandpanelSchreibtGross(browser);
+  await beamerRuhtSchwarz(browser);
 } finally {
   await browser.close();
 }

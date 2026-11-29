@@ -62,6 +62,9 @@ from .routes import (
     automations as routes_automations,
 )
 from .routes import (
+    beamer as routes_beamer,
+)
+from .routes import (
     brand as routes_brand,
 )
 from .routes import (
@@ -382,6 +385,7 @@ def create_app(hub: Hub) -> FastAPI:
         routes_androidtv.register,
         routes_playstation.register,
         routes_konsolenzeit.register,
+        routes_beamer.register,
         routes_nintendo.register,
         routes_diagnose.register,
     ):
@@ -462,6 +466,8 @@ def create_app(hub: Hub) -> FastAPI:
                 user.role == Role.GUEST and "familie" not in user.features
             ):
                 return
+            if event_type == "beamer_changed" and user.role == Role.GUEST:
+                return
             entity = data.get("entity")
             if entity and not user.may_see(
                 entity["id"],
@@ -479,6 +485,9 @@ def create_app(hub: Hub) -> FastAPI:
             # Nur der Fingerzeig «Liste X hat sich geändert» - die App holt
             # die Daten selbst, statt im Minutentakt zu fragen.
             hub.bus.subscribe("family_changed", forward),
+            # Dasselbe für den Beamer (Punkt 749): Zwei Telefone am selben
+            # Regler sollen dieselbe Stellung zeigen.
+            hub.bus.subscribe("beamer_changed", forward),
         ]
 
         async def sender() -> None:

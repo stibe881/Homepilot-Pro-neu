@@ -19,6 +19,8 @@ export type Section =
   | 'covers'
   | 'cameras'
   | 'family'
+  // Szenen für die Wand: Kaminfeuer, Schlossfenster, Aquarium (Punkt 749).
+  | 'beamer'
   | 'settings'
   // Über „Einstellungen“ erreichbar, nicht in der Leiste:
   | 'devices'
@@ -61,6 +63,7 @@ const BEREICH_TON: Partial<Record<Section, number>> = {
   covers: 265,
   cameras: 190,
   family: 330,
+  beamer: 20,
   settings: 0,
 };
 
@@ -108,6 +111,7 @@ export const SECTION_LABEL: Record<Section, string> = {
   covers: 'Storen',
   cameras: 'Kameras',
   family: 'Familie',
+  beamer: 'Beamer',
   settings: 'Einstellungen',
   devices: 'Geräte',
   automations: 'Abläufe',

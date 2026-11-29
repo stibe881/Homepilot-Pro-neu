@@ -154,6 +154,8 @@ export interface HubClient {
   get<T>(pfad: string, optionen?: Optionen<T>): Promise<T>;
   post<T>(pfad: string, körper?: unknown, optionen?: Optionen<T>): Promise<T>;
   put<T>(pfad: string, körper?: unknown, optionen?: Optionen<T>): Promise<T>;
+  /** Ein Teil ändert sich, der Rest bleibt - die Regler des Beamers. */
+  patch<T>(pfad: string, körper?: unknown, optionen?: Optionen<T>): Promise<T>;
   del<T>(pfad: string, optionen?: Optionen<T>): Promise<T>;
   /** Rohe Bytes senden – eine Tonaufnahme, ein Bild. Als JSON wären sie
    *  base64-verpackt um ein Drittel grösser, ohne dass der Umweg etwas
@@ -216,6 +218,7 @@ export function hubClient(url: string, token: string): HubClient {
     get: (pfad, optionen) => ruf('GET', pfad, undefined, optionen),
     post: (pfad, körper, optionen) => ruf('POST', pfad, körper, optionen),
     put: (pfad, körper, optionen) => ruf('PUT', pfad, körper, optionen),
+    patch: (pfad, körper, optionen) => ruf('PATCH', pfad, körper, optionen),
     del: (pfad, optionen) => ruf('DELETE', pfad, undefined, optionen),
     roh: (pfad, daten, optionen) => ruf('POST', pfad, daten, optionen),
   };

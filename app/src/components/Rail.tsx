@@ -28,6 +28,8 @@ const ITEMS: {
   { key: 'covers', icon: 'reorder-four-outline', label: 'Storen' },
   { key: 'cameras', icon: 'videocam-outline', label: 'Kameras' },
   { key: 'family', icon: 'people-outline', label: 'Familie' },
+  // Eine Staffelei: die Wand als Leinwand (Punkt 749).
+  { key: 'beamer', icon: 'easel-outline', label: 'Beamer' },
   { key: 'settings', icon: 'settings-outline', label: 'Einstellungen' },
 ];
 

@@ -1,0 +1,335 @@
+import { Ionicons } from '@expo/vector-icons';
+import React, { useState } from 'react';
+import { Pressable, Switch, Text, TextInput, View } from 'react-native';
+
+import { HubClient } from '../../api/client';
+import { Card } from '../../components/Card';
+import { BILDPROFILE, BeamerSicht, Bildprofil } from '../../lib/beamer';
+import { Colors } from '../../theme';
+import { Stile } from './stil';
+
+/**
+ * Den Beamer einrichten (Punkt 749): Adresse, Browser, Bildwerte.
+ *
+ * Drei Dinge braucht der Hub, um den XGIMI zu führen:
+ *
+ * 1. **Die Adresse** - ADB über WLAN, Port 5555. Am Beamer muss dafür
+ *    das Debugging eingeschaltet sein, und beim ersten Mal fragt er nach.
+ * 2. **Den Browser** - welche App die Anzeige zeigt. Ohne ihn weiss der
+ *    Wachhund nicht, wann jemand die Anzeige verlassen hat.
+ * 3. **Die Bildwerte** - als ADB-Befehle. «Film» ist der Normalzustand,
+ *    auf den der Beamer immer zurückkehrt; die Profile sind, was eine
+ *    Szene stattdessen will. Wie ein XGIMI seine Bildeinstellungen über
+ *    ADB annimmt, steht nirgends geschrieben - darum hilft unten «Schlüssel
+ *    finden»: merken, am Beamer umstellen, vergleichen.
+ */
+interface Fund {
+  bereich: string;
+  schluessel: string;
+  alt: string;
+  neu: string;
+  befehl_alt: string;
+  befehl_neu: string;
+}
+
+export function BeamerEinstellungen({
+  sicht,
+  client,
+  hubAdresse,
+  onGeaendert,
+  onFertig,
+  styles,
+  colors,
+}: {
+  sicht: BeamerSicht;
+  client: HubClient;
+  hubAdresse: string;
+  onGeaendert: () => void;
+  onFertig: () => void;
+  styles: Stile;
+  colors: Colors;
+}) {
+  const e = sicht.einstellungen;
+  const [host, setHost] = useState(e.host);
+  const [port, setPort] = useState(String(e.port));
+  const [mac, setMac] = useState(e.mac);
+  const [browser, setBrowser] = useState(e.browser);
+  const [aktivitaet, setAktivitaet] = useState(e.aktivitaet);
+  const [adresse, setAdresse] = useState(e.adresse);
+  const [wachhund, setWachhund] = useState(e.wachhund);
+  const [standby, setStandby] = useState(e.schlaf_standby);
+  const [film, setFilm] = useState((e.film ?? []).join('\n'));
+  const [profile, setProfile] = useState<Record<Bildprofil, string>>({
+    nacht: (e.profile?.nacht ?? []).join('\n'),
+    warm: (e.profile?.warm ?? []).join('\n'),
+    kuehl: (e.profile?.kuehl ?? []).join('\n'),
+    party: (e.profile?.party ?? []).join('\n'),
+  });
+  const [ziel, setZiel] = useState<Bildprofil>('nacht');
+  const [fehler, setFehler] = useState<string | null>(null);
+  const [hinweis, setHinweis] = useState<string | null>(null);
+  const [laeuft, setLaeuft] = useState(false);
+  const [vorn, setVorn] = useState<string | null>(null);
+  const [funde, setFunde] = useState<Fund[] | null>(null);
+  const meldung = (err: unknown) => (err instanceof Error ? err.message : 'Das hat nicht geklappt.');
+
+  const koerper = () => ({
+    host: host.trim(),
+    port: Number(port) || 5555,
+    mac: mac.trim(),
+    browser: browser.trim(),
+    aktivitaet: aktivitaet.trim(),
+    adresse: adresse.trim(),
+    wachhund,
+    schlaf_standby: standby,
+    film: film.split('\n'),
+    profile: Object.fromEntries(Object.entries(profile).map(([name, text]) => [name, text.split('\n')])),
+  });
+
+  const aufruf = async (tun: () => Promise<void>) => {
+    setLaeuft(true);
+    setFehler(null);
+    setHinweis(null);
+    try {
+      await tun();
+    } catch (err) {
+      setFehler(meldung(err));
+    } finally {
+      setLaeuft(false);
+    }
+  };
+
+  const speichern = (danach?: () => void) =>
+    aufruf(async () => {
+      await client.put('/api/beamer/einstellungen', koerper(), { still: true });
+      onGeaendert();
+      setHinweis('Gespeichert.');
+      danach?.();
+    });
+
+  const pruefen = () =>
+    aufruf(async () => {
+      // Erst speichern: Geprüft wird die Adresse, die im Feld steht.
+      await client.put('/api/beamer/einstellungen', koerper(), { still: true });
+      const stand = await client.post<{ modell: string; vordergrund: string | null }>(
+        '/api/beamer/pruefen',
+        {},
+        { still: true, timeout: 45_000 }
+      );
+      onGeaendert();
+      setVorn(stand.vordergrund);
+      setHinweis(
+        `Verbunden: ${stand.modell || 'Beamer'}. Vorn ist ${stand.vordergrund ?? 'nichts Erkennbares (Standby?)'}.`
+      );
+    });
+
+  const merken = () =>
+    aufruf(async () => {
+      const stand = await client.post<{ zeilen: number }>('/api/beamer/diagnose/merken', {}, { still: true, timeout: 45_000 });
+      setFunde(null);
+      setHinweis(`${stand.zeilen} Einstellungen gemerkt. Jetzt am Beamer EINE Sache ändern, dann «Vergleichen».`);
+    });
+
+  const vergleichen = () =>
+    aufruf(async () => {
+      const stand = await client.post<{ geaendert: Fund[] }>('/api/beamer/diagnose/vergleich', {}, { still: true, timeout: 45_000 });
+      setFunde(stand.geaendert);
+      if (stand.geaendert.length === 0) {
+        setHinweis('Nichts hat sich geändert - diese Einstellung liegt nicht in den Android-Einstellungen und lässt sich über ADB so nicht setzen.');
+      }
+    });
+
+  const anhaengen = (text: string, zeile: string) =>
+    text.split('\n').includes(zeile) ? text : (text.trim() ? `${text.trim()}\n` : '') + zeile;
+
+  const feld = (
+    label: string,
+    wert: string,
+    setzen: (wert: string) => void,
+    platzhalter: string,
+    hilfe?: string,
+    zahlen = false
+  ) => (
+    <View style={{ gap: 4 }}>
+      <Text style={styles.text}>{label}</Text>
+      <TextInput
+        value={wert}
+        onChangeText={setzen}
+        placeholder={platzhalter}
+        placeholderTextColor={colors.inkFaint}
+        autoCapitalize="none"
+        autoCorrect={false}
+        keyboardType={zahlen ? 'number-pad' : 'default'}
+        accessibilityLabel={label}
+        style={styles.feld}
+      />
+      {hilfe ? <Text style={styles.klein}>{hilfe}</Text> : null}
+    </View>
+  );
+  const befehle = (label: string, wert: string, setzen: (wert: string) => void, hilfe: string) => (
+    <View style={{ gap: 4 }}>
+      <Text style={styles.text}>{label}</Text>
+      <TextInput
+        value={wert}
+        onChangeText={setzen}
+        multiline
+        placeholder="settings put system …"
+        placeholderTextColor={colors.inkFaint}
+        autoCapitalize="none"
+        autoCorrect={false}
+        accessibilityLabel={`ADB-Befehle für ${label}`}
+        style={[styles.feld, styles.feldHoch]}
+      />
+      <Text style={styles.klein}>{hilfe}</Text>
+    </View>
+  );
+  const knopf = (text: string, icon: keyof typeof Ionicons.glyphMap, tun: () => void) => (
+    <Pressable
+      onPress={tun}
+      disabled={laeuft}
+      accessibilityRole="button"
+      style={({ pressed }) => [styles.knopf, (pressed || laeuft) && { opacity: 0.6 }]}
+    >
+      <Ionicons name={icon} size={18} color={colors.ink} />
+      <Text style={styles.knopfText}>{text}</Text>
+    </Pressable>
+  );
+
+  return (
+    <View style={styles.stapel}>
+      <View style={styles.kopf}>
+        <Pressable onPress={onFertig} accessibilityRole="button" accessibilityLabel="Zurück zum Beamer" style={styles.zurueck}>
+          <Ionicons name="chevron-back" size={18} color={colors.onGradient} />
+          <Text style={styles.zurueckText}>Beamer</Text>
+        </Pressable>
+      </View>
+      <Text style={styles.titel}>Beamer einrichten</Text>
+      {fehler ? <Text style={styles.fehler}>{fehler}</Text> : null}
+      {hinweis ? (
+        <Card style={styles.karte}>
+          <Text style={styles.leise}>{hinweis}</Text>
+        </Card>
+      ) : null}
+
+      <Text style={styles.gruppe}>Verbindung</Text>
+      <Card style={styles.karte}>
+        {feld('Adresse des XGIMI', host, setHost, '192.168.1.80', 'Am Beamer: Einstellungen → Geräteeinstellungen → Info → siebenmal auf «Build» tippen, dann unter Entwickleroptionen «ADB-Debugging» (über Netzwerk) einschalten.')}
+        {feld('Port', port, setPort, '5555', undefined, true)}
+        {feld('MAC-Adresse (zum Wecken)', mac, setMac, 'aa:bb:cc:dd:ee:ff', 'Für Wake-on-LAN aus dem Standby. Leer lassen, wenn der Beamer im Standby per ADB erreichbar bleibt.')}
+        {knopf('Verbindung testen', 'pulse-outline', pruefen)}
+        <Text style={styles.klein}>
+          Beim ersten Mal erscheint am Beamer «USB-Debugging zulassen?» - mit «Immer von diesem
+          Computer» bestätigen.
+        </Text>
+      </Card>
+
+      <Text style={styles.gruppe}>Anzeige</Text>
+      <Card style={styles.karte}>
+        {feld('Browser (Paketname)', browser, setBrowser, 'de.ozerov.fully', 'Die App, die die Anzeige zeigt - ein Kiosk-Browser wie Fully Kiosk. Den Browser am Beamer öffnen, «Verbindung testen» drücken und übernehmen.')}
+        {vorn && vorn !== browser ? (
+          <Pressable onPress={() => setBrowser(vorn)} accessibilityRole="button" style={styles.zeile}>
+            <Ionicons name="arrow-up-circle-outline" size={18} color={colors.accent} />
+            <Text style={[styles.text, { color: colors.accent }]}>«{vorn}» übernehmen</Text>
+          </Pressable>
+        ) : null}
+        {feld('Aktivität (selten nötig)', aktivitaet, setAktivitaet, '.MainActivity', 'Nur wenn der Browser die Adresse sonst nicht öffnet.')}
+        {feld('Adresse des Hubs, wie der Beamer ihn erreicht', adresse, setAdresse, hubAdresse, 'Leer: die Adresse, unter der die App den Hub zuletzt erreicht hat. Der Beamer braucht eine Adresse im Heimnetz.')}
+        <View style={styles.zwischen}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.text}>Wachhund</Text>
+            <Text style={styles.klein}>
+              Verlässt jemand die Anzeige mit der Fernbedienung (Startbildschirm, Netflix, Plex),
+              stellt der Hub von selbst auf «Film» zurück. Braucht den Browser oben.
+            </Text>
+          </View>
+          <Switch value={wachhund} onValueChange={setWachhund} accessibilityLabel="Wachhund" trackColor={{ false: colors.surfaceBorder, true: colors.accent }} />
+        </View>
+        <View style={styles.zwischen}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.text}>Nach dem Sleep-Timer in den Standby</Text>
+            <Text style={styles.klein}>Sonst geht der Beamer auf den Startbildschirm.</Text>
+          </View>
+          <Switch value={standby} onValueChange={setStandby} accessibilityLabel="Nach dem Sleep-Timer in den Standby" trackColor={{ false: colors.surfaceBorder, true: colors.accent }} />
+        </View>
+      </Card>
+
+      <Text style={styles.gruppe}>Bildwerte</Text>
+      <Card style={styles.karte}>
+        {befehle('Film (Normalzustand)', film, setFilm, 'Ein ADB-Befehl je Zeile. Diese Werte setzt der Hub bei «Film-Modus», nach dem Sleep-Timer und wenn der Wachhund anschlägt - und vor jedem Szenenprofil.')}
+        {BILDPROFILE.map((profil) => (
+          <React.Fragment key={profil.key}>
+            {befehle(`Profil «${profil.label}»`, profile[profil.key], (text) => setProfile({ ...profile, [profil.key]: text }), `Für ${profil.wofuer}. Leer: Die Szene läuft mit den Film-Werten.`)}
+          </React.Fragment>
+        ))}
+      </Card>
+
+      <Text style={styles.gruppe}>Schlüssel finden</Text>
+      <Card style={styles.karte}>
+        <Text style={styles.leise}>
+          Wie der Beamer eine Bildeinstellung über ADB annimmt, findet man so: Beamer auf «Film»
+          stellen, «Stand merken», am Beamer eine Sache ändern (Bildmodus, Helligkeit),
+          «Vergleichen». Was sich geändert hat, steht darunter - samt Befehl.
+        </Text>
+        <View style={styles.chips}>
+          {knopf('Stand merken', 'bookmark-outline', merken)}
+          {knopf('Vergleichen', 'git-compare-outline', vergleichen)}
+        </View>
+        {funde && funde.length > 0 ? (
+          <>
+            <View style={styles.zwischen}>
+              <Text style={styles.text}>Neuer Wert geht ins Profil</Text>
+              <View style={styles.chips}>
+                {BILDPROFILE.map((profil) => (
+                  <Pressable
+                    key={profil.key}
+                    onPress={() => setZiel(profil.key)}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected: ziel === profil.key }}
+                    style={[styles.chip, ziel === profil.key && styles.chipAn]}
+                  >
+                    <Text style={[styles.chipText, ziel === profil.key && styles.chipTextAn]}>{profil.label}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            </View>
+            {funde.map((fund) => (
+              <View key={`${fund.bereich}/${fund.schluessel}`} style={{ gap: 6 }}>
+                <View style={styles.trenner} />
+                <Text style={styles.text}>
+                  {fund.bereich}/{fund.schluessel}
+                </Text>
+                <Text style={styles.klein}>
+                  vorher {fund.alt} → jetzt {fund.neu}
+                </Text>
+                <Pressable
+                  onPress={() => {
+                    setFilm(anhaengen(film, fund.befehl_alt));
+                    setProfile({ ...profile, [ziel]: anhaengen(profile[ziel], fund.befehl_neu) });
+                    setHinweis('Übernommen - unten «Speichern» nicht vergessen.');
+                  }}
+                  accessibilityRole="button"
+                  style={styles.zeile}
+                >
+                  <Ionicons name="add" size={18} color={colors.accent} />
+                  <Text style={[styles.text, { color: colors.accent, flex: 1 }]}>
+                    «{fund.alt}» zu Film, «{fund.neu}» zum Profil
+                  </Text>
+                </Pressable>
+              </View>
+            ))}
+          </>
+        ) : null}
+      </Card>
+
+      <Pressable
+        onPress={() => speichern(onFertig)}
+        disabled={laeuft}
+        accessibilityRole="button"
+        accessibilityLabel="Speichern"
+        style={({ pressed }) => [styles.knopf, styles.knopfHaupt, (pressed || laeuft) && { opacity: 0.7 }]}
+      >
+        <Text style={[styles.knopfText, styles.knopfTextHaupt]}>{laeuft ? 'Speichert …' : 'Speichern'}</Text>
+      </Pressable>
+    </View>
+  );
+}

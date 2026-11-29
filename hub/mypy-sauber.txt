@@ -25,6 +25,7 @@ homepilot/api/routes/__init__.py
 homepilot/api/routes/alarm.py
 homepilot/api/routes/auth.py
 homepilot/api/routes/automations.py
+homepilot/api/routes/beamer.py
 homepilot/api/routes/dashboard.py
 homepilot/api/routes/funk.py
 homepilot/api/routes/grundriss.py
@@ -52,6 +53,8 @@ homepilot/core/audit.py
 homepilot/core/babysitter.py
 homepilot/core/batterie.py
 homepilot/core/batterieprognose.py
+homepilot/core/beamer.py
+homepilot/core/beamerdienst.py
 homepilot/core/bereich.py
 homepilot/core/bildarchiv.py
 homepilot/core/bilder.py
@@ -176,9 +179,11 @@ homepilot/integrations/twinkly.py
 homepilot/integrations/unifi.py
 homepilot/integrations/vzug.py
 homepilot/integrations/weather.py
+homepilot/integrations/xgimi_adb.py
 homepilot/integrations/zigbee2mqtt.py
 homepilot/pushcheck.py
 homepilot/qr.py
 homepilot/saugercheck.py
 homepilot/storencheck.py
 homepilot/tvcheck.py
+homepilot/xgimicheck.py
