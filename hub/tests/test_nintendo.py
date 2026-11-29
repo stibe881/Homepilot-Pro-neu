@@ -105,6 +105,8 @@ async def haus(tmp_path, monkeypatch):
         return konto
 
     monkeypatch.setattr(nintendo, "_echte_fabrik", fabrik)
+    # Ohne Nintendos Bibliothek: Der Prüflauf installiert sie nicht.
+    monkeypatch.setattr(nintendo, "beenden_modus", lambda: "software-unterbrechen")
     hub = Hub(
         HubConfig(
             api=ApiConfig(),
@@ -152,7 +154,7 @@ async def test_setting_the_limit_switches_the_console_to_ending_the_game(haus):
     await hub.integrations.dispatch_command("nintendo.abc_123", "set_limit", {"minutes": 25})
     geraet = konto.devices["abc-123"]
     assert geraet.gesetzt == [25]
-    assert len(geraet.modi) == 1
+    assert geraet.modi == ["software-unterbrechen"]
 
 
 async def test_the_limit_the_parents_had_is_remembered_and_put_back(haus):

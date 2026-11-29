@@ -1,8 +1,13 @@
 """Konsolenzeit: wer was darf, und dass die Tür zum Wächter führt."""
 
+from datetime import datetime
+from types import SimpleNamespace
+
+import pytest
 from fastapi.testclient import TestClient
 
 from homepilot.api import create_app
+from homepilot.core import konsolenwache
 from homepilot.core.config import ApiConfig, HubConfig
 from homepilot.core.entity import Entity, EntityKind
 from homepilot.core.hub import Hub
@@ -21,6 +26,19 @@ PLAN = {
     "tage": [{"an": True, "von": 0, "bis": 1440, "minuten": 60}] * 7,
     "monat": 1200,
 }
+
+
+@pytest.fixture(autouse=True)
+def mittag(monkeypatch):
+    """Die Uhr des Wächters steht auf Mittag.
+
+    «Den ganzen Tag» reicht nicht, um von der Uhr loszukommen: Um 23:09
+    endet der Tag in 51 Minuten, und die Restzeit ist dann die bis
+    Mitternacht statt der 75 Minuten, die der Test erwartet. Er war jeden
+    Abend ab 22:45 rot - aufgefallen bei einem Prüflauf kurz nach elf.
+    """
+    uhr = datetime(2026, 6, 10, 12, 0).timestamp()
+    monkeypatch.setattr(konsolenwache, "time", SimpleNamespace(time=lambda: uhr))
 
 
 def auth(token: str) -> dict[str, str]:

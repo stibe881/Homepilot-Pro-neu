@@ -291,12 +291,7 @@ class NintendoIntegration(Integration):
         läutet, ist keine - darum wird beim ersten Eingriff umgestellt.
         """
         if not getattr(geraet, "forced_termination_mode", True):
-            try:
-                from pynintendoparental.enum import RestrictionMode
-
-                await geraet.set_restriction_mode(RestrictionMode.FORCED_TERMINATION)
-            except ImportError:
-                pass
+            await geraet.set_restriction_mode(beenden_modus())
         try:
             await geraet.update_max_daily_playtime(ziel)
         except Exception as err:
@@ -304,6 +299,21 @@ class NintendoIntegration(Integration):
             # sperrt das Ändern der Höchstzeit - das ist keine Störung,
             # aber der Hub soll es sagen statt es zu verschlucken.
             raise HomePilotError(f"Nintendo hat die Höchstzeit nicht angenommen: {err}") from err
+
+
+def beenden_modus() -> Any:
+    """Nintendos Wert für «Software unterbrechen».
+
+    Eine eigene Funktion, damit der Test sie ersetzen kann: Vorher stand der
+    Import mitten in ``_stellen`` hinter einem ``except ImportError: pass``.
+    Im Prüflauf ist die Bibliothek nicht installiert - dort wurde also still
+    gar nicht umgestellt, und der Test, der genau das festhält, war rot,
+    ohne dass es jemand sah. Im Betrieb gibt es ohne die Bibliothek kein
+    Konto und damit kein Gerät; der Import kann hier nicht fehlen.
+    """
+    from pynintendoparental.enum import RestrictionMode
+
+    return RestrictionMode.FORCED_TERMINATION
 
 
 INTEGRATION = NintendoIntegration
