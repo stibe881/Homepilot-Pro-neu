@@ -1,0 +1,169 @@
+/**
+ * Die Filmschicht des Beamer-Ambientes (Punkt 749): eine echte Aufnahme
+ * als unterste Ebene, in nahtloser Schleife.
+ *
+ * Der Anlass: Am ersten Abend am echten Beamer hiess es, die gezeichneten
+ * Szenen sähen nicht echt aus. Echt sieht nur aus, was gefilmt ist - also
+ * spielt hier ein Video, und die Leinwand darüber trägt nur noch, was
+ * dazukommt (Rahmen, Schwarzwert).
+ *
+ * **Warum eine eigene Ebene und nicht auf die Leinwand gemalt.** Die erste
+ * Fassung zeichnete jedes Bild des Videos mit `drawImage` auf die Leinwand.
+ * Das kostet den schwachen Rechner im Beamer bei 4K mehr, als er hat, und
+ * die Leinwand rechnet zudem kleiner, sobald die Bildrate fällt - das Video
+ * wäre unscharf geworden, gerade weil es so gross ist. Als `<video>` unter
+ * der Leinwand dekodiert es der Beamer selbst, in voller Auflösung.
+ *
+ * **Warum zwei Videos.** Eine Schleife erkennt man am Sprung: Die Flamme
+ * steht von einem Bild aufs nächste woanders. Darum läuft kurz vor dem Ende
+ * ein zweites Exemplar von vorn los und blendet über das erste
+ * (`schleifenBlende` in `lib/beamer.ts`). Schafft der Beamer keine zwei
+ * Videos zugleich, springt die Schleife wie bisher - sie bleibt nie stehen.
+ */
+import { schleifenBlende } from '../lib/beamer';
+
+function neuesVideo(): HTMLVideoElement {
+  const video = document.createElement('video');
+  video.playsInline = true;
+  video.preload = 'auto';
+  video.muted = true;
+  // Bewusst ohne `crossOrigin`: Mit ihm verlangte der Browser vom fremden
+  // Server eine CORS-Freigabe, und eine Aufnahme direkt von einer Adresse
+  // bliebe schwarz. Gebraucht würde es nur, um Bildpunkte auszulesen.
+  video.style.cssText =
+    'position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover;' +
+    'background:#000;pointer-events:none;opacity:0;';
+  return video;
+}
+
+export class Filmschicht {
+  private vorn = neuesVideo();
+  private hinten = neuesVideo();
+  private adresse = '';
+  private ton = false;
+  private blendet = false;
+  /** Der Browser liess den Ton nicht von selbst zu - bis zum Tastendruck. */
+  private gesperrt = false;
+
+  /** Die beiden Videos kommen unter `vor` (die Leinwand) in die Bühne. */
+  constructor(buehne: HTMLElement, vor: HTMLElement) {
+    buehne.insertBefore(this.vorn, vor);
+    buehne.insertBefore(this.hinten, vor);
+  }
+
+  /** Eine Aufnahme spielen. Dieselbe noch einmal zu setzen ändert nichts. */
+  lade(adresse: string, ton: boolean): void {
+    this.ton = ton;
+    if (adresse === this.adresse) return;
+    this.ende();
+    this.adresse = adresse;
+    for (const video of [this.vorn, this.hinten]) {
+      video.src = adresse;
+      video.loop = false;
+    }
+    this.vorn.style.opacity = '1';
+    this.vorn.style.zIndex = '1';
+    this.hinten.style.zIndex = '2';
+    this.spielen(this.vorn);
+  }
+
+  /** Nichts mehr zeigen und den Dekoder freigeben. */
+  ende(): void {
+    this.adresse = '';
+    this.blendet = false;
+    for (const video of [this.vorn, this.hinten]) {
+      video.pause();
+      video.style.opacity = '0';
+      if (video.getAttribute('src')) {
+        video.removeAttribute('src');
+        video.load();
+      }
+    }
+  }
+
+  /** Ganz weg: beim Abbau der Anzeige. */
+  entfernen(): void {
+    this.ende();
+    this.vorn.remove();
+    this.hinten.remove();
+  }
+
+  /** Nach einem Tastendruck darf der Ton, den der Browser gesperrt hatte. */
+  wecken(): void {
+    if (!this.gesperrt) return;
+    this.gesperrt = false;
+    this.vorn.muted = !this.ton;
+    this.vorn.play().catch(() => {});
+  }
+
+  /** Ein Bild weiter: die Schleife führen und die Lautstärke stellen. */
+  takt(laut: number): void {
+    if (!this.adresse) return;
+    const vorn = this.vorn;
+    const hinten = this.hinten;
+    const stark = Math.max(0, Math.min(1, laut));
+    const hoerbar = this.ton && !this.gesperrt;
+    vorn.muted = !hoerbar;
+
+    const anteil = schleifenBlende(vorn.currentTime, vorn.duration);
+    if (anteil === null) {
+      // Zu kurz oder ohne bekannte Länge: einfach von vorn.
+      vorn.loop = true;
+      vorn.volume = stark;
+      return;
+    }
+    vorn.loop = false;
+
+    if (!this.blendet) {
+      vorn.volume = stark;
+      if (anteil > 0 && hinten.readyState >= 2) {
+        // Das zweite Exemplar läuft von vorn los, unsichtbar über dem ersten.
+        this.blendet = true;
+        hinten.currentTime = 0;
+        hinten.muted = !hoerbar;
+        hinten.volume = 0;
+        hinten.style.opacity = '0';
+        hinten.play().catch(() => {
+          this.blendet = false;
+        });
+      } else if (vorn.ended || anteil >= 1) {
+        // Kein zweites Video bereit (der Beamer schafft nur eines): der
+        // alte Sprung. Hauptsache, das Bild bleibt nicht stehen.
+        vorn.currentTime = 0;
+        vorn.play().catch(() => {});
+      }
+      return;
+    }
+
+    hinten.style.opacity = String(anteil);
+    hinten.volume = stark * anteil;
+    vorn.volume = stark * (1 - anteil);
+    if (anteil >= 1 || vorn.ended) {
+      // Rollentausch: Das neue ist jetzt das vordere, das alte wartet.
+      vorn.pause();
+      vorn.style.opacity = '0';
+      vorn.style.zIndex = '2';
+      hinten.style.opacity = '1';
+      hinten.style.zIndex = '1';
+      hinten.volume = stark;
+      this.vorn = hinten;
+      this.hinten = vorn;
+      this.blendet = false;
+      vorn.currentTime = 0;
+    }
+  }
+
+  private spielen(video: HTMLVideoElement): void {
+    video.muted = !this.ton;
+    video.play().catch(() => {
+      // Mit Ton startet kein Browser von selbst, wenn es ihm niemand
+      // erlaubt hat. Dann lieber stumm als gar nicht - der Ton kommt mit
+      // dem ersten Tastendruck der Fernbedienung nach.
+      if (!video.muted) {
+        this.gesperrt = true;
+        video.muted = true;
+        video.play().catch(() => {});
+      }
+    });
+  }
+}

@@ -15,6 +15,7 @@
  * Metern sieht man den Unterschied nicht, das Ruckeln schon.
  */
 import { BeamerZustand, RahmenArt, ausblendAnteil, szeneVon } from '../lib/beamer';
+import { Filmschicht } from './film';
 import { Bild, flaeche, zufall } from './hilfen';
 import { FeldWahl, Partikelfeld } from './partikel';
 import { rahmenMalen } from './rahmen';
@@ -28,6 +29,13 @@ export interface MaschinenWahl {
   maxZeilen: number;
   /** Für Medien eigener Szenen: wo der Hub ist, und der Schlüssel der Anzeige. */
   medium: (wert: string) => string;
+  /**
+   * Das Element, in dem die Leinwand liegt. Ist es da, spielen echte
+   * Aufnahmen als eigene Ebene **unter** der Leinwand (`film.ts`), und
+   * Helligkeit wie Ausblenden gelten für beides zusammen. Ohne Bühne malt
+   * die Leinwand ein Video selbst - der alte, teurere Weg.
+   */
+  buehne?: HTMLElement | null;
 }
 
 const STUFEN = [1, 0.8, 0.66, 0.5];
@@ -54,21 +62,30 @@ export class Maschine {
   private uhr = 0;
   private ton: Tonmischer | null;
   private umwelt: Umwelt;
+  private film: Filmschicht | null;
+  /** Worauf Helligkeit und Ausblenden wirken: Bühne oder Leinwand. */
+  private flaeche: HTMLElement;
 
   constructor(
     private canvas: HTMLCanvasElement,
     private wahl: MaschinenWahl
   ) {
-    const g = canvas.getContext('2d', { alpha: false });
+    // Durchsichtig nur mit Bühne: Dann liegt das Video darunter und muss
+    // durch die Leinwand scheinen. Sonst bleibt sie deckend - das spart dem
+    // Browser das Mischen.
+    const g = canvas.getContext('2d', { alpha: !!wahl.buehne });
     if (!g) throw new Error('Dieser Browser zeichnet nicht (kein Canvas).');
     this.g = g;
     this.ton = wahl.ton ? new Tonmischer() : null;
+    this.film = wahl.buehne ? new Filmschicht(wahl.buehne, canvas) : null;
+    this.flaeche = wahl.buehne ?? canvas;
     this.umwelt = {
       melden: (art, staerke) => {
         if (art === 'donner') this.ton?.donner(staerke);
       },
       spektrum: () => this.ton?.spektrum() ?? null,
       medium: wahl.medium,
+      film: !!this.film,
     };
   }
 
@@ -91,12 +108,24 @@ export class Maschine {
       this.gemessen = 0;
       if (aktiv && this.ton) this.ton.starten();
     }
+    // Die Aufnahme: bei jedem Zustand neu gesetzt, weil der Schalter für
+    // ihren Ton sich ändern kann, ohne dass die Szene wechselt.
+    const video = aktiv ? this.aufnahme(zustand) : null;
+    if (video) this.film?.lade(this.wahl.medium(video.wert), this.wahl.ton && !!video.ton);
+    else this.film?.ende();
     this.schwarz = false;
+  }
+
+  /** Das Video, das unter der Leinwand spielt - oder null. */
+  private aufnahme(z: BeamerZustand | null): { wert: string; ton?: boolean } | null {
+    const hintergrund = z?.eigene?.hintergrund;
+    return this.film && hintergrund?.art === 'video' ? hintergrund : null;
   }
 
   /** Nach einem Tastendruck: Ton freigeben (Browser verlangen das). */
   wecken(): void {
     this.ton?.wecken();
+    this.film?.wecken();
   }
 
   start(): void {
@@ -116,6 +145,7 @@ export class Maschine {
     this.maler = null;
     this.kennung = '';
     this.ton?.stoppen();
+    this.film?.entfernen();
   }
 
   private masse(): boolean {
@@ -146,7 +176,7 @@ export class Maschine {
     this.letztes = jetzt;
 
     if (z?.kalibrieren) {
-      this.canvas.style.opacity = '1';
+      this.flaeche.style.opacity = '1';
       this.testbild(w, h);
       this.schwarz = false;
       return;
@@ -158,7 +188,7 @@ export class Maschine {
         g.globalAlpha = 1;
         g.fillStyle = '#000000';
         g.fillRect(0, 0, w, h);
-        this.canvas.style.opacity = '1';
+        this.flaeche.style.opacity = '1';
         this.ton?.setze({ laut: 0, wind: 0, feuer: 0, regen: 0, wasser: 0, meer: 0 }, 0);
         this.schwarz = true;
       }
@@ -183,19 +213,26 @@ export class Maschine {
       u: h / 720,
     };
 
-    if (!this.statisch) {
-      const [flaecheStatisch, gs] = flaeche(w, h);
-      gs.fillStyle = '#000';
-      gs.fillRect(0, 0, w, h);
-      maler.statisch?.({ ...bild, g: gs });
-      this.statisch = flaecheStatisch;
-    }
+    // Läuft eine echte Aufnahme, liegt sie unter der Leinwand: Dann wird
+    // hier nichts gemalt, sondern freigeräumt, damit sie durchscheint.
+    const filmt = this.aufnahme(z) !== null;
     g.globalCompositeOperation = 'source-over';
     g.globalAlpha = 1;
-    g.drawImage(this.statisch, 0, 0);
-    g.save();
-    maler.bewegt?.(bild);
-    g.restore();
+    if (filmt) {
+      g.clearRect(0, 0, w, h);
+    } else {
+      if (!this.statisch) {
+        const [flaecheStatisch, gs] = flaeche(w, h);
+        gs.fillStyle = '#000';
+        gs.fillRect(0, 0, w, h);
+        maler.statisch?.({ ...bild, g: gs });
+        this.statisch = flaecheStatisch;
+      }
+      g.drawImage(this.statisch, 0, 0);
+      g.save();
+      maler.bewegt?.(bild);
+      g.restore();
+    }
 
     const wahlen: FeldWahl[] = maler.felder?.(bild) ?? [];
     wahlen.forEach((wahl, i) => {
@@ -233,18 +270,27 @@ export class Maschine {
     // Der Schwarzwert: ein Hauch Grau über allem. Ein Beamer macht aus
     // tiefem Schwarz gern ein Flimmern; leicht angehoben steht es ruhig.
     if (z.schwarzwert > 0.004) {
-      g.globalCompositeOperation = 'lighter';
-      const grau = Math.round(z.schwarzwert * 90);
-      g.fillStyle = `rgb(${grau},${grau},${grau})`;
-      g.fillRect(0, 0, w, h);
-      g.globalCompositeOperation = 'source-over';
+      if (filmt) {
+        // Über dem Video kann die Leinwand nichts dazuzählen - «lighter»
+        // auf durchsichtigem Grund ergäbe eine deckende graue Fläche.
+        // Ein Schleier aus Weiss hebt das Schwarz um denselben Betrag.
+        g.fillStyle = `rgba(255,255,255,${(z.schwarzwert * 90) / 255})`;
+        g.fillRect(0, 0, w, h);
+      } else {
+        g.globalCompositeOperation = 'lighter';
+        const grau = Math.round(z.schwarzwert * 90);
+        g.fillStyle = `rgb(${grau},${grau},${grau})`;
+        g.fillRect(0, 0, w, h);
+        g.globalCompositeOperation = 'source-over';
+      }
     }
 
     // Helligkeit und Ausblenden über die Deckkraft der Leinwand - das
     // rechnet die Grafikkarte, nicht jedes Bild von Hand.
     const ausblenden = ausblendAnteil(Date.now() / 1000 + this.uhr, z.ausblenden);
-    this.canvas.style.opacity = String(Math.max(0, Math.min(1, z.helligkeit * ausblenden)));
+    this.flaeche.style.opacity = String(Math.max(0, Math.min(1, z.helligkeit * ausblenden)));
     if (this.bilder % 8 === 0) this.ton?.setze(z.ton, ausblenden);
+    if (filmt) this.film?.takt(z.ton.laut * ausblenden);
 
     // Die Schärfe nachregeln: zwei Sekunden messen, dann entscheiden.
     this.bilder += 1;

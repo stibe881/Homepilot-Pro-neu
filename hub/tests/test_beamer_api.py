@@ -194,3 +194,41 @@ def test_opening_the_tab_teaches_the_hub_its_own_address():
         client.put("/api/beamer/einstellungen", json={"adresse": "http://192.168.1.10:8123/"}, headers=auth("t-owner"))
         sicht = client.get("/api/beamer", headers=auth("t-owner")).json()
         assert sicht["adresse"].startswith("http://192.168.1.10:8123/beamer-display#key=")
+
+
+def test_a_resident_loads_footage_and_gives_it_to_a_scene_a_guest_cannot(tmp_path):
+    hub, client = make(tmp_path)
+
+    async def holen(adresse, ordner, fortschritt):
+        (ordner / "kamin-ab12cd.mp4").write_bytes(b"video")
+        return "kamin-ab12cd.mp4"
+
+    hub.beamer._holen = holen
+    with client:
+        gast = client.post("/api/beamer/medien/laden", json={"adresse": "https://x.org/k.mp4"}, headers=auth("t-guest"))
+        assert gast.status_code == 403
+        seite = client.post(
+            "/api/beamer/medien/laden", json={"adresse": "https://www.youtube.com/watch?v=1"}, headers=auth("t-resident")
+        )
+        assert seite.status_code == 400 and "keine Videodatei" in seite.json()["detail"]
+        laden = client.post("/api/beamer/medien/laden", json={"adresse": "https://x.org/k.mp4"}, headers=auth("t-resident"))
+        assert laden.status_code == 200
+        sicht = client.get("/api/beamer", headers=auth("t-resident")).json()
+        assert sicht["laden"]["datei"] == "kamin-ab12cd.mp4"
+        gesetzt = client.put(
+            "/api/beamer/aufnahmen/kamin",
+            json={"wert": "medien:kamin-ab12cd.mp4", "ton": True},
+            headers=auth("t-resident"),
+        )
+        assert gesetzt.json()["einstellungen"]["aufnahmen"] == {"kamin": {"wert": "medien:kamin-ab12cd.mp4", "ton": True}}
+        assert client.put(
+            "/api/beamer/aufnahmen/kamin", json={"wert": "medien:fehlt.mp4"}, headers=auth("t-resident")
+        ).status_code == 400
+        assert client.put("/api/beamer/aufnahmen/kamin", json={}, headers=auth("t-guest")).status_code == 403
+        weg = client.delete("/api/beamer/aufnahmen/kamin", headers=auth("t-resident"))
+        assert weg.json()["einstellungen"]["aufnahmen"] == {}
+        # «laden» ist kein Dateiname: Abbrechen löscht nichts.
+        assert client.delete("/api/beamer/medien/laden", headers=auth("t-resident")).status_code == 200
+        assert [m["datei"] for m in client.get("/api/beamer", headers=auth("t-resident")).json()["medien"]] == [
+            "kamin-ab12cd.mp4"
+        ]

@@ -103,7 +103,8 @@ export interface EigeneSzene {
   id: string;
   name: string;
   kategorie: string;
-  hintergrund: { art: 'szene' | 'bild' | 'video'; wert: string };
+  /** `ton`: Das Video spielt seinen eigenen Ton (nur beim Video). */
+  hintergrund: { art: 'szene' | 'bild' | 'video'; wert: string; ton?: boolean };
   rahmen: RahmenArt;
   partikel: PartikelArt;
   typ: BeamerTyp;
@@ -352,6 +353,104 @@ export function startAuftrag(
   };
 }
 
+// ── Echte Aufnahmen ────────────────────────────────────────────────────
+//
+// Gezeichnete Szenen sehen gezeichnet aus; echt sieht nur aus, was gefilmt
+// ist. Jede Szene kann darum eine Aufnahme tragen - ein Video, das der Hub
+// einmal lädt und der Beamer in Schleife spielt. Die gezeichnete Fassung
+// bleibt der Ersatz, solange keine da ist.
+
+/** Die Aufnahme einer Szene: eine geladene Datei (`medien:…`) oder eine
+ *  Adresse, und ob ihr eigener Ton spielt. */
+export interface Aufnahme {
+  wert: string;
+  ton: boolean;
+}
+
+/** Ist das ein stehendes Bild? Sonst gilt es als Video (rein, testbar).
+ *  Eine Adresse ohne Endung ist im Zweifel ein Video - dafür ist das hier da. */
+export function istStandbild(wert: string): boolean {
+  return /\.(jpe?g|png|webp)(\?.*)?$/i.test(wert);
+}
+
+/**
+ * Die Szene, wie sie mit ihrer Aufnahme startet (rein, testbar).
+ *
+ * Für den Hub und die Anzeige ist das eine «eigene Szene» mit einem Video
+ * als Hintergrund - derselbe Weg wie im Baukasten, es braucht keinen
+ * zweiten. Partikel gibt es keine: Über echtem Schneefall sieht gemalter
+ * Schnee aus wie ein Fehler. Der Rahmen bleibt wählbar, ist aber
+ * gezeichnet - darum bestimmt ihn die Person, nicht die Szene.
+ */
+export function mitAufnahme(szene: Szene, aufnahme: Aufnahme): EigeneSzene {
+  const bild = istStandbild(aufnahme.wert);
+  return {
+    id: '',
+    name: szene.name,
+    kategorie: 'eigene',
+    hintergrund: {
+      art: bild ? 'bild' : 'video',
+      wert: aufnahme.wert,
+      ton: !bild && aufnahme.ton,
+    },
+    rahmen: szene.rahmen,
+    partikel: 'kein',
+    typ: szene.typ,
+    licht: szene.licht,
+    bild: szene.bild,
+  };
+}
+
+/** So lange blendet das Ende einer Schleife in ihren Anfang über. */
+export const BLENDE_SEKUNDEN = 1.5;
+
+/**
+ * Wie weit die Überblendung am Ende einer Schleife ist (rein, testbar).
+ *
+ * `null`: Dieses Video blendet nicht, es springt einfach an den Anfang -
+ * weil seine Länge unbekannt ist (ein Strom) oder es so kurz ist, dass es
+ * fast nur aus Überblendung bestünde. Sonst 0 vor dem Fenster und dann
+ * 0 bis 1 über die letzten `blende` Sekunden.
+ *
+ * Der Sprung am Ende ist das, woran man eine Schleife erkennt: Die Flamme
+ * steht plötzlich woanders. Überblendet sieht man ihn nicht.
+ */
+export function schleifenBlende(zeit: number, dauer: number, blende = BLENDE_SEKUNDEN): number | null {
+  if (!Number.isFinite(dauer) || dauer < blende * 4) return null;
+  return Math.max(0, Math.min(1, (zeit - (dauer - blende)) / blende));
+}
+
+/** Der Stand eines Ladevorgangs, wie der Hub ihn meldet. */
+export interface Ladestand {
+  laeuft: boolean;
+  adresse: string;
+  bytes: number;
+  gesamt: number;
+  fehler: string;
+  datei: string;
+}
+
+/** Eine Dateigrösse zum Lesen (rein, testbar): «480 MB», «1,4 GB». */
+export function groesseText(bytes: number): string {
+  const mb = bytes / (1024 * 1024);
+  if (mb >= 1000) return `${(mb / 1024).toFixed(1).replace('.', ',')} GB`;
+  return `${Math.max(mb < 1 && bytes > 0 ? 1 : 0, Math.round(mb))} MB`;
+}
+
+/** Was unter dem Ladeknopf steht (rein, testbar). Leer: nichts zu sagen. */
+export function ladeText(laden: Ladestand | null | undefined): string {
+  if (!laden) return '';
+  if (laden.laeuft) {
+    if (laden.gesamt > 0) {
+      const anteil = Math.min(100, Math.round((laden.bytes / laden.gesamt) * 100));
+      return `Lädt … ${groesseText(laden.bytes)} von ${groesseText(laden.gesamt)} (${anteil} %)`;
+    }
+    return laden.bytes > 0 ? `Lädt … ${groesseText(laden.bytes)}` : 'Verbinde …';
+  }
+  if (laden.fehler) return laden.fehler;
+  return laden.datei ? 'Geladen.' : '';
+}
+
 /** Die Tonspuren, die eine Szene mitbringt - alle anderen stumm
  *  (rein, testbar). Die Gesamtlautstärke bleibt, wie sie war. */
 export function tonFuer(szene: Pick<Szene, 'ton'>, laut: number): Record<Tonspur | 'laut', number> {
@@ -402,6 +501,8 @@ export interface BeamerEinstellungen {
   wachhund: boolean;
   schlaf_standby: boolean;
   ecken: Record<BeamerTyp, Ecken>;
+  /** Welche Szene welche echte Aufnahme trägt. */
+  aufnahmen?: Record<string, Aufnahme>;
 }
 
 export interface BeamerSicht {
@@ -411,6 +512,7 @@ export interface BeamerSicht {
   eingerichtet: boolean;
   eigene: EigeneSzene[];
   medien: { datei: string; bytes: number; video: boolean }[];
+  laden?: Ladestand;
   adresse: string | null;
   anzeigen: number;
   reset_offen: boolean;

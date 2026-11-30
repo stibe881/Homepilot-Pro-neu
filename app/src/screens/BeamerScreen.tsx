@@ -11,6 +11,7 @@ import { Schieber } from '../components/Schieber';
 import { useBeamer } from '../hooks/useBeamer';
 import { useTakt } from '../hooks/useTakt';
 import {
+  Aufnahme,
   BeamerZustand,
   EIGEN_PREFIX,
   KATEGORIEN,
@@ -19,6 +20,7 @@ import {
   TONSPUREN,
   Tonspur,
   medienAdresse,
+  mitAufnahme,
   reglerWerte,
   schlafText,
   startAuftrag,
@@ -26,6 +28,7 @@ import {
   tonFuer,
 } from '../lib/beamer';
 import { useColors, useTyp } from '../theme';
+import { BeamerAufnahme } from './beamer/aufnahme';
 import { BeamerBaukasten } from './beamer/baukasten';
 import { BeamerEinstellungen } from './beamer/einstellungen';
 import { BeamerKalibrierung } from './beamer/kalibrierung';
@@ -101,21 +104,34 @@ export function BeamerScreen({
     karten[0] ??
     null;
   const laeuft = !!szene && zustand.aktiv && zustand.szene === szene.id;
-  const eigene = szene?.id.startsWith(EIGEN_PREFIX)
+  const gebaut = szene?.id.startsWith(EIGEN_PREFIX)
     ? (sicht.eigene.find((e) => `${EIGEN_PREFIX}${e.id}` === szene.id) ?? null)
     : null;
+  // Die echte Aufnahme einer eingebauten Szene: Für Hub und Anzeige ist
+  // das eine Szene mit Video als Hintergrund - derselbe Weg wie im Baukasten.
+  const eingebaut = !!szene && !szene.id.startsWith(EIGEN_PREFIX);
+  const aufnahme: Aufnahme | null = eingebaut ? (sicht.einstellungen.aufnahmen?.[szene.id] ?? null) : null;
+  const eigene = gebaut ?? (szene && aufnahme ? mitAufnahme(szene, aufnahme) : null);
   const werte = szene
     ? reglerWerte(szene, laeuft ? zustand.parameter : vorab[szene.id])
     : {};
   const rahmenAn = szene
     ? laeuft
       ? zustand.rahmen
-      : (rahmenWahl[szene.id] ?? szene.rahmenAn)
+      : // Über einem echten Video ist der Rahmen gezeichnet - das fällt
+        // auf. Darum ist er dort erst einmal aus und bleibt wählbar.
+        (rahmenWahl[szene.id] ?? (aufnahme ? false : szene.rahmenAn))
     : false;
 
   const ton: Record<Tonspur | 'laut', number> =
     szene && !laeuft
-      ? { ...tonFuer(szene, zustand.ton.laut), ...tonVorab[szene.id] }
+      ? {
+          // Bringt die Aufnahme ihren Ton mit, schweigen die gemachten
+          // Spuren - ein echtes Feuer und ein gerauschtes zugleich klingen
+          // nach zwei Feuern.
+          ...tonFuer(aufnahme?.ton ? { ton: {} } : szene, zustand.ton.laut),
+          ...tonVorab[szene.id],
+        }
       : zustand.ton;
   const tonStellen = (spur: Tonspur, wert: number) => {
     if (!szene || laeuft) aendern({ ton: { [spur]: wert } });
@@ -156,6 +172,21 @@ export function BeamerScreen({
       'post',
       '/api/beamer/start',
       startAuftrag(szene, werte, eigene, { rahmen: rahmenAn, ton })
+    );
+  };
+
+  /** Der Szene eine Aufnahme geben oder nehmen - und läuft sie gerade,
+   *  gleich neu starten: Sonst stünde an der Wand noch die alte Fassung,
+   *  und der Startknopf ist bei einer laufenden Szene gesperrt. */
+  const aufnahmeSetzen = async (neu: Aufnahme | null) => {
+    if (!szene) return;
+    const pfad = `/api/beamer/aufnahmen/${szene.id}`;
+    const gut = neu ? await tun('put', pfad, neu) : await tun('del', pfad);
+    if (!gut || !laeuft) return;
+    await tun(
+      'post',
+      '/api/beamer/start',
+      startAuftrag(szene, werte, neu ? mitAufnahme(szene, neu) : null, { rahmen: rahmenAn, ton: zustand.ton })
     );
   };
 
@@ -315,6 +346,12 @@ export function BeamerScreen({
                       <View style={[styles.punkt, { backgroundColor: colors.on }]} />
                       <Text style={styles.markeText}>läuft</Text>
                     </View>
+                  ) : sicht.einstellungen.aufnahmen?.[karte.id] ? (
+                    // Diese Szene zeigt eine echte Aufnahme statt der gezeichneten.
+                    <View style={styles.marke}>
+                      <Ionicons name="film-outline" size={12} color="#FFFFFF" />
+                      <Text style={styles.markeText}>gefilmt</Text>
+                    </View>
                   ) : null}
                 </View>
                 <View>
@@ -353,7 +390,7 @@ export function BeamerScreen({
             <Text style={styles.kartenTitel}>{szene.name}</Text>
             <Text style={styles.leise}>{szene.kurz}</Text>
           </View>
-          {szene.regler.map((regler) => (
+          {(aufnahme ? [] : szene.regler).map((regler) => (
             <View key={regler.key}>
               <View style={styles.reglerKopf}>
                 <Text style={styles.text}>{regler.label}</Text>
@@ -383,6 +420,20 @@ export function BeamerScreen({
                 trackColor={{ false: colors.surfaceBorder, true: colors.accent }}
               />
             </View>
+          ) : null}
+          {eingebaut ? (
+            <BeamerAufnahme
+              szene={szene}
+              sicht={sicht}
+              aufnahme={aufnahme}
+              beschaeftigt={beschaeftigt}
+              styles={styles}
+              colors={colors}
+              onSetzen={(neu) => void aufnahmeSetzen(neu)}
+              onLaden={(adresse) => tun('post', '/api/beamer/medien/laden', { adresse })}
+              onAbbrechen={() => void tun('del', '/api/beamer/medien/laden')}
+              onLoeschen={(datei) => void client.del(`/api/beamer/medien/${datei}`, { still: true }).then(beamer.laden)}
+            />
           ) : null}
           <Pressable
             onPress={starten}

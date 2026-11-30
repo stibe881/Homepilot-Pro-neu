@@ -76,6 +76,7 @@ function probeZustand(id: string, rahmen: string | null): BeamerZustand | null {
 
 export function BeamerDisplay() {
   const leinwand = useRef<HTMLCanvasElement | null>(null);
+  const buehne = useRef<HTMLDivElement | null>(null);
   const [zustand, setZustand] = useState<BeamerZustand | null>(null);
   const [groesse, setGroesse] = useState({ w: window.innerWidth, h: window.innerHeight });
   const maschine = useRef<Maschine | null>(null);
@@ -88,6 +89,7 @@ export function BeamerDisplay() {
       ton: true,
       maxZeilen: 1080,
       medium: (wert) => medienAdresse(wert, hub, schluessel ?? ''),
+      buehne: buehne.current,
     });
     maschine.current = m;
     m.start();
@@ -174,15 +176,23 @@ export function BeamerDisplay() {
         overflow: 'hidden',
       }}
     >
+      {/* Die Bühne: unten die echte Aufnahme (zwei Videos, von der Maschine
+          eingehängt), darüber die Leinwand. Verzogen wird beides zusammen. */}
       <div
+        ref={buehne}
         style={{
+          position: 'relative',
           width: groesse.w,
           height: groesse.h,
+          overflow: 'hidden',
           transformOrigin: '0 0',
           transform: matrix ?? 'none',
         }}
       >
-        <canvas ref={leinwand} style={{ width: '100%', height: '100%', display: 'block' }} />
+        <canvas
+          ref={leinwand}
+          style={{ position: 'absolute', left: 0, top: 0, width: '100%', height: '100%', zIndex: 3, display: 'block' }}
+        />
       </div>
     </div>
   );

@@ -30,6 +30,7 @@ from __future__ import annotations
 import re
 import shlex
 from typing import Any
+from urllib.parse import urlsplit
 
 from .verbindungen import gueltiger_host
 
@@ -157,7 +158,101 @@ def einstellungen_lesen(roh: Any) -> dict[str, Any]:
         "wachhund": roh.get("wachhund", True) is not False,
         "schlaf_standby": bool(roh.get("schlaf_standby")),
         "ecken": {typ: ecken_lesen(ecken_roh.get(typ)) for typ in TYPEN},
+        "aufnahmen": aufnahmen_lesen(roh.get("aufnahmen")),
     }
+
+
+# ── Echte Aufnahmen ────────────────────────────────────────────────────
+#
+# Gezeichnete Szenen sehen gezeichnet aus. Am ersten Abend am echten
+# Beamer hiess es: «Es soll echt aussehen» - und echt sieht nur aus, was
+# gefilmt ist. Darum kann jede Szene eine Aufnahme tragen: ein Video, das
+# der Hub einmal von einer Adresse lädt und der Beamer in Schleife spielt.
+# Die gezeichnete Fassung bleibt der Ersatz, solange keine geladen ist.
+
+#: So gross darf eine geladene Aufnahme sein. Zehn Minuten in 4K sind
+#: rund ein Gigabyte; mehr braucht eine Schleife nicht.
+MAX_LADEN = 2 * 1024 * 1024 * 1024
+LADE_TYPEN = {
+    "video/mp4": ".mp4", "video/webm": ".webm", "video/quicktime": ".mov",
+    "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp",
+}
+_LADE_ENDUNGEN = {".mp4", ".webm", ".mov", ".jpg", ".png", ".webp"}
+#: Seiten, die ein Video zeigen, aber keine Datei sind. Die Verwechslung
+#: liegt nahe genug, dass sie eine eigene Antwort verdient.
+_SEITEN_STATT_DATEIEN = ("youtube.com", "youtu.be", "vimeo.com", "netflix.com", "tiktok.com")
+_SZENE_ID = re.compile(r"[a-z0-9_]{1,40}")
+
+
+def lade_adresse_lesen(roh: Any) -> str:
+    """Die Adresse einer Aufnahme, geprüft (rein, testbar).
+
+    Es muss die Adresse der **Datei** sein - eine Seite, die das Video
+    zeigt, ist keine. YouTube und Verwandte werden beim Namen genannt,
+    statt nach dem Laden mit «das ist kein Video» zu antworten.
+    """
+    adresse = str(roh or "").strip()
+    teile = urlsplit(adresse)
+    if teile.scheme not in ("http", "https") or not teile.hostname or len(adresse) > 1000:
+        raise BeamerFehler("Die Adresse muss mit http:// oder https:// beginnen.")
+    if teile.username or teile.password:
+        raise BeamerFehler("Eine Adresse mit Benutzername und Passwort lädt der Hub nicht.")
+    host = teile.hostname.lower()
+    if any(host == seite or host.endswith("." + seite) for seite in _SEITEN_STATT_DATEIEN):
+        raise BeamerFehler(
+            "Das ist eine Seite, keine Videodatei. Es braucht die Adresse der Datei selbst "
+            "(endet meist auf .mp4) - etwa der Download-Link bei Pexels oder Pixabay."
+        )
+    return adresse
+
+
+def lade_endung(typ: str, adresse: str) -> str | None:
+    """Welche Dateiendung zu einer Antwort gehört - oder None (rein, testbar).
+
+    Der Typ der Antwort entscheidet. Nur wenn der Server nichts Brauchbares
+    sagt («octet-stream»), zählt die Endung in der Adresse: Viele Ablagen
+    liefern Videos so aus. Eine HTML-Seite kommt nie durch.
+    """
+    art = (typ or "").split(";")[0].strip().lower()
+    if art in LADE_TYPEN:
+        return LADE_TYPEN[art]
+    if art in ("", "application/octet-stream", "binary/octet-stream"):
+        endung = "." + urlsplit(adresse).path.rsplit(".", 1)[-1].lower()
+        if endung == ".jpeg":
+            return ".jpg"
+        if endung in _LADE_ENDUNGEN:
+            return endung
+    return None
+
+
+def lade_name(adresse: str) -> str:
+    """Ein Dateiname aus der Adresse, ungefährlich gemacht (rein, testbar)."""
+    letzter = urlsplit(adresse).path.rstrip("/").rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    return re.sub(r"[^a-z0-9]+", "-", letzter.lower()).strip("-")[:40] or "aufnahme"
+
+
+def aufnahme_lesen(roh: Any) -> dict[str, Any] | None:
+    """Die Aufnahme einer Szene - oder None, wenn keine gemeint ist (rein, testbar)."""
+    if not isinstance(roh, dict):
+        return None
+    wert = str(roh.get("wert") or "").strip()[:1000]
+    if not (wert.startswith("medien:") or re.match(r"https?://", wert)):
+        return None
+    return {"wert": wert, "ton": bool(roh.get("ton"))}
+
+
+def aufnahmen_lesen(roh: Any) -> dict[str, dict[str, Any]]:
+    """Welche Szene welche Aufnahme trägt (rein, testbar)."""
+    raus: dict[str, dict[str, Any]] = {}
+    if not isinstance(roh, dict):
+        return raus
+    for szene, eintrag in roh.items():
+        aufnahme = aufnahme_lesen(eintrag)
+        if aufnahme is not None and _SZENE_ID.fullmatch(str(szene)):
+            raus[str(szene)] = aufnahme
+        if len(raus) >= 40:
+            break
+    return raus
 
 
 def eingerichtet(einstellungen: dict[str, Any]) -> bool:
@@ -284,7 +379,13 @@ def eigene_lesen(roh: Any) -> dict[str, Any]:
         "id": str(roh.get("id") or "").strip()[:40],
         "name": name,
         "kategorie": kategorie if re.fullmatch(r"[a-z]{1,20}", kategorie) else "eigene",
-        "hintergrund": {"art": art, "wert": wert or "nacht"},
+        # `ton`: Das Video spielt seinen eigenen Ton (ein echtes Kaminfeuer
+        # knistert besser als jedes Rauschen). Nur beim Video von Belang.
+        "hintergrund": {
+            "art": art,
+            "wert": wert or "nacht",
+            "ton": art == "video" and bool(hintergrund.get("ton")),
+        },
         "rahmen": baustein("rahmen"),
         "partikel": baustein("partikel"),
         "typ": typ if typ in TYPEN else "panorama",

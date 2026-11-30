@@ -38,10 +38,12 @@ Sekunde an der Wand an.
   still nichts tun, trägt man die Befehle ein, die der eigene Beamer
   wirklich versteht - und «Schlüssel finden» zeigt, welche das sind.
 - **Acht Szenen statt sieben:** Polarlicht und ISS-Blick sind zwei.
-- **Alles gezeichnet, nichts geladen.** Die Szenen entstehen auf einem
-  Canvas aus Code (keine Bild- oder Videodateien im Repo, keine Lizenzen),
-  der Ton aus gefiltertem Rauschen. Eigene Bilder und Videos kommen über
-  den Baukasten dazu.
+- **Gezeichnet als Ersatz, gefilmt für echt.** Die eingebauten Szenen
+  entstehen auf einem Canvas aus Code (keine Bild- oder Videodateien im
+  Repo, keine Lizenzen), der Ton aus gefiltertem Rauschen. Das sieht aus
+  wie gezeichnet - am ersten Abend am Beamer hiess es: «Es soll echt
+  aussehen.» Echt sieht nur aus, was gefilmt ist; darum kann jede Szene
+  eine **echte Aufnahme** tragen (siehe unten).
 
 ## Einrichten
 
@@ -126,6 +128,54 @@ Gerechnet wird eine Homographie (`matrix3d` in `app/src/lib/beamer.ts`),
 die das Bild als CSS-Transformation verzieht - die Trapezkorrektur des
 Beamers selbst bleibt unberührt.
 
+## Echte Aufnahmen
+
+Jede eingebaute Szene kann statt der gezeichneten Fassung ein gefilmtes
+Video zeigen: Szene wählen → «Echte Aufnahme» → die **Adresse der
+Videodatei** einfügen → «Video laden». Der Hub lädt die Datei einmal in
+den Ordner `beamer/` neben der Datendatei, die Szene bekommt sie
+zugewiesen, und auf der Karte steht «gefilmt». «Gezeichnet» stellt
+zurück; die Datei bleibt unter «Schon geladen» und lässt sich auch einer
+anderen Szene geben.
+
+**Woher die Videos kommen.** Im Repository liegen keine - gute Aufnahmen
+sind gross und haben Lizenzen. Freie Videos gibt es etwa bei Pexels,
+Pixabay oder Mixkit (dort «Download» wählen und die Adresse des
+Downloads kopieren) oder bei Wikimedia Commons. Eine Startauswahl
+mitzuliefern ist an den Quellen gescheitert, nicht am Willen: Aus der
+Umgebung, in der das hier gebaut wurde, war keine davon verlässlich zu
+erreichen, und ungesehene Videos zu empfehlen wäre geraten gewesen.
+
+**Was eine gute Aufnahme ausmacht.** Quer, 1080p oder 4K, eine Minute
+oder länger, **feste Kamera** (ein Schwenk an der Wand macht seekrank),
+kein Schnitt. MP4 (H.264) spielt jeder Beamer; WebM geht ebenso.
+
+**Was gilt:**
+
+- Es muss die Adresse der **Datei** sein. Eine Seite, die ein Video
+  zeigt (YouTube, Vimeo), ist keine - der Hub sagt das beim Namen, statt
+  eine HTML-Seite zu speichern.
+- Höchstens zwei Gigabyte. Der Fortschritt steht unter dem Knopf; es
+  lädt weiter, wenn man die App schliesst.
+- **Die Schleife hat keinen Sprung.** Die letzten anderthalb Sekunden
+  blenden in den Anfang über (`schleifenBlende` in `lib/beamer.ts`,
+  zwei Videos in `app/src/beamer/film.ts`). Schafft der Beamer keine
+  zwei Videos zugleich, springt die Schleife - sie bleibt nie stehen.
+  Videos unter sechs Sekunden springen immer.
+- **«Ton der Aufnahme»** spielt den Ton des Videos; die gemachten
+  Tonspuren stehen dann beim Start auf null und lassen sich dazuregeln.
+- Der Rahmen (Fenster, Kamin) ist über einem Video erst einmal aus - er
+  ist gezeichnet, und das fällt neben echtem Bild auf.
+- Das Video läuft als eigene Ebene **unter** der Leinwand, vom Beamer
+  selbst dekodiert und in voller Auflösung. Die erste Fassung malte jedes
+  Bild auf die Leinwand; das kostet bei 4K mehr, als der Rechner im
+  Beamer hat.
+- Gilt auch für Adressen im eigenen Netz (ein Video auf dem NAS): Der
+  Hub lädt, was man ihm nennt, speichert aber nur, was sich als Video
+  oder Bild ausweist.
+
+Ein hochgeladenes Video (Baukasten, bis 400 MB) steht in derselben Liste.
+
 ## Im Alltag
 
 - **«Auf XGIMI starten»**: Der Hub weckt den Beamer (Wake-on-LAN, dann
@@ -170,7 +220,16 @@ weniger Bildpunkten (100 → 80 → 66 → 50 %), statt zu ruckeln.
 Zum Ansehen ohne Hub-Zustand: `#/beamer-display?szene=kamin` (auch
 `&rahmen=0`).
 
+## Am Gerät geprüft
+
+- Der Zugang über «USB-Debugging», Wecken, Öffnen der Anzeige und die
+  gezeichneten Szenen laufen am Halo+ im Haus (30. November).
+
 ## Am Gerät zu prüfen
+
+- **Echte Aufnahmen.** Im Browser am Rechner geprüft (Laden, Schleife mit
+  Überblendung, Ton, Reset), am Beamer noch nicht: ob er 4K flüssig
+  spielt und ob er für die Überblendung zwei Videos zugleich schafft.
 
 - **Bildrate.** Im Browser am Rechner laufen alle acht Szenen mit 52 bis
   61 Bildern pro Sekunde. Der Halo+ hat einen schwächeren Chip; ob er 60

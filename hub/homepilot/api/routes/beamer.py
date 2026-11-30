@@ -183,6 +183,38 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         except OSError as err:
             raise HTTPException(500, f"Die Datei liess sich nicht ablegen: {err}") from err
 
+    @app.post("/api/beamer/medien/laden")
+    async def beamer_medium_laden(body: dict[str, Any], request: Request) -> dict[str, Any]:
+        """Eine echte Aufnahme von einer Adresse holen - der Hub lädt, nicht das Telefon."""
+        bewohner(request)
+        try:
+            await dienst.medium_laden(body.get("adresse"))
+        except HomePilotError as err:
+            raise lesbar(err) from err
+        return dienst.sicht()
+
+    @app.delete("/api/beamer/medien/laden")
+    async def beamer_medium_laden_abbrechen(request: Request) -> dict[str, Any]:
+        bewohner(request)
+        await dienst.laden_abbrechen()
+        return dienst.sicht()
+
+    @app.put("/api/beamer/aufnahmen/{szene}")
+    async def beamer_aufnahme(szene: str, body: dict[str, Any], request: Request) -> dict[str, Any]:
+        """Welche Aufnahme eine Szene zeigt, statt gezeichnet zu werden."""
+        bewohner(request)
+        try:
+            dienst.aufnahme_setzen(szene, body)
+        except HomePilotError as err:
+            raise lesbar(err) from err
+        return dienst.sicht()
+
+    @app.delete("/api/beamer/aufnahmen/{szene}")
+    async def beamer_aufnahme_weg(szene: str, request: Request) -> dict[str, Any]:
+        bewohner(request)
+        dienst.aufnahme_setzen(szene, None)
+        return dienst.sicht()
+
     @app.delete("/api/beamer/medien/{datei}")
     async def beamer_medium_weg(datei: str, request: Request) -> dict[str, Any]:
         bewohner(request)

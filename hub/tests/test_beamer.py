@@ -128,7 +128,8 @@ def test_a_custom_scene_needs_a_name_and_a_usable_background():
         {"name": "Strand", "hintergrund": {"art": "video", "wert": "medien:strand-ab12cd.mp4"},
          "rahmen": "bullauge", "partikel": "blasen", "typ": "fenster"}
     )
-    assert szene["hintergrund"] == {"art": "video", "wert": "medien:strand-ab12cd.mp4"}
+    # Ohne Angabe bleibt das Video stumm - der Ton kommt aus den Spuren.
+    assert szene["hintergrund"] == {"art": "video", "wert": "medien:strand-ab12cd.mp4", "ton": False}
     assert szene["rahmen"] == "bullauge"
     with pytest.raises(beamer.BeamerFehler):
         beamer.eigene_lesen({"name": ""})
@@ -198,3 +199,54 @@ def test_calibrating_can_switch_to_the_format_being_aligned():
     neu = beamer.aenderung_lesen({"kalibrieren": True, "typ": "fenster"}, beamer.ruhezustand())
     assert neu == {"kalibrieren": True, "typ": "fenster"}
     assert "typ" not in beamer.aenderung_lesen({"typ": "quer"}, beamer.ruhezustand())
+
+
+# ── Echte Aufnahmen ────────────────────────────────────────────────────
+
+
+def test_a_download_address_must_be_a_file_not_a_page_that_shows_one():
+    assert beamer.lade_adresse_lesen(" https://videos.example.org/kamin.mp4 ") == "https://videos.example.org/kamin.mp4"
+    for falsch in ("", "ftp://example.org/a.mp4", "kamin.mp4", "https://", "https://nutzer:geheim@example.org/a.mp4"):
+        with pytest.raises(beamer.BeamerFehler):
+            beamer.lade_adresse_lesen(falsch)
+    # Der naheliegende Irrtum bekommt eine Antwort, die weiterhilft.
+    with pytest.raises(beamer.BeamerFehler, match="Seite, keine Videodatei"):
+        beamer.lade_adresse_lesen("https://www.youtube.com/watch?v=abc")
+
+
+def test_the_answer_type_decides_what_a_download_is_and_a_web_page_never_passes():
+    assert beamer.lade_endung("video/mp4", "https://x.org/a") == ".mp4"
+    assert beamer.lade_endung("video/webm; codecs=vp9", "https://x.org/a.mp4") == ".webm"
+    # Viele Ablagen sagen nur «Bytes» - dann zählt die Endung der Adresse.
+    assert beamer.lade_endung("application/octet-stream", "https://x.org/pfad/Kamin.MP4?dl=1") == ".mp4"
+    assert beamer.lade_endung("", "https://x.org/bild.jpeg") == ".jpg"
+    assert beamer.lade_endung("text/html", "https://x.org/kamin.mp4") is None
+    assert beamer.lade_endung("application/octet-stream", "https://x.org/archiv.zip") is None
+
+
+def test_a_downloaded_file_gets_a_harmless_name():
+    assert beamer.lade_name("https://x.org/videos/Kamin Feuer (4K).mp4?dl=1") == "kamin-feuer-4k"
+    assert beamer.lade_name("https://x.org/") == "aufnahme"
+    assert beamer.lade_name("https://x.org/../../etc/passwd") == "passwd"
+
+
+def test_footage_per_scene_keeps_only_files_and_addresses():
+    gelesen = beamer.aufnahmen_lesen({
+        "kamin": {"wert": "medien:kamin-ab12cd.mp4", "ton": 1},
+        "aquarium": {"wert": "https://x.org/riff.webm"},
+        "polarlicht": {"wert": "/etc/passwd"},
+        "Böse Szene!": {"wert": "medien:a.mp4"},
+        "iss": "medien:a.mp4",
+    })
+    assert gelesen == {
+        "kamin": {"wert": "medien:kamin-ab12cd.mp4", "ton": True},
+        "aquarium": {"wert": "https://x.org/riff.webm", "ton": False},
+    }
+    assert beamer.einstellungen_lesen({})["aufnahmen"] == {}
+
+
+def test_a_video_background_may_bring_its_own_sound_a_picture_cannot():
+    video = beamer.eigene_lesen({"name": "Kamin", "hintergrund": {"art": "video", "wert": "medien:k.mp4", "ton": True}})
+    assert video["hintergrund"] == {"art": "video", "wert": "medien:k.mp4", "ton": True}
+    bild = beamer.eigene_lesen({"name": "Strand", "hintergrund": {"art": "bild", "wert": "medien:s.jpg", "ton": True}})
+    assert bild["hintergrund"]["ton"] is False

@@ -10,12 +10,17 @@ import {
   ausblendAnteil,
   eckeVerschieben,
   fuellen,
+  groesseText,
   istAnzeige,
+  istStandbild,
+  ladeText,
   matrix3d,
   medienAdresse,
+  mitAufnahme,
   projiziert,
   reglerWerte,
   schlafText,
+  schleifenBlende,
   startAuftrag,
   szeneVon,
   szenenIn,
@@ -253,5 +258,70 @@ describe('Anzeige', () => {
     expect(sh).toBe(720);
     expect(sx + sw).toBeCloseTo(1600);
     expect(sy).toBe(0);
+  });
+});
+
+describe('echte Aufnahmen', () => {
+  const kamin = szeneVon('kamin')!;
+
+  it('macht aus Szene und Aufnahme eine Szene mit Video - ohne gemalte Partikel', () => {
+    const szene = mitAufnahme(kamin, { wert: 'medien:kamin-ab12cd.mp4', ton: true });
+    expect(szene.hintergrund).toEqual({ art: 'video', wert: 'medien:kamin-ab12cd.mp4', ton: true });
+    expect(szene.partikel).toBe('kein');
+    expect(szene.name).toBe(kamin.name);
+    expect(szene.typ).toBe(kamin.typ);
+    expect(szene.rahmen).toBe(kamin.rahmen);
+    // Und so geht sie an den Hub: unter der Kennung der eingebauten Szene.
+    const auftrag = startAuftrag(kamin, null, szene, { rahmen: false });
+    expect(auftrag.szene).toBe('kamin');
+    expect(auftrag.rahmen).toBe(false);
+    expect(auftrag.eigene).toBe(szene);
+  });
+
+  it('nimmt ein Foto als stehendes Bild - und das hat keinen Ton', () => {
+    const szene = mitAufnahme(kamin, { wert: 'https://x.org/Kamin.JPG?dl=1', ton: true });
+    expect(szene.hintergrund).toEqual({ art: 'bild', wert: 'https://x.org/Kamin.JPG?dl=1', ton: false });
+    expect(istStandbild('medien:strand-ab12cd.webp')).toBe(true);
+    expect(istStandbild('medien:kamin-ab12cd.mp4')).toBe(false);
+    // Ohne Endung im Zweifel ein Video.
+    expect(istStandbild('https://x.org/download/4711')).toBe(false);
+  });
+
+  it('blendet die letzten anderthalb Sekunden einer Schleife in ihren Anfang', () => {
+    expect(schleifenBlende(0, 30)).toBe(0);
+    expect(schleifenBlende(28.4, 30)).toBe(0);
+    expect(schleifenBlende(29.25, 30)).toBeCloseTo(0.5);
+    expect(schleifenBlende(30, 30)).toBe(1);
+    expect(schleifenBlende(31, 30)).toBe(1);
+  });
+
+  it('blendet nicht, wenn das Video zu kurz ist oder seine Länge niemand kennt', () => {
+    expect(schleifenBlende(3, 4)).toBeNull();
+    expect(schleifenBlende(3, Infinity)).toBeNull();
+    expect(schleifenBlende(3, NaN)).toBeNull();
+    expect(schleifenBlende(5.9, 6)).not.toBeNull();
+  });
+
+  it('sagt beim Laden, wie weit es ist - und danach, woran es lag', () => {
+    const ruhe = { laeuft: false, adresse: '', bytes: 0, gesamt: 0, fehler: '', datei: '' };
+    expect(ladeText(ruhe)).toBe('');
+    expect(ladeText(undefined)).toBe('');
+    expect(ladeText({ ...ruhe, laeuft: true })).toBe('Verbinde …');
+    expect(ladeText({ ...ruhe, laeuft: true, bytes: 120 * 1024 * 1024, gesamt: 480 * 1024 * 1024 })).toBe(
+      'Lädt … 120 MB von 480 MB (25 %)'
+    );
+    // Manche Server nennen die Grösse nicht.
+    expect(ladeText({ ...ruhe, laeuft: true, bytes: 50 * 1024 * 1024 })).toBe('Lädt … 50 MB');
+    expect(ladeText({ ...ruhe, fehler: 'Die Adresse antwortet mit 404 statt mit der Datei.' })).toBe(
+      'Die Adresse antwortet mit 404 statt mit der Datei.'
+    );
+    expect(ladeText({ ...ruhe, datei: 'kamin-ab12cd.mp4' })).toBe('Geladen.');
+  });
+
+  it('schreibt Grössen so, wie man sie liest', () => {
+    expect(groesseText(0)).toBe('0 MB');
+    expect(groesseText(300 * 1024)).toBe('1 MB');
+    expect(groesseText(480 * 1024 * 1024)).toBe('480 MB');
+    expect(groesseText(1.4 * 1024 * 1024 * 1024)).toBe('1,4 GB');
   });
 });

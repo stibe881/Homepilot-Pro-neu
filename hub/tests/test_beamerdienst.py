@@ -409,3 +409,129 @@ async def test_the_key_of_a_picture_setting_is_found_by_comparing_before_and_aft
         "befehl_alt": "settings put system screen_brightness 120",
         "befehl_neu": "settings put system screen_brightness 60",
     }]
+
+
+# ── Echte Aufnahmen ────────────────────────────────────────────────────
+
+
+@pytest.fixture
+async def ablage(dienst, hub, tmp_path, monkeypatch):
+    """Der Dienst mit einem Medienordner - und einem Netz aus Pappe."""
+    monkeypatch.setattr(hub.config, "data_file", str(tmp_path / "data.json"))
+    dienst.geholt = []
+
+    async def holen(adresse, ordner, fortschritt):
+        dienst.geholt.append(adresse)
+        fortschritt(5, 10)
+        if "kaputt" in adresse:
+            raise HomePilotError("Unter der Adresse liegt keine Video- oder Bilddatei.")
+        fortschritt(10, 10)
+        (ordner / "kamin-ab12cd.mp4").write_bytes(b"0123456789")
+        return "kamin-ab12cd.mp4"
+
+    dienst._holen = holen
+    return dienst
+
+
+async def test_footage_is_fetched_in_the_background_and_shows_up_as_a_file(ablage):
+    stand = await ablage.medium_laden("https://videos.example.org/kamin.mp4")
+    assert stand["laeuft"] is True
+    await ablage._lade_task
+    laden = ablage.sicht()["laden"]
+    assert laden == {
+        "laeuft": False, "adresse": "https://videos.example.org/kamin.mp4",
+        "bytes": 10, "gesamt": 10, "fehler": "", "datei": "kamin-ab12cd.mp4",
+    }
+    assert [m["datei"] for m in ablage.medien()] == ["kamin-ab12cd.mp4"]
+
+
+async def test_a_failed_download_says_why_instead_of_staying_busy(ablage):
+    await ablage.medium_laden("https://videos.example.org/kaputt")
+    await ablage._lade_task
+    laden = ablage.sicht()["laden"]
+    assert laden["laeuft"] is False
+    assert "keine Video- oder Bilddatei" in laden["fehler"]
+    # Und der nächste Versuch ist nicht gesperrt.
+    await ablage.medium_laden("https://videos.example.org/kamin.mp4")
+    await ablage._lade_task
+    assert ablage.sicht()["laden"]["datei"] == "kamin-ab12cd.mp4"
+
+
+async def test_a_page_address_is_refused_before_anything_is_fetched(ablage):
+    with pytest.raises(HomePilotError, match="Seite, keine Videodatei"):
+        await ablage.medium_laden("https://youtu.be/abc")
+    assert ablage.geholt == []
+
+
+async def test_only_one_download_runs_at_a_time_and_it_can_be_cancelled(ablage):
+    warten = asyncio.Event()
+
+    async def langsam(adresse, ordner, fortschritt):
+        await warten.wait()
+        return "nie.mp4"
+
+    ablage._holen = langsam
+    await ablage.medium_laden("https://videos.example.org/gross.mp4")
+    with pytest.raises(HomePilotError, match="lädt schon"):
+        await ablage.medium_laden("https://videos.example.org/zweite.mp4")
+    assert await ablage.laden_abbrechen() is True
+    assert ablage.sicht()["laden"]["laeuft"] is False
+    assert await ablage.laden_abbrechen() is False
+
+
+async def test_a_scene_gets_footage_and_loses_it_when_the_file_is_deleted(ablage):
+    await ablage.medium_laden("https://videos.example.org/kamin.mp4")
+    await ablage._lade_task
+    assert ablage.aufnahme_setzen("kamin", {"wert": "medien:kamin-ab12cd.mp4", "ton": True}) == {
+        "kamin": {"wert": "medien:kamin-ab12cd.mp4", "ton": True}
+    }
+    with pytest.raises(HomePilotError, match="gibt es nicht mehr"):
+        ablage.aufnahme_setzen("aquarium", {"wert": "medien:fehlt.mp4"})
+    with pytest.raises(HomePilotError, match="geladene Datei oder eine Adresse"):
+        ablage.aufnahme_setzen("aquarium", {"wert": "irgendwas"})
+    # Die übrigen Einstellungen bleiben, wie sie waren.
+    assert ablage.einstellungen()["host"] == "192.168.1.80"
+    assert ablage.medium_entfernen("kamin-ab12cd.mp4") is True
+    assert ablage.einstellungen()["aufnahmen"] == {}
+
+
+async def test_footage_can_be_taken_from_a_scene_again(ablage):
+    ablage.aufnahme_setzen("polarlicht", {"wert": "https://videos.example.org/nordlicht.webm"})
+    assert "polarlicht" in ablage.einstellungen()["aufnahmen"]
+    assert ablage.aufnahme_setzen("polarlicht", None) == {}
+
+
+async def test_the_real_download_writes_the_file_and_refuses_a_web_page(dienst, tmp_path):
+    """Der echte Weg, gegen einen Server auf diesem Rechner."""
+    from aiohttp import web
+
+    async def video(request):
+        return web.Response(body=b"V" * 700_000, content_type="video/mp4")
+
+    async def seite(request):
+        return web.Response(text="<html>kein Video</html>", content_type="text/html")
+
+    app = web.Application()
+    app.router.add_get("/Kamin Feuer.mp4", video)
+    app.router.add_get("/seite.mp4", seite)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+    schritte: list[tuple[int, int]] = []
+    try:
+        datei = await dienst._http_holen(
+            f"http://127.0.0.1:{port}/Kamin%20Feuer.mp4", tmp_path, lambda a, b: schritte.append((a, b))
+        )
+        assert datei.startswith("kamin-20feuer-") and datei.endswith(".mp4")
+        assert (tmp_path / datei).read_bytes() == b"V" * 700_000
+        assert schritte[-1] == (700_000, 700_000) and len(schritte) > 1
+        with pytest.raises(HomePilotError, match="keine Video- oder Bilddatei"):
+            await dienst._http_holen(f"http://127.0.0.1:{port}/seite.mp4", tmp_path, lambda a, b: None)
+        with pytest.raises(HomePilotError, match="404"):
+            await dienst._http_holen(f"http://127.0.0.1:{port}/fehlt.mp4", tmp_path, lambda a, b: None)
+        # Nichts Halbes bleibt liegen.
+        assert sorted(p.name for p in tmp_path.iterdir()) == [datei]
+    finally:
+        await runner.cleanup()

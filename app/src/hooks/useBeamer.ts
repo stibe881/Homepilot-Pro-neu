@@ -47,13 +47,19 @@ export function useBeamer(client: HubClient, version: number) {
     if (version > eigene.current) laden();
   }, [version, laden]);
   useTakt(laden, 20_000);
+  // Lädt der Hub gerade eine Aufnahme, zählt der Fortschritt - dafür ist
+  // die Meldung über den WebSocket zu grob (sie käme nur am Ende).
+  useTakt(laden, sicht?.laden?.laeuft ? 1500 : null);
 
   /** Ein Aufruf, dessen Antwort die ganze Sicht ist. */
   const tun = useCallback(
-    async (weg: 'post' | 'put', pfad: string, koerper?: unknown): Promise<boolean> => {
+    async (weg: 'post' | 'put' | 'del', pfad: string, koerper?: unknown): Promise<boolean> => {
       setBeschaeftigt(true);
       try {
-        const neu = await client[weg]<BeamerSicht>(pfad, koerper ?? {}, { still: true });
+        const neu =
+          weg === 'del'
+            ? await client.del<BeamerSicht>(pfad, { still: true })
+            : await client[weg]<BeamerSicht>(pfad, koerper ?? {}, { still: true });
         if (neu && 'zustand' in neu) {
           setSicht(neu);
           eigene.current = Math.max(eigene.current, neu.zustand.version + 2);

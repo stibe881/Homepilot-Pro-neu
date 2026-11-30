@@ -20,6 +20,7 @@ export function BeamerVorschau({
   icon?: string;
 }) {
   const leinwand = useRef<HTMLCanvasElement | null>(null);
+  const buehne = useRef<HTMLDivElement | null>(null);
   const maschine = useRef<Maschine | null>(null);
   const holen = useRef(medium);
   holen.current = medium;
@@ -30,6 +31,7 @@ export function BeamerVorschau({
       ton: false,
       maxZeilen: 360,
       medium: (wert) => holen.current(wert),
+      buehne: buehne.current,
     });
     maschine.current = m;
     m.start();
@@ -45,7 +47,9 @@ export function BeamerVorschau({
 
   return (
     <div
+      ref={buehne}
       style={{
+        position: 'relative',
         width: '100%',
         aspectRatio: '16 / 9',
         borderRadius: 18,
@@ -53,7 +57,10 @@ export function BeamerVorschau({
         background: '#000',
       }}
     >
-      <canvas ref={leinwand} style={{ width: '100%', height: '100%', display: 'block' }} />
+      <canvas
+        ref={leinwand}
+        style={{ position: 'absolute', left: 0, top: 0, width: '100%', height: '100%', zIndex: 3, display: 'block' }}
+      />
     </div>
   );
 }

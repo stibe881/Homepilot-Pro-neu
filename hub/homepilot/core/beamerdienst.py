@@ -37,6 +37,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import aiohttp
+
 from ..integrations import xgimi_adb
 from . import beamer, say, tokenstore
 from .errors import HomePilotError
@@ -73,6 +75,13 @@ MEDIEN_TYPEN = {
 _DATEINAME = re.compile(r"[a-z0-9][a-z0-9_\-]{0,60}\.(?:jpg|png|webp|mp4|webm|mov)")
 
 KanalFabrik = Callable[[str, int, Path], xgimi_adb.AdbKanal]
+#: Meldet beim Laden einer Aufnahme: so viele Bytes von so vielen.
+Fortschritt = Callable[[int, int], None]
+LADE_STUECK = 256 * 1024
+
+
+def lade_ruhe() -> dict[str, Any]:
+    return {"laeuft": False, "adresse": "", "bytes": 0, "gesamt": 0, "fehler": "", "datei": ""}
 
 
 class Beamerdienst:
@@ -102,6 +111,11 @@ class Beamerdienst:
         self._gemerkt: dict[str, str] = {}
         #: Kurze Pausen beim Wecken - im Test null.
         self._pause = 2.0
+        #: Die Aufnahme, die gerade von einer Adresse geladen wird.
+        self._laden: dict[str, Any] = lade_ruhe()
+        self._lade_task: asyncio.Task[None] | None = None
+        #: Im Test eine Attrappe statt des Netzes.
+        self._holen: Callable[[str, Path, Fortschritt], Any] = self._http_holen
 
     # ── Speicher ───────────────────────────────────────────────────────
 
@@ -249,7 +263,10 @@ class Beamerdienst:
         if not daten:
             raise HomePilotError("Die Datei ist leer.")
         if len(daten) > grenze:
-            raise HomePilotError(f"Die Datei ist zu gross (höchstens {grenze // (1024 * 1024)} MB).")
+            raise HomePilotError(
+                f"Die Datei ist zu gross (höchstens {grenze // (1024 * 1024)} MB). "
+                "Grössere Videos lädt der Hub von einer Adresse."
+            )
         ordner = self.medien_ordner()
         if ordner is None:
             raise HomePilotError("Dieser Hub hat keine Datendatei - Medien brauchen einen Ort.")
@@ -271,7 +288,126 @@ class Beamerdienst:
         if pfad is None:
             return False
         pfad.unlink()
+        # Eine Szene, die auf die gelöschte Datei zeigte, zeigte sonst ins
+        # Leere - an der Wand stünde Schwarz, und niemand wüsste warum.
+        einst = self.einstellungen()
+        bleibt = {s: a for s, a in einst["aufnahmen"].items() if a["wert"] != f"medien:{datei}"}
+        if len(bleibt) != len(einst["aufnahmen"]):
+            self.hub.data.set(beamer.STORE_EINSTELLUNGEN, [{**einst, "aufnahmen": bleibt}])
+        self._melden()
         return True
+
+    # ── Echte Aufnahmen: von einer Adresse laden, einer Szene geben ────
+
+    async def medium_laden(self, adresse: Any) -> dict[str, Any]:
+        """Eine Aufnahme von einer Adresse holen - im Hintergrund.
+
+        Ein Video von einem halben Gigabyte braucht Minuten. Die Antwort
+        kommt darum sofort, und der Fortschritt steht in der Sicht
+        (``laden``); die App fragt nach, solange es läuft.
+        """
+        try:
+            ziel = beamer.lade_adresse_lesen(adresse)
+        except beamer.BeamerFehler as err:
+            raise HomePilotError(str(err)) from err
+        if self._laden["laeuft"]:
+            raise HomePilotError("Es lädt schon eine Aufnahme - erst abwarten oder abbrechen.")
+        ordner = self.medien_ordner()
+        if ordner is None:
+            raise HomePilotError("Dieser Hub hat keine Datendatei - Medien brauchen einen Ort.")
+        ordner.mkdir(parents=True, exist_ok=True)
+        self._laden = {**lade_ruhe(), "laeuft": True, "adresse": ziel}
+        self._lade_task = asyncio.create_task(self._laden_lauf(ziel, ordner))
+        self._melden()
+        return dict(self._laden)
+
+    async def _laden_lauf(self, adresse: str, ordner: Path) -> None:
+        def fortschritt(geladen: int, gesamt: int) -> None:
+            self._laden["bytes"] = geladen
+            self._laden["gesamt"] = gesamt
+
+        try:
+            datei = await self._holen(adresse, ordner, fortschritt)
+            self._laden.update(laeuft=False, datei=datei)
+        except HomePilotError as err:
+            self._laden.update(laeuft=False, fehler=str(err))
+        except (aiohttp.ClientError, TimeoutError, OSError) as err:
+            log.warning("Beamer: Aufnahme liess sich nicht laden (%s): %s", adresse, err)
+            self._laden.update(laeuft=False, fehler=f"Das Laden ist gescheitert: {err}")
+        self._melden()
+
+    async def _http_holen(self, adresse: str, ordner: Path, fortschritt: Fortschritt) -> str:
+        """Die Datei stückweise in den Medienordner schreiben. Antwort: ihr Name."""
+        # Kein Gesamtlimit: Wie lange ein Gigabyte braucht, weiss niemand.
+        # Aber eine Leitung, die eine Minute lang nichts liefert, ist tot.
+        frist = aiohttp.ClientTimeout(total=None, sock_connect=20, sock_read=60)
+        async with aiohttp.ClientSession(timeout=frist) as sitzung:
+            async with sitzung.get(adresse, headers={"User-Agent": "HomePilot (Beamer)"}) as antwort:
+                if antwort.status != 200:
+                    raise HomePilotError(f"Die Adresse antwortet mit {antwort.status} statt mit der Datei.")
+                endung = beamer.lade_endung(antwort.headers.get("Content-Type", ""), str(antwort.url))
+                if endung is None:
+                    raise HomePilotError(
+                        "Unter der Adresse liegt keine Video- oder Bilddatei. Es braucht die "
+                        "Adresse der Datei selbst, nicht die der Seite, die sie zeigt."
+                    )
+                gesamt = int(antwort.headers.get("Content-Length") or 0)
+                if gesamt > beamer.MAX_LADEN:
+                    raise HomePilotError("Die Datei ist grösser als zwei Gigabyte.")
+                teil = ordner / f".laden-{secrets.token_hex(4)}.teil"
+                geladen = 0
+                try:
+                    with teil.open("wb") as ablage:
+                        async for stueck in antwort.content.iter_chunked(LADE_STUECK):
+                            geladen += len(stueck)
+                            if geladen > beamer.MAX_LADEN:
+                                raise HomePilotError("Die Datei ist grösser als zwei Gigabyte.")
+                            ablage.write(stueck)
+                            fortschritt(geladen, gesamt)
+                    if geladen == 0:
+                        raise HomePilotError("Die Datei ist leer.")
+                    datei = f"{beamer.lade_name(adresse)}-{secrets.token_hex(3)}{endung}"
+                    teil.rename(ordner / datei)
+                    return datei
+                finally:
+                    # Bleibt nur liegen, wenn etwas schiefging (auch beim Abbrechen).
+                    teil.unlink(missing_ok=True)
+
+    async def laden_abbrechen(self) -> bool:
+        task = self._lade_task
+        if task is None or task.done():
+            return False
+        task.cancel()
+        try:
+            await task
+        except (asyncio.CancelledError, Exception):
+            pass
+        # Hier und nicht im Lauf selbst: Ein Laden, das abgebrochen wird,
+        # bevor es überhaupt anläuft, käme dort nie vorbei - und stünde für
+        # immer auf «lädt».
+        self._laden = {**lade_ruhe(), "fehler": "Abgebrochen."}
+        self._melden()
+        return True
+
+    def aufnahme_setzen(self, szene: str, roh: Any) -> dict[str, Any]:
+        """Einer Szene eine Aufnahme geben - oder sie ihr nehmen (``None``)."""
+        einst = self.einstellungen()
+        aufnahmen = dict(einst["aufnahmen"])
+        if roh is None:
+            aufnahmen.pop(szene, None)
+        else:
+            aufnahme = beamer.aufnahme_lesen(roh)
+            if aufnahme is None:
+                raise HomePilotError("Eine Aufnahme ist eine geladene Datei oder eine Adresse.")
+            if aufnahme["wert"].startswith("medien:") and self.medium_pfad(aufnahme["wert"][7:]) is None:
+                raise HomePilotError("Diese Datei gibt es nicht mehr.")
+            aufnahmen[szene] = aufnahme
+        neu = beamer.einstellungen_lesen({**einst, "aufnahmen": aufnahmen})
+        if roh is not None and szene not in neu["aufnahmen"]:
+            raise HomePilotError("Diese Szene gibt es nicht.")
+        self.hub.data.set(beamer.STORE_EINSTELLUNGEN, [neu])
+        self._melden()
+        return neu["aufnahmen"]
 
     # ── Sicht für App und Anzeige ──────────────────────────────────────
 
@@ -302,6 +438,7 @@ class Beamerdienst:
             "eingerichtet": beamer.eingerichtet(einst),
             "eigene": self.eigene(),
             "medien": self.medien(),
+            "laden": dict(self._laden),
             "adresse": self.adresse(),
             "anzeigen": self.anzeigen,
             "reset_offen": self._reset_offen,
@@ -611,7 +748,7 @@ class Beamerdienst:
         self._task = asyncio.create_task(self._lauf())
 
     async def stop(self) -> None:
-        for name in ("_task", "_hochfahren_task"):
+        for name in ("_task", "_hochfahren_task", "_lade_task"):
             task = getattr(self, name)
             if task is not None:
                 task.cancel()

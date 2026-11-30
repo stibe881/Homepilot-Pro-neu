@@ -775,7 +775,18 @@ gross · Hub+App.
   Anzeige `/beamer-display` (`screens/BeamerDisplay.web.tsx`) und die
   Zeichenmaschine mit acht Szenen, Partikeln, Rahmen und Ton
   (`app/src/beamer/`).
-- **Offen, weil nur am Gerät zu klären:** die Bildrate auf dem Halo+, ob
+- **Echte Aufnahmen - gebaut:** Am ersten Abend am Beamer hiess es, die
+  gezeichneten Szenen sähen nicht echt aus. Jede Szene kann darum ein
+  gefilmtes Video tragen: Der Hub lädt es von einer Adresse
+  (`medium_laden`, bis 2 GB, mit Fortschritt), die Anzeige spielt es als
+  Ebene unter der Leinwand in einer Schleife ohne Sprung
+  (`app/src/beamer/film.ts`), auf Wunsch mit seinem Ton. Videos liegen
+  keine im Repo; eine Startauswahl fehlt, weil die freien Quellen von
+  der Bau-Umgebung aus nicht erreichbar waren.
+- **Am Gerät bestätigt (30. November):** Zugang über «USB-Debugging»,
+  Wecken, Anzeige öffnen, gezeichnete Szenen.
+- **Offen, weil nur am Gerät zu klären:** ob der Halo+ 4K-Aufnahmen
+  flüssig spielt und zwei Videos zugleich überblendet, die Bildrate, ob
   er im Standby auf ADB antwortet, und welche Bildwerte sich über ADB
   setzen lassen - die Schlüssel sind nirgends dokumentiert, darum trägt
   man die Befehle selbst ein («Schlüssel finden» zeigt sie). Geprüft ist

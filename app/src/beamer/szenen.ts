@@ -55,6 +55,8 @@ export interface Umwelt {
   spektrum: () => Float32Array | null;
   /** Aus «medien:datei» wird eine Adresse beim Hub. */
   medium: (wert: string) => string;
+  /** Ein Video spielt als eigene Ebene unter der Leinwand (`film.ts`). */
+  film?: boolean;
 }
 
 // ── Gemeinsames ────────────────────────────────────────────────────────
@@ -1292,7 +1294,9 @@ function eigen(eigene: EigeneSzene, umwelt: Umwelt): Maler {
   if (art === 'bild') {
     bild = new Image();
     bild.src = umwelt.medium(wert);
-  } else if (art === 'video') {
+  } else if (art === 'video' && !umwelt.film) {
+    // Nur ohne Filmschicht: Sonst spielt das Video unter der Leinwand
+    // (`film.ts`), und hier gäbe es ein zweites, das niemand sieht.
     video = document.createElement('video');
     video.src = umwelt.medium(wert);
     video.loop = true;
