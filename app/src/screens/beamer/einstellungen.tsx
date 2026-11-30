@@ -213,7 +213,7 @@ export function BeamerEinstellungen({
 
       <Text style={styles.gruppe}>Verbindung</Text>
       <Card style={styles.karte}>
-        {feld('Adresse des XGIMI', host, setHost, '192.168.1.80', 'Am Beamer: Einstellungen → Geräteeinstellungen → Info → siebenmal auf «Build» tippen, dann unter Entwickleroptionen «ADB-Debugging» (über Netzwerk) einschalten.')}
+        {feld('Adresse des XGIMI', host, setHost, '192.168.1.80', 'Am Beamer: Einstellungen → Geräteeinstellungen → Info → siebenmal auf «Build» tippen, dann unter Entwickleroptionen «USB-Debugging» einschalten. Der Schalter gilt auch fürs WLAN - einen eigenen dafür hat der Beamer nicht.')}
         {feld('Port', port, setPort, '5555', undefined, true)}
         {feld('MAC-Adresse (zum Wecken)', mac, setMac, 'aa:bb:cc:dd:ee:ff', 'Für Wake-on-LAN aus dem Standby. Leer lassen, wenn der Beamer im Standby per ADB erreichbar bleibt.')}
         {knopf('Verbindung testen', 'pulse-outline', pruefen)}

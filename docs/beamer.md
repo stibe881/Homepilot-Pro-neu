@@ -48,8 +48,22 @@ Sekunde an der Wand an.
 ### 1. ADB am Beamer einschalten
 
 Am XGIMI: *Einstellungen → Geräteeinstellungen → Info*, siebenmal auf
-«Build» tippen. Danach unter *Entwickleroptionen* «ADB-Debugging» (über
-Netzwerk) einschalten. Dem Beamer im Router eine **feste Adresse** geben.
+«Build» tippen. Danach unter *Entwickleroptionen*, Abschnitt «Debugging»,
+**«USB-Debugging»** einschalten. Dem Beamer im Router eine **feste
+Adresse** geben.
+
+Der Schalter heisst wirklich so, auch wenn kein Kabel im Spiel ist: Einen
+eigenen Schalter für das Netzwerk hat der Halo+ nicht, und «USB-Debugging»
+öffnet dort auch den Zugang über das WLAN (Port 5555) - am Gerät im Haus
+nachgemessen. Die erste Fassung dieser Anleitung nannte einen Schalter
+«ADB-Debugging (über Netzwerk)», den es nicht gibt.
+
+Ob der Zugang offen ist, sagt ein Rechner im selben Netz, bevor man
+irgendetwas anderes einrichtet (Windows, PowerShell):
+
+```powershell
+Test-NetConnection <Adresse des Beamers> -Port 5555   # TcpTestSucceeded : True
+```
 
 ### 2. Einen Browser für den Vollbildbetrieb
 

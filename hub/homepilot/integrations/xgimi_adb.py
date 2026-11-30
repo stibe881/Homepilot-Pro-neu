@@ -136,7 +136,7 @@ class AdbKanal:
                 ) from err
             raise HomePilotError(
                 f"Der Beamer ist unter {self.host}:{self.port} nicht erreichbar "
-                f"({text}). Ist er an, und ist ADB-Debugging eingeschaltet?"
+                f"({text}). Ist er an, und ist in den Entwickleroptionen «USB-Debugging» eingeschaltet?"
             ) from err
         self._geraet = geraet
         return geraet
