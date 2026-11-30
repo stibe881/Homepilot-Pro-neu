@@ -225,6 +225,39 @@ def lade_endung(typ: str, adresse: str) -> str | None:
     return None
 
 
+def lade_absage(status: int) -> str:
+    """Was der Mensch liest, wenn eine Adresse die Datei nicht herausgibt (rein, testbar).
+
+    «403» sagt niemandem etwas. Die Fälle, die wirklich vorkommen: Die
+    Seite gibt Dateien nur an angemeldete Browser heraus (Pixabay), oder
+    die Adresse stimmt nicht mehr. Beides hat denselben Ausweg - am
+    Rechner herunterladen und hochladen -, und der steht in der Antwort.
+    """
+    if status in (401, 403, 429):
+        return (
+            f"Die Seite gibt die Datei nicht an den Hub heraus ({status}) - viele tun das nur "
+            "für angemeldete Browser. Das Video am Rechner oder Telefon herunterladen und hier "
+            "hochladen."
+        )
+    if status in (404, 410):
+        return f"Unter dieser Adresse liegt nichts ({status}). Ist sie vollständig kopiert?"
+    return f"Die Adresse antwortet mit {status} statt mit der Datei."
+
+
+def anzeige_meldung_lesen(roh: Any) -> str | None:
+    """Was die Anzeige über ihr Video meldet (rein, testbar).
+
+    ``None``: keine Meldung dieser Art (ein Lebenszeichen). Ein leerer
+    Text heisst «das Video läuft», alles andere ist der Grund, warum nicht.
+    Die Anzeige ist ein Browser im Wohnzimmer mit einem Schlüssel, der
+    sonst nur lesen darf - darum wird gekürzt und nichts davon ausgeführt.
+    """
+    if not isinstance(roh, dict) or "film" not in roh:
+        return None
+    text = roh.get("film")
+    return re.sub(r"\s+", " ", str(text or "")).strip()[:300]
+
+
 def lade_name(adresse: str) -> str:
     """Ein Dateiname aus der Adresse, ungefährlich gemacht (rein, testbar)."""
     letzter = urlsplit(adresse).path.rstrip("/").rsplit("/", 1)[-1].rsplit(".", 1)[0]

@@ -529,9 +529,37 @@ async def test_the_real_download_writes_the_file_and_refuses_a_web_page(dienst, 
         assert schritte[-1] == (700_000, 700_000) and len(schritte) > 1
         with pytest.raises(HomePilotError, match="keine Video- oder Bilddatei"):
             await dienst._http_holen(f"http://127.0.0.1:{port}/seite.mp4", tmp_path, lambda a, b: None)
-        with pytest.raises(HomePilotError, match="404"):
+        with pytest.raises(HomePilotError, match="liegt nichts"):
             await dienst._http_holen(f"http://127.0.0.1:{port}/fehlt.mp4", tmp_path, lambda a, b: None)
         # Nichts Halbes bleibt liegen.
         assert sorted(p.name for p in tmp_path.iterdir()) == [datei]
     finally:
         await runner.cleanup()
+
+
+async def test_the_display_reports_a_video_it_cannot_play_and_a_new_start_forgets_it(dienst):
+    await hochgefahren(dienst)
+    dienst.anzeige_meldet({"film": "Der Browser kann dieses Video nicht abspielen."})
+    assert dienst.sicht()["anzeige_fehler"] == "Der Browser kann dieses Video nicht abspielen."
+    # Ein Lebenszeichen ändert daran nichts.
+    dienst.anzeige_meldet({"ping": 1})
+    assert dienst.sicht()["anzeige_fehler"] != ""
+    # Läuft es doch, oder startet jemand neu, ist die Meldung weg.
+    dienst.anzeige_meldet({"film": ""})
+    assert dienst.sicht()["anzeige_fehler"] == ""
+    dienst.anzeige_meldet({"film": "kaputt"})
+    await hochgefahren(dienst, szene="aquarium")
+    assert dienst.sicht()["anzeige_fehler"] == ""
+
+
+async def test_an_edited_scene_keeps_its_place_and_its_id(dienst):
+    erste = dienst.eigene_setzen({"name": "Strand", "hintergrund": {"art": "szene", "wert": "aquarium"}})
+    zweite = dienst.eigene_setzen({"name": "Wald", "hintergrund": {"art": "szene", "wert": "regenwald"}})
+    geaendert = dienst.eigene_setzen(
+        {"id": erste["id"], "name": "Strand am Abend", "hintergrund": {"art": "video", "wert": "medien:strand-ab12cd.mp4"}}
+    )
+    assert geaendert["id"] == erste["id"]
+    assert [(s["id"], s["name"]) for s in dienst.eigene()] == [
+        (erste["id"], "Strand am Abend"), (zweite["id"], "Wald"),
+    ]
+    assert dienst.eigene()[0]["hintergrund"]["wert"] == "medien:strand-ab12cd.mp4"

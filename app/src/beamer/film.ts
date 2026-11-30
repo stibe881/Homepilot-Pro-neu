@@ -20,7 +20,7 @@
  * (`schleifenBlende` in `lib/beamer.ts`). Schafft der Beamer keine zwei
  * Videos zugleich, springt die Schleife wie bisher - sie bleibt nie stehen.
  */
-import { schleifenBlende } from '../lib/beamer';
+import { filmFehlerText, schleifenBlende } from '../lib/beamer';
 
 function neuesVideo(): HTMLVideoElement {
   const video = document.createElement('video');
@@ -44,11 +44,45 @@ export class Filmschicht {
   private blendet = false;
   /** Der Browser liess den Ton nicht von selbst zu - bis zum Tastendruck. */
   private gesperrt = false;
+  /**
+   * Dieses Video spielt der Browser nicht. Dann zeichnet die Maschine
+   * wieder selbst, statt eine schwarze Wand zu zeigen.
+   */
+  kaputt = false;
 
-  /** Die beiden Videos kommen unter `vor` (die Leinwand) in die Bühne. */
-  constructor(buehne: HTMLElement, vor: HTMLElement) {
+  /**
+   * Die beiden Videos kommen unter `vor` (die Leinwand) in die Bühne.
+   * `melden` erfährt, warum ein Video nicht läuft - und mit leerem Text,
+   * dass es läuft.
+   */
+  constructor(
+    buehne: HTMLElement,
+    vor: HTMLElement,
+    private melden: (fehler: string) => void = () => {}
+  ) {
     buehne.insertBefore(this.vorn, vor);
     buehne.insertBefore(this.hinten, vor);
+    for (const video of [this.vorn, this.hinten]) {
+      video.addEventListener('error', () => this.gescheitert(video));
+      video.addEventListener('playing', () => {
+        if (video === this.vorn && this.adresse) this.melden('');
+      });
+    }
+  }
+
+  /**
+   * Der Browser gibt auf. Vorher blieb die Wand schwarz, und niemand
+   * erfuhr warum: Eine Adresse, die auf eine Seite zeigt statt auf die
+   * Datei, scheitert erst hier - und sieht für den Browser genauso aus
+   * wie ein Format, das er nicht kennt.
+   */
+  private gescheitert(video: HTMLVideoElement): void {
+    // Beim Aufräumen (`ende`) wird die Quelle entfernt; das ist kein Fehler.
+    if (!this.adresse || !video.getAttribute('src')) return;
+    // Scheitert nur das zweite Exemplar, fehlt bloss die Überblendung.
+    if (video !== this.vorn) return;
+    this.kaputt = true;
+    this.melden(filmFehlerText(video.error?.code));
   }
 
   /** Eine Aufnahme spielen. Dieselbe noch einmal zu setzen ändert nichts. */
@@ -57,6 +91,7 @@ export class Filmschicht {
     if (adresse === this.adresse) return;
     this.ende();
     this.adresse = adresse;
+    this.kaputt = false;
     for (const video of [this.vorn, this.hinten]) {
       video.src = adresse;
       video.loop = false;
@@ -98,7 +133,7 @@ export class Filmschicht {
 
   /** Ein Bild weiter: die Schleife führen und die Lautstärke stellen. */
   takt(laut: number): void {
-    if (!this.adresse) return;
+    if (!this.adresse || this.kaputt) return;
     const vorn = this.vorn;
     const hinten = this.hinten;
     const stark = Math.max(0, Math.min(1, laut));

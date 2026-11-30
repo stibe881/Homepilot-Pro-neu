@@ -16,6 +16,7 @@ Zwei Arten von Besuchern, zwei Arten von Schlüsseln:
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from pathlib import Path
 from typing import Any
@@ -261,9 +262,15 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         sender = asyncio.create_task(senden())
         try:
             while True:
-                # Die Anzeige schickt nur Lebenszeichen; gelesen wird, damit
-                # ein Abbruch der Verbindung hier auffällt.
-                await websocket.receive_text()
+                # Meist ein Lebenszeichen («ping») - gelesen wird, damit ein
+                # Abbruch der Verbindung hier auffällt. Dazu eine einzige
+                # Meldung: ob das Video der Szene läuft (``{"film": "…"}``).
+                text = await websocket.receive_text()
+                if text.startswith("{"):
+                    try:
+                        dienst.anzeige_meldet(json.loads(text))
+                    except ValueError:
+                        pass
         except (WebSocketDisconnect, RuntimeError):
             pass
         finally:

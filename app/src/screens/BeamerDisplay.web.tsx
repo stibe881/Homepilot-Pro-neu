@@ -85,11 +85,25 @@ export function BeamerDisplay() {
     const canvas = leinwand.current;
     if (!canvas) return;
     const { hub, schluessel, probe, rahmen } = ausAdresse();
+    let socket: WebSocket | null = null;
+    // Was die Anzeige dem Hub über ihr Video sagt: leer heisst «läuft».
+    // Gemerkt, weil die Meldung auch kommen kann, während die Verbindung
+    // gerade neu aufgebaut wird - dann geht sie beim Öffnen hinaus.
+    let filmMeldung: string | null = null;
+    const filmSenden = () => {
+      if (filmMeldung !== null && socket?.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ film: filmMeldung }));
+      }
+    };
     const m = new Maschine(canvas, {
       ton: true,
       maxZeilen: 1080,
       medium: (wert) => medienAdresse(wert, hub, schluessel ?? ''),
       buehne: buehne.current,
+      filmMeldung: (fehler) => {
+        filmMeldung = fehler;
+        filmSenden();
+      },
     });
     maschine.current = m;
     m.start();
@@ -109,7 +123,6 @@ export function BeamerDisplay() {
     wach?.request('screen').catch(() => {});
 
     let zu = false;
-    let socket: WebSocket | null = null;
     let neu: ReturnType<typeof setTimeout> | null = null;
     let puls: ReturnType<typeof setInterval> | null = null;
 
@@ -121,6 +134,7 @@ export function BeamerDisplay() {
         socket = new WebSocket(
           `${hub.replace(/^http/, 'ws')}/api/beamer/anzeige/ws?key=${encodeURIComponent(schluessel)}`
         );
+        socket.onopen = filmSenden;
         socket.onmessage = (nachricht) => {
           try {
             setZustand(JSON.parse(String(nachricht.data)) as BeamerZustand);

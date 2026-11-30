@@ -420,6 +420,27 @@ export function schleifenBlende(zeit: number, dauer: number, blende = BLENDE_SEK
   return Math.max(0, Math.min(1, (zeit - (dauer - blende)) / blende));
 }
 
+/**
+ * Warum ein Video nicht läuft, in Worten (rein, testbar).
+ *
+ * `code` ist der Fehlercode des Browsers (`MediaError.code`). Der häufigste
+ * Fall ist 4 - und er hat zwei ganz verschiedene Ursachen, die für den
+ * Browser gleich aussehen: Die Adresse zeigt auf eine Seite statt auf die
+ * Datei, oder das Video steckt in einem Format, das er nicht kennt.
+ */
+export function filmFehlerText(code: number | null | undefined): string {
+  if (code === 4) {
+    return (
+      'Unter dieser Adresse liegt kein Video, das der Browser abspielen kann. Entweder ist es die ' +
+      'Adresse einer Seite statt der Datei, oder ein Format, das er nicht kennt (etwa HEVC vom ' +
+      'iPhone). MP4 mit H.264 geht überall.'
+    );
+  }
+  if (code === 3) return 'Das Video ist beschädigt oder in einem Format, das der Browser nicht entschlüsseln kann.';
+  if (code === 2) return 'Das Video liess sich nicht laden - die Verbindung brach ab.';
+  return 'Das Video lässt sich nicht abspielen.';
+}
+
 /** Der Stand eines Ladevorgangs, wie der Hub ihn meldet. */
 export interface Ladestand {
   laeuft: boolean;
@@ -513,6 +534,8 @@ export interface BeamerSicht {
   eigene: EigeneSzene[];
   medien: { datei: string; bytes: number; video: boolean }[];
   laden?: Ladestand;
+  /** Warum die Anzeige am Beamer ihr Video nicht abspielt - oder leer. */
+  anzeige_fehler?: string;
   adresse: string | null;
   anzeigen: number;
   reset_offen: boolean;

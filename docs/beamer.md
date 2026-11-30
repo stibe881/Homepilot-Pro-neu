@@ -174,7 +174,32 @@ kein Schnitt. MP4 (H.264) spielt jeder Beamer; WebM geht ebenso.
   Hub lädt, was man ihm nennt, speichert aber nur, was sich als Video
   oder Bild ausweist.
 
-Ein hochgeladenes Video (Baukasten, bis 400 MB) steht in derselben Liste.
+Ein hochgeladenes Video («Vom Gerät hochladen», bis 400 MB) steht in
+derselben Liste - das ist der Weg, wenn eine Seite ihre Dateien nur an
+den Browser herausgibt, in dem man angemeldet ist: dort herunterladen,
+hier hochladen.
+
+**Wenn ein Video nicht erscheint.** Zwei Stellen sagen warum, statt die
+Wand schwarz zu lassen:
+
+- **Beim Laden** der Hub: «Unter der Adresse liegt keine Video- oder
+  Bilddatei» (es war die Adresse einer Seite), «Die Seite gibt die Datei
+  nicht an den Hub heraus (403)» oder «Unter dieser Adresse liegt nichts
+  (404)».
+- **Beim Abspielen** die Anzeige am Beamer: Kann ihr Browser das Video
+  nicht spielen (ein Format wie HEVC vom iPhone, eine kaputte Datei),
+  meldet sie das dem Hub, und es steht rot in der Karte oben im Reiter.
+  Eine eingebaute Szene zeigt dann ihre gezeichnete Fassung. MP4 mit
+  H.264 geht überall.
+
+## Eigene Szenen ändern und löschen
+
+An der Karte einer eigenen Szene stehen **«Bearbeiten»** und
+**«Löschen»** (zweimal tippen). «Bearbeiten» öffnet den Baukasten mit
+allem, was die Szene hat - Name, Bild oder Video, Rahmen, Partikel. Eine
+neue Adresse lädt der Hub beim Speichern und sagt dabei, ob darunter
+wirklich ein Bild oder Video liegt; läuft die Szene gerade, bekommt die
+Wand sofort die neue Fassung.
 
 ## Im Alltag
 

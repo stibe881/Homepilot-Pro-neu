@@ -36,6 +36,8 @@ export interface MaschinenWahl {
    * die Leinwand ein Video selbst - der alte, teurere Weg.
    */
   buehne?: HTMLElement | null;
+  /** Erfährt, warum das Video einer Szene nicht läuft (leer: es läuft). */
+  filmMeldung?: (fehler: string) => void;
 }
 
 const STUFEN = [1, 0.8, 0.66, 0.5];
@@ -65,6 +67,8 @@ export class Maschine {
   private film: Filmschicht | null;
   /** Worauf Helligkeit und Ausblenden wirken: Bühne oder Leinwand. */
   private flaeche: HTMLElement;
+  /** Das Video lief nicht, und die gezeichnete Fassung ist eingesprungen. */
+  private ersatz = false;
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -77,7 +81,7 @@ export class Maschine {
     if (!g) throw new Error('Dieser Browser zeichnet nicht (kein Canvas).');
     this.g = g;
     this.ton = wahl.ton ? new Tonmischer() : null;
-    this.film = wahl.buehne ? new Filmschicht(wahl.buehne, canvas) : null;
+    this.film = wahl.buehne ? new Filmschicht(wahl.buehne, canvas, wahl.filmMeldung) : null;
     this.flaeche = wahl.buehne ?? canvas;
     this.umwelt = {
       melden: (art, staerke) => {
@@ -101,6 +105,7 @@ export class Maschine {
       this.maler = aktiv ? malerBauen(zustand.szene, zustand.eigene, this.umwelt) : null;
       this.statisch = null;
       this.rahmen = null;
+      this.ersatz = false;
       this.felder.clear();
       this.anfang = performance.now();
       this.stufe = 0;
@@ -119,7 +124,7 @@ export class Maschine {
   /** Das Video, das unter der Leinwand spielt - oder null. */
   private aufnahme(z: BeamerZustand | null): { wert: string; ton?: boolean } | null {
     const hintergrund = z?.eigene?.hintergrund;
-    return this.film && hintergrund?.art === 'video' ? hintergrund : null;
+    return this.film && !this.film.kaputt && hintergrund?.art === 'video' ? hintergrund : null;
   }
 
   /** Nach einem Tastendruck: Ton freigeben (Browser verlangen das). */
@@ -195,7 +200,20 @@ export class Maschine {
       return;
     }
 
+    // Spielt der Browser das Video nicht, springt die gezeichnete Fassung
+    // ein - wo es eine gibt. Eine schwarze Wand mit «Läuft» in der App war
+    // das, was vorher geschah.
+    if (this.film?.kaputt && !this.ersatz) {
+      this.ersatz = true;
+      if (szeneVon(z.szene)) {
+        this.maler.ende?.();
+        this.maler = malerBauen(z.szene, null, this.umwelt);
+        this.statisch = null;
+        this.felder.clear();
+      }
+    }
     const maler = this.maler;
+    if (!maler) return;
     const bild: Bild = {
       g,
       w,

@@ -30,6 +30,7 @@ export function BeamerAufnahme({
   onLaden,
   onAbbrechen,
   onLoeschen,
+  onHochladen,
 }: {
   szene: Szene;
   sicht: BeamerSicht;
@@ -42,11 +43,14 @@ export function BeamerAufnahme({
   onLaden: (adresse: string) => Promise<boolean>;
   onAbbrechen: () => void;
   onLoeschen: (datei: string) => void;
+  /** Ein Video vom Gerät hochladen und der Szene geben. */
+  onHochladen: () => Promise<void>;
 }) {
   const [adresse, setAdresse] = useState('');
   // Für welche Szene der laufende Ladevorgang gedacht ist: Ist er fertig,
   // bekommt genau sie die Datei - auch wenn man inzwischen woanders steht.
   const [ziel, setZiel] = useState<{ szene: string; adresse: string } | null>(null);
+  const [hochladend, setHochladend] = useState(false);
   const laden = sicht.laden;
   const laeuft = !!laden?.laeuft;
 
@@ -162,6 +166,23 @@ export function BeamerAufnahme({
             {stand}
           </Text>
         ) : null}
+        {/* Der zweite Weg: Manche Seiten geben ihre Videos nur an den
+            Browser heraus, in dem man angemeldet ist - dann lädt man dort
+            herunter und schiebt die Datei von hier zum Hub. */}
+        <Pressable
+          onPress={() => {
+            setHochladend(true);
+            void onHochladen().finally(() => setHochladend(false));
+          }}
+          disabled={beschaeftigt || hochladend || laeuft}
+          accessibilityRole="button"
+          accessibilityLabel="Video von diesem Gerät hochladen"
+          style={({ pressed }) => [styles.knopf, (pressed || hochladend) && { opacity: 0.6 }]}
+        >
+          <Ionicons name="cloud-upload-outline" size={18} color={colors.ink} />
+          <Text style={styles.knopfText}>{hochladend ? 'Lädt hoch …' : 'Vom Gerät hochladen'}</Text>
+        </Pressable>
+        <Text style={styles.klein}>Hochladen geht bis 400 MB; Grösseres lädt der Hub von einer Adresse.</Text>
       </View>
 
       {sicht.medien.length > 0 ? (

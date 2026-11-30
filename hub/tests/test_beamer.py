@@ -250,3 +250,21 @@ def test_a_video_background_may_bring_its_own_sound_a_picture_cannot():
     assert video["hintergrund"] == {"art": "video", "wert": "medien:k.mp4", "ton": True}
     bild = beamer.eigene_lesen({"name": "Strand", "hintergrund": {"art": "bild", "wert": "medien:s.jpg", "ton": True}})
     assert bild["hintergrund"]["ton"] is False
+
+
+def test_a_refused_download_tells_the_way_out_instead_of_a_number():
+    assert "herunterladen und hier hochladen" in beamer.lade_absage(403)
+    assert "(403)" in beamer.lade_absage(403)
+    assert "vollständig kopiert" in beamer.lade_absage(404)
+    assert beamer.lade_absage(500) == "Die Adresse antwortet mit 500 statt mit der Datei."
+
+
+def test_the_display_may_only_say_whether_its_video_plays():
+    assert beamer.anzeige_meldung_lesen({"film": "Format nicht unterstützt"}) == "Format nicht unterstützt"
+    assert beamer.anzeige_meldung_lesen({"film": ""}) == ""
+    assert beamer.anzeige_meldung_lesen({"film": None}) == ""
+    # Ein Lebenszeichen oder etwas ganz anderes ist keine Meldung.
+    assert beamer.anzeige_meldung_lesen({"ping": 1}) is None
+    assert beamer.anzeige_meldung_lesen("film") is None
+    assert len(beamer.anzeige_meldung_lesen({"film": "x" * 5000})) == 300
+    assert beamer.anzeige_meldung_lesen({"film": "eine\n  Zeile"}) == "eine Zeile"

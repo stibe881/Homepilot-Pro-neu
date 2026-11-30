@@ -13,9 +13,11 @@ import { useTakt } from '../hooks/useTakt';
 import {
   Aufnahme,
   BeamerZustand,
+  EigeneSzene,
   EIGEN_PREFIX,
   KATEGORIEN,
   Kategorie,
+  ausEigener,
   Szene,
   TONSPUREN,
   Tonspur,
@@ -31,6 +33,7 @@ import { useColors, useTyp } from '../theme';
 import { BeamerAufnahme } from './beamer/aufnahme';
 import { BeamerBaukasten } from './beamer/baukasten';
 import { BeamerEinstellungen } from './beamer/einstellungen';
+import { mediumHochladen } from './beamer/hochladen';
 import { BeamerKalibrierung } from './beamer/kalibrierung';
 import { makeStyles } from './beamer/stil';
 
@@ -73,6 +76,9 @@ export function BeamerScreen({
   const darfEinrichten = (user?.capabilities ?? []).includes('edit_config');
 
   const [ansicht, setAnsicht] = useState<Ansicht>('haupt');
+  // Welche eigene Szene der Baukasten öffnet - null: eine neue.
+  const [bearbeiten, setBearbeiten] = useState<EigeneSzene | null>(null);
+  const [loeschFrage, setLoeschFrage] = useState(false);
   const [kategorie, setKategorie] = useState<Kategorie | 'alle'>('alle');
   const [gewaehlt, setGewaehlt] = useState<string | null>(null);
   // Was an den Reglern einer Szene steht, bevor sie läuft.
@@ -206,10 +212,29 @@ export function BeamerScreen({
   if (ansicht === 'baukasten') {
     return (
       <BeamerBaukasten
+        // Mit Schlüssel: Sonst behielte der Baukasten beim zweiten Öffnen
+        // die Eingaben der Szene davor.
+        key={bearbeiten?.id ?? 'neu'}
         sicht={sicht}
         client={client}
-        onGeaendert={beamer.laden}
-        onFertig={() => setAnsicht('haupt')}
+        start={bearbeiten}
+        onGeaendert={() => void beamer.laden()}
+        onGespeichert={(neu) => {
+          // Läuft genau diese Szene, bekommt die Wand die neue Fassung -
+          // die Anzeige zeigt sonst weiter die Kopie vom Start.
+          if (!zustand.aktiv || zustand.szene !== `${EIGEN_PREFIX}${neu.id}`) return;
+          void tun(
+            'post',
+            '/api/beamer/start',
+            startAuftrag(ausEigener(neu), zustand.parameter, neu, { rahmen: zustand.rahmen, ton: zustand.ton })
+          );
+        }}
+        onLaden={(adresse) => tun('post', '/api/beamer/medien/laden', { adresse })}
+        onLadenAbbrechen={() => void tun('del', '/api/beamer/medien/laden')}
+        onFertig={() => {
+          setBearbeiten(null);
+          setAnsicht('haupt');
+        }}
         styles={styles}
         colors={colors}
       />
@@ -284,6 +309,13 @@ export function BeamerScreen({
             sobald er antwortet.
           </Text>
         ) : null}
+        {zustand.aktiv && sicht.anzeige_fehler ? (
+          // Die Anzeige am Beamer meldet es selbst: Vorher stand hier
+          // «Läuft», während die Wand schwarz blieb.
+          <Text style={styles.fehler} accessibilityLiveRegion="polite">
+            Der Beamer spielt das Video nicht: {sicht.anzeige_fehler}
+          </Text>
+        ) : null}
         {!sicht.eingerichtet ? (
           <Text style={styles.leise}>
             Noch kein Beamer eingerichtet - die Szenen laufen trotzdem in jedem Browser, der die
@@ -324,7 +356,10 @@ export function BeamerScreen({
           return (
             <Pressable
               key={karte.id}
-              onPress={() => setGewaehlt(karte.id)}
+              onPress={() => {
+                setGewaehlt(karte.id);
+                setLoeschFrage(false);
+              }}
               accessibilityRole="radio"
               accessibilityState={{ selected: szene?.id === karte.id }}
               accessibilityLabel={`${karte.name}: ${karte.kurz}${an ? ' - läuft' : ''}`}
@@ -367,7 +402,10 @@ export function BeamerScreen({
           );
         })}
         <Pressable
-          onPress={() => setAnsicht('baukasten')}
+          onPress={() => {
+            setBearbeiten(null);
+            setAnsicht('baukasten');
+          }}
           accessibilityRole="button"
           accessibilityLabel="Eigene Szene bauen"
           style={({ pressed }) => [
@@ -421,6 +459,50 @@ export function BeamerScreen({
               />
             </View>
           ) : null}
+          {gebaut ? (
+            // Ändern und Löschen stehen an der Szene selbst. Vorher führte
+            // der Weg nur über eine Liste ganz unten im Baukasten - und
+            // wer eine Adresse korrigieren wollte, fand ihn nicht.
+            <View style={styles.zeile}>
+              <Pressable
+                onPress={() => {
+                  setBearbeiten(gebaut);
+                  setLoeschFrage(false);
+                  setAnsicht('baukasten');
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={`${gebaut.name} bearbeiten`}
+                style={({ pressed }) => [styles.knopf, { flex: 1 }, pressed && { opacity: 0.6 }]}
+              >
+                <Ionicons name="create-outline" size={18} color={colors.ink} />
+                <Text style={styles.knopfText}>Bearbeiten</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  if (!loeschFrage) {
+                    setLoeschFrage(true);
+                    return;
+                  }
+                  setLoeschFrage(false);
+                  setGewaehlt(null);
+                  void client
+                    .del(`/api/beamer/szenen/${encodeURIComponent(gebaut.id)}`, { still: true })
+                    .then(beamer.laden)
+                    .catch((err: unknown) =>
+                      beamer.setFehler(err instanceof Error ? err.message : 'Das hat nicht geklappt.')
+                    );
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={loeschFrage ? 'Wirklich löschen' : `${gebaut.name} löschen`}
+                style={({ pressed }) => [styles.knopf, styles.knopfGefahr, { flex: 1 }, pressed && { opacity: 0.6 }]}
+              >
+                <Ionicons name="trash-outline" size={18} color={colors.danger} />
+                <Text style={[styles.knopfText, styles.knopfTextGefahr]}>
+                  {loeschFrage ? 'Wirklich löschen?' : 'Löschen'}
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
           {eingebaut ? (
             <BeamerAufnahme
               szene={szene}
@@ -433,6 +515,14 @@ export function BeamerScreen({
               onLaden={(adresse) => tun('post', '/api/beamer/medien/laden', { adresse })}
               onAbbrechen={() => void tun('del', '/api/beamer/medien/laden')}
               onLoeschen={(datei) => void client.del(`/api/beamer/medien/${datei}`, { still: true }).then(beamer.laden)}
+              onHochladen={async () => {
+                try {
+                  const abgelegt = await mediumHochladen(client);
+                  if (abgelegt) await aufnahmeSetzen({ wert: `medien:${abgelegt.datei}`, ton: aufnahme?.ton ?? false });
+                } catch (err) {
+                  beamer.setFehler(err instanceof Error ? err.message : 'Das Hochladen hat nicht geklappt.');
+                }
+              }}
             />
           ) : null}
           <Pressable

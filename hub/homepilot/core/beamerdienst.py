@@ -78,6 +78,16 @@ KanalFabrik = Callable[[str, int, Path], xgimi_adb.AdbKanal]
 #: Meldet beim Laden einer Aufnahme: so viele Bytes von so vielen.
 Fortschritt = Callable[[int, int], None]
 LADE_STUECK = 256 * 1024
+#: Wie ein Browser fragen: Mit einem eigenen Namen («HomePilot») weisen
+#: die Ablagen freier Videos den Hub ab, obwohl dieselbe Adresse im Browser
+#: sofort lädt - sie halten alles Unbekannte für einen Abgrasroboter.
+LADE_KOPF = {
+    "User-Agent": (
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/126.0 Safari/537.36"
+    ),
+    "Accept": "video/*,image/*;q=0.9,*/*;q=0.5",
+}
 
 
 def lade_ruhe() -> dict[str, Any]:
@@ -111,6 +121,8 @@ class Beamerdienst:
         self._gemerkt: dict[str, str] = {}
         #: Kurze Pausen beim Wecken - im Test null.
         self._pause = 2.0
+        #: Warum die Anzeige ihr Video nicht abspielen kann - oder leer.
+        self._anzeige_fehler = ""
         #: Die Aufnahme, die gerade von einer Adresse geladen wird.
         self._laden: dict[str, Any] = lade_ruhe()
         self._lade_task: asyncio.Task[None] | None = None
@@ -225,7 +237,12 @@ class Beamerdienst:
             if len(liste) >= beamer.MAX_EIGENE:
                 raise HomePilotError(f"Mehr als {beamer.MAX_EIGENE} eigene Szenen gehen nicht.")
             szene["id"] = secrets.token_hex(4)
-        liste = [z for z in liste if z.get("id") != szene["id"]] + [szene]
+        # Eine geänderte Szene bleibt an ihrem Platz - sonst spränge ihre
+        # Karte bei jedem Speichern ans Ende der Reihe.
+        if any(z.get("id") == szene["id"] for z in liste):
+            liste = [szene if z.get("id") == szene["id"] else z for z in liste]
+        else:
+            liste = [*liste, szene]
         self.hub.data.set(beamer.STORE_SZENEN, liste)
         self._melden()
         return szene
@@ -342,9 +359,9 @@ class Beamerdienst:
         # Aber eine Leitung, die eine Minute lang nichts liefert, ist tot.
         frist = aiohttp.ClientTimeout(total=None, sock_connect=20, sock_read=60)
         async with aiohttp.ClientSession(timeout=frist) as sitzung:
-            async with sitzung.get(adresse, headers={"User-Agent": "HomePilot (Beamer)"}) as antwort:
+            async with sitzung.get(adresse, headers=LADE_KOPF) as antwort:
                 if antwort.status != 200:
-                    raise HomePilotError(f"Die Adresse antwortet mit {antwort.status} statt mit der Datei.")
+                    raise HomePilotError(beamer.lade_absage(antwort.status))
                 endung = beamer.lade_endung(antwort.headers.get("Content-Type", ""), str(antwort.url))
                 if endung is None:
                     raise HomePilotError(
@@ -372,6 +389,22 @@ class Beamerdienst:
                 finally:
                     # Bleibt nur liegen, wenn etwas schiefging (auch beim Abbrechen).
                     teil.unlink(missing_ok=True)
+
+    def anzeige_meldet(self, roh: Any) -> None:
+        """Die Anzeige sagt, ob ihr Video läuft.
+
+        Vorher blieb die Wand schwarz, und in der App stand «Läuft»: Eine
+        Adresse, die keine Videodatei ist, oder ein Format, das der Browser
+        des Beamers nicht kennt, scheitert erst dort - und der Hub erfuhr
+        es nie.
+        """
+        text = beamer.anzeige_meldung_lesen(roh)
+        if text is None or text == self._anzeige_fehler:
+            return
+        self._anzeige_fehler = text
+        if text:
+            log.warning("Beamer: Die Anzeige kann das Video nicht abspielen: %s", text)
+        self._melden()
 
     async def laden_abbrechen(self) -> bool:
         task = self._lade_task
@@ -439,6 +472,7 @@ class Beamerdienst:
             "eigene": self.eigene(),
             "medien": self.medien(),
             "laden": dict(self._laden),
+            "anzeige_fehler": self._anzeige_fehler,
             "adresse": self.adresse(),
             "anzeigen": self.anzeigen,
             "reset_offen": self._reset_offen,
@@ -473,6 +507,7 @@ class Beamerdienst:
         self._zustand = neu
         self._reset_offen = False
         self._fremd = self._stumm = 0
+        self._anzeige_fehler = ""
         self._sichern()
         self._melden()
         await self._licht_setzen(neu.get("licht"))

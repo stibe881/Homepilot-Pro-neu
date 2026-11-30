@@ -9,6 +9,7 @@ import {
   ausEigener,
   ausblendAnteil,
   eckeVerschieben,
+  filmFehlerText,
   fuellen,
   groesseText,
   istAnzeige,
@@ -316,6 +317,14 @@ describe('echte Aufnahmen', () => {
       'Die Adresse antwortet mit 404 statt mit der Datei.'
     );
     expect(ladeText({ ...ruhe, datei: 'kamin-ab12cd.mp4' })).toBe('Geladen.');
+  });
+
+  it('sagt bei einem Video, das nicht läuft, was die zwei üblichen Gründe sind', () => {
+    expect(filmFehlerText(4)).toContain('Adresse einer Seite statt der Datei');
+    expect(filmFehlerText(4)).toContain('H.264');
+    expect(filmFehlerText(2)).toContain('Verbindung');
+    expect(filmFehlerText(3)).toContain('beschädigt');
+    expect(filmFehlerText(null)).toBe('Das Video lässt sich nicht abspielen.');
   });
 
   it('schreibt Grössen so, wie man sie liest', () => {

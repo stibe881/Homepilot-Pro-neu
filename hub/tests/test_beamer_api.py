@@ -232,3 +232,18 @@ def test_a_resident_loads_footage_and_gives_it_to_a_scene_a_guest_cannot(tmp_pat
         assert [m["datei"] for m in client.get("/api/beamer", headers=auth("t-resident")).json()["medien"]] == [
             "kamin-ab12cd.mp4"
         ]
+
+
+def test_the_display_tells_the_hub_that_its_video_does_not_play():
+    hub, client = make()
+    with client:
+        schluessel = hub.beamer.schluessel()
+        with client.websocket_connect(f"/api/beamer/anzeige/ws?key={schluessel}") as ws:
+            ws.receive_json()
+            ws.send_text("ping")
+            ws.send_text('{"film": "Format nicht unterstützt"}')
+            ws.send_text("{kaputt")
+            ws.receive_json()
+            assert client.get("/api/beamer", headers=auth("t-resident")).json()["anzeige_fehler"] == (
+                "Format nicht unterstützt"
+            )
