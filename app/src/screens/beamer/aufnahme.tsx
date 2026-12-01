@@ -5,6 +5,7 @@ import { Pressable, Switch, Text, TextInput, View } from 'react-native';
 import { Aufnahme, BeamerSicht, Szene, groesseText, ladeText, youtubeKennung } from '../../lib/beamer';
 import { Colors } from '../../theme';
 import { Stile } from './stil';
+import { YoutubeArt, YoutubeWahl } from './youtubewahl';
 
 /**
  * «Echte Aufnahme» in der Karte einer Szene (Punkt 749).
@@ -43,7 +44,7 @@ export function BeamerAufnahme({
   colors: Colors;
   /** Der Szene eine Aufnahme geben - oder mit `null` zurück zur gezeichneten. */
   onSetzen: (aufnahme: Aufnahme | null) => void;
-  onLaden: (adresse: string) => Promise<boolean>;
+  onLaden: (adresse: string, minuten?: number) => Promise<boolean>;
   onAbbrechen: () => void;
   onLoeschen: (datei: string) => void;
   /** Ein Video vom Gerät hochladen und der Szene geben. */
@@ -70,18 +71,24 @@ export function BeamerAufnahme({
 
   const [gefragt, setGefragt] = useState(false);
   const youtube = youtubeKennung(adresse);
+  const [youtubeArt, setYoutubeArt] = useState<YoutubeArt>('laden');
+  const [youtubeMinuten, setYoutubeMinuten] = useState(10);
   const starten = async () => {
     const sauber = adresse.trim();
     if (!sauber) return;
-    // YouTube spielt der Beamer selbst im eingebetteten Player - da gibt
-    // es nichts zu laden, die Szene bekommt die Adresse.
-    if (youtube) {
+    // «Über YouTube abspielen»: Der Beamer spielt es selbst im
+    // eingebetteten Player - da gibt es nichts zu laden, die Szene bekommt
+    // die Adresse.
+    if (youtube && youtubeArt === 'strom') {
       onSetzen({ wert: `https://youtu.be/${youtube}`, ton: false });
       setAdresse('');
       return;
     }
+    // Sonst holt der Hub die Datei - bei YouTube unter der kurzen Form der
+    // Adresse, wie er sie auch im Ladestand nennt.
+    const ziel = youtube ? `https://youtu.be/${youtube}` : sauber;
     setGefragt(true);
-    if (await onLaden(sauber)) setZiel({ szene: szene.id, adresse: sauber });
+    if (await onLaden(ziel, youtube ? youtubeMinuten : undefined)) setZiel({ szene: szene.id, adresse: ziel });
   };
 
   const name = aufnahme
@@ -150,10 +157,18 @@ export function BeamerAufnahme({
           style={styles.feld}
         />
         <Text style={styles.klein}>
-          Eine YouTube-Adresse (der Beamer spielt sie direkt über YouTube - braucht Internet, Werbung möglich)
-          oder die Adresse einer Videodatei, die der Hub einmal lädt (endet meist auf .mp4; dann ohne
-          Internet, ohne Werbung und mit nahtloser Schleife). Am besten quer und mit fester Kamera.
+          Eine YouTube-Adresse oder die Adresse einer Videodatei (endet meist auf .mp4). Der Hub holt das Video
+          einmal; danach läuft es ohne Internet und in nahtloser Schleife. Am besten quer und mit fester Kamera.
         </Text>
+        {youtube && !laeuft ? (
+          <YoutubeWahl
+            art={youtubeArt}
+            minuten={youtubeMinuten}
+            onArt={setYoutubeArt}
+            onMinuten={setYoutubeMinuten}
+            styles={styles}
+          />
+        ) : null}
         {laeuft ? (
           <Pressable
             onPress={onAbbrechen}
@@ -173,7 +188,9 @@ export function BeamerAufnahme({
             style={({ pressed }) => [styles.knopf, (pressed || !adresse.trim()) && { opacity: 0.6 }]}
           >
             <Ionicons name="cloud-download-outline" size={18} color={colors.ink} />
-            <Text style={styles.knopfText}>{youtube ? 'YouTube-Video nehmen' : 'Video laden'}</Text>
+            <Text style={styles.knopfText}>
+              {youtube ? (youtubeArt === 'laden' ? 'Herunterladen' : 'Über YouTube abspielen') : 'Video laden'}
+            </Text>
           </Pressable>
         )}
         {stand ? (

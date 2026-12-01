@@ -189,7 +189,7 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         """Eine echte Aufnahme von einer Adresse holen - der Hub lädt, nicht das Telefon."""
         bewohner(request)
         try:
-            await dienst.medium_laden(body.get("adresse"))
+            await dienst.medium_laden(body.get("adresse"), body.get("minuten"))
         except HomePilotError as err:
             raise lesbar(err) from err
         return dienst.sicht()

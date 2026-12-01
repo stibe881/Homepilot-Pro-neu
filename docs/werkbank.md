@@ -783,6 +783,14 @@ gross · Hub+App.
   (`app/src/beamer/film.ts`), auf Wunsch mit seinem Ton. Videos liegen
   keine im Repo; eine Startauswahl fehlt, weil die freien Quellen von
   der Bau-Umgebung aus nicht erreichbar waren.
+- **YouTube - gebaut:** Der Hub holt die ersten Minuten eines
+  YouTube-Videos in 1080p als Datei (`integrations/youtube.py`, `yt-dlp`),
+  oder der Beamer spielt es im eingebetteten Player
+  (`app/src/beamer/youtube.ts`). Ein ganzer Download von YouTube ist nicht
+  geprüft - die Bau-Umgebung wird dort ausgesperrt.
+- **Die Anzeige misst sich selbst:** Bildgrösse, echte Auflösung des
+  Videos, ausgelassene Bilder, Stocken - als Zeile mit Hinweisen im
+  Reiter (`anzeigeAuskunft`).
 - **Am Gerät bestätigt (30. November):** Zugang über «USB-Debugging»,
   Wecken, Anzeige öffnen, gezeichnete Szenen.
 - **Offen, weil nur am Gerät zu klären:** ob der Halo+ 4K-Aufnahmen

@@ -247,3 +247,29 @@ def test_the_display_tells_the_hub_that_its_video_does_not_play():
             assert client.get("/api/beamer", headers=auth("t-resident")).json()["anzeige_fehler"] == (
                 "Format nicht unterstützt"
             )
+
+
+def test_a_youtube_address_goes_to_the_downloader_with_the_minutes_asked_for(tmp_path):
+    hub, client = make(tmp_path)
+    rufe = []
+
+    def youtube_holen(adresse, ordner, minuten, fortschritt, abbruch):
+        rufe.append((adresse, minuten))
+        (ordner / "fenster-ab12cd.mp4").write_bytes(b"video")
+        return "fenster-ab12cd.mp4"
+
+    hub.beamer._youtube_holen = youtube_holen
+    with client:
+        laden = client.post(
+            "/api/beamer/medien/laden",
+            json={"adresse": "https://youtu.be/_7bhJYTi5e0", "minuten": 20},
+            headers=auth("t-resident"),
+        )
+        assert laden.status_code == 200
+        assert laden.json()["laden"]["phase"] == "Holt die ersten 20 Minuten von YouTube …"
+        for _ in range(50):
+            if not client.get("/api/beamer", headers=auth("t-resident")).json()["laden"]["laeuft"]:
+                break
+        sicht = client.get("/api/beamer", headers=auth("t-resident")).json()
+        assert sicht["laden"]["datei"] == "fenster-ab12cd.mp4"
+        assert rufe == [("https://youtu.be/_7bhJYTi5e0", 20)]

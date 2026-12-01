@@ -180,8 +180,79 @@ LADE_TYPEN = {
 _LADE_ENDUNGEN = {".mp4", ".webm", ".mov", ".jpg", ".png", ".webp"}
 #: Seiten, die ein Video zeigen, aber keine Datei sind. Die Verwechslung
 #: liegt nahe genug, dass sie eine eigene Antwort verdient.
-_SEITEN_STATT_DATEIEN = ("youtube.com", "youtu.be", "vimeo.com", "netflix.com", "tiktok.com")
+_SEITEN_STATT_DATEIEN = ("vimeo.com", "netflix.com", "tiktok.com", "twitch.tv", "dailymotion.com")
 _SZENE_ID = re.compile(r"[a-z0-9_]{1,40}")
+
+
+# ── YouTube herunterladen ──────────────────────────────────────────────
+
+_YOUTUBE = re.compile(
+    r"^(?:https?://)?(?:www\.|m\.|music\.)?"
+    r"(?:youtu\.be/|youtube(?:-nocookie)?\.com/(?:watch\?(?:[^#]*&)?v=|embed/|shorts/|live/))"
+    r"([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])"
+)
+#: So viele Minuten vom Anfang holt der Hub, wenn die App nichts sagt.
+YOUTUBE_MINUTEN = 10
+YOUTUBE_MINUTEN_MAX = 60
+#: Welche Fassung geholt wird, in dieser Reihenfolge: höchstens 1080
+#: Zeilen (mehr zeigt der Beamer nicht, muss es aber entschlüsseln), und
+#: zuerst H.264 - das kann sein Rechner von sich aus, während er VP9 und
+#: AV1 oft mühsam selbst ausrechnet. Erst wenn es das nicht gibt, alles
+#: andere bis 1080; ganz zuletzt, was YouTube überhaupt hat.
+YOUTUBE_FORMAT = (
+    "bv*[height<=1080][vcodec^=avc1]+ba[acodec^=mp4a]/"
+    "bv*[height<=1080][vcodec^=avc1]+ba/"
+    "b[height<=1080][vcodec^=avc1]/"
+    "bv*[height<=1080]+ba/b[height<=1080]/b"
+)
+
+
+def youtube_kennung(adresse: Any) -> str | None:
+    """Die Kennung eines YouTube-Videos aus seiner Adresse - oder None (rein, testbar).
+
+    Dieselbe Regel wie in der App (``youtubeKennung`` in ``lib/beamer.ts``):
+    Beide müssen sich einig sein, was YouTube ist.
+    """
+    treffer = _YOUTUBE.match(str(adresse or "").strip())
+    return treffer.group(1) if treffer else None
+
+
+def youtube_minuten(roh: Any) -> int:
+    """Wie viele Minuten geholt werden (rein, testbar)."""
+    try:
+        wert = int(roh)
+    except (TypeError, ValueError):
+        return YOUTUBE_MINUTEN
+    return max(1, min(YOUTUBE_MINUTEN_MAX, wert))
+
+
+def youtube_absage(meldung: str) -> str:
+    """Was der Mensch liest, wenn YouTube nichts herausgibt (rein, testbar).
+
+    ``yt-dlp`` meldet auf Englisch und für Leute an der Kommandozeile. Die
+    Fälle, die im Haus vorkommen, bekommen einen Satz mit dem Ausweg.
+    """
+    klein = meldung.lower()
+    if "not a bot" in klein or "sign in to confirm you" in klein:
+        return (
+            "YouTube verlangt von diesem Anschluss gerade eine Anmeldung («kein Roboter») und gibt "
+            "das Video nicht heraus. Später noch einmal versuchen - oder es direkt über YouTube abspielen."
+        )
+    if "age" in klein and ("confirm" in klein or "restricted" in klein):
+        return "Dieses Video hat eine Altersbeschränkung; ohne Anmeldung gibt YouTube es nicht heraus."
+    if "private video" in klein or "video unavailable" in klein or "has been removed" in klein:
+        return "Dieses YouTube-Video gibt es nicht mehr, oder es ist privat."
+    if "live" in klein and ("stream" in klein or "event" in klein):
+        return "Das ist eine Live-Übertragung - herunterladen lässt sich nur ein fertiges Video."
+    if "ffmpeg" in klein:
+        return "Dem Hub fehlt ffmpeg zum Zuschneiden des Videos."
+    if "requested format" in klein:
+        return "YouTube bietet dieses Video in keiner Fassung an, die der Hub holen kann."
+    kurz = re.sub(r"\s+", " ", re.sub(r"^ERROR:\s*(\[[^\]]*\]\s*)?([\w-]{11}:\s*)?", "", meldung)).strip()[:160]
+    return (
+        f"YouTube hat das Video nicht herausgegeben ({kurz}). Hilft ein «Update» des Hubs nicht, "
+        "lässt es sich direkt über YouTube abspielen."
+    )
 
 
 def lade_adresse_lesen(roh: Any) -> str:
@@ -199,13 +270,12 @@ def lade_adresse_lesen(roh: Any) -> str:
         raise BeamerFehler("Eine Adresse mit Benutzername und Passwort lädt der Hub nicht.")
     host = teile.hostname.lower()
     if host in ("youtu.be", "youtube.com") or host.endswith(".youtube.com"):
-        # Die App schickt YouTube-Adressen gar nicht erst her (der Beamer
-        # spielt sie im eingebetteten Player). Kommt doch eine, soll die
-        # Antwort den Weg nennen statt nur abzulehnen.
-        raise BeamerFehler(
-            "Von YouTube lässt sich nichts herunterladen. Die Adresse als Video der Szene "
-            "speichern - der Beamer spielt sie dann direkt über YouTube."
-        )
+        # Ein YouTube-Video holt der Hub mit yt-dlp (integrations/youtube.py) -
+        # aber nur, wenn die Adresse wirklich auf ein Video zeigt.
+        kennung = youtube_kennung(adresse)
+        if kennung is None:
+            raise BeamerFehler("Das ist keine Adresse eines YouTube-Videos - etwa https://youtu.be/….")
+        return f"https://youtu.be/{kennung}"
     if any(host == seite or host.endswith("." + seite) for seite in _SEITEN_STATT_DATEIEN):
         raise BeamerFehler(
             "Das ist eine Seite, keine Videodatei. Es braucht die Adresse der Datei selbst "

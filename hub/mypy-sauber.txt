@@ -180,6 +180,7 @@ homepilot/integrations/unifi.py
 homepilot/integrations/vzug.py
 homepilot/integrations/weather.py
 homepilot/integrations/xgimi_adb.py
+homepilot/integrations/youtube.py
 homepilot/integrations/zigbee2mqtt.py
 homepilot/pushcheck.py
 homepilot/qr.py

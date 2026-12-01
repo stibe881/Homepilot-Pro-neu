@@ -440,7 +440,7 @@ async def test_footage_is_fetched_in_the_background_and_shows_up_as_a_file(ablag
     laden = ablage.sicht()["laden"]
     assert laden == {
         "laeuft": False, "adresse": "https://videos.example.org/kamin.mp4",
-        "bytes": 10, "gesamt": 10, "fehler": "", "datei": "kamin-ab12cd.mp4",
+        "bytes": 10, "gesamt": 10, "fehler": "", "datei": "kamin-ab12cd.mp4", "phase": "",
     }
     assert [m["datei"] for m in ablage.medien()] == ["kamin-ab12cd.mp4"]
 
@@ -455,6 +455,62 @@ async def test_a_failed_download_says_why_instead_of_staying_busy(ablage):
     await ablage.medium_laden("https://videos.example.org/kamin.mp4")
     await ablage._lade_task
     assert ablage.sicht()["laden"]["datei"] == "kamin-ab12cd.mp4"
+
+
+async def test_a_youtube_address_is_fetched_with_the_downloader_and_only_its_first_minutes(ablage):
+    rufe = []
+
+    def youtube_holen(adresse, ordner, minuten, fortschritt, abbruch):
+        rufe.append((adresse, minuten, abbruch.is_set()))
+        (ordner / "schlossfenster-ab12cd.mp4").write_bytes(b"video")
+        return "schlossfenster-ab12cd.mp4"
+
+    ablage._youtube_holen = youtube_holen
+    stand = await ablage.medium_laden("https://www.youtube.com/watch?v=_7bhJYTi5e0&t=30s", minuten=5)
+    assert stand["phase"] == "Holt die ersten 5 Minuten von YouTube …"
+    await ablage._lade_task
+    # Die kurze Form der Adresse, die gewünschten Minuten - und nicht über den Dateiweg.
+    assert rufe == [("https://youtu.be/_7bhJYTi5e0", 5, False)]
+    assert ablage.geholt == []
+    assert ablage.sicht()["laden"]["datei"] == "schlossfenster-ab12cd.mp4"
+    # Ohne Angabe zehn Minuten, und nie mehr als eine Stunde.
+    await ablage.medium_laden("https://youtu.be/_7bhJYTi5e0")
+    await ablage._lade_task
+    await ablage.medium_laden("https://youtu.be/_7bhJYTi5e0", minuten=600)
+    await ablage._lade_task
+    assert [r[1] for r in rufe] == [5, 10, 60]
+
+
+async def test_a_refused_youtube_download_says_why_and_cancelling_tells_the_thread(ablage):
+    def absage(adresse, ordner, minuten, fortschritt, abbruch):
+        raise HomePilotError("YouTube verlangt von diesem Anschluss gerade eine Anmeldung.")
+
+    ablage._youtube_holen = absage
+    await ablage.medium_laden("https://youtu.be/_7bhJYTi5e0")
+    await ablage._lade_task
+    assert "Anmeldung" in ablage.sicht()["laden"]["fehler"]
+
+    import threading
+
+    gesehen: list[threading.Event] = []
+    weiter = threading.Event()
+
+    def langsam(adresse, ordner, minuten, fortschritt, abbruch):
+        gesehen.append(abbruch)
+        weiter.wait(5)
+        return "nie.mp4"
+
+    ablage._youtube_holen = langsam
+    await ablage.medium_laden("https://youtu.be/_7bhJYTi5e0")
+    for _ in range(100):
+        if gesehen:
+            break
+        await asyncio.sleep(0.01)
+    assert await ablage.laden_abbrechen() is True
+    # Der Thread läuft weiter, bis er selbst nachsieht - das Zeichen steht.
+    assert gesehen[0].is_set()
+    weiter.set()
+    assert ablage.sicht()["laden"]["laeuft"] is False
 
 
 async def test_a_page_address_is_refused_before_anything_is_fetched(ablage):

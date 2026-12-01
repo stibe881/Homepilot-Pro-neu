@@ -32,6 +32,7 @@ import asyncio
 import logging
 import re
 import secrets
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -39,7 +40,7 @@ from typing import TYPE_CHECKING, Any
 
 import aiohttp
 
-from ..integrations import xgimi_adb
+from ..integrations import xgimi_adb, youtube
 from . import beamer, say, tokenstore
 from .errors import HomePilotError
 
@@ -91,7 +92,12 @@ LADE_KOPF = {
 
 
 def lade_ruhe() -> dict[str, Any]:
-    return {"laeuft": False, "adresse": "", "bytes": 0, "gesamt": 0, "fehler": "", "datei": ""}
+    # `phase`: was gerade geschieht, wenn es keine Bytes zu zählen gibt -
+    # beim Zuschneiden eines YouTube-Videos meldet ffmpeg keinen Fortschritt,
+    # und «Verbinde …» wäre nach drei Minuten gelogen.
+    return {
+        "laeuft": False, "adresse": "", "bytes": 0, "gesamt": 0, "fehler": "", "datei": "", "phase": "",
+    }
 
 
 class Beamerdienst:
@@ -130,6 +136,8 @@ class Beamerdienst:
         self._lade_task: asyncio.Task[None] | None = None
         #: Im Test eine Attrappe statt des Netzes.
         self._holen: Callable[[str, Path, Fortschritt], Any] = self._http_holen
+        #: Dasselbe für YouTube: (Adresse, Ordner, Minuten, Fortschritt, Abbruch) → Dateiname.
+        self._youtube_holen: Callable[..., str] = youtube.holen
 
     # ── Speicher ───────────────────────────────────────────────────────
 
@@ -318,12 +326,15 @@ class Beamerdienst:
 
     # ── Echte Aufnahmen: von einer Adresse laden, einer Szene geben ────
 
-    async def medium_laden(self, adresse: Any) -> dict[str, Any]:
+    async def medium_laden(self, adresse: Any, minuten: Any = None) -> dict[str, Any]:
         """Eine Aufnahme von einer Adresse holen - im Hintergrund.
 
         Ein Video von einem halben Gigabyte braucht Minuten. Die Antwort
         kommt darum sofort, und der Fortschritt steht in der Sicht
         (``laden``); die App fragt nach, solange es läuft.
+
+        Eine YouTube-Adresse holt ``yt-dlp`` - und davon nur die ersten
+        ``minuten`` (``integrations/youtube.py``).
         """
         try:
             ziel = beamer.lade_adresse_lesen(adresse)
@@ -335,19 +346,34 @@ class Beamerdienst:
         if ordner is None:
             raise HomePilotError("Dieser Hub hat keine Datendatei - Medien brauchen einen Ort.")
         ordner.mkdir(parents=True, exist_ok=True)
-        self._laden = {**lade_ruhe(), "laeuft": True, "adresse": ziel}
-        self._lade_task = asyncio.create_task(self._laden_lauf(ziel, ordner))
+        dauer = beamer.youtube_minuten(minuten) if beamer.youtube_kennung(ziel) else 0
+        self._laden = {
+            **lade_ruhe(), "laeuft": True, "adresse": ziel,
+            "phase": f"Holt die ersten {dauer} Minuten von YouTube …" if dauer else "",
+        }
+        self._lade_task = asyncio.create_task(self._laden_lauf(ziel, ordner, dauer))
         self._melden()
         return dict(self._laden)
 
-    async def _laden_lauf(self, adresse: str, ordner: Path) -> None:
+    async def _laden_lauf(self, adresse: str, ordner: Path, youtube_minuten: int = 0) -> None:
         def fortschritt(geladen: int, gesamt: int) -> None:
             self._laden["bytes"] = geladen
             self._laden["gesamt"] = gesamt
 
+        # yt-dlp läuft in einem Thread, und den hält von aussen niemand an:
+        # Er sieht selbst nach, ob dieses Zeichen gesetzt ist.
+        abbruch = threading.Event()
         try:
-            datei = await self._holen(adresse, ordner, fortschritt)
+            if youtube_minuten:
+                datei = await asyncio.to_thread(
+                    self._youtube_holen, adresse, ordner, youtube_minuten, fortschritt, abbruch
+                )
+            else:
+                datei = await self._holen(adresse, ordner, fortschritt)
             self._laden.update(laeuft=False, datei=datei)
+        except asyncio.CancelledError:
+            abbruch.set()
+            raise
         except HomePilotError as err:
             self._laden.update(laeuft=False, fehler=str(err))
         except (aiohttp.ClientError, TimeoutError, OSError) as err:

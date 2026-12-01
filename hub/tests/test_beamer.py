@@ -212,10 +212,12 @@ def test_a_download_address_must_be_a_file_not_a_page_that_shows_one():
     # Der naheliegende Irrtum bekommt eine Antwort, die weiterhilft.
     with pytest.raises(beamer.BeamerFehler, match="Seite, keine Videodatei"):
         beamer.lade_adresse_lesen("https://vimeo.com/123456")
-    # YouTube lädt niemand herunter - der Beamer spielt es selbst.
-    for youtube in ("https://www.youtube.com/watch?v=abc", "https://youtu.be/abc"):
-        with pytest.raises(beamer.BeamerFehler, match="direkt über YouTube"):
-            beamer.lade_adresse_lesen(youtube)
+    # Ein YouTube-Video geht durch - in der kurzen Form seiner Adresse.
+    assert beamer.lade_adresse_lesen("https://www.youtube.com/watch?v=_7bhJYTi5e0&t=30s") == "https://youtu.be/_7bhJYTi5e0"
+    # Eine YouTube-Seite ohne Video nicht.
+    for kein_video in ("https://www.youtube.com/", "https://www.youtube.com/watch?v=abc"):
+        with pytest.raises(beamer.BeamerFehler, match="keine Adresse eines YouTube-Videos"):
+            beamer.lade_adresse_lesen(kein_video)
 
 
 def test_the_answer_type_decides_what_a_download_is_and_a_web_page_never_passes():
@@ -297,3 +299,44 @@ def test_the_display_reports_what_it_really_plays_and_nothing_else_gets_through(
     assert beamer.anzeige_stand_lesen({"stand": {"film": {"art": "anderes"}}})["film"] is None
     assert beamer.anzeige_stand_lesen({"film": "x"}) is None
     assert beamer.anzeige_stand_lesen("ping") is None
+
+
+def test_youtube_is_recognised_the_same_way_as_in_the_app():
+    for adresse in (
+        "https://youtu.be/_7bhJYTi5e0", "https://youtu.be/_7bhJYTi5e0?si=abc&t=30",
+        "https://www.youtube.com/watch?v=_7bhJYTi5e0", "https://www.youtube.com/watch?list=PL1&v=_7bhJYTi5e0",
+        "https://m.youtube.com/watch?v=_7bhJYTi5e0", "https://www.youtube.com/shorts/_7bhJYTi5e0",
+        "https://www.youtube.com/live/_7bhJYTi5e0?feature=share", "  youtu.be/_7bhJYTi5e0  ",
+    ):
+        assert beamer.youtube_kennung(adresse) == "_7bhJYTi5e0", adresse
+    for adresse in (
+        "", None, "https://videos.example.org/kamin.mp4", "https://www.youtube.com/",
+        "https://www.youtube.com/watch?v=zu-kurz", "https://nicht-youtube.com/watch?v=_7bhJYTi5e0",
+        "https://example.org/?u=https://youtu.be/_7bhJYTi5e0",
+    ):
+        assert beamer.youtube_kennung(adresse) is None, adresse
+
+
+def test_only_a_piece_of_a_youtube_video_is_fetched():
+    assert beamer.youtube_minuten(None) == 10
+    assert beamer.youtube_minuten("5") == 5
+    assert beamer.youtube_minuten(0) == 1
+    assert beamer.youtube_minuten(600) == 60
+    assert beamer.youtube_minuten("viele") == 10
+
+
+def test_the_projector_gets_h264_at_no_more_than_1080_lines_first():
+    erste = beamer.YOUTUBE_FORMAT.split("/")[0]
+    assert "height<=1080" in erste and "vcodec^=avc1" in erste
+    # Und nie etwas über 1080, solange es darunter etwas gibt.
+    assert all("height<=1080" in teil for teil in beamer.YOUTUBE_FORMAT.split("/")[:-1])
+
+
+def test_a_youtube_refusal_is_translated_with_the_way_out():
+    bot = "ERROR: [youtube] _7bhJYTi5e0: Sign in to confirm you\u2019re not a bot. Use --cookies-from-browser"
+    assert "Anmeldung" in beamer.youtube_absage(bot) and "direkt über YouTube" in beamer.youtube_absage(bot)
+    assert "privat" in beamer.youtube_absage("ERROR: [youtube] x: Private video. Sign in if you've been granted access")
+    assert "privat" in beamer.youtube_absage("ERROR: [youtube] abc: Video unavailable")
+    assert "Live-Übertragung" in beamer.youtube_absage("ERROR: This live event will begin in 3 hours")
+    unbekannt = beamer.youtube_absage("ERROR: [youtube] _7bhJYTi5e0: Something   new\nhappened")
+    assert "Something new happened" in unbekannt and "Update" in unbekannt

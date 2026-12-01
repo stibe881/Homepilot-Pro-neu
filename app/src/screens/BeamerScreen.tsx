@@ -236,7 +236,7 @@ export function BeamerScreen({
             startAuftrag(ausEigener(neu), zustand.parameter, neu, { rahmen: zustand.rahmen, ton: zustand.ton })
           );
         }}
-        onLaden={(adresse) => tun('post', '/api/beamer/medien/laden', { adresse })}
+        onLaden={(adresse, minuten) => tun('post', '/api/beamer/medien/laden', { adresse, minuten })}
         onLadenAbbrechen={() => void tun('del', '/api/beamer/medien/laden')}
         onFertig={() => {
           setBearbeiten(null);
@@ -547,7 +547,7 @@ export function BeamerScreen({
               styles={styles}
               colors={colors}
               onSetzen={(neu) => void aufnahmeSetzen(neu)}
-              onLaden={(adresse) => tun('post', '/api/beamer/medien/laden', { adresse })}
+              onLaden={(adresse, minuten) => tun('post', '/api/beamer/medien/laden', { adresse, minuten })}
               onAbbrechen={() => void tun('del', '/api/beamer/medien/laden')}
               onLoeschen={(datei) => void client.del(`/api/beamer/medien/${datei}`, { still: true }).then(beamer.laden)}
               onHochladen={async () => {

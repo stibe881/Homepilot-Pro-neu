@@ -22,6 +22,7 @@ import {
 import { Colors } from '../../theme';
 import { mediumHochladen } from './hochladen';
 import { Stile } from './stil';
+import { YoutubeArt, YoutubeWahl } from './youtubewahl';
 
 /**
  * Der Szenen-Baukasten (Punkt 749): eine eigene Szene aus drei Ebenen.
@@ -92,7 +93,7 @@ export function BeamerBaukasten({
   /** Die Szene liegt beim Hub - mit der Kennung, die er ihr gab. */
   onGespeichert?: (szene: EigeneSzene) => void;
   /** Der Hub holt eine Datei von einer Adresse; der Stand steht in `sicht.laden`. */
-  onLaden: (adresse: string) => Promise<boolean>;
+  onLaden: (adresse: string, minuten?: number) => Promise<boolean>;
   onLadenAbbrechen: () => void;
   onFertig: () => void;
   styles: Stile;
@@ -127,13 +128,24 @@ export function BeamerBaukasten({
   // Ein Fehler des Hubs zählt nur, wenn er auf etwas folgt, das hier
   // gedrückt wurde - sonst stünde beim Öffnen noch die Meldung von vorhin.
   const [gefragt, setGefragt] = useState(false);
+  const youtube = szene.hintergrund.art === 'video' ? youtubeKennung(szene.hintergrund.wert) : null;
+  // Ein YouTube-Video wird heruntergeladen, wenn nichts anderes gewählt
+  // ist. Eine Szene, die schon über YouTube spielt, bleibt dabei - wer
+  // sie nur umbenennt, soll nicht plötzlich einen Download auslösen.
+  const [youtubeArt, setYoutubeArt] = useState<YoutubeArt>(
+    start && youtubeKennung(start.hintergrund.wert) ? 'strom' : 'laden'
+  );
+  const [youtubeMinuten, setYoutubeMinuten] = useState(10);
   const adresseLaden = async (danachSpeichern: boolean) => {
-    const adresse = szene.hintergrund.wert.trim();
+    // Bei YouTube die kurze Form: So nennt sie auch der Hub im Ladestand,
+    // und daran erkennt die Seite, dass ihr Auftrag fertig ist.
+    const adresse = youtube ? `https://youtu.be/${youtube}` : szene.hintergrund.wert.trim();
     setGefragt(true);
-    if (await onLaden(adresse)) setZiel({ adresse, speichern: danachSpeichern });
+    if (await onLaden(adresse, youtube ? youtubeMinuten : undefined)) {
+      setZiel({ adresse, speichern: danachSpeichern });
+    }
   };
   const meldungJetzt = fehler ?? (gefragt && hubFehler ? hubFehler : null);
-  const youtube = szene.hintergrund.art === 'video' ? youtubeKennung(szene.hintergrund.wert) : null;
 
   // Der Hub ist fertig: Aus der Adresse wird die geladene Datei.
   useEffect(() => {
@@ -170,9 +182,10 @@ export function BeamerBaukasten({
       return;
     }
     setFehler(null);
-    // YouTube spielt der Beamer selbst, im eingebetteten Player: Dort
-    // gibt es nichts zu laden. Gespeichert wird die kurze Form der Adresse.
-    if (youtube) {
+    // «Über YouTube abspielen»: Der Beamer spielt es selbst, im
+    // eingebetteten Player - dort gibt es nichts zu laden. Gespeichert
+    // wird die kurze Form der Adresse. Sonst holt der Hub das Video.
+    if (youtube && youtubeArt === 'strom') {
       await ablegen({ ...szene, hintergrund: { ...szene.hintergrund, wert: `https://youtu.be/${youtube}` } });
       return;
     }
@@ -340,11 +353,27 @@ export function BeamerBaukasten({
                 <Text style={styles.knopfText}>Abbrechen</Text>
               </Pressable>
             ) : youtube ? (
-              <Text style={styles.klein}>
-                YouTube-Video: Der Beamer spielt es direkt über YouTube. Dafür braucht er Internet, YouTube kann
-                Werbung davorsetzen, und manche Videos erlauben das Einbetten nicht - das steht dann rot auf der
-                Hauptseite.
-              </Text>
+              <>
+                <YoutubeWahl
+                  art={youtubeArt}
+                  minuten={youtubeMinuten}
+                  onArt={setYoutubeArt}
+                  onMinuten={setYoutubeMinuten}
+                  styles={styles}
+                />
+                {youtubeArt === 'laden' ? (
+                  <Pressable
+                    onPress={() => void adresseLaden(false)}
+                    disabled={laeuft}
+                    accessibilityRole="button"
+                    accessibilityLabel="YouTube-Video herunterladen"
+                    style={({ pressed }) => [styles.knopf, pressed && { opacity: 0.6 }]}
+                  >
+                    <Ionicons name="cloud-download-outline" size={18} color={colors.ink} />
+                    <Text style={styles.knopfText}>Herunterladen</Text>
+                  </Pressable>
+                ) : null}
+              </>
             ) : /^https?:\/\//.test(szene.hintergrund.wert) ? (
               <Pressable
                 onPress={() => void adresseLaden(false)}

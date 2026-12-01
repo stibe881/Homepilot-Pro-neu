@@ -43,6 +43,13 @@ nintendo = ["pynintendoparental>=2.6"]
 # Beamer-Ambiente (Punkt 749): ADB über WLAN zum XGIMI, reines Python -
 # kein adb-Programm im Abbild.
 xgimi = ["adb-shell[async]>=0.4"]
+# YouTube-Videos für den Beamer als Datei holen (Punkt 749). Bewusst ohne
+# obere Grenze: YouTube sperrt yt-dlp regelmässig aus, und nur die neuste
+# Fassung kommt wieder hinein - jeder Bau des Abbilds holt sie. «default»
+# bringt die Skripte mit, die YouTubes Rätsel lösen (yt-dlp-ejs); «deno»
+# ist die JavaScript-Laufzeit, die sie ausführt (als fertiges Programm im
+# Rad, kein apt und kein Download beim Bau).
+youtube = ["yt-dlp[default]", "deno"]
 ring = ["ring-doorbell>=0.9"]
 # Tuya-Geräte lokal im eigenen Netz (Lampen, Steckdosen, Projektoren).
 tuya = ["tinytuya>=1.17"]

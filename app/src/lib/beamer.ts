@@ -637,6 +637,8 @@ export interface Ladestand {
   gesamt: number;
   fehler: string;
   datei: string;
+  /** Was gerade geschieht, wenn es keine Bytes zu zählen gibt (YouTube). */
+  phase?: string;
 }
 
 /** Eine Dateigrösse zum Lesen (rein, testbar): «480 MB», «1,4 GB». */
@@ -654,7 +656,10 @@ export function ladeText(laden: Ladestand | null | undefined): string {
       const anteil = Math.min(100, Math.round((laden.bytes / laden.gesamt) * 100));
       return `Lädt … ${groesseText(laden.bytes)} von ${groesseText(laden.gesamt)} (${anteil} %)`;
     }
-    return laden.bytes > 0 ? `Lädt … ${groesseText(laden.bytes)}` : 'Verbinde …';
+    if (laden.bytes > 0) return `Lädt … ${groesseText(laden.bytes)}`;
+    // Beim Zuschneiden eines YouTube-Videos gibt es nichts zu zählen -
+    // «Verbinde …» wäre nach drei Minuten gelogen.
+    return laden.phase || 'Verbinde …';
   }
   if (laden.fehler) return laden.fehler;
   return laden.datei ? 'Geladen.' : '';

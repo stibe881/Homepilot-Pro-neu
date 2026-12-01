@@ -237,12 +237,56 @@ Dazu zwei Dinge, die die Anzeige seither selbst besser macht:
 
 ## YouTube
 
-Die langen Stimmungsvideos liegen fast alle bei YouTube. Herunterladen
-lässt sich von dort nichts - es gibt keine Datei, und YouTube erlaubt es
-nicht. Eine **YouTube-Adresse** (`youtu.be/…`, `youtube.com/watch?v=…`)
-geht trotzdem, überall wo eine Video-Adresse hingehört: Der Beamer spielt
-sie im eingebetteten YouTube-Player, der wie ein Video unter der Leinwand
-liegt (`app/src/beamer/youtube.ts`). Rahmen und Partikel bleiben darüber.
+Die langen Stimmungsvideos liegen fast alle bei YouTube. Eine
+**YouTube-Adresse** (`youtu.be/…`, `youtube.com/watch?v=…`) geht überall,
+wo eine Video-Adresse hingehört - auf zwei Wegen, zwischen denen die App
+wählen lässt:
+
+### Herunterladen (die Vorgabe)
+
+Der Hub holt **die ersten Minuten** (5, 10, 20 oder 30; höchstens 60) in
+1080p und legt sie als Datei ab. Danach läuft das Video wie jede andere
+Aufnahme: ohne Internet, ohne Werbung, in voller Güte und in nahtloser
+Schleife. Nur ein Stück, weil diese Videos oft zehn Stunden dauern - zehn
+Stunden in 1080p sind fünfzehn Gigabyte, und für eine Schleife reichen
+Minuten.
+
+Code: `hub/homepilot/integrations/youtube.py` (mit `yt-dlp`, Extra
+`youtube`, im Abbild dabei; das Zuschneiden macht ffmpeg), die Regeln in
+`core/beamer.py` (`YOUTUBE_FORMAT`, `youtube_absage`).
+
+- **Welche Fassung:** höchstens 1080 Zeilen - mehr zeigt der Halo+ nicht,
+  müsste es aber entschlüsseln - und zuerst H.264, das sein Rechner von
+  sich aus kann.
+- **Das widerspricht den Nutzungsbedingungen von YouTube.** Das ist eine
+  Entscheidung des Haushalts, nicht des Codes; sie ist am 1. Dezember
+  gefallen, nachdem der eingebettete Player am Beamer schlecht aussah und
+  immer wieder nachlud.
+- **Es kann von heute auf morgen aufhören.** YouTube sperrt `yt-dlp`
+  regelmässig aus, und `yt-dlp` zieht nach. Darum hat das Paket keine
+  obere Grenze: Jeder Bau des Abbilds («Update») holt die neuste Fassung.
+  Geht ein Download plötzlich nicht mehr, ist ein Update der erste
+  Versuch.
+- **«YouTube verlangt eine Anmeldung («kein Roboter»)»**: YouTube traut
+  dem Anschluss gerade nicht. Später noch einmal versuchen - oder das
+  Video über den Player abspielen.
+- `yt-dlp` braucht für YouTube eine JavaScript-Laufzeit (Deno, als Paket
+  `deno` mit installiert). Gibt es für die Bauart des Hub-Rechners kein
+  fertiges Rad, fehlt sie: Dann liefert YouTube weniger Fassungen oder
+  keine. `docker exec homepilot-hub deno --version` zeigt, ob sie da ist.
+
+**Geprüft:** das Zuschneiden, Ablegen, Abbrechen und Aufräumen gegen ein
+Testvideo, die Installation der Pakete in einer frischen Umgebung, und
+dass `yt-dlp` die Fassungen des Videos sieht. **Nicht geprüft:** ein
+ganzer Download von YouTube - aus der Umgebung, in der das gebaut wurde,
+verlangt YouTube die Anmeldung. Vom Anschluss im Haus aus ist das der
+Normalfall, der funktioniert; gesehen hat es noch niemand.
+
+### Über YouTube abspielen
+
+Der Beamer spielt die Adresse im eingebetteten YouTube-Player, der wie
+ein Video unter der Leinwand liegt (`app/src/beamer/youtube.ts`). Rahmen
+und Partikel bleiben darüber. Nichts wird gespeichert.
 
 Was das kostet, verglichen mit einer geladenen Datei:
 

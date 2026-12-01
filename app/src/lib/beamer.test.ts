@@ -317,6 +317,9 @@ describe('echte Aufnahmen', () => {
     expect(ladeText({ ...ruhe, laeuft: true, bytes: 120 * 1024 * 1024, gesamt: 480 * 1024 * 1024 })).toBe(
       'Lädt … 120 MB von 480 MB (25 %)'
     );
+    expect(ladeText({ ...ruhe, laeuft: true, phase: 'Holt die ersten 10 Minuten von YouTube …' })).toBe(
+      'Holt die ersten 10 Minuten von YouTube …'
+    );
     // Manche Server nennen die Grösse nicht.
     expect(ladeText({ ...ruhe, laeuft: true, bytes: 50 * 1024 * 1024 })).toBe('Lädt … 50 MB');
     expect(ladeText({ ...ruhe, fehler: 'Die Adresse antwortet mit 404 statt mit der Datei.' })).toBe(
