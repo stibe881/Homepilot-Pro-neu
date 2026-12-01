@@ -20,9 +20,10 @@
 import { youtubeEinbettung, youtubeFehlerText, youtubeKennung } from '../lib/beamer';
 
 const HERKUNFT = /^https:\/\/www\.youtube(-nocookie)?\.com$/;
-/** Der Player meldet seinen Zustand als Zahl: 1 läuft, 2 hält an. */
+/** Der Player meldet seinen Zustand als Zahl: 1 läuft, 2 hält an, 3 lädt nach. */
 const LAEUFT = 1;
 const PAUSE = 2;
+const PUFFERT = 3;
 
 export class Youtubeschicht {
   private rahmen: HTMLIFrameElement | null = null;
@@ -32,6 +33,12 @@ export class Youtubeschicht {
   /** Der Browser hielt das Video an, als der Ton kam - bis zum Tastendruck stumm. */
   private gesperrt = false;
   private tonSeit = 0;
+  /** Die Güte, die YouTube gerade liefert («hd1080», «large» …). */
+  private guete = '';
+  private moeglich: string[] = [];
+  /** Wie oft der Player nachladen musste, nachdem er einmal lief. */
+  private stockt = 0;
+  private lief = false;
   kaputt = false;
 
   constructor(
@@ -56,6 +63,10 @@ export class Youtubeschicht {
     this.kaputt = false;
     this.gesperrt = false;
     this.laut = -1;
+    this.guete = '';
+    this.moeglich = [];
+    this.stockt = 0;
+    this.lief = false;
     const rahmen = document.createElement('iframe');
     rahmen.src = youtubeEinbettung(kennung, window.location.origin);
     rahmen.allow = 'autoplay; encrypted-media';
@@ -82,6 +93,12 @@ export class Youtubeschicht {
   entfernen(): void {
     this.ende();
     window.removeEventListener('message', this.hoeren);
+  }
+
+  /** Was YouTube gerade liefert - für die Auskunft in der App. */
+  stand(): Record<string, unknown> | null {
+    if (!this.rahmen) return null;
+    return { art: 'youtube', guete: this.guete, moeglich: this.moeglich.slice(0, 8), stockt: this.stockt };
   }
 
   /** Nach einem Tastendruck darf der Ton, den der Browser verweigert hatte. */
@@ -131,14 +148,28 @@ export class Youtubeschicht {
       // schwarz, und der Hub erfuhr nichts.
       this.befehl('addEventListener', ['onStateChange']);
       this.befehl('addEventListener', ['onError']);
+      // Ein Beamer mit 1080 Zeilen braucht nicht mehr - und an 4K
+      // verschluckt sich sein Rechner. Ob YouTube den Wunsch beachtet,
+      // ist nicht zugesagt; die gelieferte Güte steht in der Auskunft.
+      this.befehl('setPlaybackQualityRange', ['hd1080', 'hd1080']);
       // Für den Fall, dass der Browser nicht von selbst losspielt.
       this.befehl('playVideo');
     } else if (daten?.event === 'onError') {
       this.kaputt = true;
       this.melden(youtubeFehlerText(typeof daten.info === 'number' ? daten.info : null));
+    } else if (daten?.event === 'infoDelivery' && daten.info && typeof daten.info === 'object') {
+      // Der Player erzählt laufend von sich; hier interessiert, was er liefert.
+      const info = daten.info as { playbackQuality?: unknown; availableQualityLevels?: unknown };
+      if (typeof info.playbackQuality === 'string') this.guete = info.playbackQuality;
+      if (Array.isArray(info.availableQualityLevels)) {
+        this.moeglich = info.availableQualityLevels.filter((g): g is string => typeof g === 'string');
+      }
     } else if (daten?.event === 'onStateChange') {
       if (daten.info === LAEUFT) {
+        this.lief = true;
         this.melden('');
+      } else if (daten.info === PUFFERT && this.lief) {
+        this.stockt += 1;
       } else if (daten.info === PAUSE && this.laut > 0 && performance.now() - this.tonSeit < 3000) {
         // Der Browser hat das Video angehalten, weil es ohne Erlaubnis
         // Ton machen wollte. Lieber stumm weiter als stehen bleiben - der

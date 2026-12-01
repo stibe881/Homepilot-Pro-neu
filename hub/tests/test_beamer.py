@@ -272,3 +272,28 @@ def test_the_display_may_only_say_whether_its_video_plays():
     assert beamer.anzeige_meldung_lesen("film") is None
     assert len(beamer.anzeige_meldung_lesen({"film": "x" * 5000})) == 300
     assert beamer.anzeige_meldung_lesen({"film": "eine\n  Zeile"}) == "eine Zeile"
+
+
+def test_the_display_reports_what_it_really_plays_and_nothing_else_gets_through():
+    stand = beamer.anzeige_stand_lesen({"stand": {
+        "breit": 960, "hoch": 540, "dichte": 2, "herkunft": "homepilot.example.ch", "schaerfe": 0.66,
+        "film": {"art": "datei", "breit": 3840, "hoch": 2160, "bilder": 9000, "verloren": 1800, "stockt": 7},
+        "fremd": "<script>",
+    }})
+    assert stand == {
+        "breit": 960, "hoch": 540, "dichte": 2.0, "herkunft": "homepilot.example.ch", "schaerfe": 0.66,
+        "film": {
+            "art": "datei", "breit": 3840, "hoch": 2160, "bilder": 9000, "verloren": 1800, "stockt": 7,
+            "guete": "", "moeglich": [],
+        },
+    }
+    youtube = beamer.anzeige_stand_lesen({"stand": {"film": {
+        "art": "youtube", "guete": "large<b>", "moeglich": ["hd2160", "hd1080", 5], "stockt": "viel",
+    }}})
+    assert youtube["film"]["guete"] == "largeb"
+    assert youtube["film"]["moeglich"] == ["hd2160", "hd1080", "5"]
+    assert youtube["film"]["stockt"] == 0
+    # Unbekannte Art, kein Stand, ein Lebenszeichen: nichts.
+    assert beamer.anzeige_stand_lesen({"stand": {"film": {"art": "anderes"}}})["film"] is None
+    assert beamer.anzeige_stand_lesen({"film": "x"}) is None
+    assert beamer.anzeige_stand_lesen("ping") is None

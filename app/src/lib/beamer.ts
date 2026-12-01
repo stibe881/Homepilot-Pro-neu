@@ -463,6 +463,132 @@ export function youtubeFehlerText(code: number | null | undefined): string {
   return 'YouTube spielt dieses Video hier nicht ab.';
 }
 
+// ── Was die Anzeige leistet ────────────────────────────────────────────
+//
+// «Die Qualität ist sehr schlecht, obwohl es 4K-Videos sind, und es lädt
+// immer wieder.» Von aussen sieht man nicht, ob das am Video liegt, an der
+// Leitung oder am Rechner im Beamer. Die Anzeige misst es und meldet es
+// dem Hub; hier wird daraus ein Satz - und der Hinweis, was zu tun ist.
+
+/** Was die Anzeige am Beamer über sich meldet (siehe `anzeige_stand_lesen` im Hub). */
+export interface AnzeigeStand {
+  breit: number;
+  hoch: number;
+  dichte: number;
+  herkunft: string;
+  schaerfe: number;
+  film: {
+    art: 'datei' | 'youtube';
+    breit: number;
+    hoch: number;
+    bilder: number;
+    verloren: number;
+    stockt: number;
+    guete: string;
+    moeglich: string[];
+  } | null;
+}
+
+const YOUTUBE_ZEILEN: Record<string, number> = {
+  tiny: 144,
+  small: 240,
+  medium: 360,
+  large: 480,
+  hd720: 720,
+  hd1080: 1080,
+  hd1440: 1440,
+  hd2160: 2160,
+  highres: 4320,
+};
+
+/** YouTubes Namen für die Güte als Zeilenzahl - oder null (rein, testbar). */
+export function youtubeZeilen(guete: string): number | null {
+  return YOUTUBE_ZEILEN[guete] ?? null;
+}
+
+/** Liegt diese Adresse im eigenen Netz? (rein, testbar) */
+export function imHeimnetz(herkunft: string): boolean {
+  const host = herkunft.replace(/:\d+$/, '');
+  return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.|localhost$|\[?f[cd])/i.test(host) || host.endsWith('.local');
+}
+
+/**
+ * Die Auskunft für die Karte oben im Reiter (rein, testbar).
+ *
+ * `zeile` sagt, was ist; `hinweise` sagen, was man tun kann - nur die, die
+ * zu den Zahlen passen. Ein Beamer mit 1080 Zeilen zeigt von einem
+ * 4K-Video ein Viertel der Bildpunkte, muss aber alle entschlüsseln: Das
+ * ist der häufigste Grund für «schlecht und ruckelig».
+ */
+export function anzeigeAuskunft(stand: AnzeigeStand | null | undefined): { zeile: string; hinweise: string[] } | null {
+  if (!stand || !stand.breit || !stand.hoch) return null;
+  const bildBreit = Math.round(stand.breit * stand.dichte);
+  const bildHoch = Math.round(stand.hoch * stand.dichte);
+  const teile = [`Anzeige ${bildBreit} × ${bildHoch}`];
+  const hinweise: string[] = [];
+  const film = stand.film;
+
+  if (bildHoch < 1000) {
+    hinweise.push(
+      `Der Browser am Beamer zeichnet nur ${bildBreit} × ${bildHoch} Bildpunkte. Das liegt an seiner ` +
+        'Einstellung (Zoom oder Skalierung), nicht am Video - und mehr kommt so nicht an die Wand.'
+    );
+  }
+
+  if (film?.art === 'datei' && film.hoch > 0) {
+    teile.push(`Video ${film.breit} × ${film.hoch}`);
+    const anteil = film.bilder > 200 ? film.verloren / film.bilder : 0;
+    if (anteil >= 0.01) teile.push(`${Math.round(anteil * 100)} % der Bilder ausgelassen`);
+    if (film.stockt > 0) teile.push(`${film.stockt}-mal gestockt`);
+    if (film.hoch > bildHoch * 1.3) {
+      hinweise.push(
+        `Das Video hat mehr Bildpunkte, als die Anzeige zeigen kann (${bildBreit} × ${bildHoch}). Der Beamer ` +
+          'muss trotzdem alle entschlüsseln. Dasselbe Video in 1080p sieht an der Wand gleich aus, lädt ' +
+          'viermal schneller und läuft flüssiger.'
+      );
+    }
+    if (anteil >= 0.08) {
+      hinweise.push(
+        'Der Rechner im Beamer kommt mit diesem Video nicht nach und lässt Bilder aus. Weniger Bildpunkte ' +
+          '(1080p) oder MP4 mit H.264 statt HEVC oder AV1 helfen.'
+      );
+    }
+    if (film.stockt >= 3) {
+      hinweise.push(
+        imHeimnetz(stand.herkunft)
+          ? 'Das Video stockt beim Laden: Das WLAN am Beamer ist für diese Datei zu langsam. Ein kleineres Video (1080p) hilft.'
+          : `Das Video stockt beim Laden, und der Beamer holt es über «${stand.herkunft}» - den Umweg über die ` +
+              'Adresse von aussen. Unter «Beamer einrichten» bei «Adresse des Hubs, wie der Beamer ihn ' +
+              'erreicht» die Adresse im Heimnetz eintragen (http://…:8123) und die Szene neu starten.'
+      );
+    }
+  } else if (film?.art === 'youtube') {
+    const zeilen = youtubeZeilen(film.guete);
+    teile.push(zeilen ? `YouTube liefert ${zeilen}p` : 'YouTube');
+    if (film.stockt > 0) teile.push(`${film.stockt}-mal nachgeladen`);
+    const hoechste = Math.max(0, ...film.moeglich.map((g) => youtubeZeilen(g) ?? 0));
+    if (zeilen && zeilen < 1080 && hoechste >= 1080) {
+      hinweise.push(
+        `YouTube liefert gerade nur ${zeilen}p, obwohl das Video mehr hätte. Das entscheidet YouTube nach ` +
+          'Leitung und Gerät; erzwingen lässt es sich von hier nicht.'
+      );
+    }
+    if (film.stockt >= 3) {
+      hinweise.push(
+        'YouTube lädt immer wieder nach: Leitung oder Rechner des Beamers kommen mit dem Strom nicht mit, ' +
+          'und YouTube senkt dann die Güte.'
+      );
+    }
+    if (hinweise.length > 0) {
+      hinweise.push(
+        'Verlässlich gut wird es nur mit einer Datei beim Hub (1080p, MP4): kein Strom aus dem Netz, keine ' +
+          'Werbung, nahtlose Schleife.'
+      );
+    }
+  }
+  return { zeile: teile.join(' · '), hinweise };
+}
+
 /** So lange blendet das Ende einer Schleife in ihren Anfang über. */
 export const BLENDE_SEKUNDEN = 1.5;
 
@@ -598,6 +724,8 @@ export interface BeamerSicht {
   laden?: Ladestand;
   /** Warum die Anzeige am Beamer ihr Video nicht abspielt - oder leer. */
   anzeige_fehler?: string;
+  /** Was die Anzeige gerade leistet - null ohne verbundene Anzeige. */
+  anzeige_stand?: AnzeigeStand | null;
   adresse: string | null;
   anzeigen: number;
   reset_offen: boolean;

@@ -266,6 +266,55 @@ def anzeige_meldung_lesen(roh: Any) -> str | None:
     return re.sub(r"\s+", " ", str(text or "")).strip()[:300]
 
 
+def anzeige_stand_lesen(roh: Any) -> dict[str, Any] | None:
+    """Was die Anzeige über ihre Leistung meldet, bereinigt (rein, testbar).
+
+    Der Anlass: «Die Qualität ist sehr schlecht, obwohl es 4K-Videos sind,
+    und es lädt immer wieder.» Ob es am Video, an der Leitung oder am
+    Rechner im Beamer liegt, weiss nur die Anzeige selbst. Sie meldet
+    Bildgrösse, die echte Auflösung des Videos, ausgelassene Bilder und wie
+    oft es stockte; hier bleibt davon nur stehen, was Zahl oder kurzer Text
+    ist. ``None``: keine Meldung dieser Art.
+    """
+    if not isinstance(roh, dict) or not isinstance(roh.get("stand"), dict):
+        return None
+    stand = roh["stand"]
+
+    def zahl(quelle: dict[str, Any], name: str, hoechstens: float) -> float:
+        try:
+            wert = float(quelle.get(name) or 0)
+        except (TypeError, ValueError):
+            return 0.0
+        return max(0.0, min(hoechstens, wert)) if wert == wert else 0.0
+
+    def text(wert: Any, laenge: int = 60) -> str:
+        return re.sub(r"[^A-Za-z0-9.:_\-\[\]]", "", str(wert or ""))[:laenge]
+
+    raus: dict[str, Any] = {
+        "breit": int(zahl(stand, "breit", 20000)),
+        "hoch": int(zahl(stand, "hoch", 20000)),
+        "dichte": round(zahl(stand, "dichte", 10) or 1.0, 2),
+        "herkunft": text(stand.get("herkunft"), 120),
+        "schaerfe": round(zahl(stand, "schaerfe", 1) or 1.0, 2),
+        "film": None,
+    }
+    film = stand.get("film")
+    if isinstance(film, dict) and film.get("art") in ("datei", "youtube"):
+        raus["film"] = {
+            "art": film["art"],
+            "breit": int(zahl(film, "breit", 20000)),
+            "hoch": int(zahl(film, "hoch", 20000)),
+            "bilder": int(zahl(film, "bilder", 1e12)),
+            "verloren": int(zahl(film, "verloren", 1e12)),
+            "stockt": int(zahl(film, "stockt", 1e6)),
+            "guete": text(film.get("guete"), 20),
+            "moeglich": [text(g, 20) for g in film.get("moeglich", [])][:8]
+            if isinstance(film.get("moeglich"), list)
+            else [],
+        }
+    return raus
+
+
 def lade_name(adresse: str) -> str:
     """Ein Dateiname aus der Adresse, ungefährlich gemacht (rein, testbar)."""
     letzter = urlsplit(adresse).path.rstrip("/").rsplit("/", 1)[-1].rsplit(".", 1)[0]

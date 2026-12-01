@@ -123,6 +123,8 @@ class Beamerdienst:
         self._pause = 2.0
         #: Warum die Anzeige ihr Video nicht abspielen kann - oder leer.
         self._anzeige_fehler = ""
+        #: Was die Anzeige zuletzt über ihre Leistung meldete - oder None.
+        self._anzeige_stand: dict[str, Any] | None = None
         #: Die Aufnahme, die gerade von einer Adresse geladen wird.
         self._laden: dict[str, Any] = lade_ruhe()
         self._lade_task: asyncio.Task[None] | None = None
@@ -398,6 +400,13 @@ class Beamerdienst:
         des Beamers nicht kennt, scheitert erst dort - und der Hub erfuhr
         es nie.
         """
+        stand = beamer.anzeige_stand_lesen(roh)
+        if stand is not None:
+            # Ohne Meldung an die App: Die Zahlen kommen alle paar Sekunden,
+            # und jede Meldung schickte den ganzen Zustand zurück an die
+            # Wand. Die App holt sie mit ihrem eigenen Takt.
+            self._anzeige_stand = stand
+            return
         text = beamer.anzeige_meldung_lesen(roh)
         if text is None or text == self._anzeige_fehler:
             return
@@ -473,6 +482,7 @@ class Beamerdienst:
             "medien": self.medien(),
             "laden": dict(self._laden),
             "anzeige_fehler": self._anzeige_fehler,
+            "anzeige_stand": self._anzeige_stand if self.anzeigen > 0 else None,
             "adresse": self.adresse(),
             "anzeigen": self.anzeigen,
             "reset_offen": self._reset_offen,

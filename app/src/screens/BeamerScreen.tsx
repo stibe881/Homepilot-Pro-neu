@@ -13,6 +13,7 @@ import { useTakt } from '../hooks/useTakt';
 import {
   Aufnahme,
   BeamerZustand,
+  anzeigeAuskunft,
   EigeneSzene,
   EIGEN_PREFIX,
   KATEGORIEN,
@@ -149,6 +150,11 @@ export function BeamerScreen({
     // Schlüssel der Anzeige - den kennt der Reiter nur als Teil der Adresse.
     medienAdresse(wert, settings.url, (sicht.adresse ?? '').split('#key=')[1] ?? '');
 
+  const auskunft = anzeigeAuskunft(sicht.anzeige_stand);
+  // Läuft die Szene mit einem Video an der Wand, spielt die Vorschau es
+  // nicht ein zweites Mal: Zwei Ströme desselben 4K-Videos teilen sich die
+  // Leitung, und der am Beamer stockt.
+  const vorschauRuht = laeuft && eigene?.hintergrund.art === 'video';
   const vorschau: BeamerZustand | null = szene
     ? {
         ...zustand,
@@ -317,6 +323,18 @@ export function BeamerScreen({
             Der Beamer spielt das Video nicht: {sicht.anzeige_fehler}
           </Text>
         ) : null}
+        {zustand.aktiv && auskunft ? (
+          // Gemessen von der Anzeige selbst: was sie wirklich zeigt, und
+          // was zu tun ist, wenn es schlecht aussieht oder stockt.
+          <View style={{ gap: 4 }}>
+            <Text style={styles.klein}>{auskunft.zeile}</Text>
+            {auskunft.hinweise.map((hinweis) => (
+              <Text key={hinweis} style={[styles.leise, { color: colors.warnInk }]}>
+                {hinweis}
+              </Text>
+            ))}
+          </View>
+        ) : null}
         {!sicht.eingerichtet ? (
           <Text style={styles.leise}>
             Noch kein Beamer eingerichtet - die Szenen laufen trotzdem in jedem Browser, der die
@@ -424,7 +442,22 @@ export function BeamerScreen({
 
       {szene && vorschau ? (
         <Card style={styles.karte}>
-          <BeamerVorschau zustand={vorschau} medium={medium} farben={szene.farben} icon={szene.icon} />
+          {vorschauRuht ? (
+            <LinearGradient
+              colors={szene.farben}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={{ borderRadius: 18, padding: 18, alignItems: 'center', gap: 6 }}
+            >
+              <Ionicons name="film-outline" size={26} color="rgba(255,255,255,0.92)" />
+              <Text style={styles.szeneName}>Läuft am Beamer</Text>
+              <Text style={[styles.szeneKurz, { textAlign: 'center' }]}>
+                Die Vorschau ruht, damit sie dem Beamer keine Leitung wegnimmt.
+              </Text>
+            </LinearGradient>
+          ) : (
+            <BeamerVorschau zustand={vorschau} medium={medium} farben={szene.farben} icon={szene.icon} />
+          )}
           <View>
             <Text style={styles.kartenTitel}>{szene.name}</Text>
             <Text style={styles.leise}>{szene.kurz}</Text>

@@ -1,10 +1,12 @@
 import {
+  AnzeigeStand,
   ECKEN_STANDARD,
   EIGEN_PREFIX,
   Ecken,
   EigeneSzene,
   KATEGORIEN,
   SZENEN,
+  anzeigeAuskunft,
   anzeigeSchluessel,
   ausEigener,
   ausblendAnteil,
@@ -12,6 +14,7 @@ import {
   filmFehlerText,
   fuellen,
   groesseText,
+  imHeimnetz,
   istAnzeige,
   istStandbild,
   ladeText,
@@ -389,5 +392,76 @@ describe('YouTube', () => {
   it('nennt eine eigene Szene mit YouTube-Adresse auch so', () => {
     const szene = ausEigener({ ...eigene, hintergrund: { art: 'video', wert: 'https://youtu.be/_7bhJYTi5e0' } });
     expect(szene.kurz).toBe('YouTube-Video');
+  });
+});
+
+describe('was die Anzeige leistet', () => {
+  const stand = (mehr: Partial<AnzeigeStand> = {}, film: Partial<NonNullable<AnzeigeStand['film']>> | null = null): AnzeigeStand => ({
+    breit: 1920,
+    hoch: 1080,
+    dichte: 1,
+    herkunft: '10.10.1.5:8123',
+    schaerfe: 1,
+    film: film
+      ? { art: 'datei', breit: 1920, hoch: 1080, bilder: 9000, verloren: 0, stockt: 0, guete: '', moeglich: [], ...film }
+      : null,
+    ...mehr,
+  });
+
+  it('sagt nichts, solange keine Anzeige etwas gemeldet hat', () => {
+    expect(anzeigeAuskunft(null)).toBeNull();
+    expect(anzeigeAuskunft(stand({ breit: 0 }))).toBeNull();
+  });
+
+  it('ist bei einem Video in der Grösse der Anzeige still zufrieden', () => {
+    expect(anzeigeAuskunft(stand({}, {}))).toEqual({ zeile: 'Anzeige 1920 × 1080 · Video 1920 × 1080', hinweise: [] });
+  });
+
+  it('rät bei 4K auf einem Beamer mit 1080 Zeilen zu 1080p', () => {
+    const auskunft = anzeigeAuskunft(stand({}, { breit: 3840, hoch: 2160 }))!;
+    expect(auskunft.zeile).toBe('Anzeige 1920 × 1080 · Video 3840 × 2160');
+    expect(auskunft.hinweise).toHaveLength(1);
+    expect(auskunft.hinweise[0]).toContain('1080p');
+  });
+
+  it('nennt ausgelassene Bilder und sagt, dass der Rechner nicht nachkommt', () => {
+    const auskunft = anzeigeAuskunft(stand({}, { verloren: 1800 }))!;
+    expect(auskunft.zeile).toContain('20 % der Bilder ausgelassen');
+    expect(auskunft.hinweise[0]).toContain('kommt mit diesem Video nicht nach');
+  });
+
+  it('zeigt beim Stocken auf den Umweg über die Adresse von aussen', () => {
+    const aussen = anzeigeAuskunft(stand({ herkunft: 'homepilot.example.ch' }, { stockt: 5 }))!;
+    expect(aussen.zeile).toContain('5-mal gestockt');
+    expect(aussen.hinweise[0]).toContain('«homepilot.example.ch»');
+    expect(aussen.hinweise[0]).toContain('Adresse im Heimnetz');
+    const innen = anzeigeAuskunft(stand({}, { stockt: 5 }))!;
+    expect(innen.hinweise[0]).toContain('WLAN am Beamer');
+  });
+
+  it('rechnet die Bildpunkte der Anzeige mit ihrer Dichte', () => {
+    expect(anzeigeAuskunft(stand({ breit: 960, hoch: 540, dichte: 2 }))!.zeile).toBe('Anzeige 1920 × 1080');
+    const klein = anzeigeAuskunft(stand({ breit: 960, hoch: 540, dichte: 1 }))!;
+    expect(klein.hinweise[0]).toContain('zeichnet nur 960 × 540');
+  });
+
+  it('sagt bei YouTube, was geliefert wird - und was verlässlich hilft', () => {
+    const gut = anzeigeAuskunft(stand({}, { art: 'youtube', guete: 'hd1080', moeglich: ['hd2160', 'hd1080'] }))!;
+    expect(gut).toEqual({ zeile: 'Anzeige 1920 × 1080 · YouTube liefert 1080p', hinweise: [] });
+    const schlecht = anzeigeAuskunft(
+      stand({}, { art: 'youtube', guete: 'large', moeglich: ['hd2160', 'hd1080', 'large'], stockt: 4 })
+    )!;
+    expect(schlecht.zeile).toBe('Anzeige 1920 × 1080 · YouTube liefert 480p · 4-mal nachgeladen');
+    expect(schlecht.hinweise).toHaveLength(3);
+    expect(schlecht.hinweise[2]).toContain('Datei beim Hub');
+  });
+
+  it('erkennt Adressen im eigenen Netz', () => {
+    for (const innen of ['10.10.1.5:8123', '192.168.1.10', '172.20.0.3:8123', 'localhost:8199', 'hub.local']) {
+      expect(imHeimnetz(innen)).toBe(true);
+    }
+    for (const aussen of ['homepilot.example.ch', '172.32.0.1', '8.8.8.8:443']) {
+      expect(imHeimnetz(aussen)).toBe(false);
+    }
   });
 });

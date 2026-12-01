@@ -23,6 +23,9 @@
 import { filmFehlerText, schleifenBlende } from '../lib/beamer';
 import { Youtubeschicht } from './youtube';
 
+/** So viele Sekunden vor dem Ende beginnt das zweite Exemplar zu laden. */
+const VORLAUF = 12;
+
 function neuesVideo(): HTMLVideoElement {
   const video = document.createElement('video');
   video.playsInline = true;
@@ -45,6 +48,10 @@ export class Filmschicht {
   private blendet = false;
   /** Der Browser liess den Ton nicht von selbst zu - bis zum Tastendruck. */
   private gesperrt = false;
+  /** Wie oft das laufende Video auf Daten warten musste. */
+  private stockt = 0;
+  private lief = false;
+
   /** Eine YouTube-Adresse spielt nicht als Datei, sondern im eingebetteten Player. */
   private youtube: Youtubeschicht;
   private aufYoutube = false;
@@ -74,7 +81,15 @@ export class Filmschicht {
     for (const video of [this.vorn, this.hinten]) {
       video.addEventListener('error', () => this.gescheitert(video));
       video.addEventListener('playing', () => {
-        if (video === this.vorn && this.adresse) this.melden('');
+        if (video === this.vorn && this.adresse) {
+          this.lief = true;
+          this.melden('');
+        }
+      });
+      // «waiting»: Der Puffer ist leer, das Bild steht. Gezählt erst, wenn
+      // es einmal lief - das Anlaufen selbst ist kein Stocken.
+      video.addEventListener('waiting', () => {
+        if (video === this.vorn && this.adresse && this.lief) this.stockt += 1;
       });
     }
   }
@@ -108,10 +123,15 @@ export class Filmschicht {
     this.dateiEnde();
     this.adresse = adresse;
     this.dateiKaputt = false;
-    for (const video of [this.vorn, this.hinten]) {
-      video.src = adresse;
-      video.loop = false;
-    }
+    this.stockt = 0;
+    this.lief = false;
+    // Nur das vordere Video lädt. Die erste Fassung gab beiden sofort die
+    // Adresse: Zwei Exemplare eines 4K-Videos luden gleichzeitig, teilten
+    // sich die Leitung und hielten zwei Dekoder besetzt - für eine
+    // Überblendung, die erst am Ende gebraucht wird. Das zweite bekommt
+    // seine Adresse jetzt kurz vorher (`VORLAUF`).
+    this.vorn.src = adresse;
+    this.vorn.loop = false;
     this.vorn.style.opacity = '1';
     this.vorn.style.zIndex = '1';
     this.hinten.style.zIndex = '2';
@@ -136,6 +156,29 @@ export class Filmschicht {
         video.load();
       }
     }
+  }
+
+  /**
+   * Was gerade wirklich spielt - für die Auskunft in der App.
+   *
+   * Der Anlass: «Die Qualität ist sehr schlecht, obwohl es 4K-Videos sind,
+   * und es lädt immer wieder.» Ob das am Video, an der Leitung oder am
+   * Rechner im Beamer liegt, sieht man von aussen nicht - hier wird es
+   * gemessen: die echte Auflösung, ausgelassene Bilder, wie oft es stockte.
+   */
+  stand(): Record<string, unknown> | null {
+    if (this.aufYoutube) return this.youtube.stand();
+    if (!this.adresse) return null;
+    const video = this.vorn;
+    const guete = video.getVideoPlaybackQuality?.();
+    return {
+      art: 'datei',
+      breit: video.videoWidth,
+      hoch: video.videoHeight,
+      bilder: guete?.totalVideoFrames ?? 0,
+      verloren: guete?.droppedVideoFrames ?? 0,
+      stockt: this.stockt,
+    };
   }
 
   /** Ganz weg: beim Abbau der Anzeige. */
@@ -179,6 +222,11 @@ export class Filmschicht {
 
     if (!this.blendet) {
       vorn.volume = stark;
+      if (!hinten.getAttribute('src') && vorn.duration - vorn.currentTime < VORLAUF) {
+        hinten.src = this.adresse;
+        hinten.loop = false;
+        hinten.load();
+      }
       if (anteil > 0 && hinten.readyState >= 2) {
         // Das zweite Exemplar läuft von vorn los, unsichtbar über dem ersten.
         this.blendet = true;
@@ -212,7 +260,9 @@ export class Filmschicht {
       this.vorn = hinten;
       this.hinten = vorn;
       this.blendet = false;
-      vorn.currentTime = 0;
+      // Das alte gibt seinen Dekoder frei, bis es wieder gebraucht wird.
+      vorn.removeAttribute('src');
+      vorn.load();
     }
   }
 

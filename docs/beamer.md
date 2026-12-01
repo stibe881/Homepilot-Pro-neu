@@ -193,6 +193,48 @@ Wand schwarz zu lassen:
   Eine eingebaute Szene zeigt dann ihre gezeichnete Fassung. MP4 mit
   H.264 geht überall.
 
+## Wenn das Bild schlecht ist oder das Video stockt
+
+Gemeldet am zweiten Abend: «Die Qualität ist sehr schlecht, obwohl es
+4K-Videos sind, und es lädt immer wieder.» Von aussen sieht man nicht, ob
+das am Video liegt, an der Leitung oder am Rechner im Beamer - darum
+**misst die Anzeige** und meldet es alle fünf Sekunden dem Hub. In der
+Karte oben im Reiter steht dann zum Beispiel:
+
+> Anzeige 1920 × 1080 · Video 3840 × 2160 · 18 % der Bilder ausgelassen ·
+> 5-mal gestockt
+
+und darunter nur die Hinweise, die zu den Zahlen passen
+(`anzeigeAuskunft` in `app/src/lib/beamer.ts`). Was die Zahlen heissen:
+
+- **Anzeige**: wie viele Bildpunkte der Browser am Beamer wirklich
+  zeichnet. Der Halo+ hat 1920 × 1080; steht hier weniger, bremst die
+  Einstellung des Browsers (Zoom, Skalierung), nicht das Video.
+- **Video**: die echte Auflösung der Datei. **4K nützt am Halo+ nichts**:
+  Er zeigt davon ein Viertel der Bildpunkte, muss aber alle
+  entschlüsseln. 1080p sieht an der Wand gleich aus, lädt viermal
+  schneller und läuft flüssiger.
+- **Bilder ausgelassen**: Der Rechner im Beamer kommt nicht nach.
+- **gestockt**: Der Puffer lief leer - die Leitung ist zu langsam. Holt
+  der Beamer die Datei über die Adresse von aussen (die App läuft über
+  einen Proxy), nennt der Hinweis den Ausweg: unter «Beamer einrichten»
+  die Adresse des Hubs im Heimnetz eintragen.
+- **YouTube liefert …p**: was YouTube gerade schickt. Das entscheidet
+  YouTube nach Leitung und Gerät; die Anzeige wünscht sich 1080p, zugesagt
+  ist das nicht.
+
+Dazu zwei Dinge, die die Anzeige seither selbst besser macht:
+
+- Das **zweite Exemplar** für die Überblendung lädt erst zwölf Sekunden
+  vor dem Ende, nicht mehr von Anfang an mit - zwei 4K-Videos teilten sich
+  sonst die Leitung und zwei Dekoder.
+- Ist eine Szene **nur Video** (kein Rahmen, keine Partikel, Schwarzwert
+  null), verschwindet die Leinwand darüber ganz, statt als durchsichtige
+  Fläche bei jedem Bild mit dem Video verrechnet zu werden. Ob das am
+  Beamer spürbar hilft, ist nicht gemessen.
+- Die **Vorschau** im Reiter spielt das Video nicht mit, solange es an
+  der Wand läuft.
+
 ## YouTube
 
 Die langen Stimmungsvideos liegen fast alle bei YouTube. Herunterladen

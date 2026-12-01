@@ -121,6 +121,12 @@ export class Maschine {
     this.schwarz = false;
   }
 
+  /** Die Leinwand zeigen oder ganz wegnehmen (nur bei Änderung angefasst). */
+  private sichtbar(an: boolean): void {
+    const wert = an ? 'visible' : 'hidden';
+    if (this.canvas.style.visibility !== wert) this.canvas.style.visibility = wert;
+  }
+
   /**
    * Das Video, das die Szene meint - ob es läuft oder nicht. Danach wird
    * geladen: Fragte das Laden stattdessen «läuft es?», würfe ein Video,
@@ -135,6 +141,11 @@ export class Maschine {
   /** Das Video, das unter der Leinwand wirklich spielt - oder null. */
   private aufnahme(z: BeamerZustand | null): { wert: string; ton?: boolean } | null {
     return this.film?.kaputt ? null : this.gemeint(z);
+  }
+
+  /** Was die Anzeige gerade leistet: Schärfe der Leinwand und das Video darunter. */
+  stand(): { schaerfe: number; film: Record<string, unknown> | null } {
+    return { schaerfe: STUFEN[this.stufe], film: this.film?.stand() ?? null };
   }
 
   /** Nach einem Tastendruck: Ton freigeben (Browser verlangen das). */
@@ -191,6 +202,7 @@ export class Maschine {
     this.letztes = jetzt;
 
     if (z?.kalibrieren) {
+      this.sichtbar(true);
       this.flaeche.style.opacity = '1';
       this.testbild(w, h);
       this.schwarz = false;
@@ -199,6 +211,7 @@ export class Maschine {
     if (!z?.aktiv || !this.maler) {
       // Nichts läuft: reines Schwarz, einmal gemalt - und dann Ruhe.
       if (!this.schwarz) {
+        this.sichtbar(true);
         g.globalCompositeOperation = 'source-over';
         g.globalAlpha = 1;
         g.fillStyle = '#000000';
@@ -244,73 +257,92 @@ export class Maschine {
     // Läuft eine echte Aufnahme, liegt sie unter der Leinwand: Dann wird
     // hier nichts gemalt, sondern freigeräumt, damit sie durchscheint.
     const filmt = this.aufnahme(z) !== null;
-    g.globalCompositeOperation = 'source-over';
-    g.globalAlpha = 1;
-    if (filmt) {
-      g.clearRect(0, 0, w, h);
-    } else {
-      if (!this.statisch) {
-        const [flaecheStatisch, gs] = flaeche(w, h);
-        gs.fillStyle = '#000';
-        gs.fillRect(0, 0, w, h);
-        maler.statisch?.({ ...bild, g: gs });
-        this.statisch = flaecheStatisch;
-      }
-      g.drawImage(this.statisch, 0, 0);
-      g.save();
-      maler.bewegt?.(bild);
-      g.restore();
-    }
-
     const wahlen: FeldWahl[] = maler.felder?.(bild) ?? [];
-    wahlen.forEach((wahl, i) => {
-      if (wahl.art === 'kein') return;
-      const schluessel = `${wahl.art}:${i}`;
-      let feld = this.felder.get(schluessel);
-      if (!feld) {
-        feld = new Partikelfeld(wahl.art, zufall(900 + i * 31));
-        this.felder.set(schluessel, feld);
-      }
-      feld.schritt(bild, wahl);
-      g.save();
-      feld.male(bild, wahl);
-      g.restore();
-    });
-
-    if (maler.davor) {
-      g.save();
-      maler.davor(bild);
-      g.restore();
-    }
-
     const art: RahmenArt = z.rahmen ? (z.eigene?.rahmen ?? szeneVon(z.szene)?.rahmen ?? 'kein') : 'kein';
-    if (art !== this.rahmenArt || (art !== 'kein' && !this.rahmen)) {
-      this.rahmenArt = art;
-      this.rahmen = rahmenMalen(art, w, h);
-    }
-    if (this.rahmen) g.drawImage(this.rahmen, 0, 0);
-    if (maler.schein) {
-      g.save();
-      maler.schein(bild);
-      g.restore();
-    }
-
-    // Der Schwarzwert: ein Hauch Grau über allem. Ein Beamer macht aus
-    // tiefem Schwarz gern ein Flimmern; leicht angehoben steht es ruhig.
-    if (z.schwarzwert > 0.004) {
+    // Ein Video ohne Rahmen, Partikel und Schwarzwert braucht die Leinwand
+    // gar nicht. Dann verschwindet sie ganz: Eine durchsichtige Fläche über
+    // dem Video zwingt den Beamer, beides sechzigmal in der Sekunde
+    // miteinander zu verrechnen, statt das Video auf dem kurzen Weg zu
+    // zeigen. Auf seinem schwachen Rechner kann das Bilder kosten - der
+    // Anlass war «die Qualität ist sehr schlecht, obwohl es 4K-Videos
+    // sind». Gemessen ist der Gewinn am Beamer nicht; geschadet hat das
+    // Weglassen im Browser nichts, und die Auskunft der Anzeige zeigt es.
+    const nurFilm =
+      filmt &&
+      art === 'kein' &&
+      wahlen.every((wahl) => wahl.art === 'kein') &&
+      !maler.davor &&
+      !maler.schein &&
+      z.schwarzwert <= 0.004;
+    this.sichtbar(!nurFilm);
+    if (!nurFilm) {
+      g.globalCompositeOperation = 'source-over';
+      g.globalAlpha = 1;
       if (filmt) {
-        // Über dem Video kann die Leinwand nichts dazuzählen - «lighter»
-        // auf durchsichtigem Grund ergäbe eine deckende graue Fläche.
-        // Ein Schleier aus Weiss hebt das Schwarz um denselben Betrag.
-        g.fillStyle = `rgba(255,255,255,${(z.schwarzwert * 90) / 255})`;
-        g.fillRect(0, 0, w, h);
+        g.clearRect(0, 0, w, h);
       } else {
-        g.globalCompositeOperation = 'lighter';
-        const grau = Math.round(z.schwarzwert * 90);
-        g.fillStyle = `rgb(${grau},${grau},${grau})`;
-        g.fillRect(0, 0, w, h);
-        g.globalCompositeOperation = 'source-over';
+        if (!this.statisch) {
+          const [flaecheStatisch, gs] = flaeche(w, h);
+          gs.fillStyle = '#000';
+          gs.fillRect(0, 0, w, h);
+          maler.statisch?.({ ...bild, g: gs });
+          this.statisch = flaecheStatisch;
+        }
+        g.drawImage(this.statisch, 0, 0);
+        g.save();
+        maler.bewegt?.(bild);
+        g.restore();
       }
+
+      wahlen.forEach((wahl, i) => {
+        if (wahl.art === 'kein') return;
+        const schluessel = `${wahl.art}:${i}`;
+        let feld = this.felder.get(schluessel);
+        if (!feld) {
+          feld = new Partikelfeld(wahl.art, zufall(900 + i * 31));
+          this.felder.set(schluessel, feld);
+        }
+        feld.schritt(bild, wahl);
+        g.save();
+        feld.male(bild, wahl);
+        g.restore();
+      });
+
+      if (maler.davor) {
+        g.save();
+        maler.davor(bild);
+        g.restore();
+      }
+
+      if (art !== this.rahmenArt || (art !== 'kein' && !this.rahmen)) {
+        this.rahmenArt = art;
+        this.rahmen = rahmenMalen(art, w, h);
+      }
+      if (this.rahmen) g.drawImage(this.rahmen, 0, 0);
+      if (maler.schein) {
+        g.save();
+        maler.schein(bild);
+        g.restore();
+      }
+
+      // Der Schwarzwert: ein Hauch Grau über allem. Ein Beamer macht aus
+      // tiefem Schwarz gern ein Flimmern; leicht angehoben steht es ruhig.
+      if (z.schwarzwert > 0.004) {
+        if (filmt) {
+          // Über dem Video kann die Leinwand nichts dazuzählen - «lighter»
+          // auf durchsichtigem Grund ergäbe eine deckende graue Fläche.
+          // Ein Schleier aus Weiss hebt das Schwarz um denselben Betrag.
+          g.fillStyle = `rgba(255,255,255,${(z.schwarzwert * 90) / 255})`;
+          g.fillRect(0, 0, w, h);
+        } else {
+          g.globalCompositeOperation = 'lighter';
+          const grau = Math.round(z.schwarzwert * 90);
+          g.fillStyle = `rgb(${grau},${grau},${grau})`;
+          g.fillRect(0, 0, w, h);
+          g.globalCompositeOperation = 'source-over';
+        }
+      }
+
     }
 
     // Helligkeit und Ausblenden über die Deckkraft der Leinwand - das
@@ -325,7 +357,9 @@ export class Maschine {
     this.gemessen += dt;
     if (this.bilder >= 120) {
       const schnitt = this.gemessen / this.bilder;
-      if (schnitt > 1 / 45 && this.stufe < STUFEN.length - 1) this.stufe += 1;
+      // Ohne Leinwand gibt es nichts kleiner zu rechnen - ein langsames
+      // Video würde sonst dem Rahmen angelastet, der später dazukommt.
+      if (!nurFilm && schnitt > 1 / 45 && this.stufe < STUFEN.length - 1) this.stufe += 1;
       this.bilder = 0;
       this.gemessen = 0;
     }

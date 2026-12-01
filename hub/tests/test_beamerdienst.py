@@ -563,3 +563,18 @@ async def test_an_edited_scene_keeps_its_place_and_its_id(dienst):
         (erste["id"], "Strand am Abend"), (zweite["id"], "Wald"),
     ]
     assert dienst.eigene()[0]["hintergrund"]["wert"] == "medien:strand-ab12cd.mp4"
+
+
+async def test_the_display_s_figures_reach_the_app_without_waking_the_wall(dienst):
+    version = dienst.sicht()["zustand"]["version"]
+    dienst.anzeigen = 1
+    dienst.anzeige_meldet({"stand": {"breit": 1920, "hoch": 1080, "film": {"art": "youtube", "guete": "large", "stockt": 4}}})
+    sicht = dienst.sicht()
+    assert sicht["anzeige_stand"]["film"]["guete"] == "large"
+    assert sicht["anzeige_stand"]["film"]["stockt"] == 4
+    # Die Zahlen kommen alle paar Sekunden - sie dürfen nicht jedes Mal
+    # den ganzen Zustand an die Wand zurückschicken.
+    assert sicht["zustand"]["version"] == version
+    # Ohne verbundene Anzeige sind es Zahlen von gestern.
+    dienst.anzeigen = 0
+    assert dienst.sicht()["anzeige_stand"] is None

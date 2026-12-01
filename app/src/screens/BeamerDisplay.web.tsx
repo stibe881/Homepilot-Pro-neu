@@ -148,10 +148,24 @@ export function BeamerDisplay() {
         socket.onerror = () => socket?.close();
       };
       verbinden();
-      // Ein Lebenszeichen, damit ein stiller Abbruch auf beiden Seiten auffällt.
+      // Ein Lebenszeichen, damit ein stiller Abbruch auf beiden Seiten
+      // auffällt - und mit ihm die Auskunft, was die Anzeige gerade
+      // leistet (Bildgrösse, echte Auflösung des Videos, Stocken). Ohne
+      // sie liess sich «schlechte Qualität» nur raten.
       puls = setInterval(() => {
-        if (socket?.readyState === WebSocket.OPEN) socket.send('ping');
-      }, 20000);
+        if (socket?.readyState !== WebSocket.OPEN) return;
+        socket.send(
+          JSON.stringify({
+            stand: {
+              breit: window.innerWidth,
+              hoch: window.innerHeight,
+              dichte: window.devicePixelRatio || 1,
+              herkunft: window.location.host,
+              ...m.stand(),
+            },
+          })
+        );
+      }, 5000);
     }
 
     return () => {
