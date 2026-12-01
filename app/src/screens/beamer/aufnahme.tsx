@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import React, { useEffect, useState } from 'react';
 import { Pressable, Switch, Text, TextInput, View } from 'react-native';
 
-import { Aufnahme, BeamerSicht, Szene, groesseText, ladeText } from '../../lib/beamer';
+import { Aufnahme, BeamerSicht, Szene, groesseText, ladeText, youtubeKennung } from '../../lib/beamer';
 import { Colors } from '../../theme';
 import { Stile } from './stil';
 
@@ -24,6 +24,7 @@ export function BeamerAufnahme({
   sicht,
   aufnahme,
   beschaeftigt,
+  fehler,
   styles,
   colors,
   onSetzen,
@@ -36,6 +37,8 @@ export function BeamerAufnahme({
   sicht: BeamerSicht;
   aufnahme: Aufnahme | null;
   beschaeftigt: boolean;
+  /** Was der Hub zuletzt abgelehnt hat - hier gezeigt, wo gedrückt wurde. */
+  fehler?: string | null;
   styles: Stile;
   colors: Colors;
   /** Der Szene eine Aufnahme geben - oder mit `null` zurück zur gezeichneten. */
@@ -65,14 +68,26 @@ export function BeamerAufnahme({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [laden?.laeuft, laden?.datei, laden?.adresse, ziel, szene.id]);
 
+  const [gefragt, setGefragt] = useState(false);
+  const youtube = youtubeKennung(adresse);
   const starten = async () => {
     const sauber = adresse.trim();
     if (!sauber) return;
+    // YouTube spielt der Beamer selbst im eingebetteten Player - da gibt
+    // es nichts zu laden, die Szene bekommt die Adresse.
+    if (youtube) {
+      onSetzen({ wert: `https://youtu.be/${youtube}`, ton: false });
+      setAdresse('');
+      return;
+    }
+    setGefragt(true);
     if (await onLaden(sauber)) setZiel({ szene: szene.id, adresse: sauber });
   };
 
   const name = aufnahme
-    ? aufnahme.wert.startsWith('medien:')
+    ? youtubeKennung(aufnahme.wert)
+      ? 'YouTube-Video'
+      : aufnahme.wert.startsWith('medien:')
       ? aufnahme.wert.slice(7)
       : aufnahme.wert.replace(/^https?:\/\//, '').slice(0, 60)
     : '';
@@ -125,7 +140,7 @@ export function BeamerAufnahme({
         <TextInput
           value={adresse}
           onChangeText={setAdresse}
-          placeholder="https://…/kaminfeuer.mp4"
+          placeholder="https://youtu.be/… oder https://…/kaminfeuer.mp4"
           placeholderTextColor={colors.inkSoft}
           autoCapitalize="none"
           autoCorrect={false}
@@ -135,9 +150,9 @@ export function BeamerAufnahme({
           style={styles.feld}
         />
         <Text style={styles.klein}>
-          Die Adresse der Videodatei selbst, nicht der Seite - etwa der Download-Link eines freien Videos bei
-          Pexels oder Pixabay. YouTube-Adressen gehen nicht. Am besten quer, 1080p oder 4K, eine Minute oder
-          länger.
+          Eine YouTube-Adresse (der Beamer spielt sie direkt über YouTube - braucht Internet, Werbung möglich)
+          oder die Adresse einer Videodatei, die der Hub einmal lädt (endet meist auf .mp4; dann ohne
+          Internet, ohne Werbung und mit nahtloser Schleife). Am besten quer und mit fester Kamera.
         </Text>
         {laeuft ? (
           <Pressable
@@ -158,12 +173,19 @@ export function BeamerAufnahme({
             style={({ pressed }) => [styles.knopf, (pressed || !adresse.trim()) && { opacity: 0.6 }]}
           >
             <Ionicons name="cloud-download-outline" size={18} color={colors.ink} />
-            <Text style={styles.knopfText}>Video laden</Text>
+            <Text style={styles.knopfText}>{youtube ? 'YouTube-Video nehmen' : 'Video laden'}</Text>
           </Pressable>
         )}
         {stand ? (
           <Text style={laden?.fehler && !laeuft ? styles.fehler : styles.klein} accessibilityLiveRegion="polite">
             {stand}
+          </Text>
+        ) : null}
+        {/* Lehnt der Hub die Adresse gleich ab, stünde das sonst nur ganz
+            oben auf der Seite - und der Knopf hier schiene nichts zu tun. */}
+        {gefragt && fehler && !laeuft ? (
+          <Text style={styles.fehler} accessibilityLiveRegion="assertive">
+            {fehler}
           </Text>
         ) : null}
         {/* Der zweite Weg: Manche Seiten geben ihre Videos nur an den

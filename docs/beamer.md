@@ -152,9 +152,10 @@ kein Schnitt. MP4 (H.264) spielt jeder Beamer; WebM geht ebenso.
 
 **Was gilt:**
 
-- Es muss die Adresse der **Datei** sein. Eine Seite, die ein Video
-  zeigt (YouTube, Vimeo), ist keine - der Hub sagt das beim Namen, statt
-  eine HTML-Seite zu speichern.
+- Zum Laden muss es die Adresse der **Datei** sein. Eine Seite, die ein
+  Video zeigt (Vimeo), ist keine - der Hub sagt das beim Namen, statt
+  eine HTML-Seite zu speichern. YouTube-Adressen spielt der Beamer
+  direkt (siehe «YouTube»).
 - Höchstens zwei Gigabyte. Der Fortschritt steht unter dem Knopf; es
   lädt weiter, wenn man die App schliesst.
 - **Die Schleife hat keinen Sprung.** Die letzten anderthalb Sekunden
@@ -191,6 +192,35 @@ Wand schwarz zu lassen:
   meldet sie das dem Hub, und es steht rot in der Karte oben im Reiter.
   Eine eingebaute Szene zeigt dann ihre gezeichnete Fassung. MP4 mit
   H.264 geht überall.
+
+## YouTube
+
+Die langen Stimmungsvideos liegen fast alle bei YouTube. Herunterladen
+lässt sich von dort nichts - es gibt keine Datei, und YouTube erlaubt es
+nicht. Eine **YouTube-Adresse** (`youtu.be/…`, `youtube.com/watch?v=…`)
+geht trotzdem, überall wo eine Video-Adresse hingehört: Der Beamer spielt
+sie im eingebetteten YouTube-Player, der wie ein Video unter der Leinwand
+liegt (`app/src/beamer/youtube.ts`). Rahmen und Partikel bleiben darüber.
+
+Was das kostet, verglichen mit einer geladenen Datei:
+
+- Der Beamer braucht **Internet**, bei jedem Start.
+- YouTube kann **Werbung** davorsetzen und blendet am Anfang kurz den
+  Titel ein. Der Player liegt darum leicht über den Rand hinaus.
+- Manche Videos **erlauben das Einbetten nicht**. Das meldet der Player,
+  und es steht rot in der Karte oben im Reiter.
+- Keine nahtlose Überblendung am Ende - bei Videos von mehreren Stunden
+  spielt das keine Rolle.
+
+**Im Browser geprüft:** dass die Adresse erkannt und gespeichert wird, der
+Player geladen wird und seine Fehler bis in die App kommen. **Nicht
+geprüft:** dass ein Video wirklich spielt - aus der Umgebung, in der das
+gebaut wurde, verweigert YouTube jedes Video, auch ein Referenzvideo.
+
+Der Anlass: Die erste Fassung lehnte eine YouTube-Adresse ab, zeigte die
+Ablehnung aber nur auf der Hauptseite. Im Baukasten schien der Knopf
+«Änderungen speichern» einfach nichts zu tun. Die Meldung des Hubs steht
+jetzt direkt über dem Knopf.
 
 ## Eigene Szenen ändern und löschen
 

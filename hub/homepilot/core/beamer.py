@@ -198,6 +198,14 @@ def lade_adresse_lesen(roh: Any) -> str:
     if teile.username or teile.password:
         raise BeamerFehler("Eine Adresse mit Benutzername und Passwort lädt der Hub nicht.")
     host = teile.hostname.lower()
+    if host in ("youtu.be", "youtube.com") or host.endswith(".youtube.com"):
+        # Die App schickt YouTube-Adressen gar nicht erst her (der Beamer
+        # spielt sie im eingebetteten Player). Kommt doch eine, soll die
+        # Antwort den Weg nennen statt nur abzulehnen.
+        raise BeamerFehler(
+            "Von YouTube lässt sich nichts herunterladen. Die Adresse als Video der Szene "
+            "speichern - der Beamer spielt sie dann direkt über YouTube."
+        )
     if any(host == seite or host.endswith("." + seite) for seite in _SEITEN_STATT_DATEIEN):
         raise BeamerFehler(
             "Das ist eine Seite, keine Videodatei. Es braucht die Adresse der Datei selbst "

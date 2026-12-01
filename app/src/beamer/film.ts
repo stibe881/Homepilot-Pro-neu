@@ -21,6 +21,7 @@
  * Videos zugleich, springt die Schleife wie bisher - sie bleibt nie stehen.
  */
 import { filmFehlerText, schleifenBlende } from '../lib/beamer';
+import { Youtubeschicht } from './youtube';
 
 function neuesVideo(): HTMLVideoElement {
   const video = document.createElement('video');
@@ -44,11 +45,18 @@ export class Filmschicht {
   private blendet = false;
   /** Der Browser liess den Ton nicht von selbst zu - bis zum Tastendruck. */
   private gesperrt = false;
+  /** Eine YouTube-Adresse spielt nicht als Datei, sondern im eingebetteten Player. */
+  private youtube: Youtubeschicht;
+  private aufYoutube = false;
+  private dateiKaputt = false;
+
   /**
    * Dieses Video spielt der Browser nicht. Dann zeichnet die Maschine
    * wieder selbst, statt eine schwarze Wand zu zeigen.
    */
-  kaputt = false;
+  get kaputt(): boolean {
+    return this.aufYoutube ? this.youtube.kaputt : this.dateiKaputt;
+  }
 
   /**
    * Die beiden Videos kommen unter `vor` (die Leinwand) in die Bühne.
@@ -62,6 +70,7 @@ export class Filmschicht {
   ) {
     buehne.insertBefore(this.vorn, vor);
     buehne.insertBefore(this.hinten, vor);
+    this.youtube = new Youtubeschicht(buehne, vor, melden);
     for (const video of [this.vorn, this.hinten]) {
       video.addEventListener('error', () => this.gescheitert(video));
       video.addEventListener('playing', () => {
@@ -81,17 +90,24 @@ export class Filmschicht {
     if (!this.adresse || !video.getAttribute('src')) return;
     // Scheitert nur das zweite Exemplar, fehlt bloss die Überblendung.
     if (video !== this.vorn) return;
-    this.kaputt = true;
+    this.dateiKaputt = true;
     this.melden(filmFehlerText(video.error?.code));
   }
 
   /** Eine Aufnahme spielen. Dieselbe noch einmal zu setzen ändert nichts. */
   lade(adresse: string, ton: boolean): void {
     this.ton = ton;
+    if (this.youtube.lade(adresse, ton)) {
+      // YouTube spielt selbst; die beiden Videos hier bleiben leer.
+      if (!this.aufYoutube) this.dateiEnde();
+      this.aufYoutube = true;
+      return;
+    }
+    this.aufYoutube = false;
     if (adresse === this.adresse) return;
-    this.ende();
+    this.dateiEnde();
     this.adresse = adresse;
-    this.kaputt = false;
+    this.dateiKaputt = false;
     for (const video of [this.vorn, this.hinten]) {
       video.src = adresse;
       video.loop = false;
@@ -104,6 +120,12 @@ export class Filmschicht {
 
   /** Nichts mehr zeigen und den Dekoder freigeben. */
   ende(): void {
+    this.youtube.ende();
+    this.aufYoutube = false;
+    this.dateiEnde();
+  }
+
+  private dateiEnde(): void {
     this.adresse = '';
     this.blendet = false;
     for (const video of [this.vorn, this.hinten]) {
@@ -119,12 +141,14 @@ export class Filmschicht {
   /** Ganz weg: beim Abbau der Anzeige. */
   entfernen(): void {
     this.ende();
+    this.youtube.entfernen();
     this.vorn.remove();
     this.hinten.remove();
   }
 
   /** Nach einem Tastendruck darf der Ton, den der Browser gesperrt hatte. */
   wecken(): void {
+    this.youtube.wecken();
     if (!this.gesperrt) return;
     this.gesperrt = false;
     this.vorn.muted = !this.ton;
@@ -133,7 +157,11 @@ export class Filmschicht {
 
   /** Ein Bild weiter: die Schleife führen und die Lautstärke stellen. */
   takt(laut: number): void {
-    if (!this.adresse || this.kaputt) return;
+    if (this.aufYoutube) {
+      this.youtube.takt(laut);
+      return;
+    }
+    if (!this.adresse || this.dateiKaputt) return;
     const vorn = this.vorn;
     const hinten = this.hinten;
     const stark = Math.max(0, Math.min(1, laut));

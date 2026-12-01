@@ -115,16 +115,26 @@ export class Maschine {
     }
     // Die Aufnahme: bei jedem Zustand neu gesetzt, weil der Schalter für
     // ihren Ton sich ändern kann, ohne dass die Szene wechselt.
-    const video = aktiv ? this.aufnahme(zustand) : null;
+    const video = aktiv ? this.gemeint(zustand) : null;
     if (video) this.film?.lade(this.wahl.medium(video.wert), this.wahl.ton && !!video.ton);
     else this.film?.ende();
     this.schwarz = false;
   }
 
-  /** Das Video, das unter der Leinwand spielt - oder null. */
-  private aufnahme(z: BeamerZustand | null): { wert: string; ton?: boolean } | null {
+  /**
+   * Das Video, das die Szene meint - ob es läuft oder nicht. Danach wird
+   * geladen: Fragte das Laden stattdessen «läuft es?», würfe ein Video,
+   * das nicht spielt, sich bei jedem neuen Zustand selbst hinaus und
+   * gleich wieder herein.
+   */
+  private gemeint(z: BeamerZustand | null): { wert: string; ton?: boolean } | null {
     const hintergrund = z?.eigene?.hintergrund;
-    return this.film && !this.film.kaputt && hintergrund?.art === 'video' ? hintergrund : null;
+    return this.film && hintergrund?.art === 'video' ? hintergrund : null;
+  }
+
+  /** Das Video, das unter der Leinwand wirklich spielt - oder null. */
+  private aufnahme(z: BeamerZustand | null): { wert: string; ton?: boolean } | null {
+    return this.film?.kaputt ? null : this.gemeint(z);
   }
 
   /** Nach einem Tastendruck: Ton freigeben (Browser verlangen das). */

@@ -219,6 +219,7 @@ export function BeamerScreen({
         client={client}
         start={bearbeiten}
         onGeaendert={() => void beamer.laden()}
+        hubFehler={fehler}
         onGespeichert={(neu) => {
           // Läuft genau diese Szene, bekommt die Wand die neue Fassung -
           // die Anzeige zeigt sonst weiter die Kopie vom Start.
@@ -509,6 +510,7 @@ export function BeamerScreen({
               sicht={sicht}
               aufnahme={aufnahme}
               beschaeftigt={beschaeftigt}
+              fehler={fehler}
               styles={styles}
               colors={colors}
               onSetzen={(neu) => void aufnahmeSetzen(neu)}

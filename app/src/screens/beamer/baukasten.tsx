@@ -17,6 +17,7 @@ import {
   SZENEN,
   istStandbild,
   ladeText,
+  youtubeKennung,
 } from '../../lib/beamer';
 import { Colors } from '../../theme';
 import { mediumHochladen } from './hochladen';
@@ -68,6 +69,7 @@ export function BeamerBaukasten({
   client,
   start,
   onGeaendert,
+  hubFehler,
   onGespeichert,
   onLaden,
   onLadenAbbrechen,
@@ -80,6 +82,13 @@ export function BeamerBaukasten({
   /** Die Szene, die geändert wird - ohne sie entsteht eine neue. */
   start?: EigeneSzene | null;
   onGeaendert: () => void;
+  /**
+   * Was der Hub zuletzt abgelehnt hat. Hier gezeigt, weil es sonst nur auf
+   * der Hauptseite stand: Wer im Baukasten «Speichern» drückte und eine
+   * Adresse hatte, die der Hub nicht laden kann, sah gar nichts - der
+   * Knopf schien tot.
+   */
+  hubFehler?: string | null;
   /** Die Szene liegt beim Hub - mit der Kennung, die er ihr gab. */
   onGespeichert?: (szene: EigeneSzene) => void;
   /** Der Hub holt eine Datei von einer Adresse; der Stand steht in `sicht.laden`. */
@@ -115,10 +124,16 @@ export function BeamerBaukasten({
     }
   };
 
+  // Ein Fehler des Hubs zählt nur, wenn er auf etwas folgt, das hier
+  // gedrückt wurde - sonst stünde beim Öffnen noch die Meldung von vorhin.
+  const [gefragt, setGefragt] = useState(false);
   const adresseLaden = async (danachSpeichern: boolean) => {
     const adresse = szene.hintergrund.wert.trim();
+    setGefragt(true);
     if (await onLaden(adresse)) setZiel({ adresse, speichern: danachSpeichern });
   };
+  const meldungJetzt = fehler ?? (gefragt && hubFehler ? hubFehler : null);
+  const youtube = szene.hintergrund.art === 'video' ? youtubeKennung(szene.hintergrund.wert) : null;
 
   // Der Hub ist fertig: Aus der Adresse wird die geladene Datei.
   useEffect(() => {
@@ -155,6 +170,12 @@ export function BeamerBaukasten({
       return;
     }
     setFehler(null);
+    // YouTube spielt der Beamer selbst, im eingebetteten Player: Dort
+    // gibt es nichts zu laden. Gespeichert wird die kurze Form der Adresse.
+    if (youtube) {
+      await ablegen({ ...szene, hintergrund: { ...szene.hintergrund, wert: `https://youtu.be/${youtube}` } });
+      return;
+    }
     // Eine Adresse holt zuerst der Hub - dann zeigt sich gleich, ob
     // darunter wirklich ein Bild oder Video liegt.
     if (art !== 'szene' && /^https?:\/\//.test(wert)) {
@@ -230,7 +251,7 @@ export function BeamerBaukasten({
         </Pressable>
       </View>
       <Text style={styles.titel}>{szene.id ? 'Szene ändern' : 'Eigene Szene'}</Text>
-      {fehler ? <Text style={styles.fehler}>{fehler}</Text> : null}
+      {meldungJetzt ? <Text style={styles.fehler}>{meldungJetzt}</Text> : null}
 
       <Card style={styles.karte}>
         <Text style={styles.text}>Name</Text>
@@ -299,7 +320,7 @@ export function BeamerBaukasten({
               onChangeText={(wert) =>
                 setSzene({ ...szene, hintergrund: { ...szene.hintergrund, art, wert: wert.trim() } })
               }
-              placeholder={art === 'video' ? 'https://…/video.mp4' : 'https://…/bild.jpg'}
+              placeholder={art === 'video' ? 'https://youtu.be/… oder https://…/video.mp4' : 'https://…/bild.jpg'}
               placeholderTextColor={colors.inkFaint}
               autoCapitalize="none"
               autoCorrect={false}
@@ -318,6 +339,12 @@ export function BeamerBaukasten({
                 <Ionicons name="close" size={18} color={colors.ink} />
                 <Text style={styles.knopfText}>Abbrechen</Text>
               </Pressable>
+            ) : youtube ? (
+              <Text style={styles.klein}>
+                YouTube-Video: Der Beamer spielt es direkt über YouTube. Dafür braucht er Internet, YouTube kann
+                Werbung davorsetzen, und manche Videos erlauben das Einbetten nicht - das steht dann rot auf der
+                Hauptseite.
+              </Text>
             ) : /^https?:\/\//.test(szene.hintergrund.wert) ? (
               <Pressable
                 onPress={() => void adresseLaden(false)}
@@ -337,7 +364,7 @@ export function BeamerBaukasten({
             ) : null}
             <Text style={styles.klein}>
               {art === 'video'
-                ? 'Die Adresse der Videodatei selbst (endet meist auf .mp4), nicht der Seite, die sie zeigt - YouTube geht nicht. Läuft in Schleife.'
+                ? 'Eine YouTube-Adresse oder die Adresse einer Videodatei (endet meist auf .mp4). Läuft in Schleife.'
                 : 'Ein stehendes Bild wandert langsam, damit die Wand nicht wie ein Dia wirkt.'}
             </Text>
             {art === 'video' ? (
@@ -423,6 +450,13 @@ export function BeamerBaukasten({
         </View>
       </Card>
 
+      {/* Auch hier, nicht nur oben: Der Knopf steht am Ende einer langen
+          Seite, und eine Meldung am Anfang sieht dort niemand. */}
+      {meldungJetzt ? (
+        <Text style={styles.fehler} accessibilityLiveRegion="assertive">
+          {meldungJetzt}
+        </Text>
+      ) : null}
       <Pressable
         onPress={() => void speichern()}
         disabled={laeuft || laedt}

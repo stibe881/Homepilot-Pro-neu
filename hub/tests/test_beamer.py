@@ -211,7 +211,11 @@ def test_a_download_address_must_be_a_file_not_a_page_that_shows_one():
             beamer.lade_adresse_lesen(falsch)
     # Der naheliegende Irrtum bekommt eine Antwort, die weiterhilft.
     with pytest.raises(beamer.BeamerFehler, match="Seite, keine Videodatei"):
-        beamer.lade_adresse_lesen("https://www.youtube.com/watch?v=abc")
+        beamer.lade_adresse_lesen("https://vimeo.com/123456")
+    # YouTube lädt niemand herunter - der Beamer spielt es selbst.
+    for youtube in ("https://www.youtube.com/watch?v=abc", "https://youtu.be/abc"):
+        with pytest.raises(beamer.BeamerFehler, match="direkt über YouTube"):
+            beamer.lade_adresse_lesen(youtube)
 
 
 def test_the_answer_type_decides_what_a_download_is_and_a_web_page_never_passes():

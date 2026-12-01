@@ -459,7 +459,7 @@ async def test_a_failed_download_says_why_instead_of_staying_busy(ablage):
 
 async def test_a_page_address_is_refused_before_anything_is_fetched(ablage):
     with pytest.raises(HomePilotError, match="Seite, keine Videodatei"):
-        await ablage.medium_laden("https://youtu.be/abc")
+        await ablage.medium_laden("https://vimeo.com/123456")
     assert ablage.geholt == []
 
 

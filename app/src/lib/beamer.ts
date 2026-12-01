@@ -296,7 +296,9 @@ export function ausEigener(eigene: EigeneSzene): Szene {
       eigene.hintergrund.art === 'bild'
         ? 'Eigenes Bild'
         : eigene.hintergrund.art === 'video'
-          ? 'Eigenes Video in Schleife'
+          ? youtubeKennung(eigene.hintergrund.wert)
+            ? 'YouTube-Video'
+            : 'Eigenes Video in Schleife'
           : `Nach «${vorlage?.name ?? 'Nachthimmel'}»`,
     kategorie: 'eigene',
     typ: eigene.typ,
@@ -399,6 +401,66 @@ export function mitAufnahme(szene: Szene, aufnahme: Aufnahme): EigeneSzene {
     licht: szene.licht,
     bild: szene.bild,
   };
+}
+
+// ── YouTube ────────────────────────────────────────────────────────────
+//
+// Die langen Stimmungsvideos - «4K Castle Snowfall Window Scene», zehn
+// Stunden Kaminfeuer - liegen fast alle bei YouTube. Herunterladen lässt
+// sich von dort nichts (keine Datei, und YouTube erlaubt es nicht); der
+// erste Versuch endete darum mit einem Knopf, der scheinbar nichts tat.
+// Was geht und erlaubt ist: der eingebettete Player. Die Anzeige legt ihn
+// als unterste Ebene hin, wie ein Video - Rahmen und Partikel bleiben
+// darüber.
+
+/** Die Kennung eines YouTube-Videos aus seiner Adresse - oder null (rein, testbar). */
+export function youtubeKennung(adresse: string): string | null {
+  const treffer =
+    /^(?:https?:\/\/)?(?:www\.|m\.|music\.)?(?:youtu\.be\/|youtube(?:-nocookie)?\.com\/(?:watch\?(?:[^#]*&)?v=|embed\/|shorts\/|live\/))([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])/.exec(
+      (adresse || '').trim()
+    );
+  return treffer ? treffer[1] : null;
+}
+
+/**
+ * Die Adresse des eingebetteten Players (rein, testbar).
+ *
+ * Immer stumm gestartet: Mit Ton beginnt ein Browser ohne Erlaubnis gar
+ * nicht erst, und eine schwarze Wand ist schlimmer als eine stille. Den
+ * Ton schaltet die Anzeige danach ein. `loop` braucht bei YouTube die
+ * Kennung noch einmal als `playlist`, sonst spielt es einmal und bleibt
+ * mit Vorschlägen stehen. `origin` verlangt YouTube, damit der Player
+ * Meldungen (läuft, Fehler) zurückgibt.
+ */
+export function youtubeEinbettung(kennung: string, herkunft: string): string {
+  const wahl = [
+    'autoplay=1',
+    'mute=1',
+    'loop=1',
+    `playlist=${kennung}`,
+    'controls=0',
+    'disablekb=1',
+    'fs=0',
+    'rel=0',
+    'iv_load_policy=3',
+    'playsinline=1',
+    'enablejsapi=1',
+    `origin=${encodeURIComponent(herkunft)}`,
+  ];
+  return `https://www.youtube-nocookie.com/embed/${kennung}?${wahl.join('&')}`;
+}
+
+/** Warum YouTube ein Video nicht spielt, in Worten (rein, testbar). */
+export function youtubeFehlerText(code: number | null | undefined): string {
+  if (code === 101 || code === 150 || code === 153) {
+    return (
+      'YouTube gibt dieses Video hier nicht frei. Meist erlaubt, wer es hochgeladen hat, das Abspielen ' +
+      'nur auf youtube.com - dann hilft nur ein anderes Video.'
+    );
+  }
+  if (code === 100) return 'Dieses YouTube-Video gibt es nicht mehr, oder es ist privat.';
+  if (code === 2) return 'Diese YouTube-Adresse stimmt nicht - ist sie vollständig kopiert?';
+  return 'YouTube spielt dieses Video hier nicht ab.';
 }
 
 /** So lange blendet das Ende einer Schleife in ihren Anfang über. */

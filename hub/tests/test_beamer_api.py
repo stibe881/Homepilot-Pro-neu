@@ -208,7 +208,7 @@ def test_a_resident_loads_footage_and_gives_it_to_a_scene_a_guest_cannot(tmp_pat
         gast = client.post("/api/beamer/medien/laden", json={"adresse": "https://x.org/k.mp4"}, headers=auth("t-guest"))
         assert gast.status_code == 403
         seite = client.post(
-            "/api/beamer/medien/laden", json={"adresse": "https://www.youtube.com/watch?v=1"}, headers=auth("t-resident")
+            "/api/beamer/medien/laden", json={"adresse": "https://vimeo.com/123456"}, headers=auth("t-resident")
         )
         assert seite.status_code == 400 and "keine Videodatei" in seite.json()["detail"]
         laden = client.post("/api/beamer/medien/laden", json={"adresse": "https://x.org/k.mp4"}, headers=auth("t-resident"))

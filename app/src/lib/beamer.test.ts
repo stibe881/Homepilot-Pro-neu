@@ -27,6 +27,9 @@ import {
   szenenIn,
   tonFuer,
   unverzerrt,
+  youtubeEinbettung,
+  youtubeFehlerText,
+  youtubeKennung,
 } from './beamer';
 
 const eigene: EigeneSzene = {
@@ -332,5 +335,59 @@ describe('echte Aufnahmen', () => {
     expect(groesseText(300 * 1024)).toBe('1 MB');
     expect(groesseText(480 * 1024 * 1024)).toBe('480 MB');
     expect(groesseText(1.4 * 1024 * 1024 * 1024)).toBe('1,4 GB');
+  });
+});
+
+describe('YouTube', () => {
+  it('erkennt ein YouTube-Video an jeder Form seiner Adresse', () => {
+    for (const adresse of [
+      'https://youtu.be/_7bhJYTi5e0',
+      'https://youtu.be/_7bhJYTi5e0?si=abc&t=30',
+      'https://www.youtube.com/watch?v=_7bhJYTi5e0',
+      'https://www.youtube.com/watch?list=PL123&v=_7bhJYTi5e0&t=5s',
+      'https://m.youtube.com/watch?v=_7bhJYTi5e0',
+      'https://www.youtube.com/embed/_7bhJYTi5e0',
+      'https://www.youtube.com/shorts/_7bhJYTi5e0',
+      'https://www.youtube.com/live/_7bhJYTi5e0?feature=share',
+      '  youtu.be/_7bhJYTi5e0  ',
+    ]) {
+      expect(youtubeKennung(adresse)).toBe('_7bhJYTi5e0');
+    }
+  });
+
+  it('hält nichts anderes für YouTube', () => {
+    for (const adresse of [
+      '',
+      'https://videos.example.org/kamin.mp4',
+      'medien:kamin-ab12cd.mp4',
+      'https://www.youtube.com/',
+      'https://www.youtube.com/watch?v=zu-kurz',
+      'https://www.youtube.com/watch?v=viel-zu-lange-kennung',
+      'https://nicht-youtube.com/watch?v=_7bhJYTi5e0',
+      'https://example.org/?u=https://youtu.be/_7bhJYTi5e0',
+    ]) {
+      expect(youtubeKennung(adresse)).toBeNull();
+    }
+  });
+
+  it('bettet stumm, in Schleife und ohne Bedienleiste ein', () => {
+    const adresse = youtubeEinbettung('_7bhJYTi5e0', 'http://10.10.1.5:8123');
+    expect(adresse.startsWith('https://www.youtube-nocookie.com/embed/_7bhJYTi5e0?')).toBe(true);
+    for (const teil of ['autoplay=1', 'mute=1', 'loop=1', 'playlist=_7bhJYTi5e0', 'controls=0', 'enablejsapi=1']) {
+      expect(adresse).toContain(teil);
+    }
+    expect(adresse).toContain('origin=http%3A%2F%2F10.10.1.5%3A8123');
+  });
+
+  it('sagt, wenn ein Video das Einbetten nicht erlaubt', () => {
+    expect(youtubeFehlerText(101)).toContain('nur auf youtube.com');
+    expect(youtubeFehlerText(150)).toContain('nur auf youtube.com');
+    expect(youtubeFehlerText(100)).toContain('privat');
+    expect(youtubeFehlerText(null)).toBe('YouTube spielt dieses Video hier nicht ab.');
+  });
+
+  it('nennt eine eigene Szene mit YouTube-Adresse auch so', () => {
+    const szene = ausEigener({ ...eigene, hintergrund: { art: 'video', wert: 'https://youtu.be/_7bhJYTi5e0' } });
+    expect(szene.kurz).toBe('YouTube-Video');
   });
 });
