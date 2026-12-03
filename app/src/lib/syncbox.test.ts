@@ -1,5 +1,6 @@
 import {
   istSyncBox,
+  syncBoxZeile,
   syncDaten,
   syncEingaenge,
   syncEingangWahl,
@@ -109,5 +110,22 @@ describe('die Hue Sync Box', () => {
     expect(syncZusatz({ input: 'input2', mode: 'game' }, box({}))).toBe(' (PlayStation, Spiel)');
     expect(syncZusatz({ input: 'input4' }, null)).toBe(' (HDMI 4)');
     expect(syncZusatz({}, box({}))).toBe('');
+  });
+
+  it('sagt bei einer gekoppelten Box, wie sie zur Bridge steht und wo sie spielt', () => {
+    expect(
+      syncBoxZeile({ host: '10.0.0.5', erreichbar: true, quelle: 'app', bridge: 'connected', bereich: 'Büro TV' })
+    ).toBe('10.0.0.5 · verbunden · Bridge verbunden · Bereich «Büro TV»');
+    expect(syncBoxZeile({ host: '10.0.0.5', erreichbar: true, quelle: 'config', bridge: 'busy' })).toBe(
+      '10.0.0.5 · verbunden · Bridge belegt · aus der config.yaml'
+    );
+    // Ein Wort, das die App nicht kennt, steht da, wie die Box es sagt.
+    expect(syncBoxZeile({ host: 'x', erreichbar: true, quelle: 'app', bridge: 'unauthorized' })).toContain(
+      'Bridge: unauthorized'
+    );
+    // Vom Strom: kein alter Bridge-Stand, der beruhigt.
+    expect(syncBoxZeile({ host: 'x', erreichbar: false, quelle: 'app', bridge: 'connected' })).toBe(
+      'x · nicht erreichbar'
+    );
   });
 });

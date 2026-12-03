@@ -160,3 +160,40 @@ export function syncZusatz(data: Record<string, unknown>, entity?: Pick<Entity, 
   }
   return teile.length ? ` (${teile.join(', ')})` : '';
 }
+
+/** Eine gekoppelte Box, wie der Hub sie für die Verbindungen-Seite meldet. */
+export interface SyncBoxEintrag {
+  host: string;
+  erreichbar: boolean;
+  quelle: 'config' | 'app';
+  /** Wie die Box zur Hue Bridge steht - das Wort der Box. */
+  bridge?: string | null;
+  /** Der Entertainment-Bereich, in dem sie spielt. */
+  bereich?: string | null;
+  /** Woran es liegen dürfte, wenn sie nicht will (vom Hub). */
+  hinweis?: string;
+}
+
+const BRIDGE_WORT: Record<string, string> = {
+  connected: 'Bridge verbunden',
+  streaming: 'Lichtspiel läuft',
+  busy: 'Bridge belegt',
+};
+
+/**
+ * Die Zeile unter dem Namen einer gekoppelten Box (rein, testbar).
+ *
+ * Der Anlass: Die Box im Büro wies einen Befehl mit «400 Bad Request»
+ * ab. Ob sie überhaupt an der Hue Bridge hängt und in welchem
+ * Entertainment-Bereich sie spielt, stand in der App nirgends - beides
+ * richtet man in der Hue-Sync-App ein, und ohne beides läuft kein
+ * Lichtspiel an.
+ */
+export function syncBoxZeile(box: SyncBoxEintrag): string {
+  const teile = [box.host, box.erreichbar ? 'verbunden' : 'nicht erreichbar'];
+  if (box.erreichbar && box.bridge) teile.push(BRIDGE_WORT[box.bridge] ?? `Bridge: ${box.bridge}`);
+  if (box.erreichbar && box.bereich) teile.push(`Bereich «${box.bereich}»`);
+  if (box.quelle === 'config') teile.push('aus der config.yaml');
+  return teile.join(' · ');
+}
+

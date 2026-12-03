@@ -56,6 +56,12 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         service: Any = hub.integrations.get("hue_sync")
         return {"geladen": service is not None, "boxen": service.boxen() if service else []}
 
+    @app.get("/api/huesync/roh")
+    async def huesync_roh(request: Request) -> dict[str, Any]:
+        """Was jede Box von sich sagt, unbearbeitet - für ``homepilot.synccheck``."""
+        ctx.require(request, Capability.EDIT_CONFIG)
+        return {"boxen": await dienst().roh()}
+
     @app.post("/api/huesync/koppeln")
     async def huesync_koppeln(body: Koppeln, request: Request) -> dict[str, Any]:
         user = ctx.require(request, Capability.EDIT_CONFIG)

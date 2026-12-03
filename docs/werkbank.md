@@ -859,4 +859,19 @@ HDMI-Kanäle wechseln usw.» Aufwand: mittel · Hub+App.
   einer, wie man es von selbst schreibt - verwaisen keine Kachel mehr:
   Jede Instanz liest alle Einträge, die zuletzt geladene führt alle
   Boxen (`alle_eintraege` in `integrations/hue_sync.py`).
-- **Weiterhin offen:** der Durchlauf an einer echten Box (siehe oben).
+- **Die erste echte Box sagte Nein:** «Die Sync Box hat den Befehl nicht
+  angenommen: 400, Bad Request» - mehr stand nicht da, weder was die Box
+  selbst dazu meldet noch was ihr geschickt wurde. Gebaut: Die Absage
+  nennt jetzt die Antwort der Box (Nummer und Wort) und die Anfrage; nach
+  einem 400 versucht der Hub die anderen Schreibweisen der Schnittstelle
+  (Werte einzeln, ausdrücklicher Modus statt blossem Starten, Stärke als
+  eigener Wert - `ersatz_koerper`); der Zustand trägt, wie die Box zur
+  Hue Bridge steht und in welchem Entertainment-Bereich sie spielt, und
+  daraus kommt ein Rat (`hinweis`: eine Bridge führt nur ein Lichtspiel
+  aufs Mal - mit zwei Boxen der naheliegende Grund). Dasselbe steht unter
+  Verbindungen bei der Box und im neuen Prüfwerkzeug `homepilot.synccheck`
+  (auch in der App unter Prüfwerkzeuge).
+- **Weiterhin offen:** *welcher* Befehl es war und was die Box antwortet
+  - das zeigt erst der nächste Versuch im Haus. Die Wörter für den
+  Bridge-Zustand (`busy`, `invalidgroup` …) stammen aus der
+  Schnittstellenbeschreibung, nicht aus einer Messung.

@@ -75,6 +75,13 @@ WERKZEUGE: dict[str, dict[str, Any]] = {
         "satz": "Warum die Anlage erst spät scharf wurde: wer wann als weg gemeldet hat.",
         "flags": {},
     },
+    # Punkt 751: Die zweite Sync Box wies einen Befehl mit «400 Bad
+    # Request» ab - woran das liegt, steht in ihrem Zustand (Bridge,
+    # Entertainment-Bereich), und den sah man in der App nirgends.
+    "synccheck": {
+        "satz": "Warum eine Hue Sync Box einen Befehl ablehnt: Bridge, Bereich, Modus.",
+        "flags": {"roh": "--roh"},
+    },
 }
 
 #: Grosszügig, aber nicht endlos: livecheck --kalt wartet auf einen

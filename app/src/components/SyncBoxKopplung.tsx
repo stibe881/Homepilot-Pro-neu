@@ -4,19 +4,17 @@ import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { hubClient } from '../api/client';
 import { HubSettings } from '../api/types';
+import { SyncBoxEintrag, syncBoxZeile } from '../lib/syncbox';
 import { gueltigerHost } from '../lib/verbindungen';
 import { Colors, Typmass, radius, treffer, useColors, useTyp } from '../theme';
 
 import { Abschnitt } from './Abschnitt';
 import { Card } from './Card';
 
-interface Box {
+/** «config»: steht in der config.yaml; «app»: hier gekoppelt. */
+interface Box extends SyncBoxEintrag {
   entity_id: string;
-  host: string;
   name: string;
-  /** «config»: steht in der config.yaml; «app»: hier gekoppelt. */
-  quelle: 'config' | 'app';
-  erreichbar: boolean;
 }
 
 /**
@@ -117,9 +115,11 @@ export function SyncBoxKopplung({ settings }: { settings: HubSettings }) {
             <View style={{ flex: 1 }}>
               <Text style={styles.name}>{box.name}</Text>
               <Text style={[styles.leise, !box.erreichbar && { color: colors.warnInk }]}>
-                {box.host} · {box.erreichbar ? 'verbunden' : 'nicht erreichbar'}
-                {box.quelle === 'config' ? ' · aus der config.yaml' : ''}
+                {syncBoxZeile(box)}
               </Text>
+              {/* Woran es liegen dürfte, wenn sie einen Befehl ablehnt -
+                  Bridge und Bereich richtet man in der Hue-Sync-App ein. */}
+              {box.hinweis ? <Text style={[styles.leise, { color: colors.warnInk }]}>{box.hinweis}</Text> : null}
             </View>
             {box.quelle === 'app' ? (
               <Pressable

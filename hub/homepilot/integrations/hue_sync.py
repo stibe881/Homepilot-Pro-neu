@@ -43,6 +43,7 @@ das Koppeln sind neu.
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 from typing import Any
 
@@ -96,8 +97,20 @@ def parse_state(payload: dict[str, Any]) -> dict[str, Any]:
             # «plugged»: ein Gerät steckt; «linked»: es liefert auch ein Bild.
             "connected": eintrag.get("status") in ("plugged", "linked"),
         })
+    hue = payload.get("hue") or {}
+    roh_gruppen = hue.get("groups")
+    gruppen: dict[str, Any] = roh_gruppen if isinstance(roh_gruppen, dict) else {}
+    # Das Ziel steht als «groups/3» oder als blosse Kennung da.
+    ziel = str(execution.get("hueTarget") or hue.get("groupId") or "").rsplit("/", 1)[-1]
+    bereich = (gruppen.get(ziel) or {}).get("name") if ziel else None
     return {
         "state": "on" if execution.get("syncActive") else "off",
+        # Wie die Box zur Hue Bridge steht, und in welchem
+        # Entertainment-Bereich sie spielt. Beides braucht es, damit ein
+        # Lichtspiel überhaupt anläuft - und beides sah man bisher nicht.
+        "bridge": hue.get("connectionState") or None,
+        "area": bereich or None,
+        "areas": len(gruppen),
         "mode": modus,
         "sync_mode": wirksam if wirksam in MODI else None,
         # `input` bleibt der Name (so stand er schon in Abläufen und Kacheln);
@@ -164,6 +177,80 @@ def befehl_koerper(command: str, data: dict[str, Any], zustand: dict[str, Any]) 
         ziel = str(gemerkt) if gemerkt in MODI else "video"
         return {ziel: {"intensity": staerke}}
     raise HomePilotError(f"Diesen Befehl kennt die Sync Box nicht: {command}")
+
+
+def ersatz_koerper(gesendet: dict[str, Any], zustand: dict[str, Any]) -> list[dict[str, Any]]:
+    """Was nach einer Absage (400) noch zu versuchen ist (rein, testbar).
+
+    Die Schnittstelle der Box kennt für dasselbe mehrere Schreibweisen,
+    und welche eine Box in welchem Zustand annimmt, liess sich nur an
+    einer echten herausfinden - die erste im Büro wies einen Befehl mit
+    «400 Bad Request» ab. Darum gibt der Hub nicht beim ersten Nein auf:
+
+    - Mehrere Werte in einer Anfrage → jeder für sich. Ein Modus startet
+      das Lichtspiel von selbst; ``syncActive`` fällt dann weg.
+    - Blosses Starten → der zuletzt benutzte Modus, ausdrücklich.
+    - Die Stärke im Unterobjekt des Modus → als eigener Wert.
+    """
+    if len(gesendet) > 1:
+        reihe: list[dict[str, Any]] = []
+        for schluessel in ("hdmiSource", "mode", "brightness"):
+            if schluessel in gesendet:
+                reihe.append({schluessel: gesendet[schluessel]})
+        if "mode" not in gesendet and "syncActive" in gesendet:
+            reihe.append({"syncActive": gesendet["syncActive"]})
+        return reihe
+    if gesendet == {"syncActive": True}:
+        gemerkt = zustand.get("sync_mode")
+        return [{"mode": gemerkt if gemerkt in MODI else "video"}]
+    for modus in MODI:
+        wahl = gesendet.get(modus)
+        if isinstance(wahl, dict) and wahl.get("intensity"):
+            return [{"intensity": wahl["intensity"]}]
+    return []
+
+
+def hinweis(zustand: dict[str, Any]) -> str:
+    """Woran es liegen dürfte, wenn die Box nicht will (rein, testbar).
+
+    Ein Lichtspiel braucht die Hue Bridge und einen Entertainment-Bereich.
+    Beides richtet man in der Hue-Sync-App ein, nicht hier - und eine
+    Bridge führt nur ein Lichtspiel aufs Mal. Mit zwei Boxen an derselben
+    Bridge ist das der naheliegende Grund.
+    """
+    bridge = str(zustand.get("bridge") or "")
+    if bridge == "busy":
+        return (
+            "Die Hue Bridge ist belegt - auf ihr läuft schon ein Lichtspiel (etwa das der anderen "
+            "Sync Box). Eine Bridge führt nur eines aufs Mal: das andere zuerst ausschalten."
+        )
+    if bridge == "invalidgroup" or (bridge in ("connected", "streaming") and zustand.get("areas") == 0):
+        return "Für diese Box ist kein Entertainment-Bereich gewählt - das geht in der Hue-Sync-App."
+    if bridge and bridge not in ("connected", "streaming"):
+        return (
+            f"Die Box ist nicht mit der Hue Bridge verbunden (sie meldet «{bridge}») - "
+            "in der Hue-Sync-App verbinden."
+        )
+    return ""
+
+
+def absage_satz(status: int, antwort: Any, gesendet: dict[str, Any], zustand: dict[str, Any]) -> str:
+    """Der Satz für eine Absage der Box (rein, testbar).
+
+    Vorher stand dort nur «400, Bad Request» samt Adresse. Was die Box
+    selbst dazu sagt (eine Nummer und ein Wort) und was ihr geschickt
+    wurde, stand nirgends - und genau das braucht man, um es zu beheben.
+    """
+    eigene = ""
+    if isinstance(antwort, dict) and (antwort.get("message") or antwort.get("code") is not None):
+        eigene = " ".join(str(teil) for teil in (antwort.get("code"), antwort.get("message")) if teil not in (None, ""))
+    elif isinstance(antwort, str) and antwort.strip():
+        eigene = antwort.strip()[:120]
+    satz = f"Die Sync Box hat den Befehl abgelehnt ({status}{': ' + eigene if eigene else ''})."
+    rat = hinweis(zustand)
+    if rat:
+        satz += f" {rat}"
+    return f"{satz} Gesendet: {json.dumps(gesendet, ensure_ascii=False)}"
 
 
 def boxen_lesen(config: dict[str, Any], gespeichert: Any) -> list[dict[str, str]]:
@@ -319,12 +406,66 @@ class HueSyncIntegration(Integration):
         if box is None:
             raise HomePilotError("Diese Sync Box kennt der Hub nicht mehr.")
         body = befehl_koerper(command, data, entity.state)
+        status, antwort = await self._senden(box, body)
+        if status == 400:
+            # Die Box hat verstanden, will aber nicht - so. Erst der frische
+            # Zustand (er entscheidet mit, was als Nächstes taugt), dann
+            # die anderen Schreibweisen der Schnittstelle.
+            await self._refresh(entity.id)
+            zustand = getattr(self.hub.registry.get(entity.id), "state", None) or entity.state
+            self.log.warning(
+                "Sync Box %s lehnt %s ab (%s %s) - Zustand: Bridge %s, Modus %s",
+                box["host"], body, status, antwort, zustand.get("bridge"), zustand.get("mode"),
+            )
+            versuche = ersatz_koerper(body, zustand)
+            for ersatz in versuche:
+                status, antwort_ersatz = await self._senden(box, ersatz)
+                if status >= 400:
+                    self.log.warning("Sync Box %s lehnt auch %s ab (%s %s)", box["host"], ersatz, status, antwort_ersatz)
+                    break
+            if not versuche or status >= 400:
+                await self._refresh(entity.id)
+                raise HomePilotError(absage_satz(400, antwort, body, zustand))
+        elif status >= 400:
+            raise HomePilotError(absage_satz(status, antwort, body, entity.state))
+        await self._refresh(entity.id)
+
+    async def _senden(self, box: dict[str, Any], body: dict[str, Any]) -> tuple[int, Any]:
+        """Eine Anfrage an ``/execution``: der Status und was die Box dazu sagt."""
         try:
             async with box["session"].put(f"{box['base']}/execution", json=body) as response:
-                response.raise_for_status()
+                if response.status < 400:
+                    return response.status, None
+                try:
+                    return response.status, await response.json(content_type=None)
+                except Exception:
+                    return response.status, (await response.text())[:200]
         except aiohttp.ClientError as err:
-            raise HomePilotError(f"Die Sync Box hat den Befehl nicht angenommen: {err}") from err
-        await self._refresh(entity.id)
+            raise HomePilotError(f"Die Sync Box ist nicht erreichbar: {err}") from err
+
+    async def roh(self) -> list[dict[str, Any]]:
+        """Was jede Box von sich sagt, unbearbeitet - für ``homepilot.synccheck``.
+
+        Ohne die Zugänge anderer (``registrations``) und ohne das WLAN:
+        Die Ausgabe landet in einem Chat oder einem Protokoll.
+        """
+        raus = []
+        for box in self._boxen.values():
+            eintrag: dict[str, Any] = {"host": box["host"], "name": box["name"]}
+            try:
+                async with box["session"].get(box["base"]) as response:
+                    eintrag["status"] = response.status
+                    payload = await response.json(content_type=None)
+                if isinstance(payload, dict):
+                    for teil in ("device", "hue", "execution", "hdmi", "behavior"):
+                        eintrag[teil] = payload.get(teil)
+                    geraet = eintrag.get("device")
+                    if isinstance(geraet, dict):
+                        eintrag["device"] = {k: v for k, v in geraet.items() if k not in ("wifi", "ssid")}
+            except Exception as err:
+                eintrag["fehler"] = str(err)
+            raus.append(eintrag)
+        return raus
 
     # ── Für die Verbindungen-Seite ─────────────────────────────────────
 
@@ -339,6 +480,11 @@ class HueSyncIntegration(Integration):
                 "name": entity.name if entity else box["name"],
                 "quelle": box["quelle"],
                 "erreichbar": bool(entity and entity.available),
+                # Für die Zeile unter dem Namen: Ohne Bridge und Bereich
+                # läuft kein Lichtspiel an, und das sah man bisher nirgends.
+                "bridge": (entity.state.get("bridge") if entity else None),
+                "bereich": (entity.state.get("area") if entity else None),
+                "hinweis": hinweis(entity.state) if entity and entity.available else "",
             })
         return raus
 

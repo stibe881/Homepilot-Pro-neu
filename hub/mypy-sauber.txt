@@ -187,5 +187,6 @@ homepilot/pushcheck.py
 homepilot/qr.py
 homepilot/saugercheck.py
 homepilot/storencheck.py
+homepilot/synccheck.py
 homepilot/tvcheck.py
 homepilot/xgimicheck.py

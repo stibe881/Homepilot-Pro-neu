@@ -34,6 +34,7 @@ interface Werkzeug {
 const FLAG_LABEL: Record<string, string> = {
   funk: 'Jede Store zusätzlich über Funk fragen',
   kalt: 'Mit kaltem Kamerastart messen',
+  roh: 'Die ganze Antwort der Box dazu',
 };
 
 export function DiagnoseScreen({ settings }: { settings: HubSettings }) {

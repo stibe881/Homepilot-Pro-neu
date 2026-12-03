@@ -70,6 +70,9 @@ def test_die_liste_nennt_jedes_werkzeug():
             # stellt, während man nicht zuhause ist, also nicht am
             # Terminal des Hubs.
             "anwesenheitscheck",
+            # Punkt 751: «Die Sync Box hat den Befehl nicht angenommen:
+            # 400» - der Grund steht im Zustand der Box.
+            "synccheck",
         }
         assert werkzeuge[0]["key"] == "hauscheck"
 

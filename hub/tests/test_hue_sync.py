@@ -149,12 +149,15 @@ class Pappbox:
         self.befehle: list[dict[str, Any]] = []
         self.aus = False
         self.knopf = False
+        #: Sagt zu einer Anfrage Nein: gibt zurück, was die Box dazu meldet.
+        self.mag_nicht: Any = None
+        self.abgelehnt: list[dict[str, Any]] = []
 
 
 class Antwort:
-    def __init__(self, box: Pappbox | None, erlaubt: bool, payload: Any = None) -> None:
+    def __init__(self, box: Pappbox | None, erlaubt: bool, payload: Any = None, status: int = 0) -> None:
         self.box, self.erlaubt, self.payload = box, erlaubt, payload
-        self.status = 200 if erlaubt else 401
+        self.status = status or (200 if erlaubt else 401)
 
     async def __aenter__(self) -> Antwort:
         if self.box is None or self.box.aus:
@@ -170,6 +173,9 @@ class Antwort:
 
     async def json(self, content_type: str | None = None) -> Any:
         return self.payload
+
+    async def text(self) -> str:
+        return str(self.payload)
 
 
 class Pappsitzung:
@@ -188,6 +194,11 @@ class Pappsitzung:
     def put(self, url: str, json: dict[str, Any]) -> Antwort:
         box = self._box(url)
         erlaubt = bool(box and box.token == self.token)
+        if box is not None and erlaubt and not box.aus and box.mag_nicht is not None:
+            grund = box.mag_nicht(json)
+            if grund is not None:
+                box.abgelehnt.append(json)
+                return Antwort(box, True, grund, status=400)
         if box is not None and erlaubt and not box.aus:
             box.befehle.append(json)
             ausfuehrung = box.zustand["execution"]
@@ -298,6 +309,81 @@ def test_mehrere_eintraege_werden_in_der_reihenfolge_der_datei_zu_einem():
     assert [b["host"] for b in hue_sync.boxen_lesen(zusammen, None)] == ["a", "b"]
 
 
+# ── Wenn die Box Nein sagt (die erste echte im Büro: «400 Bad Request») ──
+
+
+def test_the_state_says_how_the_box_stands_with_the_bridge_and_where_it_plays():
+    payload = antwort_der_box(hueTarget="groups/3")
+    payload["hue"] = {"connectionState": "connected", "groups": {"3": {"name": "Büro TV"}, "5": {"name": "Stube"}}}
+    zustand = hue_sync.parse_state(payload)
+    assert (zustand["bridge"], zustand["area"], zustand["areas"]) == ("connected", "Büro TV", 2)
+    # Eine Box, die davon nichts meldet, bringt den Hub nicht ins Stolpern.
+    leer = hue_sync.parse_state(antwort_der_box())
+    assert (leer["bridge"], leer["area"], leer["areas"]) == (None, None, 0)
+
+
+def test_after_a_refusal_the_other_spellings_of_the_interface_are_tried():
+    # Mehrere Werte → jeder für sich; der Modus startet von selbst.
+    assert hue_sync.ersatz_koerper({"syncActive": True, "hdmiSource": "input2", "mode": "game"}, {}) == [
+        {"hdmiSource": "input2"}, {"mode": "game"},
+    ]
+    assert hue_sync.ersatz_koerper({"syncActive": True, "hdmiSource": "input2"}, {}) == [
+        {"hdmiSource": "input2"}, {"syncActive": True},
+    ]
+    # Blosses Starten → der zuletzt benutzte Modus, ausdrücklich.
+    assert hue_sync.ersatz_koerper({"syncActive": True}, {"sync_mode": "game"}) == [{"mode": "game"}]
+    assert hue_sync.ersatz_koerper({"syncActive": True}, {}) == [{"mode": "video"}]
+    # Die Stärke im Unterobjekt → als eigener Wert.
+    assert hue_sync.ersatz_koerper({"game": {"intensity": "high"}}, {}) == [{"intensity": "high"}]
+    # Wo es keine andere Schreibweise gibt, wird nichts erfunden.
+    assert hue_sync.ersatz_koerper({"syncActive": False}, {}) == []
+    assert hue_sync.ersatz_koerper({"hdmiSource": "input1"}, {}) == []
+
+
+def test_the_hint_names_the_bridge_when_it_is_the_likely_reason():
+    assert "nur eines aufs Mal" in hue_sync.hinweis({"bridge": "busy"})
+    assert "kein Entertainment-Bereich" in hue_sync.hinweis({"bridge": "invalidgroup"})
+    assert "kein Entertainment-Bereich" in hue_sync.hinweis({"bridge": "connected", "areas": 0})
+    assert "«disconnected»" in hue_sync.hinweis({"bridge": "disconnected"})
+    # Verbunden und mit Bereich: kein Rat, der in die Irre führt.
+    assert hue_sync.hinweis({"bridge": "connected", "areas": 1}) == ""
+    assert hue_sync.hinweis({}) == ""
+
+
+def test_the_refusal_says_what_the_box_answered_and_what_was_sent():
+    satz = hue_sync.absage_satz(400, {"code": 16, "message": "Invalid State"}, {"syncActive": True}, {"bridge": "busy"})
+    assert "(400: 16 Invalid State)" in satz
+    assert "Hue Bridge ist belegt" in satz
+    assert satz.endswith('Gesendet: {"syncActive": true}')
+    # Antwortet die Box ohne Begründung, bleibt es bei der Nummer.
+    assert hue_sync.absage_satz(400, None, {"mode": "game"}, {}).startswith("Die Sync Box hat den Befehl abgelehnt (400).")
+
+
+async def test_a_box_that_refuses_several_values_at_once_gets_them_one_by_one(zwei):
+    hub, haus = zwei
+    haus[BUERO].mag_nicht = lambda anfrage: {"code": 2, "message": "Invalid Body"} if len(anfrage) > 1 else None
+    await hub.integrations.dispatch_command(B, "turn_on", {"input": "input2", "mode": "game"})
+    assert haus[BUERO].abgelehnt == [{"syncActive": True, "hdmiSource": "input2", "mode": "game"}]
+    assert haus[BUERO].befehle == [{"hdmiSource": "input2"}, {"mode": "game"}]
+    zustand = hub.registry.get(B).state
+    assert (zustand["state"], zustand["input_key"], zustand["mode"]) == ("on", "input2", "game")
+
+
+async def test_a_box_that_will_not_start_says_why_instead_of_bad_request(zwei):
+    hub, haus = zwei
+    haus[BUERO].zustand["hue"] = {"connectionState": "busy", "groups": {"3": {"name": "Büro TV"}}}
+    haus[BUERO].mag_nicht = lambda anfrage: {"code": 16, "message": "Invalid State"}
+    with pytest.raises(HomePilotError) as gefangen:
+        await hub.integrations.dispatch_command(B, "turn_on", {})
+    satz = str(gefangen.value)
+    assert "16 Invalid State" in satz and "Hue Bridge ist belegt" in satz
+    assert 'Gesendet: {"syncActive": true}' in satz
+    # Versucht wurde beides: das blosse Starten und der ausdrückliche Modus.
+    assert haus[BUERO].abgelehnt == [{"syncActive": True}, {"mode": "video"}]
+    # Die andere Box merkt davon nichts.
+    assert haus[WOHNZIMMER].befehle == [] and haus[WOHNZIMMER].abgelehnt == []
+
+
 async def test_both_boxes_are_tiles_with_their_own_names_and_inputs(zwei):
     hub, _ = zwei
     wohn, buero = hub.registry.get(W), hub.registry.get(B)
@@ -331,7 +417,7 @@ async def test_a_box_that_is_off_only_takes_its_own_tile_down(zwei):
     await asyncio.gather(dienst._refresh(W), dienst._refresh(B))
     assert hub.registry.get(B).available is False
     assert hub.registry.get(W).available is True
-    with pytest.raises(HomePilotError, match="nicht angenommen"):
+    with pytest.raises(HomePilotError, match="nicht erreichbar"):
         await hub.integrations.dispatch_command(B, "turn_on", {})
 
 
@@ -357,7 +443,11 @@ async def test_pairing_waits_for_the_button_then_the_new_box_is_a_tile_at_once(e
     druck = asyncio.create_task(knopf_halten())
     box = await dienst.koppeln(BUERO, "Sync Box Büro")
     await druck
-    assert box == {"entity_id": B, "host": BUERO, "name": "Sync Box Büro", "quelle": "app", "erreichbar": True}
+    assert box == {
+        "entity_id": B, "host": BUERO, "name": "Sync Box Büro", "quelle": "app", "erreichbar": True,
+        # Die Pappbox meldet keine Bridge - dann steht dort nichts, und kein Rat.
+        "bridge": None, "bereich": None, "hinweis": "",
+    }
     assert hub.registry.get(B).state["inputs"][0]["name"] == "Apple TV"
     # Der Zugang liegt neben der Datendatei - nicht in der config.yaml.
     gespeichert = json.loads((tmp_path / "hue-sync-token.json").read_text())
@@ -465,3 +555,32 @@ def test_without_the_integration_the_answer_says_how_to_get_it(tmp_path):
         antwort = client.post("/api/huesync/koppeln", json={"host": BUERO}, headers=auth("t-owner"))
         assert antwort.status_code == 503
         assert "- integration: hue_sync" in antwort.json()["detail"]
+
+
+async def test_the_check_tool_gets_the_raw_answer_without_other_peoples_access(zwei):
+    """Die Ausgabe landet in einem Chat oder einem Protokoll."""
+    hub, haus = zwei
+    haus[BUERO].zustand["registrations"] = {"1": {"appName": "fremd", "accessToken": "geheim"}}
+    haus[BUERO].zustand["device"] = {"name": "Sync Box", "deviceType": "HSB1", "wifi": {"ssid": "Zuhause"}}
+    haus[WOHNZIMMER].aus = True
+    roh = await hub.integrations.get("hue_sync").roh()
+    wohn, buero = roh
+    assert wohn["host"] == WOHNZIMMER and "fehler" in wohn
+    assert buero["execution"]["hdmiSource"] == "input1"
+    assert buero["device"] == {"name": "Sync Box", "deviceType": "HSB1"}
+    assert "registrations" not in buero and "geheim" not in json.dumps(roh)
+
+
+def test_the_check_tool_says_bridge_area_and_the_likely_reason():
+    from homepilot import synccheck
+
+    box = {"name": "Sync Box Büro", "host": BUERO, **antwort_der_box(hueTarget="groups/3")}
+    box["hue"] = {"connectionState": "busy", "groups": {"3": {"name": "Büro TV"}}}
+    text = "\n".join(synccheck.zeilen(box))
+    assert "Sync Box Büro (192.168.1.26)" in text
+    assert "Bridge:     busy" in text and "Bereich:    Büro TV (von 1)" in text
+    assert "input4: HDMI 4 (nichts angeschlossen)" in text
+    assert "→ Die Hue Bridge ist belegt" in text
+    # Eine Box, die aus ist, bekommt eine Zeile statt eines Absturzes.
+    assert synccheck.zeilen({"name": "x", "host": "y", "fehler": "niemand da"})[1] == "  nicht erreichbar: niemand da"
+
