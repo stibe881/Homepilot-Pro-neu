@@ -9,6 +9,7 @@ import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 
 
 import { CommandData, Entity } from '../../api/types';
 import { BATTERIETYPEN } from '../../lib/batterien';
+import { neuerRaumName } from '../../lib/einrichten';
 import { EINSCHALT_WAHL, einschaltWort, kannEinschalten } from '../../lib/einschaltverhalten';
 import {
   GeraetOption,
@@ -56,13 +57,30 @@ export function RoomPicker({
   const colors = useColors();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [gewaehlt, setGewaehlt] = useState<string[]>(current);
+  // Ein Zimmer, das es noch nicht gibt: Die Liste entsteht aus den
+  // Geräten, und das erste Gerät in einem neuen Zimmer fand seines darum
+  // nie («wie kann ich die Sync Box nun im Büro anzeigen?»).
+  const [neu, setNeu] = useState('');
+  const [eigene, setEigene] = useState<string[]>([]);
   // Beim Öffnen den gespeicherten Stand nehmen: Das Blatt bleibt
   // montiert, und ohne das stünde beim zweiten Öffnen die Wahl von
   // vorhin da - auch wenn sie inzwischen verworfen wurde.
   useEffect(() => {
-    if (visible) setGewaehlt(current);
+    if (visible) {
+      setGewaehlt(current);
+      setNeu('');
+      setEigene([]);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
+  const zurWahl = [...rooms, ...eigene.filter((name) => !rooms.includes(name))];
+  const anlegen = () => {
+    const raum = neuerRaumName(neu, zurWahl);
+    if (!raum) return;
+    if (!zurWahl.includes(raum)) setEigene((vorher) => [...vorher, raum]);
+    setGewaehlt((vorher) => (vorher.includes(raum) ? vorher : [...vorher, raum]));
+    setNeu('');
+  };
 
   const umschalten = (name: string) =>
     setGewaehlt((vorher) =>
@@ -86,7 +104,7 @@ export function RoomPicker({
                 <Ionicons name="checkmark" size={20} color={colors.accent} />
               ) : null}
             </Pressable>
-            {rooms.map((name) => {
+            {zurWahl.map((name) => {
               const rang = gewaehlt.indexOf(name);
               const aktiv = rang >= 0;
               return (
@@ -109,6 +127,26 @@ export function RoomPicker({
               );
             })}
           </ScrollView>
+          <View style={styles.neuesZimmer}>
+            <TextInput
+              style={[styles.renameInput, { flex: 1, marginBottom: 0 }]}
+              value={neu}
+              onChangeText={setNeu}
+              onSubmitEditing={anlegen}
+              placeholder="Neues Zimmer, z. B. Büro"
+              placeholderTextColor={colors.inkFaint}
+              accessibilityLabel="Neues Zimmer"
+            />
+            <Pressable
+              onPress={anlegen}
+              disabled={!neu.trim()}
+              accessibilityRole="button"
+              accessibilityLabel="Zimmer anlegen"
+              style={({ pressed }) => [styles.neuesZimmerKnopf, (pressed || !neu.trim()) && { opacity: 0.5 }]}
+            >
+              <Ionicons name="add" size={20} color={colors.onAccent} />
+            </Pressable>
+          </View>
           {gewaehlt.length > 1 ? (
             <Text style={styles.roomHinweis}>
               Das Gerät zählt in allen gewählten Zimmern. Seine Kachel steht im

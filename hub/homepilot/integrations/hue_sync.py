@@ -201,6 +201,36 @@ def boxen_lesen(config: dict[str, Any], gespeichert: Any) -> list[dict[str, str]
     return boxen
 
 
+def alle_eintraege(eigener: dict[str, Any], alle: Any) -> list[dict[str, Any]]:
+    """Alle ``hue_sync``-Einträge der config.yaml, in ihrer Reihenfolge (rein, testbar).
+
+    Der eigene steht immer dabei - auch wenn er gar nicht aus der Datei
+    kommt, wie in einem Test, der die Integration direkt anlegt.
+    """
+    aus_datei = [
+        eintrag
+        for eintrag in (alle if isinstance(alle, list) else [])
+        if isinstance(eintrag, dict) and eintrag.get("integration") == "hue_sync"
+    ]
+    if any(eintrag is eigener or eintrag == eigener for eintrag in aus_datei):
+        return aus_datei
+    return [eigener, *aus_datei]
+
+
+def eintraege_zusammen(eintraege: list[dict[str, Any]]) -> dict[str, Any]:
+    """Mehrere Einträge als einer, in der Reihenfolge der Datei (rein, testbar).
+
+    Jeder Eintrag darf seine Box in der Einzelform tragen (``host`` und
+    ``access_token``) und weitere unter ``boxes``.
+    """
+    boxen: list[Any] = []
+    for eintrag in eintraege:
+        boxen.append(eintrag)
+        weitere = eintrag.get("boxes")
+        boxen.extend(weitere if isinstance(weitere, list) else [])
+    return {"boxes": boxen}
+
+
 def koppel_antwort(status: int, payload: Any) -> str | None:
     """Der Zugang aus der Antwort auf die Registrierung - oder None (rein, testbar).
 
@@ -222,7 +252,19 @@ class HueSyncIntegration(Integration):
         self._token_datei: Path = tokenstore.token_file(data_file, self.config, "hue-sync")
         #: Kachel → {host, base, session, quelle, name}
         self._boxen: dict[str, dict[str, Any]] = {}
-        for box in boxen_lesen(self.config, tokenstore.load(self._token_datei)):
+        # Steht «- integration: hue_sync» zweimal in der config.yaml - je
+        # Box ein Eintrag, wie man es von selbst schreiben würde -, legt
+        # der Hub zwei Instanzen an und behält nur die letzte. Die Kachel
+        # der ersten Box hätte dann niemanden mehr, der sie schaltet
+        # («Diese Sync Box kennt der Hub nicht mehr»). Darum liest jede
+        # Instanz die Boxen **aller** Einträge, und wer schon lief, gibt
+        # ab: Am Ende führt eine einzige Instanz alle Boxen, egal wie
+        # die Datei geschrieben ist.
+        vorgaenger = self.hub.integrations.get(self.name)
+        if vorgaenger is not None and vorgaenger is not self:
+            await vorgaenger.teardown()
+        eintraege = alle_eintraege(self.config, getattr(self.hub.config, "integrations", None))
+        for box in boxen_lesen(eintraege_zusammen(eintraege), tokenstore.load(self._token_datei)):
             await self._box_anlegen(box)
         await asyncio.gather(*(self._refresh(kennung) for kennung in self._boxen))
         self.start_task(self._poll_loop())

@@ -387,9 +387,8 @@ integrations:
   # die Integration; gekoppelt wird jede Box danach in der App
   # (Einstellungen → Verbindungen → «Hue Sync Box»: Adresse eintragen,
   # «Koppeln», den Knopf an der Box drei Sekunden halten).
-  # NICHT je Box einen eigenen «- integration: hue_sync»-Eintrag anlegen:
-  # Der Hub führt je Integration eine Instanz - mit zwei Einträgen gingen
-  # die Befehle beider Kacheln an dieselbe Box.
+  # Ein Eintrag genügt für alle Boxen. Stehen doch zwei da (je Box einer),
+  # liest der Hub beide zusammen - nötig ist es nicht.
   # - integration: hue_sync
   # Wer den Zugang lieber hier führt (wie vor Punkt 751), trägt ihn ein:
   #   host: 192.168.1.25

@@ -1,6 +1,6 @@
 import type { Entity } from '../api/types';
 
-import { namensVorschlag, nachVerpackung, offeneGeraete, offenSatz } from './einrichten';
+import { namensVorschlag, nachVerpackung, neuerRaumName, offeneGeraete, offenSatz } from './einrichten';
 
 const RAEUME = ['Küche', 'Bad', 'Wohnzimmer'];
 
@@ -88,5 +88,22 @@ describe('namensVorschlag', () => {
   it('kommt ohne Raum und ohne bekannte Art zurecht', () => {
     expect(namensVorschlag(null, 'light')).toBe('Licht');
     expect(namensVorschlag('Büro', 'etwas_neues')).toBe('Büro');
+  });
+});
+
+describe('neuerRaumName', () => {
+  it('nimmt ein eingetipptes Zimmer, das es noch nicht gibt', () => {
+    // Gefragt war: «Wie kann ich die Sync Box nun im Büro anzeigen?» -
+    // im Büro stand noch kein Gerät, und zur Wahl stehen nur Zimmer mit Geräten.
+    expect(neuerRaumName('  Büro ', ['Wohnzimmer', 'Küche'])).toBe('Büro');
+    expect(neuerRaumName('Zimmer   oben', [])).toBe('Zimmer oben');
+  });
+
+  it('bleibt bei der Schreibweise, die es schon gibt, statt ein zweites Zimmer anzulegen', () => {
+    expect(neuerRaumName('büro', ['Wohnzimmer', 'Büro'])).toBe('Büro');
+  });
+
+  it('macht aus nichts kein Zimmer', () => {
+    expect(neuerRaumName('   ', ['Büro'])).toBe('');
   });
 });

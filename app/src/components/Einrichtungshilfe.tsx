@@ -16,7 +16,7 @@ import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { Entity } from '../api/types';
-import { Offen, namensVorschlag, offenSatz, offeneGeraete } from '../lib/einrichten';
+import { Offen, namensVorschlag, neuerRaumName, offenSatz, offeneGeraete } from '../lib/einrichten';
 import { Colors, radius, type, useColors } from '../theme';
 
 import { Card } from './Card';
@@ -36,6 +36,7 @@ export function Einrichtungshilfe({
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [offenAuf, setOffenAuf] = useState<string | null>(null);
   const [entwurf, setEntwurf] = useState('');
+  const [neuesZimmer, setNeuesZimmer] = useState('');
   // Zugeklappt, bis jemand sie aufmacht (Punkt 550). Einrichten tut man
   // einmal je Gerät; die Liste stand aber jedes Mal offen, wenn man die
   // Geräteseite öffnete - bei achtzig Geräten ohne Raum war das eine
@@ -51,6 +52,7 @@ export function Einrichtungshilfe({
   const aufmachen = (eintrag: Offen) => {
     const auf = offenAuf === eintrag.entity.id;
     setOffenAuf(auf ? null : eintrag.entity.id);
+    setNeuesZimmer('');
     setEntwurf(
       auf ? '' : namensVorschlag(eintrag.entity.room, eintrag.entity.kind) || eintrag.entity.name,
     );
@@ -138,6 +140,38 @@ export function Einrichtungshilfe({
                         </Text>
                       </Pressable>
                     ))}
+                  </View>
+
+                  {/* Ein Zimmer, das es noch nicht gibt: Die Chips oben
+                      entstehen aus den Geräten, und das erste Gerät in
+                      einem neuen Zimmer fand seines darum nie. */}
+                  <View style={styles.namensZeile}>
+                    <TextInput
+                      style={styles.eingabe}
+                      value={neuesZimmer}
+                      onChangeText={setNeuesZimmer}
+                      placeholder="Neues Zimmer, z. B. Büro"
+                      placeholderTextColor={colors.inkFaint}
+                      accessibilityLabel="Neues Zimmer"
+                    />
+                    <Pressable
+                      onPress={() => {
+                        const raum = neuerRaumName(neuesZimmer, raeume);
+                        if (!raum) return;
+                        onRaum(eintrag.entity.id, raum);
+                        setEntwurf(namensVorschlag(raum, eintrag.entity.kind));
+                        setNeuesZimmer('');
+                      }}
+                      disabled={!neuesZimmer.trim()}
+                      accessibilityRole="button"
+                      accessibilityLabel="Zimmer anlegen"
+                      style={({ pressed }) => [
+                        styles.sichern,
+                        (pressed || !neuesZimmer.trim()) && { opacity: 0.5 },
+                      ]}
+                    >
+                      <Ionicons name="add" size={18} color={colors.onAccent} />
+                    </Pressable>
                   </View>
 
                   <View style={styles.namensZeile}>

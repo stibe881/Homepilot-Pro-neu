@@ -101,3 +101,21 @@ export function namensVorschlag(raum: string | null | undefined, kind: string): 
   if (!zimmer) return wort;
   return wort ? `${zimmer} ${wort}` : zimmer;
 }
+
+/**
+ * Der Name für ein Zimmer, das jemand eintippt (rein, testbar).
+ *
+ * Die Raumauswahl bot nur Zimmer an, in denen schon ein Gerät steht -
+ * die Liste entsteht aus den Geräten. Das erste Gerät in einem neuen
+ * Zimmer liess sich damit gar nicht einräumen: Gefragt war «wie kann ich
+ * die Sync Box nun im Büro anzeigen?», und «Büro» stand nicht zur Wahl.
+ *
+ * Gibt es das Zimmer schon, gilt dessen Schreibweise: «büro» neben
+ * «Büro» wären zwei Raumkacheln für dasselbe Zimmer.
+ */
+export function neuerRaumName(text: string, raeume: string[]): string {
+  const sauber = text.replace(/\s+/g, ' ').trim();
+  if (!sauber) return '';
+  const klein = sauber.toLocaleLowerCase('de-CH');
+  return raeume.find((raum) => raum.toLocaleLowerCase('de-CH') === klein) ?? sauber;
+}

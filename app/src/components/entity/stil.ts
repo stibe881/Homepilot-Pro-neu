@@ -199,6 +199,16 @@ export const makeStyles = (colors: Colors, typ: Typmass = type) =>
     alignItems: 'center',
   },
   roomFertigText: { color: colors.onAccent, fontSize: 15, fontWeight: '700' },
+  // «Neues Zimmer» unter der Liste: Feld und Knopf in einer Zeile.
+  neuesZimmer: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10 },
+  neuesZimmerKnopf: {
+    width: 44,
+    height: 44,
+    borderRadius: radius.control,
+    backgroundColor: colors.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   renameInput: {
     backgroundColor: colors.surfaceSoft,
     borderRadius: radius.control,

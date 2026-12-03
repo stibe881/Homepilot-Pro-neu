@@ -849,4 +849,14 @@ HDMI-Kanäle wechseln usw.» Aufwand: mittel · Hub+App.
   Lichtspiel. Der Editor fragt in zwei Reihen (`szenen-editor.tsx`), der
   Satz eines Ablaufs nennt den Eingang beim Namen (`ablaufsatz.ts`), und
   die Kachel schreibt unter «An» Modus und Eingang (`syncNotiz`).
+- **Gebaut - nach dem ersten Koppeln im Haus:** Die Frage danach war
+  «wie kann ich sie nun im Büro anzeigen?». Die Raumauswahl bot nur
+  Zimmer an, in denen schon ein Gerät steht; das erste Gerät in einem
+  neuen Zimmer fand seines darum nie. Beide Stellen haben jetzt ein Feld
+  «Neues Zimmer» (`components/Einrichtungshilfe.tsx`, `RoomPicker` in
+  `components/entity/anpassen.tsx`, Regel in `lib/einrichten.ts`). Und
+  zwei `- integration: hue_sync`-Einträge in der config.yaml - je Box
+  einer, wie man es von selbst schreibt - verwaisen keine Kachel mehr:
+  Jede Instanz liest alle Einträge, die zuletzt geladene führt alle
+  Boxen (`alle_eintraege` in `integrations/hue_sync.py`).
 - **Weiterhin offen:** der Durchlauf an einer echten Box (siehe oben).

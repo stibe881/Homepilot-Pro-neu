@@ -256,6 +256,48 @@ async def test_a_command_reaches_the_box_it_was_meant_for_and_no_other(zwei):
     assert haus[BUERO].befehle == [{"syncActive": True}]
 
 
+async def test_zwei_eintraege_in_der_config_schalten_trotzdem_jede_kachel_ihre_eigene_box(tmp_path, haus):
+    """Je Box ein «- integration: hue_sync» - so schreibt man es von selbst.
+
+    Der Hub behält je Integration nur die zuletzt geladene Instanz. Ohne
+    Vorkehrung hätte die Kachel der ersten Box niemanden mehr gehabt, der
+    sie schaltet; mit der ersten Fassung von Punkt 751 stand das nur als
+    Warnung in der Anleitung.
+    """
+    hub = Hub(HubConfig(
+        api=ApiConfig(),
+        integrations=[
+            {"integration": "hue_sync", "host": WOHNZIMMER, "access_token": "t-wohn", "name": "Sync Box Wohnzimmer"},
+            {"integration": "hue_sync", "host": BUERO, "access_token": "t-buero", "name": "Sync Box Büro"},
+        ],
+        data_file=str(tmp_path / "data.json"),
+    ))
+    await hub.start()
+    try:
+        assert (hub.registry.get(W).name, hub.registry.get(B).name) == ("Sync Box Wohnzimmer", "Sync Box Büro")
+        await hub.integrations.dispatch_command(W, "turn_on", {})
+        await hub.integrations.dispatch_command(B, "select_input", {"input": "input3"})
+        assert haus[WOHNZIMMER].befehle == [{"syncActive": True}]
+        assert haus[BUERO].befehle == [{"hdmiSource": "input3"}]
+        # Eine Instanz führt beide - die App zeigt jede Box einmal.
+        assert [box["host"] for box in hub.integrations.get("hue_sync").boxen()] == [WOHNZIMMER, BUERO]
+    finally:
+        await hub.stop()
+
+
+def test_mehrere_eintraege_werden_in_der_reihenfolge_der_datei_zu_einem():
+    erster = {"integration": "hue_sync", "host": "a", "access_token": "1"}
+    zweiter = {"integration": "hue_sync", "boxes": [{"host": "b", "access_token": "2"}]}
+    alle = [{"integration": "hue"}, erster, zweiter, "kaputt"]
+    # Wer von beiden auch fragt: dieselbe Liste, in der Reihenfolge der Datei.
+    assert hue_sync.alle_eintraege(zweiter, alle) == [erster, zweiter]
+    assert hue_sync.alle_eintraege(erster, alle) == [erster, zweiter]
+    # Direkt angelegt, ohne Datei: Der eigene Eintrag zählt trotzdem.
+    assert hue_sync.alle_eintraege(erster, None) == [erster]
+    zusammen = hue_sync.eintraege_zusammen([erster, zweiter])
+    assert [b["host"] for b in hue_sync.boxen_lesen(zusammen, None)] == ["a", "b"]
+
+
 async def test_both_boxes_are_tiles_with_their_own_names_and_inputs(zwei):
     hub, _ = zwei
     wohn, buero = hub.registry.get(W), hub.registry.get(B)
