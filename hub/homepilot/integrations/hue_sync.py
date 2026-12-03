@@ -1,104 +1,367 @@
-"""Philips Hue Play HDMI Sync Box über ihre lokale API.
+"""Philips Hue Play HDMI Sync Box über ihre lokale API - eine oder mehrere.
 
-Konfiguration:
+Konfiguration (alles optional; ohne Angaben wartet die Integration darauf,
+dass in der App eine Box gekoppelt wird):
+
   - integration: hue_sync
-    host: 192.168.1.25
+    host: 192.168.1.25                 # die erste Box, wie bisher
     access_token: "${HUE_SYNC_TOKEN}"
-    scan_interval: 30
+    name: Sync Box Wohnzimmer
+    boxes:                             # weitere, wenn man sie hier will
+      - { host: 192.168.1.26, access_token: "…", name: Sync Box Büro }
 
-Token erzeugen: den Knopf an der Box ~3 Sekunden halten, bis die LED grün
-blinkt, und innert kurzer Zeit:
+**Eine zweite Box koppelt man in der App** (Einstellungen → Verbindungen,
+Abschnitt «Hue Sync Box», Punkt 751): Adresse eintragen, «Koppeln», den
+Knopf an der Box etwa drei Sekunden halten, bis sie grün blinkt. Der Hub
+holt sich den Zugang selbst und legt ihn in ``hue-sync-token.json`` neben
+die Datendatei - kein ``curl``, keine config.yaml, kein Neustart.
 
-  curl -sk -X POST https://<box-ip>/api/v1/registrations \\
-       -d '{"appName":"homepilot","instanceName":"hub"}'
+Warum nicht einfach ein zweiter ``- integration: hue_sync``-Eintrag: Der
+Hub führt je Integration **eine** Instanz (``IntegrationManager``, nach
+Namen). Ein zweiter Eintrag legte zwar eine zweite Kachel an, aber jeder
+Befehl - auch der an die erste Kachel - ging an die Box des letzten
+Eintrags. Genau so wäre die Box im Büro angebunden worden: Im Wohnzimmer
+auf «Sync an» tippen, und im Büro geht das Licht los. Darum führt jetzt
+eine Instanz alle Boxen und fragt bei jedem Befehl, **welche** gemeint ist.
 
-Die Antwort enthält den accessToken. Einschalten heisst hier: Sync an
-(die Box überträgt das Bild als Licht), ausschalten: zurück auf
-Durchleitung – der Fernseher läuft weiter, nur das Lichtspiel stoppt.
+Was eine Kachel kann:
+
+- ``turn_on`` / ``turn_off`` / ``toggle``: das Lichtspiel an oder aus. Aus
+  heisst Durchleitung - der Fernseher läuft weiter.
+- ``select_input`` (``input``: ``input1`` … ``input4``): der HDMI-Eingang.
+- ``set_mode`` (``mode``: ``video``, ``music``, ``game``).
+- ``set_brightness`` (``brightness``: 0 … 100).
+- ``set_intensity`` (``intensity``: ``subtle``, ``moderate``, ``high``,
+  ``intense``) - für den Modus, der gerade gilt.
+
+**An einer echten Box ist nichts davon geprüft**, nur gegen eine Attrappe,
+die sich an die veröffentlichte Schnittstelle hält (``/api/v1``). Der Teil
+«an/aus» läuft im Haus seit Langem; Eingang, Modus, Helligkeit, Stärke und
+das Koppeln sind neu.
 """
 
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from typing import Any
 
 import aiohttp
 
+from ..core import tokenstore
 from ..core.entity import Entity, EntityKind
-from ..core.errors import ConfigError
+from ..core.errors import HomePilotError
 from ..core.integration import Integration
+
+EINGAENGE = ("input1", "input2", "input3", "input4")
+MODI = ("video", "music", "game")
+STAERKEN = ("subtle", "moderate", "high", "intense")
+BEFEHLE = [
+    "turn_on", "turn_off", "toggle",
+    "select_input", "set_mode", "set_brightness", "set_intensity",
+]
+#: Die Box rechnet die Helligkeit von 0 bis 200.
+HELL_VOLL = 200
+#: So lange wartet das Koppeln darauf, dass jemand den Knopf hält.
+KOPPEL_FRIST = 30.0
+KOPPEL_TAKT = 1.5
+
+
+def object_id(host: str) -> str:
+    """Die Kennung der Kachel aus der Adresse (rein, testbar) - wie bisher,
+    damit die erste Box ihre Kachel, ihr Zimmer und ihre Abläufe behält."""
+    return str(host).strip().replace(".", "_").replace(":", "_")
 
 
 def parse_state(payload: dict[str, Any]) -> dict[str, Any]:
-    """Übersetzt die Antwort von GET /api/v1 in Entitäts-Attribute."""
+    """Übersetzt die Antwort von GET /api/v1 in Entitäts-Attribute (rein, testbar)."""
     execution = payload.get("execution") or {}
     hdmi = payload.get("hdmi") or {}
     source = execution.get("hdmiSource") or ""
     source_name = (hdmi.get(source) or {}).get("name") if source else None
+    modus = execution.get("mode")
+    # Die Stärke gehört zum Modus; zwischen zwei Abenden (Durchleitung,
+    # Ruhe) gilt die des Modus, der zuletzt lief.
+    wirksam = modus if modus in MODI else execution.get("lastSyncMode")
+    staerke = (execution.get(wirksam) or {}).get("intensity") if wirksam in MODI else None
+    roh = execution.get("brightness")
+    eingaenge = []
+    for schluessel in EINGAENGE:
+        eintrag = hdmi.get(schluessel)
+        if not isinstance(eintrag, dict):
+            continue
+        eingaenge.append({
+            "key": schluessel,
+            "name": str(eintrag.get("name") or f"HDMI {schluessel[-1]}"),
+            # «plugged»: ein Gerät steckt; «linked»: es liefert auch ein Bild.
+            "connected": eintrag.get("status") in ("plugged", "linked"),
+        })
     return {
         "state": "on" if execution.get("syncActive") else "off",
-        "mode": execution.get("mode"),
+        "mode": modus,
+        "sync_mode": wirksam if wirksam in MODI else None,
+        # `input` bleibt der Name (so stand er schon in Abläufen und Kacheln);
+        # `input_key` ist, was `select_input` entgegennimmt.
         "input": source_name or source or None,
-        "brightness_raw": execution.get("brightness"),
+        "input_key": source or None,
+        "inputs": eingaenge,
+        "brightness": round(roh / HELL_VOLL * 100) if isinstance(roh, (int, float)) else None,
+        "brightness_raw": roh,
+        "intensity": staerke if staerke in STAERKEN else None,
     }
+
+
+def befehl_koerper(command: str, data: dict[str, Any], zustand: dict[str, Any]) -> dict[str, Any]:
+    """Was ein Befehl an ``PUT /api/v1/execution`` schickt (rein, testbar).
+
+    Unsinnige Werte werden hier abgewiesen, mit einem Satz, der sagt, was
+    ginge - die Box selbst antwortet auf einen falschen Eingang nur mit 400.
+    """
+    if command == "toggle":
+        command = "turn_off" if zustand.get("state") == "on" else "turn_on"
+    if command in ("turn_on", "turn_off"):
+        return {"syncActive": command == "turn_on"}
+    if command == "select_input":
+        eingang = str(data.get("input") or "").strip().lower()
+        if eingang not in EINGAENGE:
+            raise HomePilotError("Die Box hat vier Eingänge: input1 bis input4.")
+        return {"hdmiSource": eingang}
+    if command == "set_mode":
+        modus = str(data.get("mode") or "").strip().lower()
+        if modus not in MODI:
+            raise HomePilotError("Die Modi der Box sind video, music und game.")
+        return {"mode": modus}
+    if command == "set_brightness":
+        try:
+            wert = float(data.get("brightness"))  # type: ignore[arg-type]
+        except (TypeError, ValueError) as err:
+            raise HomePilotError("Die Helligkeit ist eine Zahl von 0 bis 100.") from err
+        return {"brightness": round(max(0.0, min(100.0, wert)) / 100 * HELL_VOLL)}
+    if command == "set_intensity":
+        staerke = str(data.get("intensity") or "").strip().lower()
+        if staerke not in STAERKEN:
+            raise HomePilotError("Die Stärken der Box sind subtle, moderate, high und intense.")
+        # Die Stärke hängt am Modus. Läuft gerade keiner, gilt der letzte -
+        # sonst stellte man sie ins Leere.
+        gemerkt = zustand.get("sync_mode")
+        ziel = str(gemerkt) if gemerkt in MODI else "video"
+        return {ziel: {"intensity": staerke}}
+    raise HomePilotError(f"Diesen Befehl kennt die Sync Box nicht: {command}")
+
+
+def boxen_lesen(config: dict[str, Any], gespeichert: Any) -> list[dict[str, str]]:
+    """Alle Boxen aus config.yaml und Token-Datei, jede einmal (rein, testbar).
+
+    Die config.yaml gewinnt: Wer dort einen Zugang eingetragen hat, will
+    den - auch wenn in der App später dieselbe Adresse gekoppelt wurde.
+    ``quelle`` sagt der App, welche sie wieder entfernen kann (nur «app»).
+    """
+    boxen: list[dict[str, str]] = []
+    gesehen: set[str] = set()
+
+    def dazu(eintrag: Any, quelle: str) -> None:
+        if not isinstance(eintrag, dict):
+            return
+        host = str(eintrag.get("host") or "").strip()
+        token = str(eintrag.get("access_token") or eintrag.get("token") or "").strip()
+        if not host or not token or host in gesehen:
+            return
+        gesehen.add(host)
+        boxen.append({
+            "host": host,
+            "token": token,
+            "name": str(eintrag.get("name") or "").strip() or "Hue Sync Box",
+            "quelle": quelle,
+        })
+
+    dazu(config, "config")
+    weitere = config.get("boxes")
+    for eintrag in weitere if isinstance(weitere, list) else []:
+        dazu(eintrag, "config")
+    gekoppelt = gespeichert.get("boxen") if isinstance(gespeichert, dict) else None
+    for eintrag in gekoppelt if isinstance(gekoppelt, list) else []:
+        dazu(eintrag, "app")
+    return boxen
+
+
+def koppel_antwort(status: int, payload: Any) -> str | None:
+    """Der Zugang aus der Antwort auf die Registrierung - oder None (rein, testbar).
+
+    Solange niemand den Knopf hält, antwortet die Box mit 400 («Invalid
+    State»). Das ist kein Fehler, sondern «noch nicht» - darum None und
+    kein Wurf.
+    """
+    if status == 200 and isinstance(payload, dict) and payload.get("accessToken"):
+        return str(payload["accessToken"])
+    return None
 
 
 class HueSyncIntegration(Integration):
     name = "hue_sync"
 
     async def setup(self) -> None:
-        host = self.config.get("host")
-        token = self.config.get("access_token")
-        if not host or not token:
-            raise ConfigError("hue_sync braucht 'host' und 'access_token'")
-
-        self._base = f"https://{host}/api/v1"
         self._interval = self.scan_interval()
+        data_file = getattr(self.hub.config, "data_file", None)
+        self._token_datei: Path = tokenstore.token_file(data_file, self.config, "hue-sync")
+        #: Kachel → {host, base, session, quelle, name}
+        self._boxen: dict[str, dict[str, Any]] = {}
+        for box in boxen_lesen(self.config, tokenstore.load(self._token_datei)):
+            await self._box_anlegen(box)
+        await asyncio.gather(*(self._refresh(kennung) for kennung in self._boxen))
+        self.start_task(self._poll_loop())
+
+    async def _box_anlegen(self, box: dict[str, str]) -> str:
+        kennung = self.entity_id(object_id(box["host"]))
         # Selbstsigniertes Zertifikat, wie bei der Hue Bridge.
-        self._session = self.http_session(
+        session = self.http_session(
             connector=aiohttp.TCPConnector(ssl=False),
-            headers={"Authorization": f"Bearer {token}"},
+            headers={"Authorization": f"Bearer {box['token']}"},
             timeout=aiohttp.ClientTimeout(total=15),
         )
-
-        self._object_id = str(host).replace(".", "_")
-        await self.add_entity(
-            self._object_id,
-            EntityKind.SWITCH,
-            self.config.get("name", "Hue Sync Box"),
-            state={"state": "off"},
-            commands=["turn_on", "turn_off", "toggle"],
-            available=False,
-        )
-        await self._refresh()
-        self.start_task(self._poll_loop())
+        self._boxen[kennung] = {
+            "host": box["host"],
+            "base": f"https://{box['host']}/api/v1",
+            "session": session,
+            "quelle": box["quelle"],
+            "name": box["name"],
+        }
+        if self.hub.registry.get(kennung) is None:
+            await self.add_entity(
+                object_id(box["host"]),
+                EntityKind.SWITCH,
+                box["name"],
+                state={"state": "off", "inputs": []},
+                commands=list(BEFEHLE),
+                available=False,
+            )
+        return kennung
 
     async def _poll_loop(self) -> None:
         while True:
             await asyncio.sleep(self._interval)
-            await self._refresh()
+            await asyncio.gather(*(self._refresh(kennung) for kennung in list(self._boxen)))
 
-    async def _refresh(self) -> None:
-        entity_id = self.entity_id(self._object_id)
+    async def _refresh(self, kennung: str) -> None:
+        box = self._boxen.get(kennung)
+        if box is None:
+            return
         try:
-            async with self._session.get(self._base) as response:
+            async with box["session"].get(box["base"]) as response:
                 response.raise_for_status()
                 payload = await response.json(content_type=None)
         except Exception as err:
-            self.log.warning("Sync Box nicht erreichbar: %s", err)
-            await self.hub.registry.update_state(entity_id, {}, available=False)
+            self.log.warning("Sync Box %s nicht erreichbar: %s", box["host"], err)
+            await self.hub.registry.update_state(kennung, {}, available=False)
             return
-        await self.hub.registry.update_state(
-            entity_id, parse_state(payload), available=True
-        )
+        await self.hub.registry.update_state(kennung, parse_state(payload), available=True)
 
     async def handle_command(self, entity: Entity, command: str, data: dict[str, Any]) -> None:
-        if command == "toggle":
-            command = "turn_off" if entity.state.get("state") == "on" else "turn_on"
-        body = {"syncActive": command == "turn_on"}
-        async with self._session.put(f"{self._base}/execution", json=body) as response:
-            response.raise_for_status()
-        await self._refresh()
+        box = self._boxen.get(entity.id)
+        if box is None:
+            raise HomePilotError("Diese Sync Box kennt der Hub nicht mehr.")
+        body = befehl_koerper(command, data, entity.state)
+        try:
+            async with box["session"].put(f"{box['base']}/execution", json=body) as response:
+                response.raise_for_status()
+        except aiohttp.ClientError as err:
+            raise HomePilotError(f"Die Sync Box hat den Befehl nicht angenommen: {err}") from err
+        await self._refresh(entity.id)
+
+    # ── Für die Verbindungen-Seite ─────────────────────────────────────
+
+    def boxen(self) -> list[dict[str, Any]]:
+        """Was die App über die Boxen wissen darf - ohne Zugang."""
+        raus = []
+        for kennung, box in self._boxen.items():
+            entity = self.hub.registry.get(kennung)
+            raus.append({
+                "entity_id": kennung,
+                "host": box["host"],
+                "name": entity.name if entity else box["name"],
+                "quelle": box["quelle"],
+                "erreichbar": bool(entity and entity.available),
+            })
+        return raus
+
+    async def koppeln(self, host: str, name: str = "") -> dict[str, Any]:
+        """Eine Box koppeln: warten, bis jemand ihren Knopf hält.
+
+        Die Box gibt einen Zugang nur heraus, während ihr Knopf gedrückt
+        wurde (drei Sekunden, bis sie grün blinkt). Bis dahin antwortet sie
+        mit «noch nicht» - der Hub fragt eine halbe Minute lang nach, damit
+        ein Tipp in der App und ein Gang zur Box genügen.
+        """
+        host = host.strip()
+        kennung = self.entity_id(object_id(host))
+        if kennung in self._boxen:
+            raise HomePilotError("Diese Sync Box ist schon eingerichtet.")
+        token = await self._registrieren(host)
+        if token is None:
+            raise HomePilotError(
+                "Die Box hat keinen Zugang herausgegeben. Den Knopf an der Box etwa drei "
+                "Sekunden halten, bis die Lampe grün blinkt - dann nochmals «Koppeln»."
+            )
+        gespeichert = tokenstore.load(self._token_datei) or {}
+        boxen = [b for b in gespeichert.get("boxen") or [] if isinstance(b, dict) and b.get("host") != host]
+        eintrag = {"host": host, "token": token, "name": name.strip() or "Hue Sync Box"}
+        tokenstore.save(self._token_datei, {**gespeichert, "boxen": [*boxen, eintrag]})
+        await self._box_anlegen({**eintrag, "quelle": "app"})
+        await self._refresh(kennung)
+        return next(b for b in self.boxen() if b["entity_id"] == kennung)
+
+    async def _registrieren(self, host: str) -> str | None:
+        """Bei der Box um einen Zugang bitten, bis sie ihn gibt oder die Frist um ist."""
+        frist = asyncio.get_running_loop().time() + self._koppel_frist()
+        while True:
+            try:
+                status, payload = await self._registrierung_fragen(host)
+            except (aiohttp.ClientError, TimeoutError, ValueError) as err:
+                raise HomePilotError(
+                    f"Unter {host} antwortet keine Sync Box ({err}). Stimmt die Adresse, "
+                    "und ist die Box am Strom?"
+                ) from err
+            token = koppel_antwort(status, payload)
+            if token is not None:
+                return token
+            if asyncio.get_running_loop().time() >= frist:
+                return None
+            await asyncio.sleep(self._koppel_takt())
+
+    async def _registrierung_fragen(self, host: str) -> tuple[int, Any]:
+        """Eine einzelne Anfrage um einen Zugang - eigene Methode, damit der
+        Test sie durch eine Box aus Pappe ersetzen kann."""
+        async with aiohttp.ClientSession(
+            connector=aiohttp.TCPConnector(ssl=False), timeout=aiohttp.ClientTimeout(total=8)
+        ) as session:
+            async with session.post(
+                f"https://{host}/api/v1/registrations",
+                json={"appName": "homepilot", "instanceName": "hub"},
+            ) as response:
+                return response.status, await response.json(content_type=None)
+
+    def _koppel_frist(self) -> float:
+        return float(self.config.get("pair_timeout", KOPPEL_FRIST))
+
+    def _koppel_takt(self) -> float:
+        return float(self.config.get("pair_interval", KOPPEL_TAKT))
+
+    async def entfernen(self, host: str) -> bool:
+        """Eine in der App gekoppelte Box wieder vergessen.
+
+        Was in der config.yaml steht, bleibt: Die Datei gehört dem, der sie
+        geschrieben hat, und käme beim nächsten Start ohnehin wieder.
+        """
+        kennung = self.entity_id(object_id(host.strip()))
+        box = self._boxen.get(kennung)
+        if box is None or box["quelle"] != "app":
+            return False
+        del self._boxen[kennung]
+        await box["session"].close()
+        gespeichert = tokenstore.load(self._token_datei) or {}
+        bleibt = [b for b in gespeichert.get("boxen") or [] if isinstance(b, dict) and b.get("host") != box["host"]]
+        tokenstore.save(self._token_datei, {**gespeichert, "boxen": bleibt})
+        await self.hub.registry.remove(kennung)
+        return True
 
 
 INTEGRATION = HueSyncIntegration

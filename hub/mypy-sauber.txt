@@ -26,6 +26,7 @@ homepilot/api/routes/alarm.py
 homepilot/api/routes/auth.py
 homepilot/api/routes/automations.py
 homepilot/api/routes/beamer.py
+homepilot/api/routes/huesync.py
 homepilot/api/routes/dashboard.py
 homepilot/api/routes/funk.py
 homepilot/api/routes/grundriss.py

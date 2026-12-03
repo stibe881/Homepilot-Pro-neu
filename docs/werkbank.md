@@ -10,7 +10,7 @@ sucht.
 **Die Nummern bleiben, wo sie sind.** Nie umnummerieren, auch nicht bei
 Erledigtem oder Gestrichenem: Ein späterer «Punkt 273» zeigte sonst auf
 etwas anderes als gemeint. Neues bekommt die nächste freie Nummer -
-zurzeit **751**. Ist ein Punkt gebaut, wandert er samt Begründung ins
+zurzeit **752**. Ist ein Punkt gebaut, wandert er samt Begründung ins
 Archiv; er wird nicht hier abgehakt. Dass jede Nummer genau einmal
 vorkommt, prüft `scripts/werkbank.py` (und mit ihr der Prüflauf).
 
@@ -26,7 +26,7 @@ vorkommt, prüft `scripts/werkbank.py` (und mit ihr der Prüflauf).
 | Abläufe | 9 | 468, 469, 697, 699, 701, 702, 703, 705, 706 |
 | Push-Benachrichtigungen | 12 | 473, 474, 476, 707, 708, 709, 710, 711, 713, 714, 715, 716 |
 | Alarmanlage | 7 | 483, 717, 718, 719, 721, 723, 725 |
-| Selbst gewählt | 24 | 492, 493, 494, 496, 499, 500, 501, 502, 726, 727, 728, 729, 730, 731, 732, 733, 735, 736, 737, 738, 739, 748, 749, 750 |
+| Selbst gewählt | 25 | 492, 493, 494, 496, 499, 500, 501, 502, 726, 727, 728, 729, 730, 731, 732, 733, 735, 736, 737, 738, 739, 748, 749, 750, 751 |
 | Aus früheren Runden | 4 | 223, 237, 268, 353 |
 | Nützlich im Alltag | 1 | 588 |
 | App und Hub | 1 | 589 |
@@ -820,3 +820,27 @@ Aufwand: klein · App.
 - Dazu, nicht aus der Probe: `tests/test_homematic_live.py::
   test_command_reaches_the_ccu` wackelt (`ResponseNotReady: Idle`,
   etwa jeder zweite Lauf, auch im Prüflauf auf GitHub).
+
+**751. Eine zweite Hue Sync Box - koppeln in der App, Eingang und Modus
+an der Kachel.** Gefragt war: «Ich habe eine zusätzliche Hue HDMI Sync
+Box, diesmal im Büro. Wie füge ich diese hinzu? Ich möchte sie starten,
+HDMI-Kanäle wechseln usw.» Aufwand: mittel · Hub+App.
+
+- **Gebaut - Hub:** `integrations/hue_sync.py` führt in einer Instanz
+  beliebig viele Boxen. Ein zweiter Eintrag in der config.yaml hätte
+  zwar eine zweite Kachel angelegt, aber die Befehle beider an dieselbe
+  Box geschickt (der Hub führt je Integration eine Instanz). Neue
+  Befehle: `select_input`, `set_mode`, `set_brightness`,
+  `set_intensity`; der Zustand nennt die vier Eingänge mit Namen.
+  Koppeln per Knopf an der Box über `api/routes/huesync.py` - der Zugang
+  liegt in `hue-sync-token.json`, die Kachel ist ohne Neustart da.
+- **Gebaut - App:** Abschnitt «Hue Sync Box» unter Verbindungen
+  (`components/SyncBoxKopplung.tsx`), das Bedienblatt an der Kachel
+  (`components/Syncblatt.tsx`, langer Druck → «Eingang und Modus»).
+- **Offen, weil nur an der Box zu klären:** Geprüft ist alles gegen eine
+  nachgebaute Box mit der veröffentlichten Schnittstelle (`/api/v1`,
+  über echtes HTTPS) - Koppeln, Eingang, Modus, Stärke, Helligkeit. An
+  einer echten Box lief davon bisher nur «an/aus».
+- **Bewusst noch nicht:** Eingang und Modus als Aktion in Abläufen und
+  Szenen (die Befehle gibt es, der Editor bietet sie noch nicht an), und
+  der Eingang in der Zeile unter dem Kachelnamen.

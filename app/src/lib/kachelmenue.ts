@@ -24,6 +24,7 @@
 
 export type KachelAktion =
   | 'licht'
+  | 'sync'
   | 'umbenennen'
   | 'sperren'
   | 'zaehlung'
@@ -45,6 +46,9 @@ const EINTRAEGE: Record<KachelAktion, KachelEintrag> = {
   // Zuoberst, weil es als Einziges das Gerät *bedient* - alles andere
   // hier stellt etwas an der Kachel ein.
   licht: { id: 'licht', label: 'Licht einstellen', icon: 'color-palette-outline' },
+  // Punkt 751: das Blatt der Hue Sync Box - HDMI-Eingang, Modus,
+  // Helligkeit. Wie das Lichtblatt zuoberst, aus demselben Grund.
+  sync: { id: 'sync', label: 'Eingang und Modus', icon: 'git-compare-outline' },
   umbenennen: { id: 'umbenennen', label: 'Umbenennen', icon: 'pencil' },
   sperren: { id: 'sperren', label: 'Sperren', icon: 'lock-closed-outline' },
   zaehlung: { id: 'zaehlung', label: 'Oben nicht mitzählen', icon: 'eye-off-outline' },
@@ -94,6 +98,8 @@ const ZAEHLT_WIEDER: KachelEintrag = {
 export function kachelAktionen(moeglich: {
   /** Licht mit Farbe, Weisston oder Dimmer (Punkt 649). */
   licht?: boolean;
+  /** Eine Hue Sync Box, die Eingang und Modus wechseln kann (Punkt 751). */
+  sync?: boolean;
   umbenennen?: boolean;
   /** Sperren: schaltet nur noch nach ausdrücklicher Rückfrage. */
   sperren?: boolean;
@@ -118,6 +124,7 @@ export function kachelAktionen(moeglich: {
 }): KachelEintrag[] {
   const eintraege: KachelEintrag[] = [];
   if (moeglich.licht) eintraege.push(EINTRAEGE.licht);
+  if (moeglich.sync) eintraege.push(EINTRAEGE.sync);
   if (moeglich.verlauf) eintraege.push(EINTRAEGE.verlauf);
   // Gleich hinter dem Verlauf: Beides sind Fragen an das Gerät, nicht
   // Einstellungen daran.

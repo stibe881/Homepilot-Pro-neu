@@ -21,7 +21,7 @@ weiter – das ist der Grund, warum Licht, Storen und Schlösser hier stehen.
 | --- | --- | --- |
 | **homematic** | Homematic und Homematic IP über die CCU | IP der CCU, Kanaladressen |
 | **hue** | Philips Hue Bridge (CLIP v2) | IP, App-Key |
-| **hue_sync** | Hue Play HDMI Sync Box | IP, Token (Knopf 3 s halten) |
+| **hue_sync** | Hue Play HDMI Sync Box - auch mehrere; Lichtspiel, HDMI-Eingang, Modus, Helligkeit, Stärke | nur die Zeile in der config.yaml; koppeln in der App (Verbindungen → «Hue Sync Box», Knopf 3 s halten) |
 | **matter** | Matter-Geräte über den Controller-Dienst | Matter-Fabrik in `hub/matter/` |
 | **mqtt** | Sonoff und andere Tasmota-Geräte | Broker, Benutzer/Passwort |
 | **zigbee2mqtt** | Zigbee-Geräte über den eigenen Dongle – Aqara, IKEA, Tuya-Zigbee | nur `broker` (läuft im selben Stack, siehe `docs/zigbee.md`) |

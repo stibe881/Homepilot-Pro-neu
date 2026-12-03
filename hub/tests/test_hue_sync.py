@@ -1,0 +1,410 @@
+"""Hue Sync Box: mehrere Boxen, jede mit ihren eigenen Befehlen (Punkt 751).
+
+Der wichtigste Test ist der unscheinbarste: dass ein Befehl an die Box im
+Wohnzimmer nicht im Büro ankommt. Genau das wäre mit einem zweiten Eintrag
+in der config.yaml geschehen.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from typing import Any
+
+import aiohttp
+import pytest
+from fastapi.testclient import TestClient
+
+from homepilot.api import create_app
+from homepilot.core.config import ApiConfig, HubConfig
+from homepilot.core.errors import HomePilotError
+from homepilot.core.hub import Hub
+from homepilot.integrations import hue_sync
+
+WOHNZIMMER = "192.168.1.25"
+BUERO = "192.168.1.26"
+
+
+def antwort_der_box(**ausfuehrung: Any) -> dict[str, Any]:
+    return {
+        "device": {"name": "Sync Box"},
+        "execution": {
+            "mode": "passthrough", "syncActive": False, "hdmiSource": "input1", "brightness": 100,
+            "lastSyncMode": "video",
+            "video": {"intensity": "moderate"}, "game": {"intensity": "high"}, "music": {"intensity": "subtle"},
+            **ausfuehrung,
+        },
+        "hdmi": {
+            "input1": {"name": "Apple TV", "status": "linked"},
+            "input2": {"name": "PlayStation", "status": "plugged"},
+            "input3": {"name": "HDMI 3", "status": "unplugged"},
+            "input4": {"name": "", "status": "unplugged"},
+        },
+    }
+
+
+# ── Die reinen Regeln ──────────────────────────────────────────────────
+
+
+def test_the_state_lists_all_four_inputs_and_says_which_carry_a_device():
+    zustand = hue_sync.parse_state(antwort_der_box(syncActive=True, mode="video", hdmiSource="input2"))
+    assert zustand["state"] == "on"
+    assert zustand["input"] == "PlayStation" and zustand["input_key"] == "input2"
+    assert zustand["inputs"] == [
+        {"key": "input1", "name": "Apple TV", "connected": True},
+        {"key": "input2", "name": "PlayStation", "connected": True},
+        {"key": "input3", "name": "HDMI 3", "connected": False},
+        {"key": "input4", "name": "HDMI 4", "connected": False},
+    ]
+    # Die Box rechnet von 0 bis 200.
+    assert zustand["brightness"] == 50 and zustand["brightness_raw"] == 100
+
+
+def test_the_intensity_belongs_to_the_mode_that_runs_or_ran_last():
+    assert hue_sync.parse_state(antwort_der_box(mode="game", syncActive=True))["intensity"] == "high"
+    ruhe = hue_sync.parse_state(antwort_der_box(mode="passthrough", lastSyncMode="music"))
+    assert ruhe["intensity"] == "subtle" and ruhe["sync_mode"] == "music"
+    assert hue_sync.parse_state({})["intensity"] is None
+
+
+def test_each_command_becomes_the_body_the_box_expects():
+    an = {"state": "on", "sync_mode": "game"}
+    assert hue_sync.befehl_koerper("turn_on", {}, {}) == {"syncActive": True}
+    assert hue_sync.befehl_koerper("toggle", {}, an) == {"syncActive": False}
+    assert hue_sync.befehl_koerper("select_input", {"input": "Input3"}, an) == {"hdmiSource": "input3"}
+    assert hue_sync.befehl_koerper("set_mode", {"mode": "music"}, an) == {"mode": "music"}
+    assert hue_sync.befehl_koerper("set_brightness", {"brightness": 75}, an) == {"brightness": 150}
+    assert hue_sync.befehl_koerper("set_brightness", {"brightness": 400}, an) == {"brightness": 200}
+    # Die Stärke gilt für den Modus, der läuft - sonst stellte man sie ins Leere.
+    assert hue_sync.befehl_koerper("set_intensity", {"intensity": "intense"}, an) == {"game": {"intensity": "intense"}}
+    assert hue_sync.befehl_koerper("set_intensity", {"intensity": "high"}, {}) == {"video": {"intensity": "high"}}
+
+
+def test_a_nonsense_value_is_refused_with_what_would_work():
+    for befehl, daten, satz in (
+        ("select_input", {"input": "input7"}, "input1 bis input4"),
+        ("select_input", {}, "input1 bis input4"),
+        ("set_mode", {"mode": "kino"}, "video, music und game"),
+        ("set_brightness", {"brightness": "hell"}, "0 bis 100"),
+        ("set_intensity", {"intensity": "viel"}, "subtle, moderate, high und intense"),
+        ("fliegen", {}, "kennt die Sync Box nicht"),
+    ):
+        with pytest.raises(HomePilotError, match=satz):
+            hue_sync.befehl_koerper(befehl, daten, {})
+
+
+def test_boxes_come_from_config_and_from_pairing_and_each_only_once():
+    boxen = hue_sync.boxen_lesen(
+        {
+            "host": WOHNZIMMER, "access_token": "t-wohn", "name": "Wohnzimmer",
+            "boxes": [{"host": BUERO, "access_token": "t-config"}, {"host": "192.168.1.27"}, "unsinn"],
+        },
+        {"boxen": [{"host": BUERO, "token": "t-app", "name": "Büro"}, {"host": "192.168.1.28", "token": "t-28"}]},
+    )
+    assert [(b["host"], b["token"], b["quelle"]) for b in boxen] == [
+        (WOHNZIMMER, "t-wohn", "config"),
+        # Die config.yaml gewinnt gegen eine spätere Kopplung derselben Adresse.
+        (BUERO, "t-config", "config"),
+        ("192.168.1.28", "t-28", "app"),
+    ]
+    assert boxen[1]["name"] == "Hue Sync Box"
+    assert hue_sync.boxen_lesen({}, None) == []
+    assert hue_sync.boxen_lesen({}, ["kaputt"]) == []
+
+
+def test_the_box_only_hands_out_access_while_its_button_was_pressed():
+    assert hue_sync.koppel_antwort(200, {"registrationId": "1", "accessToken": "geheim"}) == "geheim"
+    # «Invalid State»: Noch hat niemand den Knopf gehalten - kein Fehler, nur «noch nicht».
+    assert hue_sync.koppel_antwort(400, {"code": 16, "message": "Invalid State"}) is None
+    assert hue_sync.koppel_antwort(200, {}) is None
+    assert hue_sync.koppel_antwort(200, "ok") is None
+
+
+def test_the_first_box_keeps_the_tile_id_it_always_had():
+    assert hue_sync.object_id("192.168.1.25") == "192_168_1_25"
+
+
+# ── Boxen aus Pappe ────────────────────────────────────────────────────
+
+
+class Pappbox:
+    def __init__(self, token: str) -> None:
+        self.token = token
+        self.zustand = antwort_der_box()
+        self.befehle: list[dict[str, Any]] = []
+        self.aus = False
+        self.knopf = False
+
+
+class Antwort:
+    def __init__(self, box: Pappbox | None, erlaubt: bool, payload: Any = None) -> None:
+        self.box, self.erlaubt, self.payload = box, erlaubt, payload
+        self.status = 200 if erlaubt else 401
+
+    async def __aenter__(self) -> Antwort:
+        if self.box is None or self.box.aus:
+            raise aiohttp.ClientConnectionError("niemand da")
+        return self
+
+    async def __aexit__(self, *_: Any) -> None:
+        return None
+
+    def raise_for_status(self) -> None:
+        if not self.erlaubt:
+            raise aiohttp.ClientError("401")
+
+    async def json(self, content_type: str | None = None) -> Any:
+        return self.payload
+
+
+class Pappsitzung:
+    """Steht für die HTTP-Sitzung zu einer Box: Sie kennt nur ihren Zugang."""
+
+    def __init__(self, haus: dict[str, Pappbox], token: str) -> None:
+        self.haus, self.token, self.zu = haus, token, False
+
+    def _box(self, url: str) -> Pappbox | None:
+        return self.haus.get(url.split("//")[1].split("/")[0])
+
+    def get(self, url: str) -> Antwort:
+        box = self._box(url)
+        return Antwort(box, bool(box and box.token == self.token), box.zustand if box else None)
+
+    def put(self, url: str, json: dict[str, Any]) -> Antwort:
+        box = self._box(url)
+        erlaubt = bool(box and box.token == self.token)
+        if box is not None and erlaubt and not box.aus:
+            box.befehle.append(json)
+            ausfuehrung = box.zustand["execution"]
+            for name, wert in json.items():
+                if isinstance(wert, dict):
+                    ausfuehrung[name] = {**ausfuehrung.get(name, {}), **wert}
+                else:
+                    ausfuehrung[name] = wert
+            if json.get("mode") in hue_sync.MODI:
+                ausfuehrung["syncActive"] = True
+        return Antwort(box, erlaubt)
+
+    async def close(self) -> None:
+        self.zu = True
+
+
+@pytest.fixture
+def haus(monkeypatch) -> dict[str, Pappbox]:
+    boxen = {WOHNZIMMER: Pappbox("t-wohn"), BUERO: Pappbox("t-buero")}
+
+    def sitzung(self, **wahl: Any) -> Pappsitzung:
+        return Pappsitzung(boxen, wahl["headers"]["Authorization"].split()[1])
+
+    async def fragen(self, host: str) -> tuple[int, Any]:
+        box = boxen.get(host)
+        if box is None or box.aus:
+            raise aiohttp.ClientConnectionError("niemand da")
+        if not box.knopf:
+            return 400, {"code": 16, "message": "Invalid State"}
+        return 200, {"registrationId": "1", "accessToken": box.token}
+
+    monkeypatch.setattr(hue_sync.HueSyncIntegration, "http_session", sitzung)
+    monkeypatch.setattr(hue_sync.HueSyncIntegration, "_registrierung_fragen", fragen)
+    return boxen
+
+
+def hub_mit(tmp_path, **mehr: Any) -> Hub:
+    eintrag = {
+        "integration": "hue_sync", "host": WOHNZIMMER, "access_token": "t-wohn",
+        "name": "Sync Box Wohnzimmer", "pair_timeout": 0.4, "pair_interval": 0.01, **mehr,
+    }
+    return Hub(HubConfig(api=ApiConfig(), integrations=[eintrag], data_file=str(tmp_path / "data.json")))
+
+
+@pytest.fixture
+async def zwei(tmp_path, haus):
+    hub = hub_mit(tmp_path, boxes=[{"host": BUERO, "access_token": "t-buero", "name": "Sync Box Büro"}])
+    await hub.start()
+    yield hub, haus
+    await hub.stop()
+
+
+W = "hue_sync.192_168_1_25"
+B = "hue_sync.192_168_1_26"
+
+
+async def test_a_command_reaches_the_box_it_was_meant_for_and_no_other(zwei):
+    hub, haus = zwei
+    await hub.integrations.dispatch_command(B, "turn_on", {})
+    assert haus[BUERO].befehle == [{"syncActive": True}]
+    assert haus[WOHNZIMMER].befehle == []
+    assert hub.registry.get(B).state["state"] == "on"
+    assert hub.registry.get(W).state["state"] == "off"
+    await hub.integrations.dispatch_command(W, "select_input", {"input": "input2"})
+    assert haus[WOHNZIMMER].befehle == [{"hdmiSource": "input2"}]
+    assert haus[BUERO].befehle == [{"syncActive": True}]
+
+
+async def test_both_boxes_are_tiles_with_their_own_names_and_inputs(zwei):
+    hub, _ = zwei
+    wohn, buero = hub.registry.get(W), hub.registry.get(B)
+    assert (wohn.name, buero.name) == ("Sync Box Wohnzimmer", "Sync Box Büro")
+    assert wohn.available and buero.available
+    assert set(hue_sync.BEFEHLE) <= set(buero.commands)
+    assert [e["name"] for e in buero.state["inputs"]] == ["Apple TV", "PlayStation", "HDMI 3", "HDMI 4"]
+
+
+async def test_input_mode_brightness_and_intensity_can_be_set_and_read_back(zwei):
+    hub, haus = zwei
+    for befehl, daten in (
+        ("select_input", {"input": "input2"}),
+        ("set_mode", {"mode": "game"}),
+        ("set_brightness", {"brightness": 30}),
+        ("set_intensity", {"intensity": "intense"}),
+    ):
+        await hub.integrations.dispatch_command(B, befehl, daten)
+    zustand = hub.registry.get(B).state
+    assert zustand["input"] == "PlayStation" and zustand["input_key"] == "input2"
+    assert zustand["mode"] == "game" and zustand["state"] == "on"
+    assert zustand["brightness"] == 30
+    assert zustand["intensity"] == "intense"
+    assert haus[BUERO].befehle[-1] == {"game": {"intensity": "intense"}}
+
+
+async def test_a_box_that_is_off_only_takes_its_own_tile_down(zwei):
+    hub, haus = zwei
+    haus[BUERO].aus = True
+    dienst = hub.integrations.get("hue_sync")
+    await asyncio.gather(dienst._refresh(W), dienst._refresh(B))
+    assert hub.registry.get(B).available is False
+    assert hub.registry.get(W).available is True
+    with pytest.raises(HomePilotError, match="nicht angenommen"):
+        await hub.integrations.dispatch_command(B, "turn_on", {})
+
+
+# ── Koppeln ────────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+async def eine(tmp_path, haus):
+    hub = hub_mit(tmp_path)
+    await hub.start()
+    yield hub, haus, tmp_path
+    await hub.stop()
+
+
+async def test_pairing_waits_for_the_button_then_the_new_box_is_a_tile_at_once(eine):
+    hub, haus, tmp_path = eine
+    dienst = hub.integrations.get("hue_sync")
+
+    async def knopf_halten() -> None:
+        await asyncio.sleep(0.08)
+        haus[BUERO].knopf = True
+
+    druck = asyncio.create_task(knopf_halten())
+    box = await dienst.koppeln(BUERO, "Sync Box Büro")
+    await druck
+    assert box == {"entity_id": B, "host": BUERO, "name": "Sync Box Büro", "quelle": "app", "erreichbar": True}
+    assert hub.registry.get(B).state["inputs"][0]["name"] == "Apple TV"
+    # Der Zugang liegt neben der Datendatei - nicht in der config.yaml.
+    gespeichert = json.loads((tmp_path / "hue-sync-token.json").read_text())
+    assert gespeichert == {"boxen": [{"host": BUERO, "token": "t-buero", "name": "Sync Box Büro"}]}
+    # Und die neue Box lässt sich gleich bedienen.
+    await hub.integrations.dispatch_command(B, "set_mode", {"mode": "video"})
+    assert haus[BUERO].befehle == [{"mode": "video"}]
+    assert haus[WOHNZIMMER].befehle == []
+
+
+async def test_without_the_button_pairing_gives_up_and_says_what_to_do(eine):
+    hub, _, tmp_path = eine
+    with pytest.raises(HomePilotError, match="drei Sekunden halten"):
+        await hub.integrations.get("hue_sync").koppeln(BUERO)
+    assert hub.registry.get(B) is None
+    assert not (tmp_path / "hue-sync-token.json").exists()
+
+
+async def test_pairing_an_address_without_a_box_or_one_already_set_up_is_refused(eine):
+    hub, _, _ = eine
+    dienst = hub.integrations.get("hue_sync")
+    with pytest.raises(HomePilotError, match="antwortet keine Sync Box"):
+        await dienst.koppeln("192.168.1.99")
+    with pytest.raises(HomePilotError, match="schon eingerichtet"):
+        await dienst.koppeln(WOHNZIMMER)
+
+
+async def test_a_paired_box_survives_a_restart_and_can_be_removed_a_config_box_cannot(tmp_path, haus):
+    haus[BUERO].knopf = True
+    hub = hub_mit(tmp_path)
+    await hub.start()
+    await hub.integrations.get("hue_sync").koppeln(BUERO, "Sync Box Büro")
+    await hub.stop()
+
+    hub = hub_mit(tmp_path)
+    await hub.start()
+    try:
+        dienst = hub.integrations.get("hue_sync")
+        assert [(b["host"], b["quelle"]) for b in dienst.boxen()] == [(WOHNZIMMER, "config"), (BUERO, "app")]
+        assert hub.registry.get(B).name == "Sync Box Büro"
+        assert await dienst.entfernen(WOHNZIMMER) is False
+        assert await dienst.entfernen(BUERO) is True
+        assert hub.registry.get(B) is None
+        assert json.loads((tmp_path / "hue-sync-token.json").read_text()) == {"boxen": []}
+        assert await dienst.entfernen(BUERO) is False
+    finally:
+        await hub.stop()
+
+
+async def test_the_integration_starts_without_any_box_so_one_can_be_paired(tmp_path, haus):
+    hub = Hub(HubConfig(
+        api=ApiConfig(), integrations=[{"integration": "hue_sync"}], data_file=str(tmp_path / "data.json"),
+    ))
+    await hub.start()
+    try:
+        assert hub.integrations.get("hue_sync").boxen() == []
+    finally:
+        await hub.stop()
+
+
+# ── Die Tür ────────────────────────────────────────────────────────────
+
+USERS = [
+    {"name": "Stefan", "role": "besitzer", "token": "t-owner"},
+    {"name": "Partnerin", "role": "bewohner", "token": "t-resident"},
+]
+
+
+def auth(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_only_who_may_edit_the_configuration_pairs_a_box(tmp_path, haus):
+    haus[BUERO].knopf = True
+    hub = Hub(HubConfig(
+        api=ApiConfig(), users=USERS, data_file=str(tmp_path / "data.json"),
+        integrations=[{"integration": "hue_sync", "host": WOHNZIMMER, "access_token": "t-wohn",
+                       "pair_timeout": 0.3, "pair_interval": 0.01}],
+    ))
+    with TestClient(create_app(hub)) as client:
+        fremd = client.post("/api/huesync/koppeln", json={"host": BUERO}, headers=auth("t-resident"))
+        assert fremd.status_code == 403
+        assert client.get("/api/huesync", headers=auth("t-resident")).status_code == 403
+        unsinn = client.post("/api/huesync/koppeln", json={"host": "keine adresse!"}, headers=auth("t-owner"))
+        assert unsinn.status_code == 400
+        gut = client.post("/api/huesync/koppeln", json={"host": BUERO, "name": "Büro"}, headers=auth("t-owner"))
+        assert gut.status_code == 200, gut.text
+        assert gut.json()["box"]["name"] == "Büro"
+        liste = client.get("/api/huesync", headers=auth("t-owner")).json()
+        assert liste["geladen"] is True
+        assert [b["host"] for b in liste["boxen"]] == [WOHNZIMMER, BUERO]
+        # Bedienen darf danach, wer im Haus schalten darf.
+        befehl = client.post(f"/api/entities/{B}/command", json={"command": "select_input", "data": {"input": "input2"}},
+                             headers=auth("t-resident"))
+        assert befehl.status_code == 200, befehl.text
+        assert haus[BUERO].befehle == [{"hdmiSource": "input2"}]
+        assert client.delete(f"/api/huesync/{WOHNZIMMER}", headers=auth("t-owner")).status_code == 400
+        assert client.delete(f"/api/huesync/{BUERO}", headers=auth("t-owner")).json()["boxen"][0]["host"] == WOHNZIMMER
+
+
+def test_without_the_integration_the_answer_says_how_to_get_it(tmp_path):
+    hub = Hub(HubConfig(api=ApiConfig(), users=USERS, integrations=[{"integration": "demo"}]))
+    with TestClient(create_app(hub)) as client:
+        assert client.get("/api/huesync", headers=auth("t-owner")).json() == {"geladen": False, "boxen": []}
+        antwort = client.post("/api/huesync/koppeln", json={"host": BUERO}, headers=auth("t-owner"))
+        assert antwort.status_code == 503
+        assert "- integration: hue_sync" in antwort.json()["detail"]

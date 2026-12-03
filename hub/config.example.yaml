@@ -383,12 +383,20 @@ integrations:
   #   scan_interval: 120
   #   stream_quality: medium     # high | medium | low
 
-  # Hue Play HDMI Sync Box. Token: Knopf an der Box ~3s halten, dann
-  #   curl -sk -X POST https://<box-ip>/api/v1/registrations \
-  #        -d '{"appName":"homepilot","instanceName":"hub"}'
+  # Hue Play HDMI Sync Box - eine oder mehrere. Mit dieser einen Zeile läuft
+  # die Integration; gekoppelt wird jede Box danach in der App
+  # (Einstellungen → Verbindungen → «Hue Sync Box»: Adresse eintragen,
+  # «Koppeln», den Knopf an der Box drei Sekunden halten).
+  # NICHT je Box einen eigenen «- integration: hue_sync»-Eintrag anlegen:
+  # Der Hub führt je Integration eine Instanz - mit zwei Einträgen gingen
+  # die Befehle beider Kacheln an dieselbe Box.
   # - integration: hue_sync
+  # Wer den Zugang lieber hier führt (wie vor Punkt 751), trägt ihn ein:
   #   host: 192.168.1.25
   #   access_token: "${HUE_SYNC_TOKEN}"
+  #   name: Sync Box Wohnzimmer
+  #   boxes:
+  #     - { host: 192.168.1.26, access_token: "${HUE_SYNC_TOKEN_BUERO}", name: Sync Box Büro }
 
   # Spotify: Playlisten auf jede sichtbare Box starten (auch aus Stille),
   # was gerade läuft, Play/Pause/Weiter, Lautstärke, Wiedergabe umziehen.

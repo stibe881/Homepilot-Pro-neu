@@ -89,3 +89,14 @@ describe('Favorit und Raum (Punkt 521)', () => {
     );
   });
 });
+
+describe('die Hue Sync Box im Kachelmenü (Punkt 751)', () => {
+  it('bietet «Eingang und Modus» zuoberst an - es bedient das Gerät, statt etwas an der Kachel einzustellen', () => {
+    const eintraege = kachelAktionen({ sync: true, verlauf: true, umbenennen: true });
+    expect(eintraege[0]).toMatchObject({ id: 'sync', label: 'Eingang und Modus' });
+  });
+
+  it('lässt den Eintrag bei allem weg, was keine Sync Box ist', () => {
+    expect(kachelAktionen({ verlauf: true }).some((e) => e.id === 'sync')).toBe(false);
+  });
+});

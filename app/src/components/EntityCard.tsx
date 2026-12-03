@@ -17,6 +17,7 @@ import { altZusatz, deckkraft, frische } from '../lib/altwert';
 import { offlineSatz } from '../lib/funkstille';
 import { uebernahmeZeile, zustandsText } from '../lib/haushalt';
 import { KachelEintrag, kachelAktionen } from '../lib/kachelmenue';
+import { istSyncBox } from '../lib/syncbox';
 import { zustandName } from '../lib/hausmusik';
 import { hatWarteschlange } from '../lib/musikliste';
 import { lichtkachel } from '../lib/lichtfarbe';
@@ -33,6 +34,7 @@ import { faelltAuf, standZeile, unbestaetigtZeile } from '../lib/kachelstand';
 import { Musikliste } from './Musikliste';
 import { ColorRow } from './ColorRow';
 import { Lichtblatt } from './Lichtblatt';
+import { Syncblatt } from './Syncblatt';
 import { Sky } from './CoverVisual';
 import {
   deviceKindLabel,
@@ -305,6 +307,8 @@ export function EntityCard({
   const [menueOffen, setMenueOffen] = useState(false);
   // Das Lichtblatt (Punkt 649) - grosser Regler, Farbe, Weisston.
   const [lichtOffen, setLichtOffen] = useState(false);
+  // Das Blatt der Hue Sync Box (Punkt 751) - Eingang, Modus, Helligkeit.
+  const [syncOffen, setSyncOffen] = useState(false);
   const [groupPickerOpen, setGroupPickerOpen] = useState(false);
   const isOn = entity.state.state === 'on';
 
@@ -321,6 +325,7 @@ export function EntityCard({
           (entity.commands.includes('set_brightness') ||
             entity.commands.includes('set_color') ||
             entity.commands.includes('set_color_temp')),
+        sync: istSyncBox(entity),
         umbenennen: Boolean(onRename),
         // Dieselbe Berechtigung wie beim Umbenennen: Die Sperre gilt fürs
         // ganze Haus, und der Hub führt sie in den Haus-Einstellungen.
@@ -342,6 +347,7 @@ export function EntityCard({
   const fuehreAus = (eintrag: KachelEintrag) => {
     setMenueOffen(false);
     if (eintrag.id === 'licht') setLichtOffen(true);
+    if (eintrag.id === 'sync') setSyncOffen(true);
     if (eintrag.id === 'umbenennen') setRenameOpen(true);
     if (eintrag.id === 'sperren') onToggleLocked?.();
     if (eintrag.id === 'zaehlung') onToggleUngezaehlt?.();
@@ -1582,6 +1588,17 @@ export function EntityCard({
           entity={entity}
           visible={lichtOffen}
           onClose={() => setLichtOffen(false)}
+          onCommand={onCommand}
+        />
+      ) : null}
+      {/* Das Blatt der Hue Sync Box (Punkt 751): Der Ein/Aus-Knopf der
+          Kachel schaltet das Lichtspiel wie bisher; Eingang, Modus und
+          Helligkeit stehen hier, über den langen Druck. */}
+      {istSyncBox(entity) ? (
+        <Syncblatt
+          entity={entity}
+          visible={syncOffen}
+          onClose={() => setSyncOffen(false)}
           onCommand={onCommand}
         />
       ) : null}

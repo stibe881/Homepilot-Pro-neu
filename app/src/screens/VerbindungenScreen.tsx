@@ -31,6 +31,7 @@ import { Card } from '../components/Card';
 import { FernbedienungsSzenen } from '../components/FernbedienungsSzenen';
 import { GeraetAnlernen } from '../components/GeraetAnlernen';
 import { PsKopplung } from '../components/PsKopplung';
+import { SyncBoxKopplung } from '../components/SyncBoxKopplung';
 import { TvKopplung } from '../components/TvKopplung';
 import { brauchtKopplung, kannKoppeln, kopplungsZeile } from '../lib/fernsehkopplung';
 import { istPlaystation } from '../lib/playstation';
@@ -323,6 +324,11 @@ export function VerbindungenScreen({
           Einrichten zuhause ist. Nur für die Besitzerin, wie die
           Dienste: Ein offenes Funknetz ist eine Einrichtungsfrage. */}
       {darfDienste ? <GeraetAnlernen settings={settings} /> : null}
+
+      {/* Die Hue Sync Box (Punkt 751): koppeln per Knopf an der Box,
+          statt mit curl und einem Neustart. Wie das Anlernen nur für
+          die, die Konfiguration ändern dürfen. */}
+      {darfDienste ? <SyncBoxKopplung settings={settings} /> : null}
 
       {darfDienste && dienste ? (
         <Abschnitt
