@@ -661,11 +661,34 @@ export function EntityCard({
         // Die Sync Box sagt unter «An» auch, von welchem Eingang und in
         // welchem Modus (Punkt 751) - Strom misst sie keinen.
         return (
-          <BigValue
-            value={isOn ? 'An' : 'Aus'}
-            on={isOn}
-            note={istSyncBox(entity) ? syncNotiz(entity) : powerNote()}
-          />
+          <View style={{ gap: 8 }}>
+            <BigValue
+              value={isOn ? 'An' : 'Aus'}
+              on={isOn}
+              note={istSyncBox(entity) ? syncNotiz(entity) : powerNote()}
+            />
+            {/* Der sichtbare Weg zum Umschalten. Das Blatt lag zuerst nur
+                hinter dem langen Druck - «ich habe es nun so, aber kann
+                nichts umschalten» war die Antwort darauf, am Bildschirm
+                mit der Maus erst recht: Einen langen Druck sucht dort
+                niemand. */}
+            {istSyncBox(entity) ? (
+              <Pressable
+                onPress={() => setSyncOffen(true)}
+                disabled={!entity.available}
+                accessibilityRole="button"
+                accessibilityLabel="Eingang und Modus"
+                hitSlop={{ top: 6, bottom: 6 }}
+                style={({ pressed }) => [styles.syncGriff, pressed && { opacity: 0.6 }]}
+              >
+                <Ionicons name="git-compare-outline" size={15} color={colors.inkSoft} />
+                <Text style={styles.syncGriffText} numberOfLines={1}>
+                  Eingang und Modus
+                </Text>
+                <Ionicons name="chevron-forward" size={16} color={colors.inkFaint} />
+              </Pressable>
+            ) : null}
+          </View>
         );
 
       // Der Einschlaf-Timer des Fernsehers als eigene Kachel: dieselbe
@@ -1283,7 +1306,14 @@ export function EntityCard({
       dimmed={!entity.available || (hidden && !editing)}
       // Die Szenenkachel IST der Knopf - überall sonst bleibt der Tipp,
       // den der Bildschirm vorgibt (Vollbild, Verlauf, nichts).
-      onPress={onPress ?? (szeneKachel ? () => onCommand('activate') : undefined)}
+      // Bei der Sync Box öffnet der Tipp ihr Blatt, auch unter «Geräte»,
+      // wo er sonst den Verlauf zeigt: Umschalten ist der Grund, aus dem
+      // man sie antippt. Der Verlauf bleibt im Menü des langen Drucks.
+      onPress={
+        !editing && entity.available && istSyncBox(entity)
+          ? () => setSyncOffen(true)
+          : onPress ?? (szeneKachel ? () => onCommand('activate') : undefined)
+      }
       onLongPress={langerDruck}
     >
       {editing ? (

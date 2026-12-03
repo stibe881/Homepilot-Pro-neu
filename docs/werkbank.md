@@ -871,6 +871,12 @@ HDMI-Kanäle wechseln usw.» Aufwand: mittel · Hub+App.
   aufs Mal - mit zwei Boxen der naheliegende Grund). Dasselbe steht unter
   Verbindungen bei der Box und im neuen Prüfwerkzeug `homepilot.synccheck`
   (auch in der App unter Prüfwerkzeuge).
+- **«Ich habe es nun so, aber kann nichts umschalten»:** Die Box lief
+  («An · Spiel · Playstation»), aber Eingang und Modus lagen nur hinter
+  dem langen Druck - am Bildschirm mit der Maus findet den niemand. Die
+  Kachel trägt jetzt einen sichtbaren Knopf «Eingang und Modus», und ein
+  Tipp auf die Kachel öffnet dasselbe Blatt (`EntityCard.tsx`,
+  `synckachel.test.tsx`).
 - **Weiterhin offen:** *welcher* Befehl es war und was die Box antwortet
   - das zeigt erst der nächste Versuch im Haus. Die Wörter für den
   Bridge-Zustand (`busy`, `invalidgroup` …) stammen aus der
