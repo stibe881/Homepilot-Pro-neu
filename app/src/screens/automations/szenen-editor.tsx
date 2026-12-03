@@ -20,6 +20,7 @@ import {
   quelleVon,
   raumHatLux,
 } from '../../lib/helligkeitsvorgabe';
+import { SYNC_MODI, istSyncBox, syncEingangWahl } from '../../lib/syncbox';
 import { RueckwegBefehl, SceneActionDraft, snapshotAction } from '../../lib/szenen';
 import { istWarteSchritt, neueWarteId, wartezeitLabel } from '../../lib/szenenwarten';
 import { Fassung, VersionsSection } from './editor';
@@ -632,6 +633,35 @@ export function SceneDevices({
                   </Unterfrage>
                 ) : null}
               </>
+            ) : null}
+
+            {/* Hue Sync Box (Punkt 751): «ein» nimmt Eingang und Modus als
+                Beilage mit - «wie er ist» lässt die Box, wo sie steht.
+                Die zwei Chips «nur …» stellen um, ohne dass das
+                Lichtspiel anläuft. */}
+            {istSyncBox(entity) && (action.command === 'turn_on' || action.command === 'select_input') ? (
+              <Unterfrage label={action.command === 'turn_on' ? 'Von welchem Eingang?' : 'Welcher Eingang?'}>
+                <Choice
+                  options={[
+                    ...(action.command === 'turn_on' ? [{ key: '', label: 'wie er ist' }] : []),
+                    ...syncEingangWahl(entity),
+                  ]}
+                  value={action.syncInput ?? (action.command === 'turn_on' ? '' : 'input1')}
+                  onSelect={(key) => setField(entity.id, { syncInput: key })}
+                />
+              </Unterfrage>
+            ) : null}
+            {istSyncBox(entity) && (action.command === 'turn_on' || action.command === 'set_mode') ? (
+              <Unterfrage label={action.command === 'turn_on' ? 'In welchem Modus?' : 'Welcher Modus?'}>
+                <Choice
+                  options={[
+                    ...(action.command === 'turn_on' ? [{ key: '', label: 'wie er ist' }] : []),
+                    ...SYNC_MODI.map((modus) => ({ key: modus.key, label: modus.label })),
+                  ]}
+                  value={action.syncMode ?? (action.command === 'turn_on' ? '' : 'video')}
+                  onSelect={(key) => setField(entity.id, { syncMode: key })}
+                />
+              </Unterfrage>
             ) : null}
 
             {action.command === 'launch_app' ? (

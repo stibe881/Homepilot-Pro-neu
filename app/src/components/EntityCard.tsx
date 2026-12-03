@@ -17,7 +17,7 @@ import { altZusatz, deckkraft, frische } from '../lib/altwert';
 import { offlineSatz } from '../lib/funkstille';
 import { uebernahmeZeile, zustandsText } from '../lib/haushalt';
 import { KachelEintrag, kachelAktionen } from '../lib/kachelmenue';
-import { istSyncBox } from '../lib/syncbox';
+import { istSyncBox, syncNotiz } from '../lib/syncbox';
 import { zustandName } from '../lib/hausmusik';
 import { hatWarteschlange } from '../lib/musikliste';
 import { lichtkachel } from '../lib/lichtfarbe';
@@ -658,7 +658,15 @@ export function EntityCard({
       }
 
       case 'switch':
-        return <BigValue value={isOn ? 'An' : 'Aus'} on={isOn} note={powerNote()} />;
+        // Die Sync Box sagt unter «An» auch, von welchem Eingang und in
+        // welchem Modus (Punkt 751) - Strom misst sie keinen.
+        return (
+          <BigValue
+            value={isOn ? 'An' : 'Aus'}
+            on={isOn}
+            note={istSyncBox(entity) ? syncNotiz(entity) : powerNote()}
+          />
+        );
 
       // Der Einschlaf-Timer des Fernsehers als eigene Kachel: dieselbe
       // Bedienung wie in der Fernsehkachel, nur ohne den Fernseher drum

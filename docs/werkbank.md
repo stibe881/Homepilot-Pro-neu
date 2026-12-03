@@ -10,7 +10,7 @@ sucht.
 **Die Nummern bleiben, wo sie sind.** Nie umnummerieren, auch nicht bei
 Erledigtem oder Gestrichenem: Ein späterer «Punkt 273» zeigte sonst auf
 etwas anderes als gemeint. Neues bekommt die nächste freie Nummer -
-zurzeit **752**. Ist ein Punkt gebaut, wandert er samt Begründung ins
+zurzeit **753**. Ist ein Punkt gebaut, wandert er samt Begründung ins
 Archiv; er wird nicht hier abgehakt. Dass jede Nummer genau einmal
 vorkommt, prüft `scripts/werkbank.py` (und mit ihr der Prüflauf).
 
@@ -841,6 +841,12 @@ HDMI-Kanäle wechseln usw.» Aufwand: mittel · Hub+App.
   nachgebaute Box mit der veröffentlichten Schnittstelle (`/api/v1`,
   über echtes HTTPS) - Koppeln, Eingang, Modus, Stärke, Helligkeit. An
   einer echten Box lief davon bisher nur «an/aus».
-- **Bewusst noch nicht:** Eingang und Modus als Aktion in Abläufen und
-  Szenen (die Befehle gibt es, der Editor bietet sie noch nicht an), und
-  der Eingang in der Zeile unter dem Kachelnamen.
+- **Gebaut - Abläufe und Szenen:** «ein» nimmt Eingang und Modus als
+  Beilage mit, in einer einzigen Anfrage an die Box (`befehl_koerper` im
+  Hub, `syncDaten` in `app/src/lib/syncbox.ts`) - eine Szene hat je
+  Gerät eine Aktion, und «Kino» will starten, umstellen und den Modus
+  setzen. Daneben «nur Eingang» und «nur Modus», für das Umstecken ohne
+  Lichtspiel. Der Editor fragt in zwei Reihen (`szenen-editor.tsx`), der
+  Satz eines Ablaufs nennt den Eingang beim Namen (`ablaufsatz.ts`), und
+  die Kachel schreibt unter «An» Modus und Eingang (`syncNotiz`).
+- **Weiterhin offen:** der Durchlauf an einer echten Box (siehe oben).

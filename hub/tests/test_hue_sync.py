@@ -80,6 +80,21 @@ def test_each_command_becomes_the_body_the_box_expects():
     assert hue_sync.befehl_koerper("set_intensity", {"intensity": "high"}, {}) == {"video": {"intensity": "high"}}
 
 
+def test_ein_nimmt_eingang_und_modus_in_derselben_anfrage_mit():
+    """Eine Szene hat je Gerät eine Aktion - «Kino» stellt damit alles auf einmal."""
+    assert hue_sync.befehl_koerper("turn_on", {"input": "input2", "mode": "game"}, {}) == {
+        "syncActive": True,
+        "hdmiSource": "input2",
+        "mode": "game",
+    }
+    assert hue_sync.befehl_koerper("turn_on", {"mode": "video"}, {}) == {"syncActive": True, "mode": "video"}
+    # Ein Unsinn im Zusatz wird abgewiesen, statt halb ausgeführt zu werden.
+    with pytest.raises(HomePilotError):
+        hue_sync.befehl_koerper("turn_on", {"input": "hdmi9"}, {})
+    # Ausschalten nimmt nichts mit: Der Eingang bliebe sonst an «aus» hängen.
+    assert hue_sync.befehl_koerper("turn_off", {"input": "input2"}, {}) == {"syncActive": False}
+
+
 def test_a_nonsense_value_is_refused_with_what_would_work():
     for befehl, daten, satz in (
         ("select_input", {"input": "input7"}, "input1 bis input4"),

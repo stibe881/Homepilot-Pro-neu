@@ -10,6 +10,9 @@ declare module 'react-test-renderer' {
    *  braucht bisher niemand. */
   export interface TestKnoten {
     props: Record<string, unknown>;
+    /** Unterhalb dieses Knotens weitersuchen - für «der Chip, in dem
+     *  dieses Wort steht». */
+    findAll(treffer: (knoten: TestKnoten) => boolean): TestKnoten[];
   }
 
   export interface ReactTestRenderer {

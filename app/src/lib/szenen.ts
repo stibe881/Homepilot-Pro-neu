@@ -167,6 +167,11 @@ export interface SceneActionDraft {
   text?: string;
   /** Die Wartezeit in Sekunden, wenn das Kommando 'wait' ist. */
   seconds?: number;
+  /** Hue Sync Box: der Eingang (`input1` … `input4`). Bei «ein» eine
+   *  Beilage - leer heisst «wie er ist» (lib/syncbox.ts, `syncDaten`). */
+  syncInput?: string;
+  /** Hue Sync Box: der Modus (`video`, `music`, `game`). */
+  syncMode?: string;
 }
 
 /**
@@ -272,6 +277,8 @@ export function sceneActionsToDraft(
       shuffle?: boolean;
       text?: string;
       seconds?: number;
+      input?: string;
+      mode?: string;
     };
   }[]
 ): SceneActionDraft[] {
@@ -318,6 +325,8 @@ export function sceneActionsToDraft(
       transition: action.data?.transition,
       color: action.command === 'set_color' ? String(action.data?.color ?? '') : undefined,
       text: action.data?.text,
+      syncInput: action.data?.input,
+      syncMode: action.data?.mode,
     });
   }
   return result;

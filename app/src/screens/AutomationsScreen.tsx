@@ -15,6 +15,7 @@ import { brauchtRueckfrage, handstartSatz } from '../lib/handstart';
 import { laufzeile, laufzeilenGrenze } from '../lib/laufzeile';
 import { verwaistZeile } from '../lib/verwaist';
 import { istPushKategorie } from '../lib/pushablaeufe';
+import { syncDaten } from '../lib/syncbox';
 import { useOrte } from '../hooks/useOrte';
 import {
   RueckwegBefehl,
@@ -788,6 +789,8 @@ export function AutomationsScreen({
             shuffle,
             text,
             seconds,
+            syncInput,
+            syncMode,
           }): { entity_id?: string; command: string; data?: Record<string, unknown> }[] => {
           // Ein Warte-Schritt hat keine Entität - seine lokale
           // Kennung (szenenwarten.ts, `neueWarteId`) ist nur dazu da,
@@ -845,6 +848,12 @@ export function AutomationsScreen({
           }
           if (command === 'launch_app') {
             return [{ entity_id, command, data: { app: app ?? '' } }];
+          }
+          // Hue Sync Box: «ein» mit Eingang und Modus, oder nur eines
+          // davon (Punkt 751). Ohne Wahl bleibt es beim blossen Befehl.
+          const sync = syncDaten(command, { syncInput, syncMode });
+          if (sync) {
+            return [{ entity_id, command, data: sync }];
           }
           if (command === 'clean_rooms') {
             return [{ entity_id, command, data: { rooms: rooms ?? [] } }];

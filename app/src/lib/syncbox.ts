@@ -81,3 +81,82 @@ export function syncHelligkeit(entity: Pick<Entity, 'state'>): number {
   const wert = Number(entity.state.brightness);
   return Number.isFinite(wert) ? Math.max(0, Math.min(1, wert / 100)) : 0.5;
 }
+
+/**
+ * Was unter «An»/«Aus» auf der Kachel steht (rein, testbar).
+ *
+ * Die Kachel sagte nur «An» - von welchem Eingang und in welchem Modus,
+ * stand erst im Blatt hinter dem langen Druck. Gerade der Eingang ist
+ * aber das, was man wissen will, wenn der Fernseher schwarz bleibt.
+ * Der Modus nur, solange das Lichtspiel läuft: Aus hat keinen.
+ */
+export function syncNotiz(entity: Pick<Entity, 'state' | 'available'>): string | undefined {
+  if (!entity.available) return undefined;
+  const teile: string[] = [];
+  const modus = SYNC_MODI.find((m) => m.key === syncModus(entity))?.label;
+  if (entity.state.state === 'on' && modus) teile.push(modus);
+  if (typeof entity.state.input === 'string' && entity.state.input) teile.push(entity.state.input);
+  return teile.length ? teile.join(' · ') : undefined;
+}
+
+/**
+ * Die vier Eingänge für die Auswahl in Abläufen und Szenen (rein, testbar).
+ *
+ * Immer alle vier, auch wenn die Box gerade nichts meldet: Einen Ablauf
+ * baut man auch, während sie vom Strom ist, und eine leere Auswahl wäre
+ * dann ein Chip ohne Antwort. Die Namen kommen von der Box, sobald sie
+ * da ist; sonst steht «HDMI 1» bis «HDMI 4».
+ */
+export function syncEingangWahl(entity: Pick<Entity, 'state'>): { key: string; label: string }[] {
+  const gemeldet = new Map(syncEingaenge(entity).map((e) => [e.key, e.name]));
+  return [1, 2, 3, 4].map((nr) => ({
+    key: `input${nr}`,
+    label: gemeldet.get(`input${nr}`) ?? `HDMI ${nr}`,
+  }));
+}
+
+/** Was der Editor zu einer Sync-Box-Aktion festhält. */
+export interface SyncWahl {
+  /** Der Eingang (`input1` … `input4`); leer heisst «wie er ist». */
+  syncInput?: string;
+  /** Der Modus (`video`, `music`, `game`); leer heisst «wie er ist». */
+  syncMode?: string;
+}
+
+/**
+ * Die Zusatzdaten einer Sync-Box-Aktion für den Hub (rein, testbar).
+ *
+ * «Ein» nimmt Eingang und Modus mit, wenn welche gewählt sind - eine
+ * Szene hat je Gerät genau eine Aktion, und «Kino» will alle drei. Ohne
+ * Wahl kommt `undefined` zurück: Dann bleibt es beim blossen Befehl, und
+ * eine gewöhnliche Lampe mit «ein» läuft hier unberührt durch.
+ *
+ * «Eingang» und «Modus» allein brauchen einen Wert; wer den Chip wählt
+ * und nicht weiterwählt, bekommt den ersten - den, der im Editor auch
+ * leuchtet.
+ */
+export function syncDaten(command: string, wahl: SyncWahl): Record<string, string> | undefined {
+  if (command === 'select_input') return { input: wahl.syncInput || 'input1' };
+  if (command === 'set_mode') return { mode: wahl.syncMode || 'video' };
+  if (command !== 'turn_on') return undefined;
+  const daten: Record<string, string> = {};
+  if (wahl.syncInput) daten.input = wahl.syncInput;
+  if (wahl.syncMode) daten.mode = wahl.syncMode;
+  return Object.keys(daten).length ? daten : undefined;
+}
+
+/**
+ * Eingang und Modus hinter dem Befehl, für den Satz eines Ablaufs (rein,
+ * testbar): «Sync Box Büro ein (Apple TV, Video)».
+ */
+export function syncZusatz(data: Record<string, unknown>, entity?: Pick<Entity, 'state'> | null): string {
+  const teile: string[] = [];
+  if (typeof data.input === 'string' && data.input) {
+    const wahl = entity ? syncEingangWahl(entity) : [];
+    teile.push(wahl.find((e) => e.key === data.input)?.label ?? `HDMI ${data.input.slice(-1)}`);
+  }
+  if (typeof data.mode === 'string' && data.mode) {
+    teile.push(SYNC_MODI.find((m) => m.key === data.mode)?.label ?? data.mode);
+  }
+  return teile.length ? ` (${teile.join(', ')})` : '';
+}

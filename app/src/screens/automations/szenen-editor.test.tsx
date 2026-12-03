@@ -247,3 +247,76 @@ describe('Warten zwischen zwei Aktionen (Punkt 658)', () => {
     ]);
   });
 });
+
+describe('Die Hue Sync Box im Editor (Punkt 751)', () => {
+  const syncBox = {
+    id: 'hue_sync.buero',
+    kind: 'switch',
+    name: 'Sync Box Büro',
+    integration: 'hue_sync',
+    room: 'Büro',
+    state: {
+      state: 'off',
+      inputs: [
+        { key: 'input1', name: 'Apple TV', connected: true },
+        { key: 'input2', name: 'PlayStation 5', connected: true },
+      ],
+    },
+    commands: ['turn_on', 'turn_off', 'toggle', 'select_input', 'set_mode', 'set_brightness', 'set_intensity'],
+    available: true,
+  } as unknown as Entity;
+
+  function bauenMitBox(
+    actions: { entity_id: string; command: string; syncInput?: string; syncMode?: string }[],
+    onActions = jest.fn()
+  ) {
+    let baum!: ReactTestRenderer;
+    act(() => {
+      baum = create(<SceneDevices entities={[syncBox, lampe]} actions={actions} onActions={onActions} />);
+    });
+    return { baum, onActions };
+  }
+
+  const chip = (baum: ReactTestRenderer, label: string): { onPress: () => void } =>
+    baum.root
+      .findAll((knoten) => knoten.props.accessibilityRole === 'radio')
+      .filter((radio) => radio.findAll((kind) => kind.props.children === label).length > 0)[0]
+      .props as { onPress: () => void };
+
+  it('fragt bei «ein» nach Eingang und Modus und lässt beides offen', () => {
+    // Gefragt war: «Ich möchte sie starten, HDMI-Kanäle wechseln usw.» -
+    // in einer Szene heisst das: starten *und* umstellen, in einer Aktion.
+    const { baum } = bauenMitBox([{ entity_id: syncBox.id, command: 'turn_on' }]);
+    const gesehen = texte(baum);
+    expect(gesehen).toContain('Von welchem Eingang?');
+    expect(gesehen).toContain('In welchem Modus?');
+    // «wie er ist» steht zur Wahl: Wer nur starten will, wählt nichts.
+    expect(gesehen).toContain('wie er ist');
+    // Die Namen kommen von der Box; was sie nicht meldet, heisst HDMI n.
+    expect(gesehen).toEqual(expect.arrayContaining(['Apple TV', 'PlayStation 5', 'HDMI 3', 'HDMI 4']));
+    expect(gesehen).toEqual(expect.arrayContaining(['Video', 'Musik', 'Spiel']));
+  });
+
+  it('merkt sich den angetippten Eingang an der Aktion der Box', () => {
+    const { baum, onActions } = bauenMitBox([{ entity_id: syncBox.id, command: 'turn_on' }]);
+    act(() => chip(baum, 'PlayStation 5').onPress());
+    expect(onActions).toHaveBeenCalledWith([{ entity_id: syncBox.id, command: 'turn_on', syncInput: 'input2' }]);
+  });
+
+  it('fragt bei «nur Eingang» nur nach dem Eingang und bei «aus» nach nichts', () => {
+    const nurEingang = texte(bauenMitBox([{ entity_id: syncBox.id, command: 'select_input' }]).baum);
+    expect(nurEingang).toContain('Welcher Eingang?');
+    expect(nurEingang).not.toContain('wie er ist');
+    expect(nurEingang).not.toContain('Welcher Modus?');
+
+    const aus = texte(bauenMitBox([{ entity_id: syncBox.id, command: 'turn_off' }]).baum);
+    expect(aus).not.toContain('Von welchem Eingang?');
+    expect(aus).not.toContain('In welchem Modus?');
+  });
+
+  it('stellt einer gewöhnlichen Lampe diese Fragen nicht', () => {
+    const gesehen = texte(bauenMitBox([{ entity_id: lampe.id, command: 'turn_on' }]).baum);
+    expect(gesehen).not.toContain('Von welchem Eingang?');
+    expect(gesehen).not.toContain('In welchem Modus?');
+  });
+});

@@ -15,6 +15,7 @@
 
 import { Entity } from '../../api/types';
 import { isTelevision } from '../../lib/geraeteart';
+import { istSyncBox } from '../../lib/syncbox';
 import {
   PRIVATSPHAERE_AUS,
   PRIVATSPHAERE_EIN,
@@ -164,6 +165,19 @@ export function baseCommandOptions(entity: Entity): { key: string; label: string
       ['arm_away', 'scharf (Ausser Haus)'],
       ['arm_vacation', 'scharf (Urlaub)'],
       ['disarm', 'unscharf'],
+    ]);
+  }
+
+  if (istSyncBox(entity)) {
+    // Die Hue Sync Box (Punkt 751). «ein» nimmt Eingang und Modus als
+    // Beilage mit - wie «Musik an» die Playlist; die zwei Chips daneben
+    // sind für den Fall, dass nur umgesteckt werden soll, ohne dass das
+    // Lichtspiel anläuft: Die Box ist auch ein HDMI-Umschalter.
+    return nimm([
+      ['turn_on', 'ein'],
+      ['turn_off', 'aus'],
+      ['select_input', 'nur Eingang'],
+      ['set_mode', 'nur Modus'],
     ]);
   }
 

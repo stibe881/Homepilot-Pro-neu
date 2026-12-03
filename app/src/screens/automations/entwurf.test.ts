@@ -950,6 +950,31 @@ describe('Lautsprecher in Abläufen', () => {
     expect(stepToActions(zurueck)).toEqual(gespeichert);
   });
 
+  it('speichert bei der Sync Box Eingang und Modus mit «ein» und zeigt sie beim Öffnen wieder', () => {
+    // Punkt 751: «Kino» startet das Lichtspiel, stellt auf den Apple TV
+    // und in den Videomodus - in einer Aktion, nicht in dreien.
+    const gespeichert = [
+      { type: 'command', entity_id: 'hue_sync.buero', command: 'turn_on', data: { input: 'input2', mode: 'game' } },
+      { type: 'command', entity_id: 'hue_sync.stube', command: 'select_input', data: { input: 'input1' } },
+      // Ohne Wahl bleibt es beim blossen Befehl - wie bei jedem Schalter.
+      { type: 'command', entity_id: 'switch.lampe', command: 'turn_on' },
+    ];
+    expect(
+      stepToActions({
+        ...EMPTY_STEP,
+        commandActions: [
+          { entity_id: 'hue_sync.buero', command: 'turn_on', syncInput: 'input2', syncMode: 'game' },
+          { entity_id: 'hue_sync.stube', command: 'select_input' },
+          { entity_id: 'switch.lampe', command: 'turn_on' },
+        ],
+      })
+    ).toEqual(gespeichert);
+
+    const [zurueck] = actionsToSteps(gespeichert);
+    expect(zurueck.commandActions[0]).toMatchObject({ command: 'turn_on', syncInput: 'input2', syncMode: 'game' });
+    expect(stepToActions(zurueck)).toEqual(gespeichert);
+  });
+
   it('lässt «Musik an» ohne Playlist ein schlichtes play', () => {
     // Wer nur «weiterspielen» will, soll nicht ungefragt eine Playlist
     // gestartet bekommen.

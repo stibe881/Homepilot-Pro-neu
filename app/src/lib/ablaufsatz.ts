@@ -11,6 +11,7 @@ import {
   istOrtsmelder,
   ortsSatz,
 } from './ortsausloeser';
+import { syncZusatz } from './syncbox';
 import { weissWort } from './weisston';
 
 /**
@@ -174,6 +175,9 @@ const BEFEHL: Record<string, string> = {
   mute: 'stumm',
   play_playlist: 'Playlist',
   launch_app: 'App',
+  // Hue Sync Box (Punkt 751) - welcher Eingang und welcher Modus, folgt.
+  select_input: 'Eingang',
+  set_mode: 'Modus',
   play_url: 'Durchsage',
   play_radio: 'Sender',
   set_privacy: 'Privatsphäre',
@@ -236,7 +240,9 @@ function wertZusatz(action: Roh, entities: Entity[]): string {
   // genau danach schaut man in der Liste.
   if (typeof data.station === 'string' && data.station) return ` «${data.station}»`;
   if (typeof data.muted === 'boolean') return data.muted ? '' : ' aus';
-  return '';
+  // Hue Sync Box: «ein (Apple TV, Video)» - ohne das stünde bei jeder
+  // Zeile nur «ein», und der Unterschied zwischen zwei Abläufen fehlte.
+  return syncZusatz(data, entities.find((entity) => entity.id === action.entity_id));
 }
 
 /** Ein Musik-Schritt in wenigen Worten (rein, testbar). */

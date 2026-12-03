@@ -1,4 +1,14 @@
-import { istSyncBox, syncEingaenge, syncHelligkeit, syncModus, syncZeile } from './syncbox';
+import {
+  istSyncBox,
+  syncDaten,
+  syncEingaenge,
+  syncEingangWahl,
+  syncHelligkeit,
+  syncModus,
+  syncNotiz,
+  syncZeile,
+  syncZusatz,
+} from './syncbox';
 
 const box = (state: Record<string, unknown>, available = true) => ({
   available,
@@ -57,5 +67,47 @@ describe('die Hue Sync Box', () => {
     expect(syncHelligkeit(box({ brightness: 30 }))).toBeCloseTo(0.3);
     expect(syncHelligkeit(box({ brightness: 400 }))).toBe(1);
     expect(syncHelligkeit(box({}))).toBe(0.5);
+  });
+
+  it('schreibt Modus und Eingang unter «An» auf die Kachel, bei «Aus» nur den Eingang', () => {
+    expect(syncNotiz(box({ state: 'on', sync_mode: 'game', input: 'PlayStation' }))).toBe('Spiel · PlayStation');
+    // Aus hat keinen Modus - durchgeleitet wird trotzdem, und von wo, will man wissen.
+    expect(syncNotiz(box({ state: 'off', sync_mode: 'game', input: 'PlayStation' }))).toBe('PlayStation');
+    expect(syncNotiz(box({ state: 'on' }))).toBeUndefined();
+    expect(syncNotiz(box({ state: 'on', input: 'Apple TV' }, false))).toBeUndefined();
+  });
+
+  it('bietet im Editor immer vier Eingänge an, auch wenn die Box gerade nichts meldet', () => {
+    expect(syncEingangWahl(box({})).map((e) => e.label)).toEqual(['Apple TV', 'PlayStation', 'HDMI 3', 'HDMI 4']);
+    // Vom Strom: Einen Ablauf baut man trotzdem.
+    expect(syncEingangWahl({ state: {} })).toEqual([
+      { key: 'input1', label: 'HDMI 1' },
+      { key: 'input2', label: 'HDMI 2' },
+      { key: 'input3', label: 'HDMI 3' },
+      { key: 'input4', label: 'HDMI 4' },
+    ]);
+  });
+
+  it('gibt «ein» Eingang und Modus nur mit, wenn welche gewählt sind', () => {
+    expect(syncDaten('turn_on', { syncInput: 'input2', syncMode: 'game' })).toEqual({ input: 'input2', mode: 'game' });
+    expect(syncDaten('turn_on', { syncMode: 'video' })).toEqual({ mode: 'video' });
+    // «wie er ist» ist der leere Schlüssel - er darf nicht als Eingang beim Hub landen.
+    expect(syncDaten('turn_on', { syncInput: '', syncMode: '' })).toBeUndefined();
+    // Eine gewöhnliche Lampe mit «ein» läuft hier unberührt durch.
+    expect(syncDaten('turn_on', {})).toBeUndefined();
+    expect(syncDaten('turn_off', { syncInput: 'input2' })).toBeUndefined();
+  });
+
+  it('gibt «nur Eingang» und «nur Modus» den Wert mit, der im Editor leuchtet', () => {
+    expect(syncDaten('select_input', { syncInput: 'input3' })).toEqual({ input: 'input3' });
+    expect(syncDaten('select_input', {})).toEqual({ input: 'input1' });
+    expect(syncDaten('set_mode', { syncMode: 'music' })).toEqual({ mode: 'music' });
+    expect(syncDaten('set_mode', {})).toEqual({ mode: 'video' });
+  });
+
+  it('nennt im Satz eines Ablaufs den Eingang beim Namen', () => {
+    expect(syncZusatz({ input: 'input2', mode: 'game' }, box({}))).toBe(' (PlayStation, Spiel)');
+    expect(syncZusatz({ input: 'input4' }, null)).toBe(' (HDMI 4)');
+    expect(syncZusatz({}, box({}))).toBe('');
   });
 });

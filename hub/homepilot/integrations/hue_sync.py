@@ -117,20 +117,37 @@ def befehl_koerper(command: str, data: dict[str, Any], zustand: dict[str, Any]) 
     Unsinnige Werte werden hier abgewiesen, mit einem Satz, der sagt, was
     ginge - die Box selbst antwortet auf einen falschen Eingang nur mit 400.
     """
-    if command == "toggle":
-        command = "turn_off" if zustand.get("state") == "on" else "turn_on"
-    if command in ("turn_on", "turn_off"):
-        return {"syncActive": command == "turn_on"}
-    if command == "select_input":
+    def eingang_lesen() -> str:
         eingang = str(data.get("input") or "").strip().lower()
         if eingang not in EINGAENGE:
             raise HomePilotError("Die Box hat vier Eingänge: input1 bis input4.")
-        return {"hdmiSource": eingang}
-    if command == "set_mode":
+        return eingang
+
+    def modus_lesen() -> str:
         modus = str(data.get("mode") or "").strip().lower()
         if modus not in MODI:
             raise HomePilotError("Die Modi der Box sind video, music und game.")
-        return {"mode": modus}
+        return modus
+
+    if command == "toggle":
+        command = "turn_off" if zustand.get("state") == "on" else "turn_on"
+    if command == "turn_off":
+        return {"syncActive": False}
+    if command == "turn_on":
+        # «Ein» nimmt Eingang und Modus gleich mit, in einer einzigen
+        # Anfrage: Eine Szene «Kino» hat je Gerät genau eine Aktion, und
+        # «starten, auf den Apple TV, im Videomodus» sind sonst drei. Ohne
+        # Zusatz bleibt es beim blossen Start - wie die Kachel ihn schickt.
+        koerper: dict[str, Any] = {"syncActive": True}
+        if data.get("input"):
+            koerper["hdmiSource"] = eingang_lesen()
+        if data.get("mode"):
+            koerper["mode"] = modus_lesen()
+        return koerper
+    if command == "select_input":
+        return {"hdmiSource": eingang_lesen()}
+    if command == "set_mode":
+        return {"mode": modus_lesen()}
     if command == "set_brightness":
         try:
             wert = float(data.get("brightness"))  # type: ignore[arg-type]

@@ -113,6 +113,13 @@ describe('sceneActionsToDraft', () => {
     expect(draft[0].device).toBe('Küche');
   });
 
+  it('holt Eingang und Modus der Sync Box zurück, damit «Kino» sie beim Bearbeiten behält', () => {
+    const draft = sceneActionsToDraft([
+      { entity_id: 'hue_sync.stube', command: 'turn_on', data: { input: 'input1', mode: 'video' } },
+    ]);
+    expect(draft[0]).toMatchObject({ command: 'turn_on', syncInput: 'input1', syncMode: 'video' });
+  });
+
   it('liest die Werte aus data zurück – die Position ging vorher verloren', () => {
     const draft = sceneActionsToDraft([
       { entity_id: 'overkiz.store', command: 'set_position', data: { position: 50 } },

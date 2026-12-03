@@ -200,6 +200,32 @@ describe('Der Wert gehört in den Satz', () => {
     expect(satz('°F')).toContain('Smoker auf 110 °F');
   });
 
+  it('nennt bei der Sync Box Eingang und Modus, sonst sähen zwei Abläufe gleich aus', () => {
+    const syncBox = {
+      id: 'hue_sync.buero',
+      kind: 'switch',
+      name: 'Sync Box Büro',
+      integration: 'hue_sync',
+      state: { inputs: [{ key: 'input2', name: 'PlayStation 5', connected: true }] },
+      commands: ['turn_on', 'turn_off', 'select_input', 'set_mode'],
+    } as unknown as Entity;
+    const satz = (command: string, data: Record<string, unknown>) =>
+      ablaufSatz(
+        {
+          triggers: [{ type: 'time', at: '20:00' }],
+          conditions: [],
+          actions: [{ type: 'command', entity_id: 'hue_sync.buero', command, data }],
+          otherwise: [],
+          match: 'all',
+        },
+        [syncBox],
+        []
+      );
+    expect(satz('turn_on', { input: 'input2', mode: 'game' })).toContain('Sync Box Büro ein (PlayStation 5, Spiel)');
+    expect(satz('select_input', { input: 'input3' })).toContain('Sync Box Büro Eingang (HDMI 3)');
+    expect(satz('set_mode', { mode: 'music' })).toContain('Sync Box Büro Modus (Musik)');
+  });
+
   it('nennt die Playlist beim Namen', () => {
     const satz = ablaufSatz(
       {

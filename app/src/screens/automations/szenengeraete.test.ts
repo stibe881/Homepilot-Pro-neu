@@ -375,3 +375,17 @@ describe('Pause auf dem Fernseher', () => {
   });
 });
 
+describe('die Hue Sync Box im Editor (Punkt 751)', () => {
+  const syncBox = geraet('switch', ['turn_on', 'turn_off', 'toggle', 'select_input', 'set_mode', 'set_brightness']);
+
+  it('bietet neben ein und aus auch nur den Eingang und nur den Modus an', () => {
+    expect(schluessel(syncBox)).toEqual(['turn_on', 'turn_off', 'select_input', 'set_mode']);
+    // Die Helligkeit des Lichtspiels ist kein «ein, gedimmt» wie bei einer Lampe.
+    expect(schluessel(syncBox)).not.toContain('set_brightness');
+  });
+
+  it('lässt einen gewöhnlichen Schalter, wie er war', () => {
+    expect(schluessel(geraet('switch', ['turn_on', 'turn_off', 'toggle']))).toEqual(['turn_on', 'turn_off']);
+  });
+});
+

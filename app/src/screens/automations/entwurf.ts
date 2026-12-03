@@ -27,6 +27,7 @@ import {
   ortsSatz,
   zuTrigger,
 } from '../../lib/ortsausloeser';
+import { syncDaten } from '../../lib/syncbox';
 import { musikBefehl, musikSchluessel, richtungBefehl, richtungSchluessel } from '../../lib/szenen';
 
 /**
@@ -829,6 +830,9 @@ export interface StepDraft {
     /** Playlist zufällig abspielen. undefined lässt die Einstellung des
      *  Kontos, wie sie ist. */
     shuffle?: boolean;
+    /** Hue Sync Box: Eingang und Modus (lib/syncbox.ts, `syncDaten`). */
+    syncInput?: string;
+    syncMode?: string;
   }[];
   sceneId: string;
   /** Name einer auf der Hue-Bridge gespeicherten Szene. */
@@ -2260,6 +2264,11 @@ export function stepToActions(step: StepDraft): BausteinConfig[] {
       if (action.command === 'launch_app') {
         built.data = { app: action.app ?? '' };
       }
+      // Hue Sync Box: «ein» mit Eingang und Modus, oder nur eines davon.
+      const sync = syncDaten(action.command, action);
+      if (sync) {
+        built.data = sync;
+      }
       return built;
     });
 }
@@ -2308,6 +2317,8 @@ export function actionsToSteps(actions: BausteinConfig[]): StepDraft[] {
         app: action.data?.app,
         device: action.data?.device,
         shuffle: musik?.shuffle,
+        syncInput: action.data?.input,
+        syncMode: action.data?.mode,
       };
       const last = steps[steps.length - 1];
       if (last && last.kind === 'command') {
