@@ -128,6 +128,24 @@ def test_ein_geraet_das_es_nicht_mehr_gibt_zaehlt_nirgends():
     assert wirkung.abgleich(punkte, {}) == {"ok": [], "fehlt": []}
 
 
+async def _bis_geprueft(hub: Hub, frist: float = 5.0) -> None:
+    """Warten, bis der jüngste Lauf sein Urteil trägt.
+
+    Vorher stand hier eine feste Pause von 0.1 bis 0.15 Sekunden. Auf dem
+    Prüfrechner reichte sie nicht immer: Nachsehen, nachfassen und noch
+    einmal nachsehen sind drei Runden durch die Schleife, und unter Last
+    war der Eintrag dann noch ohne ``effect`` (KeyError in der Prüfung).
+    """
+    ende = asyncio.get_running_loop().time() + frist
+    while asyncio.get_running_loop().time() < ende:
+        if hub.automations.runs and "effect" in hub.automations.runs[0]:
+            # Eine Runde Luft: Die Meldung geht gleich nach dem Urteil hinaus.
+            await asyncio.sleep(0.05)
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("Der Lauf hat nach fünf Sekunden noch kein Urteil.")
+
+
 async def test_der_lauf_traegt_hinterher_ein_ob_er_gewirkt_hat(monkeypatch):
     monkeypatch.setattr(automation_modul, "WIRKUNG_NACH", 0.01)
     hub = Hub(HubConfig(api=ApiConfig(), integrations=[{"integration": "demo"}]))
@@ -147,7 +165,7 @@ async def test_der_lauf_traegt_hinterher_ein_ob_er_gewirkt_hat(monkeypatch):
             ],
         )
         await hub.automations._run(ablauf)
-        await asyncio.sleep(0.1)
+        await _bis_geprueft(hub)
         assert hub.automations.runs[0]["effect"] == {
             "urteil": "gewirkt",
             "geprueft": 1,
@@ -176,7 +194,7 @@ async def test_der_lauf_traegt_hinterher_ein_ob_er_gewirkt_hat(monkeypatch):
             ],
         )
         await hub.automations._run(stummer)
-        await asyncio.sleep(0.1)
+        await _bis_geprueft(hub)
         eintrag = hub.automations.runs[0]
         assert eintrag["executed"] is True
         assert eintrag["effect"]["urteil"] == "wirkungslos"
@@ -256,7 +274,7 @@ async def test_ein_verlorener_befehl_wird_nachgefasst_und_dann_gemeldet(monkeypa
             ],
         )
         await hub.automations._run(ablauf)
-        await asyncio.sleep(0.15)
+        await _bis_geprueft(hub)
         eintrag = hub.automations.runs[0]
         assert versuche == ["turn_on", "turn_on"]
         assert eintrag["effect"]["urteil"] == "gewirkt"
@@ -279,12 +297,12 @@ async def test_ein_verlorener_befehl_wird_nachgefasst_und_dann_gemeldet(monkeypa
             ],
         )
         await hub.automations._run(stumm)
-        await asyncio.sleep(0.15)
+        await _bis_geprueft(hub)
         assert hub.automations.runs[0]["effect"]["urteil"] == "wirkungslos"
         assert gesendet == [("Ablauf ohne Wirkung", "Gute Nacht: Licht Schlafzimmer blieb an")]
         # Einmal am Tag je Ablauf - wie bei 465.
         await hub.automations._run(stumm)
-        await asyncio.sleep(0.15)
+        await _bis_geprueft(hub)
         assert len(gesendet) == 1
     finally:
         await hub.stop()

@@ -1145,3 +1145,52 @@ async def test_ein_kanal_ohne_press_sagt_was_er_stattdessen_kann(hub):
         assert "001A58A9A24256:1" in fehler
     finally:
         await integration.teardown()
+
+
+async def test_ein_befehl_waehrend_einer_laufenden_abfrage_kommt_durch(hub):
+    """Befehl und Abfrage dürfen sich die Verbindung zur CCU nicht teilen.
+
+    Der Anlass: `test_command_reaches_the_ccu` war in der Prüfung über
+    Wochen rot («ResponseNotReady: Idle», «Bad file descriptor»). Ein
+    einziger ServerProxy je Port hält genau eine HTTP-Verbindung, und die
+    Aufrufe laufen in Threads: Schaltet jemand, während der Hub gerade
+    liest, schreibt der zweite Thread in die Verbindung des ersten. Im
+    Haus hiess das: Der Tipp aufs Licht verpufft, wenn er auf eine Abfrage
+    trifft.
+    """
+    import threading
+    import time
+    from socketserver import ThreadingMixIn
+    from xmlrpc.server import SimpleXMLRPCServer
+
+    class Langsam(ThreadingMixIn, SimpleXMLRPCServer):
+        daemon_threads = True
+
+    def get_value(address: str, datapoint: str) -> str:
+        # Lang genug, dass die Aufrufe sicher übereinander liegen.
+        time.sleep(0.2)
+        return f"{address}/{datapoint}"
+
+    server = Langsam(("127.0.0.1", 0), logRequests=False)
+    server.register_function(get_value, "getValue")
+    faden = threading.Thread(target=server.serve_forever, daemon=True)
+    faden.start()
+    try:
+        integration = HomematicIntegration(
+            hub,
+            {
+                "integration": "homematic",
+                "host": "127.0.0.1",
+                "port": server.server_address[1],
+                "callback_port": 0,
+                "devices": [],
+            },
+        )
+        await integration.setup()
+        antworten = await asyncio.gather(
+            *(integration._call("getValue", f"GERAET{nr}:1", "STATE") for nr in range(6))
+        )
+        assert antworten == [f"GERAET{nr}:1/STATE" for nr in range(6)]
+    finally:
+        server.shutdown()
+        server.server_close()

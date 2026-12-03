@@ -82,6 +82,9 @@ export function TagesZeile({
           }}
           accessibilityRole="button"
           accessibilityLabel={`${griff.label} – zeigt zuerst, was betroffen ist`}
+          // Der Chip ist 34 Punkte hoch; mit dem Rand darum trifft der
+          // Finger 44 (Punkt 613).
+          hitSlop={{ top: 5, bottom: 5 }}
           style={({ pressed }) => [styles.griff, pressed && { opacity: 0.5 }]}
         >
           <Ionicons name={griff.icon} size={15} color={colors.accent} />
@@ -93,6 +96,7 @@ export function TagesZeile({
           onPress={() => onActivateScene?.(szenenGriff.sceneId)}
           accessibilityRole="button"
           accessibilityLabel={`Szene ${szenenGriff.label} starten`}
+          hitSlop={{ top: 5, bottom: 5 }}
           style={({ pressed }) => [styles.griff, pressed && { opacity: 0.5 }]}
         >
           <Ionicons

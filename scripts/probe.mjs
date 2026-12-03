@@ -1455,6 +1455,12 @@ const TREFFER_AUSNAHMEN = [
   // Die Nachbarzimmer in der Kopfzeile (27): ein Textlink in einer
   // Zeile, derselbe Fall wie «Zurück zu Räume» darüber.
   /^(Voriges|Nächstes) Zimmer: /,
+  // Die Griffe des Abends auf der Startseite (34): «2 Storen zu»,
+  // «3 Lichter aus» (components/TagesZeile.tsx). Sie fehlten hier, weil
+  // es sie nur abends gibt - die Probe lief tagsüber grün und abends
+  // rot, je nachdem, wann jemand einen Commit schob. Ihr Nachbar in
+  // derselben Reihe, der Szenen-Griff, steht oben schon unter «Szene».
+  / – zeigt zuerst, was betroffen ist$/,
 ];
 
 /** Was unter der Untergrenze der WCAG liegt und **nicht** in Ordnung ist

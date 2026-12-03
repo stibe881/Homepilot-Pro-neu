@@ -314,7 +314,16 @@ class HomematicIntegration(Integration):
 
         # Je Schnittstelle (Port) ein eigener Proxy: Homematic IP läuft auf
         # 2010, klassisches BidCos-RF auf 2001 – beides an derselben CCU.
-        self._proxies: dict[int, xmlrpc.client.ServerProxy] = {}
+        #
+        # Und je **Thread** einer: Ein ServerProxy hält genau eine
+        # HTTP-Verbindung, und `_call` läuft in Threads. Mit einem einzigen
+        # Proxy schrieb ein Schaltbefehl in die Verbindung, auf der gerade
+        # eine Abfrage auf ihre Antwort wartete - «CannotSendRequest»,
+        # «ResponseNotReady», der Tipp aufs Licht verpuffte. Eine Sperre
+        # hätte das auch gelöst, aber dann wartete der Befehl hinter einer
+        # Abfrage, die im schlimmsten Fall erst nach fünfzehn Sekunden
+        # aufgibt.
+        self._proxies = threading.local()
 
         # Wann zuletzt ein Ereignis der CCU ankam.
         self._last_event: float | None = None
@@ -496,14 +505,19 @@ class HomematicIntegration(Integration):
         return ports or {self._port}
 
     def _proxy_for(self, port: int) -> xmlrpc.client.ServerProxy:
-        proxy = self._proxies.get(port)
+        """Der Proxy dieses Threads für diesen Port - nie über Threads geteilt."""
+        eigene: dict[int, xmlrpc.client.ServerProxy] | None = getattr(self._proxies, "je_port", None)
+        if eigene is None:
+            eigene = {}
+            self._proxies.je_port = eigene
+        proxy = eigene.get(port)
         if proxy is None:
             proxy = xmlrpc.client.ServerProxy(
                 f"http://{self._host}:{port}",
                 transport=_TimeoutTransport(15.0),
                 allow_none=True,
             )
-            self._proxies[port] = proxy
+            eigene[port] = proxy
         return proxy
 
     async def _add_device(self, device: dict[str, Any]) -> None:
@@ -619,8 +633,14 @@ class HomematicIntegration(Integration):
 
     async def _call(self, method: str, *args: Any, port: int | None = None) -> Any:
         """XML-RPC ist blockierend – deshalb in einem Thread ausführen."""
-        proxy = self._proxy_for(port if port is not None else self._port)
-        return await asyncio.to_thread(getattr(proxy, method), *args)
+        ziel = port if port is not None else self._port
+
+        def rufen() -> Any:
+            # Der Proxy wird **im** Thread geholt, nicht davor: Sonst wäre es
+            # wieder der des Aufrufers, geteilt mit allen anderen.
+            return getattr(self._proxy_for(ziel), method)(*args)
+
+        return await asyncio.to_thread(rufen)
 
     async def _log_available_channels(self, port: int) -> dict[str, str]:
         """Listet Kanäle der CCU – hilft beim Ausfüllen der Konfiguration.

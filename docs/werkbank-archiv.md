@@ -9073,3 +9073,36 @@ sagt der Frage «ist es jetzt so weit?» nun grundsätzlich Nein; feste
 Zeitpunkte gehen weiter an die echte Funktion.
 
 Stellen: `hub/homepilot/integrations/vzug.py`, `hub/tests/test_vzug_verbindung.py`, `hub/tests/conftest.py`
+
+### 752. Ein Schaltbefehl an die CCU verpuffte, wenn er auf eine Abfrage traf ✓ erledigt
+
+Aufgefallen an der Prüfung, nicht im Haus: `test_command_reaches_the_ccu`
+war auf `main` über Wochen rot, auf beiden Python-Fassungen, mit
+«ResponseNotReady: Idle» oder «Bad file descriptor». Es galt als
+wackeliger Test. Es war ein Fehler im Hub.
+
+`integrations/homematic.py` hielt je Port **einen** `ServerProxy`, und
+der hält genau eine HTTP-Verbindung. Die Aufrufe laufen aber in Threads
+(`asyncio.to_thread`): Schaltet jemand, während der Hub gerade liest,
+schreibt der zweite Thread in die Verbindung, auf der der erste auf seine
+Antwort wartet. Im Haus heisst das: Der Tipp aufs Licht verpufft, wenn er
+auf eine Abfrage trifft - selten, und nie zweimal gleich.
+
+Jetzt hat jeder Thread seinen eigenen Proxy je Port (`threading.local`).
+Eine Sperre hätte es auch getan, aber dann wartete der Befehl hinter
+einer Abfrage, die im schlimmsten Fall erst nach fünfzehn Sekunden
+aufgibt. Der neue Test lässt sechs Aufrufe gleichzeitig auf einen
+langsamen Server los; mit dem alten Stand scheitert er sofort
+(«CannotSendRequest»).
+
+Dazu zwei Dinge, die den Prüflauf je nach Tageszeit und Last rot machten:
+
+- `test_wirkung.py` wartete eine feste Zehntelsekunde auf das Urteil
+  eines Laufs. Unter Last war der Eintrag dann noch ohne `effect`. Der
+  Test wartet jetzt auf das Urteil selbst.
+- Die Browser-Probe meldete abends «2 Storen zu» als zu kleine
+  Trefffläche (34 Punkte): Die Griffe des Abends gibt es nur abends, und
+  in der Liste der benannten Ausnahmen fehlten sie. Sie stehen jetzt
+  dort, und nativ tragen sie einen `hitSlop` bis 44 Punkte.
+
+Stellen: `hub/homepilot/integrations/homematic.py`, `hub/tests/test_homematic.py`, `hub/tests/test_wirkung.py`, `app/src/components/TagesZeile.tsx`, `scripts/probe.mjs`
