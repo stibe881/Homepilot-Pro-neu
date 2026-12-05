@@ -9135,3 +9135,25 @@ und das Ganze eine Steckdose.
   jetzt immer mit, wenn man anpassen darf.
 
 Stellen: `app/src/components/EntityCard.tsx`, `app/src/components/entity/stil.ts`, `app/src/lib/syncbox.ts`, `app/src/lib/geraeteart.ts`, `app/src/screens/DashboardScreen.tsx`
+
+### 755. Der Player im Raumkopf braucht im Leerlauf nur eine Zeile ✓ erledigt
+
+Gemeldet mit Bild: «Dies sieht nicht gut aus.» Im offenen Büro stand
+rechts im Kopf der ganze Player, obwohl nichts lief: Quellen-Chips,
+«Nichts läuft», drei Transportknöpfe, Zufall, Wiederholen, ein
+Lautstärkebalken und die Box-Auswahl. Unmittelbar links daneben «24,6°
+/ 30 % Feuchte» – das Klima des Raums, am rechten Rand der linken
+Hälfte, und damit optisch ein Teil der Musik.
+
+- **Ruhig heisst eine Zeile**: Play, «Nichts läuft», die Box. Darunter
+  bleiben die Quellen und der Knopf zu Playlists bzw. Sendern – das,
+  womit man anfängt. Titel, Transport und Lautstärke kommen, sobald
+  etwas spielt oder ein Lied angehalten ist (`spielerRuhig` in
+  `lib/boxwahl.ts`).
+- **Zufall und Wiederholen** stehen im Raumkopf hinter «…».
+- **Das Klima steht beim Raumnamen**, sobald rechts ein Player steht.
+
+Auf der Startseite bleibt der Player, wie er war: Dort hat er eine
+eigene Spalte.
+
+Stellen: `app/src/components/SidePanel.tsx`, `app/src/lib/boxwahl.ts`, `app/src/screens/DashboardScreen.tsx`, `app/src/screens/dashboard/stile.ts`

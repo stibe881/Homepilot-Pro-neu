@@ -3722,7 +3722,11 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
                   ganze Breite, statt den Titel zu quetschen. */}
               <View style={styles.raumKopfReihe}>
               <View style={styles.raumKopfLinks}>
-              <View style={styles.raumHeld}>
+              {/* Steht rechts der Player (Punkt 755), gehört das Klima
+                  zum Namen und nicht an den rechten Rand der linken
+                  Hälfte: Dort stand «24,6°» unmittelbar neben «Radio»
+                  und «Spotify» und las sich wie ein Teil der Musik. */}
+              <View style={[styles.raumHeld, kopfSpieler && styles.raumHeldEng]}>
                 <Text
                   style={[styles.raumTitel, { flexShrink: 1 }]}
                   numberOfLines={1}

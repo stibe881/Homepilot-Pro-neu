@@ -515,6 +515,8 @@ export const makeStyles = (colors: Colors, typ: Typmass = type) =>
       justifyContent: 'space-between',
       gap: 12,
     },
+    /** Mit Player rechts: Klima gleich hinter dem Raumnamen. */
+    raumHeldEng: { justifyContent: 'flex-start', gap: 18 },
     /** Szenen und Musik in einer Zeile - und wenn es eng wird,
      *  untereinander: `wrap` statt zweier Zeilen von Anfang an. Auf dem
      *  Telefon steht der Streifen damit unter den Szenen und nimmt die

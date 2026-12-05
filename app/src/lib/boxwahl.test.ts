@@ -1,4 +1,4 @@
-import { boxLabel, boxWechsel, zielBox } from './boxwahl';
+import { boxLabel, boxWechsel, spielerRuhig, zielBox } from './boxwahl';
 
 const BOXEN = ['Büro', 'Terrasse', 'Küche'];
 
@@ -77,5 +77,20 @@ describe('boxLabel', () => {
     expect(boxLabel(false, 'Terrasse', null)).toBe('Terrasse');
     expect(boxLabel(true, null, 'Büro')).toBe('Büro');
     expect(boxLabel(false, null, undefined)).toBeNull();
+  });
+});
+
+describe('spielerRuhig', () => {
+  it('nennt einen Player ruhig, wenn nichts läuft und nichts angehalten ist', () => {
+    expect(spielerRuhig({ state: 'idle' })).toBe(true);
+    expect(spielerRuhig({ state: 'off', track: 'Altes Lied' })).toBe(true);
+    expect(spielerRuhig({})).toBe(true);
+  });
+
+  it('zeigt den vollen Player, solange etwas spielt oder ein Lied angehalten ist', () => {
+    expect(spielerRuhig({ state: 'playing' })).toBe(false);
+    expect(spielerRuhig({ state: 'paused', track: 'Lied' })).toBe(false);
+    // Angehalten ohne Titel: nichts, zu dem man zurückkönnte.
+    expect(spielerRuhig({ state: 'paused' })).toBe(true);
   });
 });
