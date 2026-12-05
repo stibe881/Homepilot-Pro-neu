@@ -9359,7 +9359,11 @@ langer Druck und Anpassen sind, wo sie waren.
 
 Stellen: `app/src/components/Card.tsx`, `app/src/components/EntityCard.tsx`, `app/src/lib/lichtfarbe.ts`, `app/src/lib/raster.ts`, `app/src/screens/DashboardScreen.tsx`, `app/src/screens/dashboard/stile.ts`
 
-### 762. Ein Blatt deckt – die Seite dahinter scheint nicht durch ✓ erledigt
+### 764. Ein Blatt deckt – die Seite dahinter scheint nicht durch ✓ erledigt
+
+In den Commits vom 5. Dezember steht dieser Punkt noch als 762: Eine
+zweite Sitzung hatte dieselbe Nummer am selben Abend vergeben, und es
+wandert die Seite mit den wenigeren Ankern.
 
 Gemeldet mit einem Bild vom Rechner: «Die Transparenz stimmt hier noch
 nicht.» Das Blatt der Hue Sync Box lag über der Raumseite, und die
@@ -9379,7 +9383,11 @@ sich über die ganze Breite des Bildschirms.
 
 Stellen: `app/src/components/Syncblatt.tsx`, `app/src/components/Lichtblatt.tsx`, `app/src/components/blattdeckend.test.ts`
 
-### 763. Ein Beamer, der aufwacht, bleibt nicht «nicht erreichbar» ✓ erledigt
+### 765. Ein Beamer, der aufwacht, bleibt nicht «nicht erreichbar» ✓ erledigt
+
+In den Commits vom 5. Dezember steht dieser Punkt noch als 763: Eine
+zweite Sitzung hatte dieselbe Nummer am selben Abend vergeben, und es
+wandert die Seite mit den wenigeren Ankern.
 
 Gemeldet: «Der Beamer ist hier nicht erreichbar, obwohl er läuft.» Die
 Kachel «Beamer Büro» (der XGIMI als Android TV) zeigte «Aus · nicht
