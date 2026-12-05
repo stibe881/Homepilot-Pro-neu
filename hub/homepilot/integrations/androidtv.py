@@ -265,6 +265,19 @@ PAIR_HINT = (
 #: Häufiger zu fragen bringt nichts, seltener hiesse, dass man doch
 #: wieder neu startet.
 PAIR_RETRY_SEKUNDEN = 600
+#: Lehnt ein Gerät, das eben noch verbunden war, die Anmeldung ab, fragt
+#: der Hub erst ein paarmal rasch nach, bevor er das glaubt.
+#:
+#: Gemeldet am Beamer im Büro: «Der Beamer ist hier nicht erreichbar,
+#: obwohl er läuft.» Ein Gerät, das gerade einschläft oder aufwacht,
+#: bricht die verschlüsselte Anmeldung mittendrin ab - und die Bibliothek
+#: liest jeden solchen Abbruch als «nicht gekoppelt» und **hört auf, es zu
+#: versuchen**. Bei einem Fernseher, der nur das Bild abstellt, kommt das
+#: selten vor; ein Beamer, der jeden Abend ganz aus- und wieder angeht,
+#: trifft es regelmässig. Er blieb dann «nicht erreichbar», bis jemand
+#: den Hub neu startete.
+WIEDER_VERSUCHE = 6
+WIEDER_PAUSE_SEKUNDEN = 20
 
 # Was der Benutzer liest, wenn eine Taste ins Leere geht. Der Grund gehört
 # dazu: «Der Befehl ist fehlgeschlagen» beantwortet keine einzige Frage,
@@ -444,6 +457,9 @@ class AndroidTvIntegration(Integration):
         # Absage der Benutzer liest – die beiden Fälle haben verschiedene
         # nächste Schritte (siehe ``absage``).
         self._gekoppelt: dict[str, bool] = {}
+        #: Wie oft ein Gerät, das schon verbunden war, noch rasch gefragt
+        #: wird, bevor seine Absage als «nicht gekoppelt» gilt.
+        self._nachsicht: dict[str, int] = {}
         # Laufende Einschlaf-Timer je Gerät.
         self._sleep: dict[str, asyncio.Task] = {}
         # Der Einschlaf-Timer als eigene Kachel: je Fernseher eine
@@ -618,6 +634,23 @@ class AndroidTvIntegration(Integration):
                 await remote.async_connect()
                 break
             except InvalidAuth:
+                nachsicht = self._nachsicht.get(entity_id, 0)
+                if nachsicht > 0:
+                    # Eben noch verbunden: wahrscheinlich kein verlorenes
+                    # Pairing, sondern ein Gerät im Aufwachen (siehe
+                    # WIEDER_VERSUCHE). Rasch noch einmal, und «gekoppelt»
+                    # bleibt stehen - sonst riefe die App zum Koppeln auf,
+                    # wo nur zwanzig Sekunden Geduld fehlen.
+                    self._nachsicht[entity_id] = nachsicht - 1
+                    await self.hub.registry.update_state(
+                        entity_id, {"state": "off"}, available=False
+                    )
+                    await asyncio.sleep(WIEDER_PAUSE_SEKUNDEN)
+                    remote = AndroidTVRemote(
+                        "homepilot", certfile, keyfile, host, enable_ime=ime
+                    )
+                    await remote.async_generate_cert_if_missing()
+                    continue
                 # Pairing braucht einen Menschen vor dem Fernseher -
                 # deshalb nicht im Sekundentakt fragen. Aber auch nicht
                 # aufgeben: Wer über die Kommandozeile koppelt, kommt
@@ -654,6 +687,7 @@ class AndroidTvIntegration(Integration):
         # endete in der englischen Meldung der Bibliothek statt in einem
         # Satz, der sagt, was zu tun ist.
         self._remotes[entity_id] = remote
+        self._nachsicht.pop(entity_id, None)
         await self._push_gekoppelt(entity_id, True)
 
         def push(*_args: Any) -> None:
@@ -682,8 +716,21 @@ class AndroidTvIntegration(Integration):
     def _kopplung_weg(self, entity_id: str, host: str) -> None:
         """Die Bibliothek meldet aus ihrer Wiederverbindungs-Schleife heraus,
         dass der Fernseher die Anmeldung ablehnt – ein Rückruf ohne await."""
-        self.log.warning("Android TV %s %s", host, PAIR_HINT)
-        asyncio.get_running_loop().create_task(self._push_gekoppelt(entity_id, False))
+        # Die Bibliothek gibt an dieser Stelle für immer auf. Der Hub
+        # nicht: Er wirft die Geräteschleife neu an. Die fragt zuerst
+        # ein paarmal rasch (ein Gerät im Aufwachen), und erst wenn es
+        # dabei bleibt, steht «nicht gekoppelt» da - danach fragt sie
+        # alle zehn Minuten weiter, wie beim ersten Verbinden auch.
+        self.log.warning("Android TV %s lehnt die Anmeldung ab - neuer Anlauf", host)
+        asyncio.get_running_loop().create_task(self._neu_anlaufen(entity_id))
+
+    async def _neu_anlaufen(self, entity_id: str) -> None:
+        """Nach einer Absage im Betrieb von vorn verbinden - mit Nachsicht."""
+        if entity_id not in self._geraete:
+            return
+        await self._loop_anhalten(entity_id)
+        self._nachsicht[entity_id] = WIEDER_VERSUCHE
+        self._starte_loop(entity_id)
 
     async def _push_gekoppelt(self, tv_id: str, ok: bool) -> None:
         """Den Kopplungsstand auf beide Kacheln schreiben.

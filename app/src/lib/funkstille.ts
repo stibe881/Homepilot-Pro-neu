@@ -16,9 +16,16 @@
 export const FUNK_INTEGRATIONEN = ['overkiz'];
 
 export function offlineSatz(
-  entity: { integration: string; commands: string[] },
+  entity: { integration: string; commands: string[]; state?: Record<string, unknown> },
   zuletzt: string | null,
 ): string {
+  // Ein Fernseher oder Beamer, der die Anmeldung des Hubs ablehnt, ist
+  // nicht «nicht erreichbar» - er läuft, und kein Warten hilft. Gemeldet:
+  // «Der Beamer ist hier nicht erreichbar, obwohl er läuft.» Dann sagt
+  // die Kachel, was fehlt und wo man es behebt.
+  if (entity.state?.paired === false) {
+    return 'nicht gekoppelt · Einstellungen → Verbindungen';
+  }
   const funk =
     FUNK_INTEGRATIONEN.includes(entity.integration) && entity.commands.length > 0;
   const kopf = funk ? 'meldet sich nicht · steuern geht trotzdem' : 'nicht erreichbar';

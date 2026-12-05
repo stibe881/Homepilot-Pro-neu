@@ -114,6 +114,7 @@ async def test_nach_dem_koppeln_kommt_der_fernseher_von_selbst_wieder(monkeypatc
     integration.log = androidtv.logging.getLogger("test")
     integration._remotes = {}
     integration._gekoppelt = {}
+    integration._nachsicht = {}
     integration._sleep = {}
     integration._timer_of = {}
 
@@ -128,3 +129,70 @@ async def test_nach_dem_koppeln_kommt_der_fernseher_von_selbst_wieder(monkeypatc
     # Die zweite Fernbedienung ist eine neue: Das frische Zertifikat
     # wird erst beim Verbinden gelesen.
     assert FalscheFernbedienung.erzeugt == 2
+
+
+# ── Ein Gerät, das im Betrieb die Anmeldung ablehnt ───────────────────
+#
+# Gemeldet am Beamer im Büro: «Der Beamer ist hier nicht erreichbar,
+# obwohl er läuft.» Ein Beamer geht jeden Abend ganz aus und wieder an;
+# bricht er dabei die verschlüsselte Anmeldung ab, liest die Bibliothek
+# das als «nicht gekoppelt» und hört auf, es zu versuchen.
+
+
+def _integration(monkeypatch):
+    class Hub:
+        class registry:
+            zustaende: list = []
+
+            @staticmethod
+            async def update_state(entity_id, state, available=True):
+                Hub.registry.zustaende.append((entity_id, dict(state), available))
+
+    integration = androidtv.AndroidTvIntegration.__new__(androidtv.AndroidTvIntegration)
+    integration.hub = Hub()
+    integration.log = androidtv.logging.getLogger("test")
+    integration._remotes = {}
+    integration._gekoppelt = {"androidtv.tv": True}
+    integration._nachsicht = {}
+    integration._sleep = {}
+    integration._timer_of = {}
+    integration._loops = {}
+    integration._tasks = []
+    integration._geraete = {"androidtv.tv": {"host": "10.10.1.37", "cert_dir": "/tmp", "ime": True}}
+    monkeypatch.setattr(androidtv, "WIEDER_PAUSE_SEKUNDEN", 0)
+    return integration, Hub
+
+
+async def test_a_projector_that_refuses_while_waking_up_is_asked_again_and_comes_back(monkeypatch):
+    integration, hub = _integration(monkeypatch)
+    # Wäre es das langsame Nachfragen, liefe der Test in die Frist.
+    monkeypatch.setattr(androidtv, "PAIR_RETRY_SEKUNDEN", 600)
+    # Zwei abgebrochene Anmeldungen beim Aufwachen, dann steht der Dienst.
+    FalscheFernbedienung.abgelehnt = 2
+
+    # So ruft die Bibliothek, wenn sie aufgibt - aus ihrer eigenen Schleife, ohne await.
+    integration._kopplung_weg("androidtv.tv", "10.10.1.37")
+    await asyncio.sleep(0)
+    await asyncio.wait_for(integration._loops["androidtv.tv"], timeout=5)
+
+    assert "androidtv.tv" in integration._remotes
+    assert integration._gekoppelt["androidtv.tv"] is True
+    # Zwischendurch nie «nicht gekoppelt»: Sonst riefe die App zum Koppeln auf, wo nur Geduld fehlte.
+    assert not [z for z in hub.registry.zustaende if z[1].get("paired") is False]
+    assert integration._nachsicht == {}
+
+
+async def test_a_device_that_keeps_refusing_is_called_unpaired_only_after_the_quick_tries(monkeypatch):
+    integration, hub = _integration(monkeypatch)
+    monkeypatch.setattr(androidtv, "PAIR_RETRY_SEKUNDEN", 0)
+    monkeypatch.setattr(androidtv, "WIEDER_VERSUCHE", 2)
+    # Zwei rasche Versuche, dann gilt es - und der vierte Anlauf geht durch.
+    FalscheFernbedienung.abgelehnt = 3
+
+    integration._kopplung_weg("androidtv.tv", "10.10.1.37")
+    await asyncio.sleep(0)
+    await asyncio.wait_for(integration._loops["androidtv.tv"], timeout=5)
+
+    gekoppelt = [z[1]["paired"] for z in hub.registry.zustaende if "paired" in z[1]]
+    # Genau einmal «nicht gekoppelt» (nach den raschen Versuchen), am Ende wieder ja.
+    assert gekoppelt == [False, True]
