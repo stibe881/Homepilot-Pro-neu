@@ -127,3 +127,20 @@ function weiss(state: Record<string, unknown>, modus: string): Lichtfarbe | null
   const ton = mischen(KALTWEISS, WARMWEISS, anteil);
   return { von: zuHex(heller(ton, 0.18)), bis: zuHex(ton), tinte: TINTE };
 }
+
+/**
+ * Der Schein, den eine brennende Lampe auf ihre Kachel wirft
+ * (rein, testbar).
+ *
+ * Vorher trug die ganze Kachel die Lichtfarbe, deckend (Punkt 761):
+ * eine Wand heller Pastellflächen im dunklen Bild, auf denen die Schrift
+ * eine eigene dunkle Tinte brauchte. Jetzt liegt die Farbe als Hauch
+ * über der gewohnten Fläche - oben links am stärksten, wo das Symbol
+ * sitzt - und die Schrift bleibt, wie sie überall ist. Man sieht
+ * weiterhin am Bild, welche Lampe brennt und in welcher Farbe.
+ */
+export function lichtschein(farbe: Lichtfarbe): [string, string] {
+  const rgb = zuRgb(farbe.bis) ?? WARMWEISS;
+  const ton = rgb.map((teil) => Math.round(teil)).join(', ');
+  return [`rgba(${ton}, 0.34)`, `rgba(${ton}, 0.04)`];
+}

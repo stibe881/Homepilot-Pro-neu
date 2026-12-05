@@ -20,7 +20,7 @@ import { KachelEintrag, kachelAktionen } from '../lib/kachelmenue';
 import { istSyncBox, syncKachelZeile } from '../lib/syncbox';
 import { zustandName } from '../lib/hausmusik';
 import { hatWarteschlange } from '../lib/musikliste';
-import { lichtkachel } from '../lib/lichtfarbe';
+import { lichtkachel, lichtschein } from '../lib/lichtfarbe';
 import { szenenfarbe } from '../lib/szenenfarbe';
 import { ketteSatz, ursacheSatz } from '../lib/ursache';
 import { belegungZeile, TasterBelegung } from '../lib/verweise';
@@ -29,7 +29,7 @@ import { useJetzt } from '../hooks/useRestzeit';
 import { useColors, useTyp } from '../theme';
 import { warnZahl, warnZahlSatz } from '../lib/warnzeile';
 import { Bar } from './Bar';
-import { Card, CardFooter, PowerButton } from './Card';
+import { Card, CardHead, PowerButton } from './Card';
 import { faelltAuf, standZeile, unbestaetigtZeile } from '../lib/kachelstand';
 import { Musikliste } from './Musikliste';
 import { ColorRow } from './ColorRow';
@@ -240,6 +240,11 @@ interface Props {
 }
 
 /** Warnstufen brauchen je nach Palette andere Farben. */
+/** Unter dieser Kachelbreite steht der Name unter Feld und Schalter
+ *  statt dazwischen (Punkt 761) - zwei Spalten auf dem Telefon sind
+ *  rund 160 Punkte, drei auf dem iPad rund 340. */
+const KOPF_SCHMAL = 230;
+
 export function EntityCard({
   entity,
   verbunden = true,
@@ -539,7 +544,6 @@ export function EntityCard({
         // zieht man ins Blinde, bis der Hub geantwortet hat.
         const helligkeit =
           wischWert ?? Math.round(Number(entity.state.brightness ?? 100));
-        const tinte = lichtKachel ? lichtKachel.tinte : colors.ink;
         return (
           <View style={styles.stack}>
             {/* Quer über die Kachel streichen dimmt - auch von «aus»
@@ -581,58 +585,15 @@ export function EntityCard({
               accessibilityLabel={`${entity.name} ${isOn ? 'ausschalten' : 'einschalten'}`}
               style={({ pressed }) => [styles.lichtFlaeche, pressed && { opacity: 0.7 }]}
             >
-              <View style={styles.lichtKopf}>
-                <Ionicons
-                  name={isOn ? 'bulb' : 'bulb-outline'}
-                  size={22}
-                  color={isOn ? tinte : colors.inkSoft}
-                />
-                {/* Mit Übergang statt Sprung (Punkt 292/443 der
-                    Werkbank): Wer tippt und nichts sieht, tippt ein
-                    zweites Mal - und dann geht das Licht an und gleich
-                    wieder aus. Die Dauer hängt daran, wer geschaltet
-                    hat - siehe lib/uebergang.ts. */}
-                <Zustandspunkt
-                  an={isOn}
-                  anFarbe={colors.on}
-                  ausFarbe={colors.off}
-                  getipptAt={pending ? Date.now() : null}
-                  style={styles.lichtPunkt}
-                />
-              </View>
-              <View>
-                <Text
-                  maxFontSizeMultiplier={MAX_SCHRIFT}
-                  style={[
-                    styles.lichtWert,
-                    { color: isOn ? tinte : colors.inkSoft },
-                  ]}
-                >
-                  {!entity.available
-                    ? '–'
-                    : // Während des Streichens steht dort, wohin es geht -
-                      // auch wenn die Lampe noch aus ist.
-                      wischWert !== null
-                      ? `${wischWert} %`
-                      : isOn
-                        ? dimmbar
-                          ? `${helligkeit} %`
-                          : 'An'
-                        : 'Aus'}
-                </Text>
-                <Text
-                  numberOfLines={2}
-                  maxFontSizeMultiplier={MAX_SCHRIFT}
-                  style={[styles.lichtName, { color: isOn ? tinte : colors.ink }]}
-                >
-                  {entity.name}
-                </Text>
-                <Text
-                  numberOfLines={1}
-                  maxFontSizeMultiplier={MAX_SCHRIFT}
-                  style={[styles.lichtUnter, { color: isOn ? tinte : colors.inkSoft }]}
-                >
-                  {pending
+              {/* Derselbe Kopf wie auf jeder Kachel (Punkt 761): Symbol
+                  im runden Feld, Name, Art. Das Feld trägt die
+                  Lichtfarbe - der Rest der Kachel nur noch ihren Schein. */}
+              <CardHead
+                schmal={width < KOPF_SCHMAL}
+                icon={isOn ? 'bulb' : 'bulb-outline'}
+                title={entity.name}
+                subtitle={
+                  pending
                     ? 'wird geschaltet …'
                     : !entity.available
                       ? offlineText
@@ -640,9 +601,42 @@ export function EntityCard({
                         ? // Nach einer Absage steht der Stand von vorher
                           // da, und die Zeile sagt es (Punkt 580).
                           unbestaetigtZeile(subtitle)
-                        : subtitle}
-                </Text>
-              </View>
+                        : subtitle
+                }
+                aktiv={isOn}
+                feldFarbe={lichtKachel?.bis}
+                symbolFarbe={lichtKachel?.tinte}
+                rechts={
+                  /* Mit Übergang statt Sprung (Punkt 292/443 der
+                     Werkbank): Wer tippt und nichts sieht, tippt ein
+                     zweites Mal - und dann geht das Licht an und gleich
+                     wieder aus. Die Dauer hängt daran, wer geschaltet
+                     hat - siehe lib/uebergang.ts. */
+                  <Zustandspunkt
+                    an={isOn}
+                    anFarbe={colors.on}
+                    ausFarbe={colors.off}
+                    getipptAt={pending ? Date.now() : null}
+                    style={styles.lichtPunkt}
+                  />
+                }
+              />
+              <Text
+                maxFontSizeMultiplier={MAX_SCHRIFT}
+                style={[styles.lichtWert, { color: isOn ? colors.ink : colors.inkSoft }]}
+              >
+                {!entity.available
+                  ? '–'
+                  : // Während des Streichens steht dort, wohin es geht -
+                    // auch wenn die Lampe noch aus ist.
+                    wischWert !== null
+                    ? `${wischWert} %`
+                    : isOn
+                      ? dimmbar
+                        ? `${helligkeit} %`
+                        : 'An'
+                      : 'Aus'}
+              </Text>
             </Pressable>
             </Wischdimmer>
             {/* Dimmen bleibt auf der Kachel, solange Licht brennt: Es ist
@@ -653,14 +647,10 @@ export function EntityCard({
               <Bar
                 value={helligkeit}
                 height={26}
-                // Weiss auf der Lichtfarbe: Der Balken lag vorher in
-                // genau dem Ton der Kachel und war damit unsichtbar -
-                // mehr Weiss heisst heller, das liest sich von selbst.
-                gradient={
-                  lichtKachel
-                    ? ['rgba(255,255,255,0.95)', 'rgba(255,255,255,0.7)']
-                    : undefined
-                }
+                // Der Balken trägt die Lichtfarbe selbst, seit die Kachel
+                // nur noch ihren Schein trägt (Punkt 761) - vorher musste
+                // er weiss sein, um sich von der Fläche abzuheben.
+                gradient={lichtKachel ? [lichtKachel.von, lichtKachel.bis] : undefined}
                 onChange={(value) => onCommand('set_brightness', { brightness: value })}
               />
             ) : null}
@@ -1334,7 +1324,7 @@ export function EntityCard({
         szeneKachel
           ? [szeneKachel.von, szeneKachel.bis]
           : lichtKachel
-            ? [lichtKachel.von, lichtKachel.bis]
+            ? lichtschein(lichtKachel)
             : undefined
       }
       label={szeneKachel ? `Szene ${entity.name} aufrufen` : undefined}
@@ -1754,16 +1744,14 @@ export function EntityCard({
           erreicht die Geste die Kachel darunter sonst nie, weil React
           Native sie an das innerste Element gibt, das sie annimmt.
           Siehe entity/kacheldruck.tsx. */}
-      <KachelDruck wert={langerDruck}>
-        {/* Nach einer Absage ebenso blass (Punkt 580 der Werkbank): Der
-            Stand von vorher steht da, aber geprüft ist er nicht mehr. */}
-        <View style={[styles.body, (pending || entity.unbestaetigt) && { opacity: 0.55 }]}>
-          {body()}
-        </View>
-      </KachelDruck>
-      {chart}
+      {/* Der Kopf steht über dem Körper (Punkt 761): erst, was die Kachel
+          ist, dann, was sie tut. Im Anpassen-Modus darunter - dort
+          gehören die Einstellungen an den Anfang. */}
       {eigenerName ? null : (
-        <CardFooter
+        <CardHead
+          schmal={width < KOPF_SCHMAL}
+          icon={deviceKindIcon(entity)}
+          aktiv={isOn || !!boxSchalter?.an}
           title={entity.name}
           subtitle={
             pending
@@ -1786,6 +1774,14 @@ export function EntityCard({
           onLongPress={langerDruck}
         />
       )}
+      <KachelDruck wert={langerDruck}>
+        {/* Nach einer Absage ebenso blass (Punkt 580 der Werkbank): Der
+            Stand von vorher steht da, aber geprüft ist er nicht mehr. */}
+        <View style={[styles.body, (pending || entity.unbestaetigt) && { opacity: 0.55 }]}>
+          {body()}
+        </View>
+      </KachelDruck>
+      {chart}
       {usedIn ? (
         <Pressable
           onPress={onUsedIn}

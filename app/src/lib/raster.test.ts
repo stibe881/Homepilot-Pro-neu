@@ -10,6 +10,7 @@ import {
   KACHEL_MINDEST,
   KAMERA_MINDEST,
   breiteFuer,
+  hoechstSpalten,
   doppeltBreit,
   kachelBreite,
   spalten,
@@ -166,3 +167,24 @@ describe('breiteFuer', () => {
     expect(breiteFuer(300, true, 1, 14)).toBe(300);
   });
 });
+
+describe('hoechstSpalten', () => {
+  it('bleibt auf Telefon und iPad bei drei', () => {
+    expect(hoechstSpalten(346)).toBe(3);
+    expect(hoechstSpalten(1050)).toBe(3);
+    expect(hoechstSpalten(1200)).toBe(3);
+  });
+
+  it('gibt einem breiten Bildschirm mehr Spalten statt breiterer Kacheln', () => {
+    expect(hoechstSpalten(1300)).toBe(4);
+    const spalten = hoechstSpalten(1880);
+    expect(spalten).toBe(5);
+    expect(kachelBreite(1880, spalten)).toBeLessThanOrEqual(400);
+  });
+
+  it('lässt sich von einer fehlenden Messung nicht beirren', () => {
+    expect(hoechstSpalten(0)).toBe(3);
+    expect(hoechstSpalten(Number.NaN)).toBe(3);
+  });
+});
+

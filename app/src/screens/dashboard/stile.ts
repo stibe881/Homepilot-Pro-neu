@@ -397,12 +397,17 @@ export const makeStyles = (colors: Colors, typ: Typmass = type) =>
     // Nur zum Messen der Breite, ohne eigenen Abstand.
     measure: { height: 0 },
     group: { marginTop: space.gap * 1.2 },
+    // Leise statt laut (Punkt 761): Die Überschrift ordnet, sie ist
+    // nicht der Inhalt. In 19 Punkt fett stand sie gleich schwer da wie
+    // der Raumname darüber und schwerer als jede Kachel darunter.
     groupLabel: {
-      color: colors.onGradient,
-      fontSize: 19,
+      color: colors.onGradientSoft,
+      fontSize: 13,
       fontWeight: '700',
-      letterSpacing: -0.2,
+      letterSpacing: 0.9,
+      textTransform: 'uppercase',
     },
+    groupZahl: { color: colors.onGradientSoft, fontWeight: '500', opacity: 0.7 },
     editToggle: {
       alignSelf: 'flex-start',
       paddingVertical: 6,
@@ -450,8 +455,12 @@ export const makeStyles = (colors: Colors, typ: Typmass = type) =>
      *  denn genau das ist er. */
     raumTitel: {
       color: colors.onGradient,
-      fontSize: 24,
+      // Der Raumname ist das Grösste im Kopf (Punkt 761). Mit 24 Punkt
+      // stand er neben einer Temperatur in 30 - man las «21,5°» als
+      // Titel und «Büro» als Beschriftung dazu.
+      fontSize: 30,
       fontWeight: '700',
+      letterSpacing: -0.4,
       marginTop: 2,
       ...schrift(),
     },
@@ -459,7 +468,7 @@ export const makeStyles = (colors: Colors, typ: Typmass = type) =>
     raumKopfText: { color: colors.onGradient, fontSize: 15, fontWeight: '600' },
     /** Die Bühne des Raums: trägt Schein und Wasserzeichen, deshalb
      *  relative – absolute Kinder messen sich an ihr. */
-    raumBuehne: { position: 'relative', gap: 4 },
+    raumBuehne: { position: 'relative', gap: 4, marginBottom: 8 },
     /** Der warme Schein, solange Licht brennt. Über die Seitenränder
      *  hinaus (negative Ränder), damit er wie Raumlicht wirkt und nicht
      *  wie eine Karte.
@@ -565,11 +574,26 @@ export const makeStyles = (colors: Colors, typ: Typmass = type) =>
      *  tausend Punkten Breite ist kein Regler mehr, sondern ein Balken -
      *  darum der Deckel. Auf dem Telefon bleibt es bei der vollen
      *  Breite, dort ist sie ohnehin kleiner. */
-    raumMusikkarte: { flexGrow: 1, flexShrink: 1, flexBasis: 360, maxWidth: 420, minWidth: 0 },
+    // Ein eigenes Feld (Punkt 761): Ohne Rand und Grund schwebte der
+    // Player als lose Zeile im Verlauf, auf breiten Schirmen weit weg
+    // vom Rest und halb über dem Wasserzeichen.
+    raumMusikkarte: {
+      flexGrow: 1,
+      flexShrink: 1,
+      flexBasis: 360,
+      maxWidth: 420,
+      minWidth: 0,
+      paddingVertical: 10,
+      paddingHorizontal: 12,
+      borderRadius: radius.control,
+      borderWidth: 1,
+      borderColor: colors.surfaceBorder,
+      backgroundColor: colors.surfaceSoft,
+    },
     raumKlimaBlock: { alignItems: 'flex-end' },
     raumKlimaTemp: {
       color: colors.onGradient,
-      fontSize: 30,
+      fontSize: 22,
       fontWeight: '300',
       ...schrift('leicht'),
       // Gleich breite Ziffern: Sonst rutscht die Zahl seitlich, sooft

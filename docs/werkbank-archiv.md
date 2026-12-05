@@ -9327,3 +9327,34 @@ Sie nennt den gebauten Stand selbst. Läuft der Hub genau damit, ist sie
 Ein Fehler ohne diese Angabe bleibt stehen wie bisher.
 
 Stellen: `app/src/lib/letzterlauf.ts`, `app/src/screens/SystemScreen.tsx`
+
+### 761. Die Raumseite und ihre Kacheln sehen aus wie von heute ✓ erledigt
+
+Gemeldet, mit Bild aus einem breiten Browserfenster: «Die Raumkarten
+sehen nicht modern aus.» Was das Bild zeigte: brennende Lampen als
+deckend helle Pastellflächen im dunklen Bild, der Zustand gross und der
+Name klein darunter, Kacheln von 660 Punkten Breite mit einem Wort
+darin, der Raumname kleiner als die Temperatur daneben, der Player als
+lose Zeile oben rechts und eine leere Zeile unter dem Kopf.
+
+- **Jede Kachel hat denselben Kopf** (`CardHead` in `components/Card.tsx`):
+  Symbol im runden Feld, Name, Art, rechts der Schalter - darunter, was
+  das Gerät tut. Die Fusszeile mit dem Namen zuunterst entfällt. Auf
+  halbbreiten Telefonkacheln steht der Name unter Feld und Schalter.
+- **Licht wirft einen Schein statt die Kachel zu füllen**
+  (`lichtschein` in `lib/lichtfarbe.ts`): Das Feld und der
+  Helligkeitsbalken tragen die Lichtfarbe, die Fläche einen Hauch davon.
+  Die Schrift bleibt, wie sie überall ist.
+- **Breite Schirme bekommen mehr Spalten** statt breiterer Kacheln
+  (`hoechstSpalten` in `lib/raster.ts`): über 1200 Punkten wird keine
+  Kachel breiter als 400. Telefon und iPad bleiben bei höchstens drei.
+- **Raumkopf**: Der Raumname ist das Grösste, die Temperatur steht
+  kleiner daneben, der Player sitzt in einem eigenen Feld. Die
+  Abschnittstitel sind leise und tragen die Anzahl.
+- **Die leere Zeile unter dem Kopf ist weg**: Der Kasten für weitere
+  Messwerte wurde auch leer gezeichnet, sobald der Raum ein Klima hatte.
+
+Nichts ist entfallen: Tippen schaltet, Streichen dimmt, Farbreihe,
+langer Druck und Anpassen sind, wo sie waren.
+
+Stellen: `app/src/components/Card.tsx`, `app/src/components/EntityCard.tsx`, `app/src/lib/lichtfarbe.ts`, `app/src/lib/raster.ts`, `app/src/screens/DashboardScreen.tsx`, `app/src/screens/dashboard/stile.ts`
