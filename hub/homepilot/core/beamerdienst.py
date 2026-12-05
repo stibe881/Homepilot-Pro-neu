@@ -136,6 +136,8 @@ class Beamerdienst:
         self._reset_offen = False
         #: Wie die Lampen standen, bevor eine Szene sie färbte.
         self._licht_vorher: dict[str, dict[str, Any]] = {}
+        #: Welche Lampe sich beim letzten Färben nicht fügte, und warum.
+        self._licht_probleme: list[str] = []
         self._anzeige_offen = False
         #: Wie viele Anzeigen gerade am WebSocket hängen.
         self.anzeigen = 0
@@ -533,6 +535,15 @@ class Beamerdienst:
             "anzeigen": self.anzeigen,
             "reset_offen": self._reset_offen,
             "schlaf_wahl": list(beamer.SCHLAF_WAHL),
+            # Warum das Raumlicht (noch) nicht passt - steht in der App
+            # unter dem Schalter statt nur im Log.
+            "licht_text": beamer.licht_meldung(
+                bool(self._zustand.get("aktiv")),
+                bool(einst["licht_sync"]),
+                len(einst["lichter"]),
+                bool(self._zustand.get("licht")),
+                self._licht_probleme,
+            ),
         }
 
     def _melden(self) -> None:
@@ -823,13 +834,77 @@ class Beamerdienst:
 
     # ── Licht ──────────────────────────────────────────────────────────
 
+    async def licht_nachziehen(self, vorher: dict[str, Any]) -> None:
+        """Nach einer Änderung an Schalter oder Lampenwahl: sofort wirken.
+
+        Vorher färbte der Hub nur in dem Moment, in dem eine Szene
+        startete. Wer den Schalter umlegte oder eine Lampe ankreuzte,
+        während das Aquarium schon lief, sah nichts - bis zum nächsten
+        Start. Jetzt bekommt eine neu gewählte Lampe ihre Farbe gleich,
+        und eine abgewählte geht zurück auf ihren Stand von vorher.
+        """
+        einst = self.einstellungen()
+        wollte = set(vorher["lichter"]) if vorher["licht_sync"] else set()
+        will = set(einst["lichter"]) if einst["licht_sync"] else set()
+        if not self._zustand.get("aktiv"):
+            return
+        if wollte - will:
+            await self._licht_zurueck(nur=wollte - will)
+        if will:
+            await self._licht_setzen(self._zustand.get("licht"))
+        else:
+            self._licht_probleme = []
+        self._melden()
+
+    async def _lichtspiel_beenden(self, lampen: list[str]) -> None:
+        """Eine Hue Sync Box im Zimmer der Lampen anhalten, bevor sie gefärbt werden.
+
+        Gemeldet: «Auch wenn ich Film-Modus (Reset) klicke und anschliessend
+        die Szene auswähle, kommt kein Licht.» Die Lampe war das Ambilight
+        im Büro - und dort lief die Sync Box. Solange ihr Lichtspiel
+        läuft, gehören die Lampen ihr: Sie überschreibt jede Farbe im
+        selben Augenblick, und weil der Beamer dann die Szene zeigt und
+        nicht das HDMI-Bild, färbt sie nach einem schwarzen Bild - dunkel.
+
+        Welche Lampen eine Box führt, weiss der Hub nicht; er nimmt das
+        Zimmer. Eine Box in einem anderen Zimmer bleibt unberührt.
+        """
+        zimmer = {
+            lampe.room
+            for lampe in (self.hub.registry.get(kennung) for kennung in lampen)
+            if lampe is not None and lampe.room
+        }
+        if not zimmer:
+            return
+        for box in self.hub.registry.all():
+            if box.integration != "hue_sync" or box.room not in zimmer:
+                continue
+            if box.state.get("state") != "on" or not box.available:
+                continue
+            try:
+                await self.hub.integrations.dispatch_command(box.id, "turn_off", {})
+                self._licht_probleme.append(
+                    f"Das Lichtspiel von «{box.name}» lief und hätte die Farbe überstimmt - beendet."
+                )
+            except Exception as err:
+                log.info("Beamer: Lichtspiel %s liess sich nicht beenden: %s", box.id, err)
+                self._licht_probleme.append(
+                    f"«{box.name}» färbt die Lampen gerade selbst und liess sich nicht anhalten: {err}"
+                )
+
     async def _licht_setzen(self, licht: dict[str, Any] | None) -> None:
         einst = self.einstellungen()
+        self._licht_probleme = []
         if not einst["licht_sync"] or not licht:
             return
+        await self._lichtspiel_beenden(einst["lichter"])
         for kennung in einst["lichter"]:
             entity = self.hub.registry.get(kennung)
-            if entity is None or not entity.available:
+            if entity is None:
+                self._licht_probleme.append(f"«{kennung}» kennt der Hub nicht mehr.")
+                continue
+            if not entity.available:
+                self._licht_probleme.append(f"«{entity.name}» ist nicht erreichbar.")
                 continue
             # Nur beim ersten Mal merken: Beim Wechsel vom Feuer aufs
             # Aquarium ist «vorher» nicht das Orange vom Feuer.
@@ -849,11 +924,19 @@ class Beamerdienst:
                 elif "turn_on" in entity.commands:
                     await self.hub.integrations.dispatch_command(kennung, "turn_on", {})
             except Exception as err:
+                # In die App damit, nicht nur ins Log: «Die Leuchten gehen
+                # nicht an» liess sich sonst von aussen nicht erklären.
                 log.info("Beamer: Licht %s liess sich nicht färben: %s", kennung, err)
+                self._licht_probleme.append(f"«{entity.name}» liess sich nicht färben: {err}")
         self._sichern()
 
-    async def _licht_zurueck(self) -> None:
-        vorher, self._licht_vorher = self._licht_vorher, {}
+    async def _licht_zurueck(self, nur: set[str] | None = None) -> None:
+        """Lampen auf ihren Stand von vorher - alle, oder nur die genannten."""
+        if nur is None:
+            vorher, self._licht_vorher = self._licht_vorher, {}
+            self._licht_probleme = []
+        else:
+            vorher = {k: self._licht_vorher.pop(k) for k in list(self._licht_vorher) if k in nur}
         for kennung, stand in vorher.items():
             entity = self.hub.registry.get(kennung)
             if entity is None:

@@ -724,6 +724,8 @@ export interface BeamerEinstellungen {
 export interface BeamerSicht {
   zustand: BeamerZustand;
   geraet: { lage: 'ruhe' | 'verbinde' | 'bereit' | 'fehler'; text: string };
+  /** Warum das Raumlicht (noch) nicht zur Szene passt - leer, wenn es passt. */
+  licht_text?: string;
   einstellungen: BeamerEinstellungen;
   eingerichtet: boolean;
   eigene: EigeneSzene[];

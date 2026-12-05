@@ -426,3 +426,16 @@ def test_switching_cec_on_never_touches_auto_device_off():
         "settings put global hdmi_control_auto_wakeup_enabled 1",
     ]
 
+
+# ── Raumlicht ──────────────────────────────────────────────────────────
+
+
+def test_the_room_light_message_names_the_one_thing_that_is_missing():
+    meldung = beamer.licht_meldung
+    assert meldung(True, False, 1, True, ["egal"]) == ""
+    assert meldung(True, True, 0, True, []) == "Noch keine Lampe gewählt."
+    assert meldung(False, True, 1, True, []) == "Die Lampen folgen, sobald eine Szene läuft."
+    assert "keine Raumfarbe" in meldung(True, True, 1, False, [])
+    assert meldung(True, True, 2, True, ["«A» ist nicht erreichbar.", "«B» streikt."]) == "«A» ist nicht erreichbar. «B» streikt."
+    assert meldung(True, True, 1, True, []) == ""
+

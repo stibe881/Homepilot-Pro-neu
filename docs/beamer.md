@@ -395,6 +395,18 @@ Regeln in `core/beamer.py` (`weck_hinweis`, `weck_absage`,
 - **Sleep-Timer** (30/60/90 Minuten): Die letzten 20 Sekunden blendet das
   Bild aus, dann derselbe Reset - auf Wunsch geht der Beamer danach in
   den Standby.
+- **Raumlicht** («Licht an die Szene anpassen»): Die gewählten Lampen
+  bekommen Farbe und Helligkeit der Szene und danach ihren Stand von
+  vorher. Gemeldet am 5. Dezember: «Ich habe dies aktiviert, aber die
+  Leuchten gehen nicht an - auch nach Reset und neuem Start nicht.»
+  Seither gilt: Schalter und Lampenwahl wirken **sofort**, auch während
+  eine Szene läuft (`licht_nachziehen`); was nicht klappt, steht in der
+  App unter dem Schalter (`licht_meldung`), nicht nur im Log; und läuft
+  im Zimmer der Lampen eine Hue Sync Box, beendet der Hub ihr Lichtspiel
+  zuerst (`_lichtspiel_beenden`) - sonst gehören die Lampen ihr, und
+  weil der Beamer dann die Szene zeigt statt des HDMI-Bilds, färbt sie
+  nach Schwarz. Nach dem Reset startet der Hub das Lichtspiel nicht von
+  selbst wieder. Ob das im Haus die Ursache war, ist nicht bestätigt.
 - **Wachhund**: Alle fünf Sekunden fragt der Hub mit `dumpsys window`,
   welche App vorn ist. Ist es zweimal hintereinander nicht mehr der
   Browser (jemand hat Netflix geöffnet oder die Home-Taste gedrückt),

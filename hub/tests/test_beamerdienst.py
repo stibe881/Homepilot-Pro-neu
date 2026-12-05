@@ -467,6 +467,96 @@ async def test_with_light_sync_off_no_lamp_is_touched(mit_lampe):
     assert d.licht == []
 
 
+# «Ich habe dies aktiviert, aber die Leuchten gehen nicht an.»
+
+
+async def umstellen(dienst, **neu):
+    """Wie die Route: speichern, dann sofort nachziehen."""
+    vorher = dienst.einstellungen()
+    dienst.einstellungen_setzen(neu)
+    await dienst.licht_nachziehen(vorher)
+
+
+async def test_switching_the_light_sync_on_while_a_scene_runs_colours_the_lamp_at_once(mit_lampe):
+    """Vorher wirkte der Schalter erst beim nächsten Start einer Szene."""
+    d = mit_lampe
+    d.einstellungen_setzen({"licht_sync": False})
+    await hochgefahren(d, "aquarium", licht={"farbe": "#2a6cff", "helligkeit": 20})
+    assert d.licht == []
+    await umstellen(d, licht_sync=True)
+    assert d.licht == [
+        ("hue.stehlampe", "set_color", {"color": "#2a6cff"}),
+        ("hue.stehlampe", "set_brightness", {"brightness": 20}),
+    ]
+    assert d.sicht()["licht_text"] == ""
+
+
+async def test_a_lamp_ticked_while_a_scene_runs_joins_and_an_unticked_one_goes_back(mit_lampe, hub):
+    d = mit_lampe
+    await hub.registry.add(Entity(
+        id="hue.ambilight", kind=EntityKind.LIGHT, name="Büro Ambilight", integration="hue",
+        state={"state": "off"}, commands=["turn_on", "turn_off", "set_brightness", "set_color"],
+    ))
+    await hochgefahren(d, "aquarium", licht={"farbe": "#2a6cff", "helligkeit": 20})
+    d.licht.clear()
+    await umstellen(d, lichter=["hue.stehlampe", "hue.ambilight"])
+    assert ("hue.ambilight", "set_color", {"color": "#2a6cff"}) in d.licht
+    d.licht.clear()
+    # Abgewählt: zurück auf den Stand von vorher - die Lampe war aus.
+    await umstellen(d, lichter=["hue.stehlampe"])
+    assert d.licht[0] == ("hue.ambilight", "turn_off", {})
+    # Und beim Reset wird sie nicht ein zweites Mal angefasst.
+    d.licht.clear()
+    await d.zuruecksetzen("App")
+    assert not any(kennung == "hue.ambilight" for kennung, _, _ in d.licht)
+
+
+async def test_without_a_running_scene_the_switch_touches_no_lamp_but_says_when_it_will(mit_lampe):
+    d = mit_lampe
+    await umstellen(d, licht_sync=True)
+    assert d.licht == []
+    assert d.sicht()["licht_text"] == "Die Lampen folgen, sobald eine Szene läuft."
+
+
+async def test_a_lamp_that_does_not_follow_is_named_in_the_app_not_only_in_the_log(mit_lampe, hub, monkeypatch):
+    d = mit_lampe
+
+    async def kaputt(entity_id, command, data=None):
+        raise HomePilotError("Die Bridge antwortet nicht")
+
+    monkeypatch.setattr(hub.integrations, "dispatch_command", kaputt)
+    await hochgefahren(d, "aquarium", licht={"farbe": "#2a6cff", "helligkeit": 20})
+    assert d.sicht()["licht_text"] == "«Stehlampe» liess sich nicht färben: Die Bridge antwortet nicht"
+    # Eine Lampe, die gerade vom Strom ist, wird ebenso beim Namen genannt.
+    await hub.registry.update_state("hue.stehlampe", {}, available=False)
+    await hochgefahren(d, "kamin", licht={"farbe": "#ff8a3d", "helligkeit": 35})
+    assert d.sicht()["licht_text"] == "«Stehlampe» ist nicht erreichbar."
+
+
+async def test_a_sync_box_in_the_lamps_room_is_stopped_before_the_lamps_are_coloured(mit_lampe, hub):
+    """Das Ambilight im Büro gehörte der Sync Box - sie färbte es nach einem schwarzen Bild."""
+    d = mit_lampe
+    await hub.registry.set_room("hue.stehlampe", "Büro")
+    for kennung, zimmer in (("hue_sync.buero", "Büro"), ("hue_sync.stube", "Wohnzimmer")):
+        await hub.registry.add(Entity(
+            id=kennung, kind=EntityKind.SWITCH, name=f"Sync {zimmer}", integration="hue_sync",
+            state={"state": "on"}, commands=["turn_on", "turn_off"],
+        ))
+        await hub.registry.set_room(kennung, zimmer)
+    await hochgefahren(d, "aquarium", licht={"farbe": "#2a6cff", "helligkeit": 20})
+    # Zuerst die Box im selben Zimmer, dann die Farbe - und die Box im Wohnzimmer gar nicht.
+    assert d.licht[0] == ("hue_sync.buero", "turn_off", {})
+    assert d.licht[1] == ("hue.stehlampe", "set_color", {"color": "#2a6cff"})
+    assert not any(kennung == "hue_sync.stube" for kennung, _, _ in d.licht)
+    assert "Lichtspiel von «Sync Büro» lief" in d.sicht()["licht_text"]
+
+
+async def test_a_scene_without_a_room_colour_says_so(mit_lampe):
+    d = mit_lampe
+    await hochgefahren(d, "kamin")
+    assert "hat keine Raumfarbe" in d.sicht()["licht_text"]
+
+
 # ── Einstellungen, eigene Szenen, Medien ───────────────────────────────
 
 

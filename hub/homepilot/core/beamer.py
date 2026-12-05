@@ -679,6 +679,25 @@ def licht_lesen(roh: Any) -> dict[str, Any] | None:
     return {"farbe": farbe.lower(), "helligkeit": int(_anteil(roh.get("helligkeit"), 30, 1, 100))}
 
 
+def licht_meldung(aktiv: bool, an: bool, lampen: int, hat_farbe: bool, probleme: list[str]) -> str:
+    """Warum das Raumlicht (noch) nicht zur Szene passt - oder nichts (rein, testbar).
+
+    Gemeldet aus dem Haus: «Ich habe dies aktiviert, aber die Leuchten
+    gehen nicht an.» Der Schalter stand an, eine Lampe war gewählt - und
+    was fehlte, stand nirgends: Der Hub färbte nur beim Start einer Szene,
+    und was dabei scheiterte, schrieb er ins Log.
+    """
+    if not an:
+        return ""
+    if lampen == 0:
+        return "Noch keine Lampe gewählt."
+    if not aktiv:
+        return "Die Lampen folgen, sobald eine Szene läuft."
+    if not hat_farbe:
+        return "Diese Szene hat keine Raumfarbe - eigene Szenen bekommen sie im Baukasten unter «Raumlicht»."
+    return " ".join(probleme)
+
+
 def eigene_lesen(roh: Any) -> dict[str, Any]:
     """Eine selbst gebaute Szene, bereinigt (rein, testbar).
 

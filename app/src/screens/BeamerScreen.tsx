@@ -701,6 +701,13 @@ export function BeamerScreen({
             trackColor={{ false: colors.surfaceBorder, true: colors.accent }}
           />
         </View>
+        {/* Gemeldet: «Ich habe dies aktiviert, aber die Leuchten gehen
+            nicht an.» Was fehlte, stand nur im Log des Hubs - jetzt hier. */}
+        {sicht.licht_text ? (
+          <Text style={[styles.klein, { color: colors.warnInk }]} accessibilityLiveRegion="polite">
+            {sicht.licht_text}
+          </Text>
+        ) : null}
         <Pressable
           onPress={() => setLampenOffen(!lampenOffen)}
           accessibilityRole="button"

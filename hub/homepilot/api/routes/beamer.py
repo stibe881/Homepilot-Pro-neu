@@ -124,10 +124,15 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
             bewohner(request)
         else:
             verwalter(request)
+        vorher = dienst.einstellungen()
         try:
             dienst.einstellungen_setzen(body)
         except HomePilotError as err:
             raise lesbar(err) from err
+        if alltag & set(body):
+            # Schalter oder Lampenwahl: sofort wirken, nicht erst beim
+            # nächsten Start einer Szene.
+            await dienst.licht_nachziehen(vorher)
         return dienst.sicht()
 
     @app.post("/api/beamer/pruefen")
