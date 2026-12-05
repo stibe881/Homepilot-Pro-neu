@@ -95,6 +95,31 @@ export function hoechstSpalten(breite: number, luecke: number = space.gap): numb
   return Math.max(3, Math.ceil((breite + luecke) / (KACHEL_HOECHST + luecke)));
 }
 
+/** Breiter soll eine Raumkachel auf einem grossen Schirm nicht werden:
+ *  Ihr Kopfbild ist 150 Punkte hoch, und bei tausend Punkten Breite ist
+ *  das kein Foto mehr, sondern ein Streifen. */
+export const RAUMKACHEL_HOECHST = 460;
+
+/**
+ * Wie viele Raumkacheln nebeneinander stehen (rein, testbar).
+ *
+ * Bisher zwei mit Seitenleiste, sonst eine - richtig für iPad und
+ * Telefon. In einem Browserfenster von 2000 Punkten (Punkt 762) wurde
+ * jede Kachel damit tausend Punkte breit: ein Briefschlitz von einem
+ * Foto, darunter zwei Knöpfe von je einem halben Meter. Über 1200
+ * Punkten kommen Spalten dazu, bis keine Kachel breiter ist als
+ * `RAUMKACHEL_HOECHST`.
+ */
+export function raumSpalten(
+  breite: number,
+  mitLeiste: boolean,
+  luecke: number = space.gap
+): number {
+  if (!mitLeiste) return 1;
+  if (!Number.isFinite(breite) || breite <= 1200) return 2;
+  return Math.max(2, Math.ceil((breite + luecke) / (RAUMKACHEL_HOECHST + luecke)));
+}
+
 /** Wie breit eine einzelne Kachel wird (rein, testbar).
  *
  * In Punkten, nicht in Prozent. Prozente kennen die Lücke nicht, die der

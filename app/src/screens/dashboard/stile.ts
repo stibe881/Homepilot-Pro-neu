@@ -408,9 +408,20 @@ export const makeStyles = (colors: Colors, typ: Typmass = type) =>
       textTransform: 'uppercase',
     },
     groupZahl: { color: colors.onGradientSoft, fontWeight: '500', opacity: 0.7 },
+    // Eine Pille mit Symbol (Punkt 762): Als blosses Wort unter dem
+    // Klima-Balken las sich «Anpassen» wie eine Beschriftung, nicht wie
+    // etwas, das man antippt.
     editToggle: {
       alignSelf: 'flex-start',
-      paddingVertical: 6,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingVertical: 7,
+      paddingHorizontal: 12,
+      borderRadius: radius.pill,
+      borderWidth: 1,
+      borderColor: colors.surfaceBorder,
+      backgroundColor: colors.surfaceSoft,
     },
     editToggleText: {
       color: colors.onGradientSoft,

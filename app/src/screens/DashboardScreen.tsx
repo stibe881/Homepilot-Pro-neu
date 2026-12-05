@@ -84,6 +84,7 @@ import {
   doppeltBreit,
   hoechstSpalten,
   kachelBreite,
+  raumSpalten,
   spalten,
 } from '../lib/raster';
 import { warnungSchonOben } from '../lib/warnzeile';
@@ -3883,8 +3884,13 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
               onPress={() => setEditing((value) => !value)}
               accessibilityRole="button"
               accessibilityLabel={editing ? 'Anpassen beenden' : 'Kacheln anpassen'}
-              style={styles.editToggle}
+              style={({ pressed }) => [styles.editToggle, pressed && { opacity: 0.7 }]}
             >
+              <Ionicons
+                name={editing ? 'checkmark' : 'options-outline'}
+                size={14}
+                color={colors.onGradientSoft}
+              />
               <Text style={styles.editToggleText}>{editing ? 'Fertig' : 'Anpassen'}</Text>
             </Pressable>
           ) : null}
@@ -3974,7 +3980,11 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
 
           {/* Messpunkt für die Kachelbreite immer vorhanden. */}
           <View
-            style={grouped || categorized ? styles.measure : styles.grid}
+            // Auch über den Raumkacheln nur der Messpunkt (Punkt 762):
+            // Als leeres Raster brachte er dessen oberen Rand mit, und
+            // zwischen «Anpassen» und der ersten Kachel klaffte eine
+            // doppelte Lücke.
+            style={grouped || categorized || roomTiles ? styles.measure : styles.grid}
             onLayout={(event) => setGridWidth(event.nativeEvent.layout.width)}
           >
             {!grouped && !categorized && !roomTiles && cardWidth
@@ -3999,7 +4009,7 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
 
           {/* «Räume»: eine Kachel je Raum mit den Geräten darin. */}
           {roomTiles && gridWidth > 0 ? (
-            <View style={styles.grid}>
+            <View style={[styles.grid, { marginTop: 8 }]}>
               {rooms
                 .filter((name) => name !== ALL_ROOMS)
                 .map((name) => ({
@@ -4028,7 +4038,7 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
                     name={tile.name}
                     items={tile.items}
                     klimaGeraete={tile.klima}
-                    width={hasRail ? Math.floor((gridWidth - space.gap) / 2) : gridWidth}
+                    width={kachelBreite(gridWidth, raumSpalten(gridWidth, hasRail), space.gap)}
                     imageUri={raumbildUrl(tile.name)}
                     onOpen={() => setRoom(tile.name)}
                     // Wer hier wohnt, darf das Bild setzen - dieselbe

@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import React, { useMemo, useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -13,9 +14,15 @@ import { Card } from './Card';
 /**
  * Raumkachel mit Kopfbild – Vorschlag 5 aus dem Musterbogen.
  *
- * Oben ein Foto des Zimmers mit dem Namen darauf, darunter eine Zeile
- * Zustand und höchstens drei Knöpfe: Licht, Storen, Musik. Man erkennt
- * den Raum am Bild, bevor man den Namen liest.
+ * Oben ein Foto des Zimmers mit Name und Zustand darauf, darunter
+ * höchstens drei Knöpfe: Licht, Storen, Musik. Man erkennt den Raum am
+ * Bild, bevor man den Namen liest.
+ *
+ * **Seit Punkt 762** steht der Zustand auf dem Bild unter dem Namen
+ * statt als graue Zeile darunter, das Bild ist höher und trägt einen
+ * Verlauf nur dort, wo Schrift steht (vorher lag ein grauer Schleier
+ * über dem ganzen Foto), und die Knöpfe sind flache Pillen mit Symbol
+ * und Wort nebeneinander statt hoher Kästen.
  *
  * **Warum das die alte Liste ablöst.** Die zeigte jedes Gerät in einer
  * eigenen Zeile: Neun Geräte ergaben eine Kachel, die höher war als ihre
@@ -140,10 +147,31 @@ export function RoomCard({
         ) : null}
         {/* Der Verlauf trägt den Namen: Auf einem hellen Foto (Fenster,
             weisse Wand) verschwände weisse Schrift sonst. */}
-        <View style={styles.verlauf} />
+        <LinearGradient
+          colors={['rgba(8, 11, 18, 0)', 'rgba(8, 11, 18, 0.78)']}
+          style={styles.verlauf}
+          pointerEvents="none"
+        />
         <Text style={styles.name} numberOfLines={1}>
           {name}
         </Text>
+        <View style={styles.standZeile}>
+          <Text style={[styles.stand, { flexShrink: 1 }]} numberOfLines={1}>
+            {/* Ein Zimmer, über das es sonst nichts zu sagen gibt, in
+                dem sich aber etwas rührt: Das Männchen allein stand
+                dann ohne Wort unter dem Namen. */}
+            {stand || (bewegung ? 'Bewegung' : '')}
+          </Text>
+          {bewegung ? (
+            <View
+              accessibilityRole="image"
+              accessibilityLabel={`Bewegung in ${name}`}
+              style={styles.bewegung}
+            >
+              <Ionicons name="walk" size={13} color={bewegungsSignal(colors).farbe} />
+            </View>
+          ) : null}
+        </View>
         {/* Die obere Zeile des Bildes: links die Szenen, rechts das Klima.
             Beide standen sonst in derselben Ecke - und die Ecke gehört
             dem Klima, weil es *immer* dort steht, wenn es da ist. Die
@@ -181,20 +209,6 @@ export function RoomCard({
       </View>
 
       <View style={styles.unten}>
-        <View style={styles.standZeile}>
-          <Text style={[styles.stand, { flexShrink: 1 }]} numberOfLines={1}>
-            {stand}
-          </Text>
-          {bewegung ? (
-            <View
-              accessibilityRole="image"
-              accessibilityLabel={`Bewegung in ${name}`}
-              style={styles.bewegung}
-            >
-              <Ionicons name="walk" size={13} color={bewegungsSignal(colors).farbe} />
-            </View>
-          ) : null}
-        </View>
         {aktionen.length > 0 ? (
           <View style={styles.knoepfe}>
             {aktionen.map((aktion) => (
@@ -269,7 +283,7 @@ const makeStyles = (colors: Colors, typ: Typmass) =>
     // Kante der Karte.
     karte: { minHeight: 0, padding: 0, overflow: 'hidden', gap: 0 },
     kopf: {
-      height: 116,
+      height: 150,
       // Nicht mitwachsen und nicht schrumpfen: In einer Reihe ist eine
       // Kachel so hoch wie die höchste, und der Kopf soll überall gleich
       // tief sitzen - sonst stehen die Raumnamen auf verschiedener Höhe.
@@ -280,10 +294,10 @@ const makeStyles = (colors: Colors, typ: Typmass) =>
       paddingBottom: 12,
     },
     wasserzeichen: { position: 'absolute', right: 10, bottom: -12 },
-    verlauf: {
-      ...StyleSheet.absoluteFillObject,
-      backgroundColor: 'rgba(12, 16, 24, 0.30)',
-    },
+    // Nur die untere Hälfte, und nach oben auslaufend: Das Foto bleibt
+    // oben, wie es ist, und wird nur dort dunkel, wo Schrift darauf
+    // steht. Der flache Schleier vorher machte jedes Bild grau.
+    verlauf: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 104 },
     // Zusammen mit dem Verlauf darüber wird das Bild deutlich dunkler,
     // bleibt aber lesbar - ein schwarzes Feld wäre keine Auskunft mehr,
     // sondern ein Loch in der Seite.
@@ -368,9 +382,17 @@ const makeStyles = (colors: Colors, typ: Typmass) =>
     // Nimmt den Rest der Kachel ein. Ohne das sammelte sich die
     // überzählige Höhe zwischen Kopf und Knöpfen: In einer Reihe mit
     // einer höheren Kachel klaffte dort ein Loch.
-    unten: { flex: 1, padding: 14, gap: 10 },
-    stand: { color: colors.inkSoft, fontSize: typ.cardSub },
-    standZeile: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+    unten: { flex: 1, padding: 12, gap: 10 },
+    // Weiss auf dem Verlauf, wie der Name darüber - mit Schatten, falls
+    // ein helles Foto durch den Verlauf scheint.
+    stand: {
+      color: 'rgba(255, 255, 255, 0.86)',
+      fontSize: typ.cardSub,
+      fontWeight: '500',
+      textShadowColor: 'rgba(0, 0, 0, 0.5)',
+      textShadowRadius: 8,
+    },
+    standZeile: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2, minHeight: 20 },
     /** Das Männchen in der Farbe, die auf dieser Kachel «hier ist
      *  etwas» heisst - dieselbe wie ein eingeschalteter Knopf. Ein
      *  grauer Strich neben grauem Text läse sich als Verzierung. */
@@ -383,27 +405,36 @@ const makeStyles = (colors: Colors, typ: Typmass) =>
       // Derselbe grüne Hauch wie ein eingeschalteter Zustand: Er heisst
       // auf jeder Kachel «hier ist gerade etwas». Seit Punkt 612 gilt
       // diese Regel überall, wo das Männchen steht (lib/bewegung.ts).
-      backgroundColor: bewegungsSignal(colors).grund,
+      // Auf dem Foto statt auf der Kachelfläche (Punkt 762): Der grüne
+      // Hauch allein ginge über einem hellen Bild unter - darunter
+      // liegt deshalb ein dunkler Grund.
+      backgroundColor: 'rgba(8, 11, 18, 0.55)',
+      borderWidth: 1,
+      borderColor: bewegungsSignal(colors).farbe,
     },
     // Ans untere Ende: So stehen die Knöpfe zweier Kacheln nebeneinander
     // auf derselben Linie, auch wenn die eine mehr zu sagen hat.
     knoepfe: { flexDirection: 'row', gap: 8, marginTop: 'auto' },
+    // Symbol und Wort nebeneinander in einer Pille (Punkt 762): Die
+    // hohen Kästen mit dem Wort unter dem Symbol waren auf breiten
+    // Kacheln fast leer und lasen sich wie Eingabefelder.
     knopf: {
       flex: 1,
+      flexDirection: 'row',
       alignItems: 'center',
-      gap: 5,
+      gap: 7,
       paddingVertical: 10,
-      paddingHorizontal: 6,
-      borderRadius: radius.control,
+      paddingHorizontal: 10,
+      borderRadius: radius.pill,
       backgroundColor: colors.surfaceSoft,
       borderWidth: 1,
       borderColor: colors.surfaceBorder,
       // Damit die Knöpfe einer Reihe gleich hoch bleiben, auch wenn einer
       // fehlt: Höhe aus Inhalt, aber mindestens Daumenmass.
-      minHeight: 58,
+      minHeight: 44,
       justifyContent: 'center',
     },
     knopfAn: { backgroundColor: colors.accent, borderColor: colors.accent },
-    knopfText: { fontSize: typ.detail, fontWeight: '600', color: colors.inkSoft },
+    knopfText: { fontSize: typ.cardSub, fontWeight: '600', color: colors.inkSoft, flexShrink: 1 },
     leer: { color: colors.inkFaint, fontSize: typ.detail },
   });

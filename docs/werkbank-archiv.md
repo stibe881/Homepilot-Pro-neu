@@ -9358,3 +9358,30 @@ Nichts ist entfallen: Tippen schaltet, Streichen dimmt, Farbreihe,
 langer Druck und Anpassen sind, wo sie waren.
 
 Stellen: `app/src/components/Card.tsx`, `app/src/components/EntityCard.tsx`, `app/src/lib/lichtfarbe.ts`, `app/src/lib/raster.ts`, `app/src/screens/DashboardScreen.tsx`, `app/src/screens/dashboard/stile.ts`
+
+### 762. Die Raumübersicht und ihre Kacheln sehen aus wie von heute ✓ erledigt
+
+Gemeldet, mit Bild aus einem Browserfenster von 2000 Punkten: «Diese
+Seite sieht nicht modern aus.» Zwei Spalten, jede Kachel tausend Punkte
+breit; das Foto darin ein Streifen von 116 Punkten Höhe unter einem
+grauen Schleier, darunter eine graue Zeile «alles ruhig» und zwei
+Knöpfe von je einem halben Meter, hoch wie Eingabefelder. «Anpassen»
+stand als blosses Wort darüber, mit einer doppelten Lücke bis zur
+ersten Kachel.
+
+- **Breite Schirme bekommen mehr Spalten** (`raumSpalten` in
+  `lib/raster.ts`): über 1200 Punkten wird keine Raumkachel breiter als
+  460. Telefon (eine) und iPad (zwei) bleiben, wie sie waren.
+- **Das Bild ist höher und bleibt, wie es ist**: 150 statt 116 Punkte,
+  und statt des Schleiers über dem ganzen Foto liegt ein Verlauf nur
+  unten, wo Schrift steht.
+- **Name und Zustand stehen auf dem Bild**, das Männchen daneben. Rührt
+  sich etwas und gibt es sonst nichts zu sagen, steht dort «Bewegung».
+- **Die Knöpfe sind flache Pillen**: Symbol und Wort nebeneinander.
+- **«Anpassen» ist ein Knopf** mit Symbol, und die doppelte Lücke
+  darunter ist weg.
+
+Nichts ist entfallen: Tipp öffnet den Raum, langer Druck wählt Bild und
+Knöpfe, Szenen und Klima stehen oben auf dem Bild.
+
+Stellen: `app/src/components/RoomCard.tsx`, `app/src/lib/raster.ts`, `app/src/screens/DashboardScreen.tsx`, `app/src/screens/dashboard/stile.ts`

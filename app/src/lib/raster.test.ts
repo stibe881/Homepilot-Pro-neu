@@ -11,6 +11,7 @@ import {
   KAMERA_MINDEST,
   breiteFuer,
   hoechstSpalten,
+  raumSpalten,
   doppeltBreit,
   kachelBreite,
   spalten,
@@ -185,6 +186,25 @@ describe('hoechstSpalten', () => {
   it('lässt sich von einer fehlenden Messung nicht beirren', () => {
     expect(hoechstSpalten(0)).toBe(3);
     expect(hoechstSpalten(Number.NaN)).toBe(3);
+  });
+});
+
+describe('raumSpalten', () => {
+  it('bleibt auf dem Telefon bei einer und auf dem iPad bei zwei', () => {
+    expect(raumSpalten(346, false)).toBe(1);
+    expect(raumSpalten(700, true)).toBe(2);
+    expect(raumSpalten(1050, true)).toBe(2);
+  });
+
+  it('gibt einem breiten Bildschirm mehr Spalten statt Briefschlitz-Fotos', () => {
+    expect(raumSpalten(1300, true)).toBe(3);
+    const spalten = raumSpalten(1880, true);
+    expect(spalten).toBe(4);
+    expect(kachelBreite(1880, spalten)).toBeLessThanOrEqual(460);
+  });
+
+  it('ohne Seitenleiste bleibt es bei einer, egal wie breit', () => {
+    expect(raumSpalten(1900, false)).toBe(1);
   });
 });
 
