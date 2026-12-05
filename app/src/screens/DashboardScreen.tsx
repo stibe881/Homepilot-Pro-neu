@@ -82,6 +82,7 @@ import {
   KAMERA_MINDEST,
   breiteFuer,
   doppeltBreit,
+  hoechstSpalten,
   kachelBreite,
   spalten,
 } from '../lib/raster';
@@ -1781,7 +1782,11 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
     gridWidth,
     section === 'cameras'
       ? { mindest: KAMERA_MINDEST, hoechstens: 2 }
-      : { mindest: dichte.mindest, luecke: dichte.luecke, hoechstens: 3 }
+      : {
+          mindest: dichte.mindest,
+          luecke: dichte.luecke,
+          hoechstens: hoechstSpalten(gridWidth, dichte.luecke),
+        }
   );
   const cardWidth =
     gridWidth > 0 ? kachelBreite(gridWidth, columns, dichte.luecke) : undefined;
@@ -4076,7 +4081,15 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
               {/* Temperatur und Faktenzeile stehen jetzt oben im
                   Raumkopf (raumBuehne) - hier bleiben die übrigen
                   Messwerte als Chips und die aufgeklappte Fühlerkarte. */}
-              {messwerte.length > 0 || klima ? (
+              {/* Nur wenn wirklich etwas darin steht (Punkt 761): Mit
+                  Klima im Kopf und keinem weiteren Fühler war das ein
+                  leerer Kasten - null Punkte hoch, aber mit dem Abstand
+                  des Behälters davor und danach, also eine leere Zeile
+                  zwischen Raumkopf und Kacheln. */}
+              {messwerte.length > 0 ||
+              (klima &&
+                expanded !== null &&
+                (klima.fuehler?.id === expanded || klima.feuchteFuehler?.id === expanded)) ? (
                 <View style={styles.raumKopf}>
                   {messwerte.length > 0 ? (
                     <View style={styles.filterRow}>
@@ -4163,7 +4176,12 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
               </View>
               {categories.map((group) => (
                 <View key={group.key} style={styles.group}>
-                  <Text style={styles.groupLabel}>{group.label}</Text>
+                  <Text style={styles.groupLabel}>
+                    {group.label}
+                    {group.items.length > 1 ? (
+                      <Text style={styles.groupZahl}>  {group.items.length}</Text>
+                    ) : null}
+                  </Text>
                   <View style={styles.grid}>
                     {/* `imRaumblock`: Man steht in einem Zimmer, jede
                         Kachel darin gehört dazu. Ohne das stand unter

@@ -77,6 +77,24 @@ export function spalten(breite: number, mass: RasterMass = {}): number {
   return Math.max(1, Math.min(hoechstens, passt));
 }
 
+/** Breiter soll eine Schaltkachel auf einem grossen Schirm nicht werden. */
+export const KACHEL_HOECHST = 400;
+
+/**
+ * Wie viele Spalten das Geräteraster höchstens bekommt (rein, testbar).
+ *
+ * Drei waren die feste Grenze, und auf Telefon und iPad stimmt sie. Auf
+ * einem breiten Bildschirm (Punkt 761: ein Browserfenster von 2000
+ * Punkten) wurde damit jede Kachel 660 Punkte breit - ein Lichtschalter
+ * mit einem halben Meter leerer Fläche rechts vom Namen. Über 1200
+ * Punkten kommen deshalb Spalten dazu, bis keine Kachel breiter ist als
+ * `KACHEL_HOECHST`.
+ */
+export function hoechstSpalten(breite: number, luecke: number = space.gap): number {
+  if (!Number.isFinite(breite) || breite <= 1200) return 3;
+  return Math.max(3, Math.ceil((breite + luecke) / (KACHEL_HOECHST + luecke)));
+}
+
 /** Wie breit eine einzelne Kachel wird (rein, testbar).
  *
  * In Punkten, nicht in Prozent. Prozente kennen die Lücke nicht, die der

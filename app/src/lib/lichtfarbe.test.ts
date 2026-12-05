@@ -1,4 +1,4 @@
-import { lichtkachel } from './lichtfarbe';
+import { lichtkachel, lichtschein } from './lichtfarbe';
 
 describe('lichtkachel', () => {
   it('faerbt nur, was brennt', () => {
@@ -95,5 +95,18 @@ describe('lichtkachel und der Modus der Lampe (Punkt 651)', () => {
     // schlechtere Auskunft als der Normalfall im Haus.
     const halb = lichtkachel({ state: 'on', color: '#FF0000', color_mode: 'weiss' });
     expect(halb?.von).toBe('#FFE3BC');
+  });
+});
+
+describe('lichtschein', () => {
+  it('legt die Lichtfarbe als Hauch über die Kachel, nicht deckend', () => {
+    const farbe = lichtkachel({ state: 'on', color: '#FF0000' })!;
+    const [von, bis] = lichtschein(farbe);
+    expect(von).toMatch(/^rgba\(\d+, \d+, \d+, 0\.34\)$/);
+    expect(bis).toMatch(/0\.04\)$/);
+    // Rot bleibt als Rot erkennbar.
+    const [r, g, b] = von.match(/\d+/g)!.map(Number);
+    expect(r).toBeGreaterThan(g);
+    expect(r).toBeGreaterThan(b);
   });
 });

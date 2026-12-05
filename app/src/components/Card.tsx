@@ -102,68 +102,102 @@ export function Card({
 }
 
 /**
- * Fusszeile jeder Kachel.
+ * Kopfzeile jeder Gerätekachel (Punkt 761 der Werkbank).
  *
- * Der Name steht auf voller Breite, Raum und Ein/Aus-Knopf teilen sich die
- * Zeile darunter – sonst bricht ein Name wie „Licht Schlafzimmer“ auf einer
- * schmalen Telefonkachel mitten im Wort.
+ * Gemeldet: «Die Raumkarten sehen nicht modern aus.» Der Name stand
+ * zuunterst, klein, unter einem grossen «An» - man las zuerst den
+ * Zustand und suchte dann, wovon. Jetzt steht oben, *was* die Kachel
+ * ist: ein Symbol in einem runden Feld, daneben Name und Art, rechts der
+ * Schalter. Darunter folgt, was sie gerade tut. Dieselbe Zeile auf jeder
+ * Kachel, damit eine Wand davon als Reihe gelesen wird statt als
+ * Sammlung. Auf einer halbbreiten Telefonkachel steht der Name unter
+ * Feld und Schalter - sonst bräche «Licht Schlafzimmer» mitten im Wort.
+ *
+ * Das Feld trägt die Farbe des Zustands: grau für aus, die Lichtfarbe
+ * für eine brennende Lampe. Es ersetzt die vollflächig eingefärbte
+ * Kachel - ein Punkt Farbe sagt dasselbe, ohne dass die Schrift darauf
+ * um ihre Lesbarkeit kämpft.
  */
-export function CardFooter({
+export function CardHead({
+  icon,
   title,
   subtitle,
+  aktiv,
+  feldFarbe,
+  symbolFarbe,
   on,
   onToggle,
   toggleLabel,
-  light,
   pending,
   onLongPress,
+  rechts,
+  schmal,
 }: {
+  icon: keyof typeof Ionicons.glyphMap;
   title: string;
   subtitle?: string | null;
+  /** Das Gerät tut gerade etwas - das Feld leuchtet. */
+  aktiv?: boolean;
+  /** Eigene Farbe fürs Feld (die Lichtfarbe); sonst der Akzent für «an». */
+  feldFarbe?: string;
+  symbolFarbe?: string;
   on?: boolean;
   onToggle?: () => void;
-  /** Was der Knopf hier bedeutet, wenn nicht «Ein-/Ausschalten». Auf
-   *  einer pausierten Box heisst er «Weiterspielen» - eine Vorlesehilfe,
-   *  die «Einschalten» sagt, führt dort in die Irre. */
   toggleLabel?: string;
-  light?: boolean;
   pending?: boolean;
-  /** Was ein langer Druck auf den Namen tut. Der Name ist das einzige
-   *  Stück Kachel, das nie unter einem Knopf liegt - bei einem Schloss
-   *  oder einem Sauger ist die Fläche darüber vollständig belegt. */
   onLongPress?: () => void;
+  /** Statt des Schalters: etwa der Zustandspunkt der Lichtkachel. */
+  rechts?: React.ReactNode;
+  /** Halbbreite Telefonkachel: Neben Feld und Schalter bleiben dort
+   *  vierzig Punkte für den Namen - «Kaff…» in drei Zeilen. Dann stehen
+   *  Feld und Schalter oben, der Name darunter über die ganze Breite. */
+  schmal?: boolean;
 }) {
   const colors = useColors();
-  // Am Wandpanel grösser (Punkt 610): Die Fusszeile ist der Name jeder
-  // Schalter-, Sensor-, Storen- und Schlosskachel - und stand dort in
-  // 16 Punkt neben dem Lichtnamen in 19.
   const typ = useTyp();
   const styles = useMemo(() => makeStyles(colors, typ), [colors, typ]);
-  return (
-    <View style={styles.footer}>
-      <Text
-        numberOfLines={2}
-        onLongPress={onLongPress}
-        style={[styles.title, light && { color: colors.onGradient }]}
-      >
+  const feld = (
+    <View style={[styles.headFeld, aktiv && { backgroundColor: feldFarbe ?? colors.onSoft }]}>
+      <Ionicons
+        name={icon}
+        size={20}
+        color={aktiv ? symbolFarbe ?? colors.on : colors.inkSoft}
+      />
+    </View>
+  );
+  const text = (
+    <View style={styles.headText}>
+      <Text numberOfLines={2} onLongPress={onLongPress} style={styles.title}>
         {title}
       </Text>
-      <View style={styles.footerRow}>
-        <Text
-          numberOfLines={1}
-          style={[styles.subtitle, light && { color: colors.onGradientSoft }]}
-        >
-          {subtitle ?? ''}
+      {subtitle ? (
+        <Text numberOfLines={1} style={styles.subtitle}>
+          {subtitle}
         </Text>
-        {onToggle ? (
-          <PowerButton
-            on={!!on}
-            onPress={onToggle}
-            pending={pending}
-            label={toggleLabel}
-          />
-        ) : null}
+      ) : null}
+    </View>
+  );
+  const schalter =
+    rechts ??
+    (onToggle ? (
+      <PowerButton on={!!on} onPress={onToggle} pending={pending} label={toggleLabel} />
+    ) : null);
+  if (schmal) {
+    return (
+      <View style={styles.headSchmal}>
+        <View style={styles.headOben}>
+          {feld}
+          {schalter}
+        </View>
+        {text}
       </View>
+    );
+  }
+  return (
+    <View style={styles.head}>
+      {feld}
+      {text}
+      {schalter}
     </View>
   );
 }
@@ -231,14 +265,20 @@ const makeStyles = (colors: Colors, typ: Typmass = type) =>
     shadowOffset: { width: 0, height: 8 },
   },
   dimmed: { opacity: 0.55 },
-  footer: { gap: 2 },
-  footerRow: {
-    flexDirection: 'row',
+  head: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  headFeld: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    minHeight: 34,
+    justifyContent: 'center',
+    // `off`, nicht `surfaceSoft`: Im hellen Bild ist das weiche Weiss
+    // auf der weissen Kachel nicht zu sehen.
+    backgroundColor: colors.off,
   },
+  headText: { flex: 1, minWidth: 0, gap: 1 },
+  headSchmal: { gap: 10 },
+  headOben: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   title: {
     color: colors.ink,
     fontSize: typ.cardTitle,
