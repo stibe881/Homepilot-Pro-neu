@@ -21,6 +21,7 @@ import {
   treffer,
   type,
   useColors,
+  useTheme,
   useTyp,
 } from '../theme';
 
@@ -52,9 +53,13 @@ export function Card({
   onLongPress?: () => void;
 }) {
   const colors = useColors();
+  const { flach } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const content = [
     styles.card,
+    // Ein flaches Design (Graphit) kennt keinen Schatten: Die Kachel
+    // hebt sich durch ihre Fläche und eine feine Kante ab.
+    flach ? styles.flach : null,
     tint ? { backgroundColor: tint } : null,
     // Der Verlauf liegt als eigene Fläche darin und braucht die
     // Beschneidung - sonst stünde er über die Rundung hinaus.
@@ -265,6 +270,7 @@ const makeStyles = (colors: Colors, typ: Typmass = type) =>
     shadowOffset: { width: 0, height: 8 },
   },
   dimmed: { opacity: 0.55 },
+  flach: { shadowOpacity: 0, shadowRadius: 0, elevation: 0 },
   head: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   headFeld: {
     width: 40,

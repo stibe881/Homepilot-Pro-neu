@@ -27,3 +27,36 @@ describe('themenprobe', () => {
     }
   });
 });
+
+describe('Graphit', () => {
+  // Punkt 763: ein eigenes Design, nicht nur eine weitere Farbe.
+  const { formFuer, graphitColors, radius } = jest.requireActual('../theme');
+
+  it('zeigt Grund und Akzent, damit es nicht wie «Dunkel» aussieht', () => {
+    expect(themenprobe('graphit')).toEqual([graphitColors.gradient[0], graphitColors.accent]);
+    expect(themenprobe('graphit')).not.toEqual(themenprobe('dark'));
+  });
+
+  it('bringt eine eigene Form mit: kantig und ohne Schatten', () => {
+    const form = formFuer('graphit');
+    expect(form.flach).toBe(true);
+    expect(form.rundung.card).toBeLessThan(radius.card);
+    expect(form.rundung.pill).toBeLessThan(100);
+  });
+
+  it('lässt allen anderen Bildern die gewohnte Form', () => {
+    for (const mode of ['system', 'auto', 'light', 'dark', 'pink', 'mitternacht', 'sand']) {
+      expect(formFuer(mode)).toEqual({
+        rundung: { card: 26, control: 18, pill: 999 },
+        flach: false,
+      });
+    }
+  });
+
+  it('hat deckende Flächen - nichts scheint durch', () => {
+    for (const key of ['surface', 'surfaceStrong', 'surfaceSoft', 'surfaceBorder', 'panel']) {
+      expect(graphitColors[key]).toMatch(/^#[0-9A-F]{6}$/i);
+    }
+  });
+});
+

@@ -1,6 +1,7 @@
 import {
   ThemeMode,
   darkColors,
+  graphitColors,
   lightColors,
   mitternachtColors,
   pinkColors,
@@ -35,6 +36,11 @@ export function themenprobe(mode: ThemeMode): [string, string] {
       return [mitternachtColors.gradient[0], mitternachtColors.gradient[2]];
     case 'sand':
       return [sandColors.gradient[0], sandColors.gradient[2]];
+    case 'graphit':
+      // Grund und Akzent statt zweier Verlaufsstufen: Graphit hat so gut
+      // wie keinen Verlauf, und zwei fast schwarze Hälften sähen aus
+      // wie «Dunkel». Die Limette ist, woran man es erkennt.
+      return [graphitColors.gradient[0], graphitColors.accent];
     default:
       // System und Sonnenstand: hell über dunkel.
       return [lightColors.gradient[0], darkColors.gradient[2]];

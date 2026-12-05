@@ -328,7 +328,91 @@ export const sandColors: Colors = {
   warmCool: ['#F5A524', '#FFFFFF', '#8CC5FF'],
 };
 
+/**
+ * Graphit - ein eigenes Design, nicht nur eine weitere Farbe (Punkt 763).
+ *
+ * Gewünscht: «ein komplett neues Design … modern, und nicht nur
+ * verschiedene Farben». Die fünf Bilder davor sind dieselbe App in
+ * anderem Licht: Glaskacheln mit grosser Rundung und weichem Schatten
+ * über einem Verlauf. Graphit ändert die Form (siehe `formFuer`):
+ *
+ * - **Deckende Flächen statt Glas.** Der Grund ist fast schwarz und so
+ *   gut wie ohne Verlauf; die Kacheln sind eine Stufe heller und ganz
+ *   deckend. Nichts scheint durch, nichts wirft Schatten - Tiefe kommt
+ *   aus der Helligkeitsstufe und einer feinen Kante.
+ * - **Kantig.** Kacheln mit 14 statt 26 Punkt Rundung, Knöpfe und
+ *   Pillen mit 10 - aus der Pille wird ein Rechteck mit weicher Ecke.
+ * - **Ein lauter Akzent auf ruhigem Grau.** Limette, mit dunkler Schrift
+ *   darauf. «An» bleibt grün und «Gefahr» rot, aus demselben Grund wie
+ *   im Neonpink: Was warnt, darf nicht aussehen wie ein Knopf.
+ *
+ * Die Flächen sind deckende Farben und keine Weiss-Anteile: Ein
+ * durchscheinendes Weiss über Schwarz ergäbe dasselbe Grau, aber jede
+ * Stelle, an der zwei Flächen übereinanderliegen, würde heller - genau
+ * der Glas-Effekt, den dieses Design nicht will.
+ */
+export const graphitColors: Colors = {
+  gradient: ['#111214', '#0D0E10', '#0A0A0C'],
+
+  surface: '#18191D',
+  surfaceStrong: '#24262B',
+  surfaceSoft: '#1E2024',
+  surfaceBorder: '#2C2F36',
+  panel: '#141518',
+
+  ink: '#F4F5F7',
+  inkSoft: '#A3A8B2',
+  inkFaint: '#8E939D',
+
+  onGradient: '#FFFFFF',
+  onGradientSoft: 'rgba(255, 255, 255, 0.68)',
+
+  on: '#5BE38A',
+  onSoft: 'rgba(91, 227, 138, 0.16)',
+  onInk: '#5BE38A',
+  off: 'rgba(255, 255, 255, 0.14)',
+  accent: '#C8F03C',
+  accentSoft: 'rgba(200, 240, 60, 0.13)',
+  // Limette ist hell - Weiss darauf wäre unlesbar.
+  onAccent: '#15180A',
+  onSignal: '#15180A',
+  warn: '#FFB547',
+  warnInk: '#FFB547',
+  danger: '#FF6B6B',
+  dangerSoft: 'rgba(255, 107, 107, 0.18)',
+
+  track: 'rgba(255, 255, 255, 0.12)',
+  warmCool: ['#E09A3E', '#F2EDE4', '#7FB2F0'],
+};
+
+/**
+ * Die Rundungen - für alle Designs dieselben Namen, je Design eigene
+ * Werte.
+ *
+ * Das Objekt ist mit Absicht veränderlich (Punkt 763): Hunderte Stellen
+ * lesen `radius.card` beim Bauen ihrer Stile, und `ThemeProvider` trägt
+ * vor dem Zeichnen ein, was das gewählte Design vorgibt. Weil mit dem
+ * Design auch die Farben wechseln, bauen alle `makeStyles(colors)` ihre
+ * Stile danach neu und lesen dabei die neuen Werte. Die Alternative -
+ * die Rundung durch jeden der 140 `makeStyles` zu reichen - hätte für
+ * dieselbe Wirkung jede Datei der App angefasst.
+ */
 export const radius = { card: 26, control: 18, pill: 999 };
+
+/** Was ein Design ausser Farben festlegt. */
+export interface Form {
+  rundung: { card: number; control: number; pill: number };
+  /** Keine Schatten: Tiefe kommt aus Fläche und Kante. */
+  flach: boolean;
+}
+
+const FORM_GLAS: Form = { rundung: { card: 26, control: 18, pill: 999 }, flach: false };
+const FORM_GRAPHIT: Form = { rundung: { card: 14, control: 10, pill: 10 }, flach: true };
+
+/** Die Form zum Erscheinungsbild (rein, testbar). */
+export function formFuer(mode: ThemeMode): Form {
+  return mode === 'graphit' ? FORM_GRAPHIT : FORM_GLAS;
+}
 export const space = { gap: 14, page: 22 };
 export const type = {
   greeting: 34,
@@ -463,7 +547,8 @@ export type ThemeMode =
   | 'dark'
   | 'pink'
   | 'mitternacht'
-  | 'sand';
+  | 'sand'
+  | 'graphit';
 
 // Standardstandort (Zell LU) – wie beim Hub. Nur für die Sonnenstand-Automatik.
 const DEFAULT_LAT = 47.13844;
@@ -507,6 +592,8 @@ interface ThemeValue {
   /** Die Schriftgrössen dieses Bildschirms (Punkt 445 der Werkbank) -
    *  am Wandpanel grösser als in der Hand. */
   typ: Typmass;
+  /** Zeichnet dieses Design ohne Schatten? (siehe `formFuer`) */
+  flach: boolean;
 }
 
 const ThemeContext = createContext<ThemeValue>({
@@ -514,6 +601,7 @@ const ThemeContext = createContext<ThemeValue>({
   dark: false,
   mode: 'system',
   typ: type,
+  flach: false,
 });
 
 export function ThemeProvider({
@@ -554,7 +642,7 @@ export function ThemeProvider({
     // helles – alles, was sich nach `dark` richtet (Statusleiste,
     // Bilder, Kontraste), soll das auch wissen.
     const dark =
-      mode === 'dark' || mode === 'pink' || mode === 'mitternacht'
+      mode === 'dark' || mode === 'pink' || mode === 'mitternacht' || mode === 'graphit'
         ? true
         : mode === 'light' || mode === 'sand'
           ? false
@@ -568,7 +656,9 @@ export function ThemeProvider({
           ? mitternachtColors
           : mode === 'sand'
             ? sandColors
-            : dark
+            : mode === 'graphit'
+              ? graphitColors
+              : dark
               ? darkColors
               : lightColors;
     // Der Verlauf folgt dem Tag: warm um Sonnenauf- und -untergang,
@@ -578,7 +668,10 @@ export function ThemeProvider({
     const getoent = wandernderVerlauf
       ? { ...colors, gradient: tagesverlauf(colors.gradient, stundeVon(now), sunHours(now)) }
       : colors;
-    return { colors: getoent, dark, mode, typ: typFuer(panel) };
+    // Die Form gilt, bevor ein Kind seine Stile baut - siehe `radius`.
+    const form = formFuer(mode);
+    Object.assign(radius, form.rundung);
+    return { colors: getoent, dark, mode, typ: typFuer(panel), flach: form.flach };
   }, [mode, scheme, now, wandernderVerlauf, panel]);
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
