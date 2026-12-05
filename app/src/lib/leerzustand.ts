@@ -66,15 +66,15 @@ export function leerbild(
       icon: 'walk-outline',
       titel: `In ${room} gibt es nichts zu bedienen`,
       satz: 'Hier hängen nur Fühler und Melder – was sie sagen, steht oben im Kopf des Raums.',
-      aktion: 'Geräte zuordnen',
+      aktion: 'Gerät hinzufügen',
     };
   }
   if (room) {
     return {
       icon: 'grid-outline',
       titel: `${room} ist noch leer`,
-      satz: 'Geräte bekommen ihren Raum unter «Geräte» – oder gleich hier.',
-      aktion: 'Geräte zuordnen',
+      satz: 'Hol die Geräte herein, die in diesem Raum stehen.',
+      aktion: 'Gerät hinzufügen',
     };
   }
   return {

@@ -67,6 +67,9 @@ interface Props {
    *  Zurückhaltung wie bei den anderen Geräte-Einstellungen: nur wer
    *  Geräte bearbeiten darf, bekommt den Griff überhaupt gereicht. */
   onSetRemoteScenes?: (entityId: string, remoteScenes: string[]) => void;
+  /** Für die Frage nach dem Raum gleich nach dem Anlernen (Punkt 756). */
+  raeume?: string[];
+  onRaum?: (entityId: string, raum: string) => void;
 }
 
 interface Antwort {
@@ -85,6 +88,8 @@ export function VerbindungenScreen({
   stand,
   scenes = [],
   onSetRemoteScenes,
+  raeume = [],
+  onRaum,
 }: Props) {
   const colors = useColors();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -323,7 +328,9 @@ export function VerbindungenScreen({
           Matter-Code koppeln - neben der Fernseher-Kopplung, wo
           Einrichten zuhause ist. Nur für die Besitzerin, wie die
           Dienste: Ein offenes Funknetz ist eine Einrichtungsfrage. */}
-      {darfDienste ? <GeraetAnlernen settings={settings} /> : null}
+      {darfDienste ? (
+        <GeraetAnlernen settings={settings} entities={entities} raeume={raeume} onRaum={onRaum} />
+      ) : null}
 
       {/* Die Hue Sync Box (Punkt 751): koppeln per Knopf an der Box,
           statt mit curl und einem Neustart. Wie das Anlernen nur für

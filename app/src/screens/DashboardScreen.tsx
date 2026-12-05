@@ -144,6 +144,7 @@ import {
 } from '../lib/bereichsriegel';
 import { schleier } from '../lib/nachtabsenkung';
 import { Einrichtungshilfe } from '../components/Einrichtungshilfe';
+import { GeraeteHolen } from '../components/GeraeteHolen';
 import { EinstellungsKopf } from '../components/einstellungen/Kopf';
 import { EinstellungsUebersicht } from '../components/einstellungen/Uebersicht';
 import { Wechselblatt } from '../components/einstellungen/Wechselblatt';
@@ -525,6 +526,8 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
   // Schlafzimmer nicht offen stehen.
   // «Szene aufnehmen» steht hinter dem ···-Menü und klappt darunter auf.
   const [szeneAufnehmen, setSzeneAufnehmen] = useState(false);
+  // «Gerät hinzufügen» im offenen Zimmer (Punkt 756).
+  const [holenOffen, setHolenOffen] = useState(false);
   useEffect(() => {
     setRaumMenue(false);
     setSzeneAufnehmen(false);
@@ -2200,6 +2203,8 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
   // stehen, während sie spielt. Was nicht mitzählt (aufgegangene Spots,
   // Ausgeblendetes), sortiert raumFakten selbst aus.
   const raumKopf = categorized ? raumFakten(inRoom, hidden) : '';
+  // Ein wirkliches Zimmer - nicht «Alle» und nicht der Topf ohne Raum.
+  const echterRaum = section === 'home' && room !== ALL_ROOMS && room !== NO_ROOM;
   // Bewegt sich gerade etwas im Zimmer? Der Melder hat dafür keine
   // Kachel mehr - ein Männchen hinter der Faktenzeile sagt es, und nur
   // solange es stimmt (lib/bewegung.ts).
@@ -3178,6 +3183,8 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
             user={user}
             darfDienste={(user?.capabilities ?? []).includes('edit_config')}
             entities={entities}
+            raeume={roomOrder}
+            onRaum={darfAnpassen ? (entityId, raum) => setEntityRoom(entityId, [raum]) : undefined}
             stand={status}
             scenes={scenes}
             onSetRemoteScenes={
@@ -3867,6 +3874,19 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
               dort ist, hat jemand die Küche umgeschaltet. Nur im Raum,
               denn nur dort ist «jetzt» eine Stimmung und nicht der
               Zustand des ganzen Hauses. */}
+          {/* Vom Zimmer aus hereinholen (Punkt 756): Bisher sah man hier
+              nur, was schon drin war - wer ein Gerät vermisste, musste
+              das Zimmer verlassen und es unter allen anderen suchen. */}
+          {darfAnpassen && echterRaum && !searching && raumMenue ? (
+            <Pressable
+              onPress={() => setHolenOffen(true)}
+              accessibilityRole="button"
+              style={({ pressed }) => [styles.reorderButton, pressed && { opacity: 0.8 }]}
+            >
+              <Ionicons name="add" size={16} color={colors.onGradient} />
+              <Text style={styles.reorderText}>Gerät hinzufügen</Text>
+            </Pressable>
+          ) : null}
           {darfSzenen && categorized && !searching && raumMenue ? (
             <Pressable
               onPress={() => setSzeneAufnehmen((offen) => !offen)}
@@ -4218,7 +4238,28 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
                 status === 'connected',
                 ohneKachel
               )}
-              onAktion={() => setSection('devices')}
+              // Im Zimmer öffnet der Knopf die Liste zum Hereinholen -
+              // «oder gleich hier» stand schon lange im Text, nur gab
+              // es den Weg nicht: Der Knopf sprang zur Geräteseite.
+              onAktion={() =>
+                darfAnpassen && echterRaum ? setHolenOffen(true) : setSection('devices')
+              }
+            />
+          ) : null}
+          {echterRaum ? (
+            <GeraeteHolen
+              visible={holenOffen}
+              raum={room}
+              entities={entities}
+              onHolen={(ids) => {
+                ids.forEach((id) => setEntityRoom(id, [room]));
+                setNote(
+                  ids.length === 1
+                    ? `1 Gerät steht jetzt in «${room}»`
+                    : `${ids.length} Geräte stehen jetzt in «${room}»`
+                );
+              }}
+              onClose={() => setHolenOffen(false)}
             />
           ) : null}
 

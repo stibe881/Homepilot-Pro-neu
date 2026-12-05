@@ -8,6 +8,7 @@
  * Hub meldet Restzeit und die Geräte, die angeklopft haben
  * (`/api/verbindungen/anlernen`); hier stehen die Sätze dazu.
  */
+import type { Entity } from '../api/types';
 
 /** Ein Gerät, das seit dem Öffnen des Netzes angeklopft hat. */
 export interface Gefunden {
@@ -89,4 +90,26 @@ export function gekoppeltSatz(geraete: string[], nodeId: number | null | undefin
   return nodeId != null
     ? `Als Knoten ${nodeId} aufgenommen – der Hub erkennt darin noch kein Gerät.`
     : 'Aufgenommen.';
+}
+
+/**
+ * Die Kacheln, die ein frisch angelerntes Gerät mitgebracht hat
+ * (rein, testbar) - Punkt 756.
+ *
+ * Damit die Karte gleich nach dem Raum fragen kann, statt auf «Geräte →
+ * Noch einzurichten» zu verweisen. Der Hub meldet vom Anklopfen nur den
+ * Namen; die Kacheln dazu erkennt man daran, dass sie von Zigbee
+ * kommen, so anfangen wie das Gerät heisst und noch keinen Raum haben.
+ * Lieber keine als eine falsche: Ohne Treffer bleibt es beim Hinweis.
+ */
+export function neueKacheln(eintrag: Gefunden, entities: Entity[]): Entity[] {
+  if (eintrag.status !== 'successful') return [];
+  const name = eintrag.name.trim().toLowerCase();
+  if (!name) return [];
+  return entities.filter(
+    (entity) =>
+      entity.integration === 'zigbee2mqtt' &&
+      !entity.room &&
+      entity.name.trim().toLowerCase().startsWith(name)
+  );
 }

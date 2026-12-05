@@ -9157,3 +9157,25 @@ Auf der Startseite bleibt der Player, wie er war: Dort hat er eine
 eigene Spalte.
 
 Stellen: `app/src/components/SidePanel.tsx`, `app/src/lib/boxwahl.ts`, `app/src/screens/DashboardScreen.tsx`, `app/src/screens/dashboard/stile.ts`
+
+### 756. Ein Gerät holt man im Raum herein ✓ erledigt
+
+Gemeldet: «Gerät zu einem Raum hinzufügen» sei zu kompliziert geworden.
+Es gab vier Wege, jeder mit eigener Bedienung – das Anpassen-Blatt
+(fünf bis sechs Tipps je Gerät), «In anderen Raum» im langen Druck (tat
+nichts, Punkt 754), «Noch einzurichten» und «Mehrere zuweisen» ganz
+unten auf der Geräteseite. Keiner begann dort, wo man steht, wenn einem
+ein Gerät fehlt: im Raum. Dort sah man nur, was schon drin war, und der
+leere Raum versprach «oder gleich hier», sprang aber zur Geräteseite.
+
+- **«Gerät hinzufügen» im offenen Raum** (··· und im leeren Raum): eine
+  Liste mit Suche, zuoberst was noch keinen Raum hat, dahinter der Rest
+  mit dem Raum, aus dem er käme. Antippen setzt den Haken, ein Knopf
+  holt alle Markierten (`components/GeraeteHolen.tsx`, `holbareGeraete`
+  in `lib/einrichten.ts`).
+- **Nach dem Anlernen fragt die Karte gleich nach dem Raum**, sobald
+  das Zigbee-Gerät fertig ausgefragt ist (`neueKacheln` in
+  `lib/anlernen.ts`). Für Matter bleibt es beim Hereinholen im Raum:
+  Dort meldet der Hub nicht, welche Kachel neu ist.
+
+Stellen: `app/src/components/GeraeteHolen.tsx`, `app/src/components/GeraetAnlernen.tsx`, `app/src/lib/einrichten.ts`, `app/src/lib/anlernen.ts`, `app/src/lib/leerzustand.ts`, `app/src/screens/DashboardScreen.tsx`, `app/src/screens/VerbindungenScreen.tsx`
