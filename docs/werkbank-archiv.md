@@ -9416,9 +9416,7 @@ Stellen: `app/src/theme.tsx`, `app/src/components/Card.tsx`, `app/src/lib/themen
 
 ### 764. Ein Blatt deckt – die Seite dahinter scheint nicht durch ✓ erledigt
 
-In den Commits vom 5. Dezember steht dieser Punkt noch als 762: Eine
-zweite Sitzung hatte dieselbe Nummer am selben Abend vergeben, und es
-wandert die Seite mit den wenigeren Ankern.
+(Zuerst als 762 vergeben - am selben Abend wie die Raumübersicht auf einem anderen Zweig. Gewandert ist diese Seite, weil auf sie kein Kommentar im Code zeigte.)
 
 Gemeldet mit einem Bild vom Rechner: «Die Transparenz stimmt hier noch
 nicht.» Das Blatt der Hue Sync Box lag über der Raumseite, und die
@@ -9440,9 +9438,7 @@ Stellen: `app/src/components/Syncblatt.tsx`, `app/src/components/Lichtblatt.tsx`
 
 ### 765. Ein Beamer, der aufwacht, bleibt nicht «nicht erreichbar» ✓ erledigt
 
-In den Commits vom 5. Dezember steht dieser Punkt noch als 763: Eine
-zweite Sitzung hatte dieselbe Nummer am selben Abend vergeben, und es
-wandert die Seite mit den wenigeren Ankern.
+(Zuerst als 763 vergeben - siehe 764.)
 
 Gemeldet: «Der Beamer ist hier nicht erreichbar, obwohl er läuft.» Die
 Kachel «Beamer Büro» (der XGIMI als Android TV) zeigte «Aus · nicht
