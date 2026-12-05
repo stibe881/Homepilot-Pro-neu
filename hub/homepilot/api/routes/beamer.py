@@ -138,6 +138,23 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         except HomePilotError as err:
             raise lesbar(err) from err
 
+    @app.get("/api/beamer/cec")
+    async def beamer_cec(request: Request) -> dict[str, Any]:
+        """Hört der Beamer auf HDMI-CEC - weckt ihn also die PlayStation?"""
+        verwalter(request)
+        try:
+            return await dienst.cec()
+        except HomePilotError as err:
+            raise lesbar(err) from err
+
+    @app.post("/api/beamer/cec")
+    async def beamer_cec_ein(request: Request) -> dict[str, Any]:
+        verwalter(request)
+        try:
+            return await dienst.cec(einschalten=True)
+        except HomePilotError as err:
+            raise lesbar(err) from err
+
     @app.post("/api/beamer/diagnose/merken")
     async def beamer_merken(request: Request) -> dict[str, Any]:
         """Schritt 1 beim Suchen eines Bild-Schlüssels (siehe xgimicheck)."""

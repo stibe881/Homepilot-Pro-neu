@@ -35,11 +35,20 @@ class Pappbeamer:
         self.befehle: list[str] = []
         self.aus = False
         self.fokus = FOKUS_ANZEIGE
+        #: Die Android-Einstellungen im Bereich «global» (für HDMI-CEC).
+        self.global_: dict[str, str] = {}
 
     async def shell(self, befehl: str) -> str:
         if self.aus:
             raise HomePilotError("Der Beamer antwortet nicht.")
         self.befehle.append(befehl)
+        if befehl.startswith("settings put global "):
+            name, wert = befehl.split(" ")[3:5]
+            self.global_[name] = wert
+        if befehl.startswith("for k in "):
+            return "\n".join(
+                f"{name}={self.global_.get(name, 'null')}" for name in beamer.CEC_SCHLUESSEL.values()
+            )
         return self.fokus if befehl.startswith("dumpsys") else ""
 
     async def schliessen(self) -> None:
@@ -166,6 +175,36 @@ async def test_a_waker_that_does_not_answer_is_named_instead_of_waited_for(diens
     assert "Bluetooth-Wecker antwortet nicht (keine Verbindung)" in text and "Fernbedienung" in text
     dienst.pappe.aus = False
     await dienst._hochfahren_task
+
+
+# ── HDMI-CEC: die PlayStation weckt den Beamer ────────────────────────
+#
+# «Wenn ich die PlayStation einschalte, schaltet sich der Beamer nicht ein.»
+
+
+async def test_the_hub_reads_whether_the_projector_listens_to_hdmi_cec(dienst):
+    dienst.einstellungen_setzen(EINST)
+    dienst.pappe.global_ = {"hdmi_control_enabled": "1", "hdmi_control_auto_wakeup_enabled": "0"}
+    stand = await dienst.cec()
+    assert stand["stand"] == {"steuerung": True, "einschalten": False, "ausschalten": None}
+    assert "geht nicht mit an" in stand["satz"]
+    # Nur gelesen: Nichts am Beamer wurde gestellt.
+    assert not any(b.startswith("settings put") for b in dienst.pappe.befehle)
+
+
+async def test_switching_cec_on_sets_listening_and_waking_and_leaves_auto_off_alone(dienst):
+    dienst.einstellungen_setzen(EINST)
+    dienst.pappe.global_ = {"hdmi_control_enabled": "0", "hdmi_control_auto_device_off_enabled": "0"}
+    stand = await dienst.cec(einschalten=True)
+    assert dienst.pappe.global_ == {
+        "hdmi_control_enabled": "1",
+        "hdmi_control_auto_wakeup_enabled": "1",
+        # Dass der Beamer die PlayStation mit ausschaltet, hat niemand verlangt.
+        "hdmi_control_auto_device_off_enabled": "0",
+    }
+    # Zurückgelesen, nicht angenommen.
+    assert stand["stand"]["steuerung"] is True and stand["stand"]["einschalten"] is True
+    assert "geht mit an" in stand["satz"]
 
 
 async def test_switching_scenes_does_not_reload_a_display_that_is_already_showing(dienst):

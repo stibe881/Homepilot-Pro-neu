@@ -368,3 +368,32 @@ def test_after_minutes_of_silence_the_refusal_names_the_only_ways_to_switch_it_o
     assert "Fernbedienung" in beamer.weck_absage(5, False)
     assert "nah genug" in beamer.weck_absage(5, True)
 
+
+# ── HDMI-CEC ───────────────────────────────────────────────────────────
+
+
+def test_the_cec_answer_becomes_on_off_or_unknown():
+    text = "hdmi_control_enabled=1\nhdmi_control_auto_wakeup_enabled=0\nhdmi_control_auto_device_off_enabled=null\n"
+    assert beamer.cec_stand(text) == {"steuerung": True, "einschalten": False, "ausschalten": None}
+    # Ein Beamer, der gar nichts oder Unsinn antwortet: alles unbekannt, kein Absturz.
+    assert beamer.cec_stand("") == {"steuerung": None, "einschalten": None, "ausschalten": None}
+    assert beamer.cec_stand("Fehler: settings nicht gefunden") == {"steuerung": None, "einschalten": None, "ausschalten": None}
+    assert all(name in beamer.cec_lesen_befehl() for name in beamer.CEC_SCHLUESSEL.values())
+
+
+def test_the_cec_sentence_says_where_to_look_next():
+    assert "eigenen Menü" in beamer.cec_satz({"steuerung": None, "einschalten": None, "ausschalten": None})
+    assert "ist am Beamer aus" in beamer.cec_satz({"steuerung": False, "einschalten": True})
+    assert "geht nicht mit an" in beamer.cec_satz({"steuerung": True, "einschalten": False})
+    fertig = beamer.cec_satz({"steuerung": True, "einschalten": True})
+    # Ist am Beamer alles an, liegt es woanders - und der Satz sagt, wo.
+    assert "One-Touch-Wiedergabe" in fertig and "Sync Box" in fertig
+
+
+def test_switching_cec_on_never_touches_auto_device_off():
+    befehle = beamer.cec_befehle()
+    assert befehle == [
+        "settings put global hdmi_control_enabled 1",
+        "settings put global hdmi_control_auto_wakeup_enabled 1",
+    ]
+

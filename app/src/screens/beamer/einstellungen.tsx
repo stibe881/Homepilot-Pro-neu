@@ -4,7 +4,7 @@ import { Pressable, Switch, Text, TextInput, View } from 'react-native';
 
 import { HubClient } from '../../api/client';
 import { Card } from '../../components/Card';
-import { BILDPROFILE, BeamerSicht, Bildprofil } from '../../lib/beamer';
+import { BILDPROFILE, BeamerSicht, Bildprofil, CecStand, cecZeilen } from '../../lib/beamer';
 import { Colors } from '../../theme';
 import { Stile } from './stil';
 
@@ -72,6 +72,7 @@ export function BeamerEinstellungen({
   const [laeuft, setLaeuft] = useState(false);
   const [vorn, setVorn] = useState<string | null>(null);
   const [funde, setFunde] = useState<Fund[] | null>(null);
+  const [cec, setCec] = useState<{ stand: CecStand; satz: string } | null>(null);
   const meldung = (err: unknown) => (err instanceof Error ? err.message : 'Das hat nicht geklappt.');
 
   const koerper = () => ({
@@ -123,6 +124,16 @@ export function BeamerEinstellungen({
       setHinweis(
         `Verbunden: ${stand.modell || 'Beamer'}. Vorn ist ${stand.vordergrund ?? 'nichts Erkennbares (Standby?)'}.`
       );
+    });
+
+  // HDMI-CEC lesen oder einschalten. Beides braucht den laufenden Beamer:
+  // Die Schalter liegen in seinen Android-Einstellungen.
+  const cecHolen = (einschalten: boolean) =>
+    aufruf(async () => {
+      const antwort = einschalten
+        ? await client.post<{ stand: CecStand; satz: string }>('/api/beamer/cec', {}, { still: true, timeout: 45_000 })
+        : await client.get<{ stand: CecStand; satz: string }>('/api/beamer/cec', { still: true, timeout: 45_000 });
+      setCec(antwort);
     });
 
   const merken = () =>
@@ -257,6 +268,59 @@ export function BeamerEinstellungen({
           </View>
           <Switch value={standby} onValueChange={setStandby} accessibilityLabel="Nach dem Sleep-Timer in den Standby" trackColor={{ false: colors.surfaceBorder, true: colors.accent }} />
         </View>
+      </Card>
+
+      {/* Gemeldet: «Wenn ich die PlayStation einschalte, schaltet sich der
+          Beamer nicht ein. Ich muss ihn immer selber einschalten.» Übers
+          Netz kann der Hub das nicht - das HDMI-Kabel kann es. */}
+      <Text style={styles.gruppe}>Mit der PlayStation einschalten</Text>
+      <Card style={styles.karte}>
+        <Text style={styles.klein}>
+          Schaltet die PlayStation ein, sagt sie es über das HDMI-Kabel weiter (HDMI-CEC), und ein Beamer, der
+          darauf hört, geht mit an. Dafür müssen drei Stellen stimmen:
+        </Text>
+        <Text style={styles.text}>1. Der Beamer hört darauf</Text>
+        <Text style={styles.klein}>
+          Das prüft und stellt der Hub - der Beamer muss dazu gerade laufen.
+        </Text>
+        {knopf('Am Beamer prüfen', 'pulse-outline', () => void cecHolen(false))}
+        {cec ? (
+          <View style={{ gap: 4 }}>
+            {cecZeilen(cec.stand).map((zeile) => (
+              <View key={zeile.label} style={styles.zwischen}>
+                <Text style={[styles.klein, { flex: 1 }]}>{zeile.label}</Text>
+                <Text
+                  style={[
+                    styles.klein,
+                    { color: zeile.gut === null ? colors.inkSoft : zeile.gut ? colors.on : colors.warnInk },
+                  ]}
+                >
+                  {zeile.wert}
+                </Text>
+              </View>
+            ))}
+            <Text style={styles.klein} accessibilityLiveRegion="polite">
+              {cec.satz}
+            </Text>
+          </View>
+        ) : null}
+        {cec && !(cec.stand.steuerung && cec.stand.einschalten) && cec.stand.steuerung !== null
+          ? knopf('Am Beamer einschalten', 'power-outline', () => void cecHolen(true))
+          : null}
+        <Text style={styles.text}>2. Die PlayStation sagt es weiter</Text>
+        <Text style={styles.klein}>
+          An der PS5: Einstellungen → System → HDMI → «HDMI-Geräteverbindung aktivieren» und
+          «One-Touch-Wiedergabe aktivieren».
+        </Text>
+        <Text style={styles.text}>3. Die Hue Sync Box reicht es durch</Text>
+        <Text style={styles.klein}>
+          Sie hängt dazwischen. In der Hue-Sync-App die Firmware aktuell halten - ältere Fassungen gaben das
+          Einschalten nicht verlässlich weiter.
+        </Text>
+        <Text style={styles.klein}>
+          Danach den Beamer ausschalten und die PlayStation einschalten. Geht er nicht mit an, hört er im
+          ausgeschalteten Zustand nicht aufs Kabel - dann bleibt nur ein Bluetooth-Wecker (oben, «Verbindung»).
+        </Text>
       </Card>
 
       <Text style={styles.gruppe}>Bildwerte</Text>

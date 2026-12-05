@@ -349,13 +349,28 @@ Der Rechner des Hubs hat kein Bluetooth (`docker01` ist eine VM, siehe
    der Fernbedienung ab, während der Beamer aus ist: Herstellerdaten
    `0x0046`. **Noch nicht im Haus aufgebaut** - der Hub-Teil ist gegen
    einen nachgestellten Wecker geprüft, das Funksignal gar nicht.
-3. **HDMI-CEC**, für «PlayStation an → Beamer an»: Die PS5 kann beim
-   Einschalten den Bildschirm mitwecken (Einstellungen → System → HDMI →
-   «HDMI-Geräteverbindung» und «One-Touch-Wiedergabe»), wenn der Beamer
-   CEC kennt und eingeschaltet hat. Dazwischen hängt die Hue Sync Box,
-   die CEC durchreichen muss. Das läuft ganz an HomePilot vorbei und ist
-   am Halo+ nicht geprüft; von einem anderen XGIMI wird berichtet, dass
-   er so angeht, aber nicht von selbst auf den HDMI-Eingang wechselt.
+3. **HDMI-CEC**, für «PlayStation an → Beamer an». Verkabelt ist es im
+   Haus so: PlayStation und Switch an der Hue Sync Box im Büro, die Box
+   am Beamer. Schaltet die PlayStation ein, sagt sie es über das Kabel
+   weiter («One Touch Play»), und ein Beamer, der darauf hört, geht mit
+   an - ganz ohne Hub. Drei Stellen müssen stimmen:
+   - **Der Beamer hört darauf.** Zwei Android-Einstellungen
+     (`hdmi_control_enabled`, `hdmi_control_auto_wakeup_enabled`); der
+     Hub liest und setzt sie über ADB, solange der Beamer läuft: «Beamer
+     einrichten» → «Mit der PlayStation einschalten» → «Am Beamer
+     prüfen» / «Am Beamer einschalten» (`cec_stand`, `cec_befehle` in
+     `core/beamer.py`, `GET`/`POST /api/beamer/cec`). «Gerät automatisch
+     ausschalten» fasst er nicht an.
+   - **Die PS5 sagt es weiter:** Einstellungen → System → HDMI →
+     «HDMI-Geräteverbindung aktivieren» und «One-Touch-Wiedergabe».
+   - **Die Sync Box reicht es durch** - mit aktueller Firmware; ältere
+     gaben das Einschalten nicht verlässlich weiter.
+
+   Am Halo+ **nicht geprüft**: ob er die beiden Schalter kennt, und vor
+   allem, ob er ausgeschaltet überhaupt noch aufs Kabel hört. Tut er es
+   nicht, bleibt der Wecker (Punkt 2). Von einem anderen XGIMI wird
+   berichtet, dass er so angeht, aber nicht von selbst auf den
+   HDMI-Eingang wechselt.
 
 Regeln in `core/beamer.py` (`weck_hinweis`, `weck_absage`,
 `weck_adresse_lesen`), der Ablauf in `core/beamerdienst.py`

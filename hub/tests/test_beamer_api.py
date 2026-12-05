@@ -69,6 +69,16 @@ def test_only_who_may_edit_the_configuration_changes_the_connection():
         assert licht.json()["einstellungen"]["licht_sync"] is True
 
 
+def test_only_who_may_edit_the_configuration_reads_or_sets_cec_on_the_projector():
+    _, client = make()
+    with client:
+        assert client.get("/api/beamer/cec", headers=auth("t-resident")).status_code == 403
+        assert client.post("/api/beamer/cec", headers=auth("t-resident")).status_code == 403
+        # Ohne eingerichteten Beamer: ein Satz, kein Absturz.
+        ohne = client.get("/api/beamer/cec", headers=auth("t-owner"))
+        assert ohne.status_code >= 400 and isinstance(ohne.json()["detail"], str)
+
+
 def test_the_adb_commands_are_shown_only_to_who_may_change_them():
     _, client = make()
     with client:

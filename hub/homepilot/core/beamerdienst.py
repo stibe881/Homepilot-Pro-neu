@@ -685,6 +685,17 @@ class Beamerdienst:
         )
         return {"ok": True, "modell": modell, "vordergrund": fokus}
 
+    async def cec(self, einschalten: bool = False) -> dict[str, Any]:
+        """Hört der Beamer auf HDMI-CEC? Auf Wunsch vorher einschalten.
+
+        Gelesen wird immer zurück, auch nach dem Setzen: Ob der Beamer
+        den Wert angenommen hat, sagt nur er selbst.
+        """
+        if einschalten:
+            await self._befehle(beamer.cec_befehle())
+        stand = beamer.cec_stand(await self._shell(beamer.cec_lesen_befehl()))
+        return {"stand": stand, "satz": beamer.cec_satz(stand)}
+
     async def _abbild(self) -> dict[str, str]:
         """Alle Android-Einstellungen des Beamers, je Bereich als Text."""
         return {

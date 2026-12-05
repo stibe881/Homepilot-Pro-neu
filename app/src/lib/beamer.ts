@@ -908,3 +908,30 @@ export function fuellen(
   const sy = (freiY / 2) * (1 + Math.max(-1, Math.min(1, versatzY)));
   return [sx, sy, sw, sh];
 }
+
+/** Wie der Beamer zu HDMI-CEC steht: an, aus - oder er kennt den Schalter nicht. */
+export interface CecStand {
+  steuerung: boolean | null;
+  einschalten: boolean | null;
+  ausschalten: boolean | null;
+}
+
+/**
+ * Die drei CEC-Schalter des Beamers als lesbare Zeilen (rein, testbar).
+ *
+ * Der Anlass: «Wenn ich die PlayStation einschalte, schaltet sich der
+ * Beamer nicht ein.» Übers Netz geht das nicht, über das HDMI-Kabel
+ * schon - wenn der Beamer darauf hört. Ob er hört, las man bisher nur in
+ * seinem Menü ab; hier steht, was er dem Hub antwortet.
+ */
+export function cecZeilen(stand: CecStand): { label: string; wert: string; gut: boolean | null }[] {
+  const wort = (wert: boolean | null) => (wert === null ? 'kennt der Beamer nicht' : wert ? 'an' : 'aus');
+  return [
+    { label: 'HDMI-Steuerung (CEC)', wert: wort(stand.steuerung), gut: stand.steuerung },
+    { label: 'Geht mit an, wenn eine Quelle einschaltet', wert: wort(stand.einschalten), gut: stand.einschalten },
+    // Weder gut noch schlecht: Dass der Beamer die PlayStation mit
+    // ausschaltet, ist Geschmackssache - der Hub stellt es nicht um.
+    { label: 'Schaltet die Quellen mit aus', wert: wort(stand.ausschalten), gut: null },
+  ];
+}
+

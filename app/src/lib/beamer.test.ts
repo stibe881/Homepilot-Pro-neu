@@ -1,4 +1,5 @@
 import {
+  cecZeilen,
   AnzeigeStand,
   ECKEN_STANDARD,
   EIGEN_PREFIX,
@@ -468,3 +469,16 @@ describe('was die Anzeige leistet', () => {
     }
   });
 });
+
+describe('HDMI-CEC', () => {
+  it('nennt die drei Schalter des Beamers beim Wort', () => {
+    const zeilen = cecZeilen({ steuerung: true, einschalten: false, ausschalten: null });
+    expect(zeilen.map((z) => z.wert)).toEqual(['an', 'aus', 'kennt der Beamer nicht']);
+    expect(zeilen.map((z) => z.gut)).toEqual([true, false, null]);
+  });
+
+  it('wertet «schaltet die Quellen mit aus» nicht - das stellt der Hub auch nicht um', () => {
+    expect(cecZeilen({ steuerung: true, einschalten: true, ausschalten: true })[2].gut).toBeNull();
+  });
+});
+

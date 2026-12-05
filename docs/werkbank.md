@@ -858,8 +858,14 @@ nicht ein.» Aufwand: klein im Hub, der Rest ist Hardware · Hub+App.
 - **Offen - braucht ein Teil im Haus:** der Wecker selbst, ein ESP32 in
   Reichweite des Beamers (Rezept in `docs/beamer.md`, «Einschalten»).
   Ohne ihn bleibt es bei der Fernbedienung.
-- **Offen - «PlayStation an → Beamer an»:** Zuerst HDMI-CEC versuchen
-  (PS5 «One-Touch-Wiedergabe», CEC am Beamer, die Sync Box dazwischen) -
-  das kostet nichts und läuft ohne Hub. Greift das nicht und steht der
-  Wecker, bekommt der Beamer eine Liste «einschalten, wenn eines dieser
-  Geräte angeht»; vorher wäre sie ein Schalter ohne Wirkung.
+- **Gebaut - «PlayStation an → Beamer an» über das HDMI-Kabel:**
+  Nachgefragt mit der Verkabelung (PlayStation und Switch an der Hue
+  Sync Box, die Box am Beamer). Der Hub liest und setzt über ADB die
+  zwei Android-Schalter, mit denen der Beamer auf HDMI-CEC hört und mit
+  angeht - «Beamer einrichten» → «Mit der PlayStation einschalten». Die
+  Karte nennt auch die beiden anderen Stellen (PS5 «One-Touch-
+  Wiedergabe», Firmware der Sync Box).
+- **Offen:** ob der Halo+ die Schalter kennt und ausgeschaltet noch aufs
+  Kabel hört - das zeigt erst der Versuch im Haus. Wenn nicht, braucht
+  es den Wecker, und dann bekommt der Beamer eine Liste «einschalten,
+  wenn eines dieser Geräte angeht».

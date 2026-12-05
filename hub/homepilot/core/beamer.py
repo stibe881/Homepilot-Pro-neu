@@ -172,6 +172,85 @@ def weck_absage(minuten: int, hat_wecker: bool) -> str:
     return f"Der Beamer antwortet nicht - auch nach {minuten} Minuten nicht. {wie}"
 
 
+# ── HDMI-CEC: die Quelle weckt den Beamer ──────────────────────────────
+#
+# «Wenn ich die PlayStation einschalte, schaltet sich der Beamer nicht
+# ein. Ich muss ihn immer selber einschalten.» Verkabelt ist es so:
+# PlayStation und Switch an der Hue Sync Box, die Box am Beamer.
+#
+# Übers Netz kann der Hub den Beamer nicht einschalten (siehe oben). Das
+# HDMI-Kabel kann es: Schaltet eine Quelle ein, sagt sie es über CEC
+# weiter («One Touch Play»), und ein Bildschirm, der darauf hört, geht mit
+# an. Ob er hört, steht in zwei Android-Einstellungen - und die erreicht
+# der Hub über ADB, solange der Beamer läuft. Einmal gesetzt, braucht es
+# den Hub dafür nicht mehr.
+
+#: Was die App nennt → der Schlüssel in den Android-Einstellungen
+#: (Bereich «global», Android TV bis Version 11).
+CEC_SCHLUESSEL = {
+    # HDMI-Steuerung überhaupt.
+    "steuerung": "hdmi_control_enabled",
+    # «Fernseher automatisch einschalten»: geht an, wenn eine Quelle angeht.
+    "einschalten": "hdmi_control_auto_wakeup_enabled",
+    # «Gerät automatisch ausschalten»: nimmt die Quellen mit in den Standby.
+    "ausschalten": "hdmi_control_auto_device_off_enabled",
+}
+
+
+def cec_lesen_befehl() -> str:
+    """Ein Befehl, der alle drei Schalter als ``name=wert`` ausgibt (rein, testbar)."""
+    namen = " ".join(CEC_SCHLUESSEL.values())
+    return f'for k in {namen}; do echo "$k=$(settings get global $k)"; done'
+
+
+def cec_stand(text: str) -> dict[str, bool | None]:
+    """Die Antwort des Beamers als an/aus/unbekannt (rein, testbar).
+
+    ``None`` heisst: Der Beamer kennt diesen Schalter nicht (``null``) -
+    dann führt sein Hersteller CEC anderswo, und der Hub kann es von hier
+    nicht stellen.
+    """
+    werte: dict[str, str] = {}
+    for zeile in str(text or "").splitlines():
+        name, _, wert = zeile.strip().partition("=")
+        werte[name] = wert.strip()
+    return {
+        kurz: (None if werte.get(name) not in ("0", "1") else werte[name] == "1")
+        for kurz, name in CEC_SCHLUESSEL.items()
+    }
+
+
+def cec_befehle() -> list[str]:
+    """Was «einschalten» am Beamer setzt (rein, testbar).
+
+    Nur das Hören und das Mit-Angehen. «Gerät automatisch ausschalten»
+    bleibt, wie es ist: Dass der Beamer beim Ausschalten die PlayStation
+    mitnimmt, ist eine eigene Entscheidung - mitten im Download will man
+    das nicht.
+    """
+    return [
+        f"settings put global {CEC_SCHLUESSEL['steuerung']} 1",
+        f"settings put global {CEC_SCHLUESSEL['einschalten']} 1",
+    ]
+
+
+def cec_satz(stand: dict[str, bool | None]) -> str:
+    """Was der Stand bedeutet, in einem Satz (rein, testbar)."""
+    if stand.get("steuerung") is None and stand.get("einschalten") is None:
+        return (
+            "Der Beamer kennt die üblichen Android-Schalter für HDMI-CEC nicht. Dann steht es in seinem "
+            "eigenen Menü - dort nach «HDMI-CEC» oder «HDMI-Steuerung» suchen."
+        )
+    if stand.get("steuerung") and stand.get("einschalten"):
+        return (
+            "Der Beamer hört auf HDMI-CEC und geht mit an, wenn eine Quelle einschaltet. Bleibt er trotzdem "
+            "aus, liegt es an der Quelle (PS5: «One-Touch-Wiedergabe») oder an der Sync Box dazwischen."
+        )
+    if stand.get("steuerung"):
+        return "HDMI-CEC ist an, aber der Beamer geht nicht mit an, wenn eine Quelle einschaltet."
+    return "HDMI-CEC ist am Beamer aus - eine Quelle kann ihn so nicht wecken."
+
+
 def einstellungen_lesen(roh: Any) -> dict[str, Any]:
     """Die Einstellungen des Beamers, vollständig und bereinigt (rein, testbar).
 
