@@ -147,6 +147,15 @@ describe('deviceKindIcon', () => {
     });
   });
 
+  it('nennt die Hue Sync Box ein Lichtspiel, keine Steckdose', () => {
+    // Punkt 754: Für den Hub ist sie ein Schalter - im Zimmer stand sie
+    // darum unter «Schalter / Steckdose».
+    const box = geraet({ kind: 'switch', commands: ['turn_on', 'turn_off', 'select_input'] });
+    expect(deviceKindLabel(box)).toBe('Lichtspiel');
+    expect(deviceKindIcon(box)).toBe('color-filter-outline');
+    expect(deviceKindLabel(geraet({ kind: 'switch', commands: ['turn_on'] }))).toBe('Schalter / Steckdose');
+  });
+
   it('hat für jede Art ein Symbol', () => {
     const arten = ['light', 'switch', 'binary_sensor', 'sensor', 'cover', 'lock',
                    'vacuum', 'camera', 'button', 'alarm', 'alert', 'appliance',

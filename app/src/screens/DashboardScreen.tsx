@@ -2400,8 +2400,12 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
       // gedämpft und mit «Stand 17:42» (Punkt 271, lib/altwert.ts).
       verbunden={status === 'connected'}
       onToggleUngezaehlt={() => setUngezaehlt(toggleIn(ungezaehlt, entity.id))}
-      rooms={editing ? roomOrder : undefined}
-      onSetRoom={editing ? (zimmer) => setEntityRoom(entity.id, zimmer) : undefined}
+      // Nicht nur im Anpassen-Modus (Punkt 754): Der lange Druck bietet
+      // «In anderen Raum» gerade ausserhalb an - und ohne Raumliste
+      // öffnete der Eintrag ein Blatt, das nie gezeichnet wurde. Der
+      // Tipp tat schlicht nichts.
+      rooms={darfAnpassen ? roomOrder : undefined}
+      onSetRoom={darfAnpassen ? (zimmer) => setEntityRoom(entity.id, zimmer) : undefined}
       onRename={
         // Nicht mehr nur im Anpassen-Modus: Ausserhalb hängt daran der
         // lange Druck auf die Kachel.

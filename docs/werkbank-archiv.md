@@ -9106,3 +9106,32 @@ Dazu zwei Dinge, die den Prüflauf je nach Tageszeit und Last rot machten:
   dort, und nativ tragen sie einen `hitSlop` bis 44 Punkte.
 
 Stellen: `hub/homepilot/integrations/homematic.py`, `hub/tests/test_homematic.py`, `hub/tests/test_wirkung.py`, `app/src/components/TagesZeile.tsx`, `scripts/probe.mjs`
+
+### 754. Die Kachel der Sync Box sagt, was sie ist – und «In anderen Raum» tut wieder etwas ✓ erledigt
+
+Gemeldet mit Bild: «Die Karte gibt für mich keinen Sinn, wie sie
+aufgebaut ist.» Von oben nach unten stand dort gross «Aus», klein
+«Playstation», eine Pille «Eingang und Modus», dann der Name «Hue Sync
+Büro» und zuletzt «Schalter / Steckdose» – unter einer Überschrift, die
+ebenfalls «Schalter / Steckdose» hiess. Jede Zeile hatte ihren Grund
+(die Box ist für den Hub ein Schalter, der Name steht im gemeinsamen
+Kartenfuss, die Pille kam mit Punkt 751 dazu, weil der lange Druck
+niemand fand), zusammen las es sich aber, als sei die PlayStation aus
+und das Ganze eine Steckdose.
+
+- **Name oben, eine Zeile darunter, Knopf rechts.** «Hue Sync Büro» /
+  «Lichtspiel aus · Playstation» bzw. «Spiel · Playstation». Das Wort
+  «Lichtspiel» steht dabei, sobald es aus ist: Aus ist das Lichtspiel,
+  nicht die Konsole (`syncKachelZeile` in `lib/syncbox.ts`).
+- **Die Fläche öffnet das Blatt.** Ein Chevron sagt es; die Pille
+  «Eingang und Modus» entfällt. Hinter dem langen Druck liegt der Weg
+  damit weiterhin nicht – er ist der Tipp auf die Kachel.
+- **Sie heisst «Lichtspiel»**, nicht «Schalter / Steckdose»
+  (`deviceKindLabel`, `deviceKindIcon`), und steht im Zimmer unter
+  dieser Überschrift.
+- **«In anderen Raum» im Menü des langen Drucks tat nichts.** Der
+  Eintrag öffnete das Raumblatt, aber die Kachel bekam die Raumliste nur
+  im Anpassen-Modus – und dort gibt es das Menü nicht. Die Liste kommt
+  jetzt immer mit, wenn man anpassen darf.
+
+Stellen: `app/src/components/EntityCard.tsx`, `app/src/components/entity/stil.ts`, `app/src/lib/syncbox.ts`, `app/src/lib/geraeteart.ts`, `app/src/screens/DashboardScreen.tsx`

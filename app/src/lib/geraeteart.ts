@@ -17,6 +17,7 @@
  */
 import type { Entity } from '../api/types';
 import { istPlaystation } from './playstation';
+import { istSyncBox } from './syncbox';
 import type { Symbolname } from './symbole';
 
 /**
@@ -116,6 +117,10 @@ export function deviceKindLabel(entity: Entity): string {
       // Merker der Helfer-Integration: kein Gerät, sondern ein Schalter
       // ohne Draht, den Abläufe untereinander benutzen.
       if (entity.integration === 'helpers') return 'Merker';
+      // Die Hue Sync Box (Punkt 754): Für den Hub ein Schalter, weil ihr
+      // Lichtspiel an und aus geht - eine Steckdose ist sie nicht, und
+      // unter «Schalter / Steckdose» suchte sie im Zimmer niemand.
+      if (Array.isArray(entity.commands) && istSyncBox(entity)) return 'Lichtspiel';
       return 'Schalter / Steckdose';
 
     case 'binary_sensor':
@@ -217,7 +222,9 @@ export function deviceKindIcon(entity: Entity): Symbolname {
     case 'light':
       return entity.integration === 'group' ? 'bulb' : 'bulb-outline';
     case 'switch':
-      return entity.integration === 'helpers' ? 'flag-outline' : 'flash-outline';
+      if (entity.integration === 'helpers') return 'flag-outline';
+      if (Array.isArray(entity.commands) && istSyncBox(entity)) return 'color-filter-outline';
+      return 'flash-outline';
     case 'binary_sensor':
       if (deviceClass === 'motion' || deviceClass === 'presence') return 'walk-outline';
       if (deviceClass === 'occupancy') return 'walk-outline';
