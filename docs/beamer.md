@@ -439,8 +439,8 @@ auf seinen Ruf an. Der Ruf selbst (die 31 Bytes, die Reihenfolge der
 Aufrufe) ist aus dem Projekt oben übernommen. Dort ist auch von Beamern
 die Rede, deren Kennwert einen Zähler enthält, der sich mit jedem Druck
 ändert - ginge der Halo+ eines Tages nicht mehr an, wäre neu anlernen
-der erste Versuch. **Noch nicht geprüft:** der Weg über den Hub
-(«Wecker testen», PlayStation an → Beamer an).
+der erste Versuch. Auch der Weg über den Hub geht («Wecker testen»,
+PlayStation an → Beamer an).
 
 Die Regeln fürs Wecken beim Start einer Szene stehen in `core/beamer.py`
 (`weck_hinweis`, `weck_absage`, `weck_adresse_lesen`), der Ablauf in
@@ -535,9 +535,6 @@ Zum Ansehen ohne Hub-Zustand: `#/beamer-display?szene=kamin` (auch
   Im Standby trennt er sein WLAN, nach dem Wecken braucht es Sekunden,
   und was sofort nachsieht, findet keines. Welche App sie zeigt und ob
   sich das am Beamer abstellen lässt, ist offen.
-- **Der Weg über den Hub zum Wecker** (siehe «Einschalten»): Anlernen
-  und Wecken am Taster des ATOM U gehen (5. Dezember); dass der Hub ihn
-  anstösst, wenn die PlayStation angeht, ist im Haus noch nicht gesehen.
 - **Wechselt er nach dem Wecken auf die PlayStation?** Offen. Mit CEC
   sollte er beim Hochfahren fragen, wer gerade sendet; tut er es nicht,
   bekommt das Wecken durch ein Gerät einen Befehl «danach auf HDMI».

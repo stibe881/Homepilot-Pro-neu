@@ -26,7 +26,7 @@ vorkommt, prüft `scripts/werkbank.py` (und mit ihr der Prüflauf).
 | Abläufe | 9 | 468, 469, 697, 699, 701, 702, 703, 705, 706 |
 | Push-Benachrichtigungen | 12 | 473, 474, 476, 707, 708, 709, 710, 711, 713, 714, 715, 716 |
 | Alarmanlage | 7 | 483, 717, 718, 719, 721, 723, 725 |
-| Selbst gewählt | 26 | 492, 493, 494, 496, 499, 500, 501, 502, 726, 727, 728, 729, 730, 731, 732, 733, 735, 736, 737, 738, 739, 748, 749, 750, 751, 753 |
+| Selbst gewählt | 25 | 492, 493, 494, 496, 499, 500, 501, 502, 726, 727, 728, 729, 730, 731, 732, 733, 735, 736, 737, 738, 739, 748, 749, 750, 751 |
 | Aus früheren Runden | 4 | 223, 237, 268, 353 |
 | Nützlich im Alltag | 1 | 588 |
 | App und Hub | 1 | 589 |
@@ -843,40 +843,3 @@ HDMI-Kanäle wechseln usw.» Aufwand: mittel · Hub+App.
   welcher Antwort, zeigt erst der nächste Versuch. Die Wörter für den
   Bridge-Zustand (`busy`, `invalidgroup` …) stammen aus der
   Schnittstellenbeschreibung, nicht aus einer Messung.
-
-**753. Der Beamer schaltet sich nicht ein.** Gemeldet: «Wenn ich bei
-Beamer ein Video abspiele, z. B. Aquarium, schaltet sich der Beamer nicht
-ein. Auch wenn ich die PlayStation einschalte, schaltet sich der Beamer
-nicht ein.» Aufwand: klein im Hub, der Rest ist Hardware · Hub+App.
-
-- **Die Ursache:** Ein ausgeschalteter XGIMI ist nicht im Netz. Der Hub
-  weckte mit Wake-on-LAN und über ADB - beides kommt nicht an. Er hört
-  dann nur auf das Bluetooth-Signal seiner Fernbedienung, und der
-  Rechner des Hubs hat kein Bluetooth (`docker01` ist eine VM).
-- **Gebaut:** Der Hub gibt nicht mehr nach 45 Sekunden mit «antwortet
-  nicht» auf. Nach zehn Sekunden steht in der App, was zu tun ist («mit
-  der Fernbedienung einschalten»), und er wartet bis zu fünf Minuten -
-  sobald der Beamer läuft, beginnt die Szene von selbst. Dazu ein Feld
-  «Adresse eines Bluetooth-Weckers»: Der Hub ruft sie beim Start auf und
-  wiederholt es, solange der Beamer schweigt (`weck_adresse`,
-  `_wecksignal` in `core/beamerdienst.py`).
-- **Gebaut - «PlayStation an → Beamer an» über das HDMI-Kabel:**
-  Nachgefragt mit der Verkabelung (PlayStation und Switch an der Hue
-  Sync Box, die Box am Beamer). Der Hub liest und setzt über ADB die
-  zwei Android-Schalter, mit denen der Beamer auf HDMI-CEC hört und mit
-  angeht - «Beamer einrichten» → «Mit der PlayStation einschalten». Die
-  Karte nennt auch die beiden anderen Stellen (PS5 «One-Touch-
-  Wiedergabe», Firmware der Sync Box).
-- **Ausprobiert, geht nicht:** Alle Schalter standen richtig, die
-  PlayStation war über das Kabel am Beamer zu sehen - «der Beamer bleibt
-  aus». Ausgeschaltet hört der Halo+ nicht aufs HDMI-Kabel.
-- **Gebaut - der Hub sieht zu:** eine Liste «geht eines dieser Geräte
-  an, weckt der Hub den Beamer» (`weck_geraete`, `_aufwecken`), «Wecker
-  testen», und die Vorlage für den Wecker selbst: ein M5Stack ATOM U,
-  der die Fernbedienung von sich aus anlernt
-  (`deploy/esphome/xgimi-wecker.yaml`, Anleitung in `docs/beamer.md`).
-- **Im Haus geprüft:** Der ATOM U lernt die Fernbedienung, und der
-  ausgeschaltete Halo+ geht auf seinen Ruf an.
-- **Offen - nur am Gerät zu prüfen:** der Weg über den Hub (PlayStation
-  an → Beamer an), und ob der Beamer danach von selbst auf die
-  PlayStation wechselt.
