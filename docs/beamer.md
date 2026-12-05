@@ -373,8 +373,10 @@ Der Rechner des Hubs hat kein Bluetooth (`docker01` ist eine VM, siehe
    darunter «geht nicht mit an»; beides war falsch. Die Karte zeigt
    seither auch, welche Geräte sich über das Kabel beim Beamer gemeldet
    haben (`dumpsys hdmi_control`, `cec_auskunft`): Steht die PlayStation
-   nicht darin, endet CEC an der Sync Box. **Nicht geprüft:** ob er
-   ausgeschaltet überhaupt noch aufs Kabel hört. Tut er es
+   nicht darin, endet CEC an der Sync Box. Am Halo+ gesehen (5. Dezember, nach
+   «Am Beamer einschalten»): beide Schalter an, über das Kabel gemeldet
+   «PlayStation 5» - die Sync Box reicht CEC also durch. **Nicht
+   geprüft:** ob er ausgeschaltet überhaupt noch aufs Kabel hört. Tut er es
    nicht, bleibt der Wecker (Punkt 2). Von einem anderen XGIMI wird
    berichtet, dass er so angeht, aber nicht von selbst auf den
    HDMI-Eingang wechselt.

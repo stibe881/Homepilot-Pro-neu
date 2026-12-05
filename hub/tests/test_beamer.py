@@ -411,6 +411,12 @@ def test_the_projector_tells_which_devices_reached_it_over_the_cable():
     )
     auskunft = beamer.cec_auskunft(dump)
     assert auskunft["geraete"] == ["PlayStation 5", "Nintendo Switch"]
+    # Der Beamer selbst (Adresse 0) zählt nicht mit - so stand es am Halo+ im Haus.
+    selbst = (
+        "  CEC: logical_address: 0x00 device_type: 0 vendor_id: 1 display_name: XGIMI HALO+ "
+        "power_status: 0 physical_address: 0x0000 port_id: 0\n" + dump
+    )
+    assert beamer.cec_auskunft(selbst)["geraete"] == ["PlayStation 5", "Nintendo Switch"]
     assert auskunft["auto_wecken"] is False
     assert auskunft["zeilen"][0] == "mHdmiControlEnabled: true"
     # Eine Ausgabe in fremder Form: nichts erkannt, aber lesbar weitergereicht.

@@ -250,10 +250,16 @@ def cec_auskunft(dump: str) -> dict[str, Any]:
     text = str(dump or "")
     wecken = _CEC_WECKEN.search(text)
     namen: list[str] = []
-    for name in _CEC_NAME.findall(text):
-        sauber = name.strip()
-        if sauber and sauber not in namen:
-            namen.append(sauber)
+    for zeile in text.splitlines():
+        # Adresse 0 ist der Bildschirm selbst. Am Halo+ im Haus stand er
+        # mit in der Liste («XGIMI HALO+, PlayStation 5») - gefragt ist
+        # aber, wer sich bei ihm gemeldet hat.
+        if re.search(r"logical_address:\s*0x0?0\b", zeile):
+            continue
+        for name in _CEC_NAME.findall(zeile):
+            sauber = name.strip()
+            if sauber and sauber not in namen:
+                namen.append(sauber)
     return {
         "auto_wecken": (wecken.group(1).lower() == "true") if wecken else None,
         "geraete": namen,
