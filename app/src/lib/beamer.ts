@@ -909,7 +909,7 @@ export function fuellen(
   return [sx, sy, sw, sh];
 }
 
-/** Wie der Beamer zu HDMI-CEC steht: an, aus - oder er kennt den Schalter nicht. */
+/** Wie der Beamer zu HDMI-CEC steht: an, aus - oder nie gestellt (`null`). */
 export interface CecStand {
   steuerung: boolean | null;
   einschalten: boolean | null;
@@ -925,13 +925,51 @@ export interface CecStand {
  * seinem Menü ab; hier steht, was er dem Hub antwortet.
  */
 export function cecZeilen(stand: CecStand): { label: string; wert: string; gut: boolean | null }[] {
-  const wort = (wert: boolean | null) => (wert === null ? 'kennt der Beamer nicht' : wert ? 'an' : 'aus');
+  // `null` heisst «nie gestellt», nicht «gibt es nicht»: Dann gilt die
+  // Vorgabe des Beamers. Die erste Fassung schrieb «kennt der Beamer
+  // nicht» - am Halo+ im Haus stand genau der wichtige Schalter so da.
+  const wort = (wert: boolean | null) => (wert === null ? 'nicht gestellt (Vorgabe gilt)' : wert ? 'an' : 'aus');
   return [
     { label: 'HDMI-Steuerung (CEC)', wert: wort(stand.steuerung), gut: stand.steuerung },
-    { label: 'Geht mit an, wenn eine Quelle einschaltet', wert: wort(stand.einschalten), gut: stand.einschalten },
+    {
+      label: 'Geht mit an, wenn eine Quelle einschaltet',
+      wert: wort(stand.einschalten),
+      // Nicht gestellt ist kein Mangel - nur nichts, worauf man sich verlässt.
+      gut: stand.einschalten === false ? false : stand.einschalten,
+    },
     // Weder gut noch schlecht: Dass der Beamer die PlayStation mit
     // ausschaltet, ist Geschmackssache - der Hub stellt es nicht um.
     { label: 'Schaltet die Quellen mit aus', wert: wort(stand.ausschalten), gut: null },
   ];
+}
+
+/** Was der Beamer selbst über sein HDMI-CEC sagt. */
+export interface CecKabel {
+  /** Geht er mit an? So, wie er es selbst führt - oder unbekannt. */
+  auto_wecken: boolean | null;
+  /** Die Geräte, die sich über das Kabel bei ihm gemeldet haben. */
+  geraete: string[];
+  /** Der rohe Ausschnitt, falls nichts erkannt wurde. */
+  zeilen: string[];
+}
+
+/**
+ * Was am HDMI-Kabel beim Beamer ankommt, in einem Satz (rein, testbar).
+ *
+ * Die Schalter sagen, ob der Beamer hören würde. Ob überhaupt etwas zu
+ * hören ist, sagt diese Liste: PlayStation und Switch hängen an der Hue
+ * Sync Box, und nur was die Box durchreicht, erreicht den Beamer.
+ */
+export function cecKabelSatz(kabel: CecKabel | undefined): string {
+  if (!kabel || (kabel.geraete.length === 0 && kabel.zeilen.length === 0)) {
+    return 'Welche Geräte er am Kabel sieht, gibt dieser Beamer nicht preis.';
+  }
+  if (kabel.geraete.length === 0) {
+    return (
+      'Über das HDMI-Kabel hat sich beim Beamer kein Gerät gemeldet. Läuft die PlayStation gerade, ' +
+      'reicht die Sync Box das Signal nicht durch - dann kann sie den Beamer über dieses Kabel nicht wecken.'
+    );
+  }
+  return `Über das HDMI-Kabel gemeldet: ${kabel.geraete.join(', ')}. Das Signal kommt also beim Beamer an.`;
 }
 

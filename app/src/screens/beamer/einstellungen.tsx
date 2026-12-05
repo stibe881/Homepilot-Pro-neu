@@ -4,7 +4,7 @@ import { Pressable, Switch, Text, TextInput, View } from 'react-native';
 
 import { HubClient } from '../../api/client';
 import { Card } from '../../components/Card';
-import { BILDPROFILE, BeamerSicht, Bildprofil, CecStand, cecZeilen } from '../../lib/beamer';
+import { BILDPROFILE, BeamerSicht, Bildprofil, CecKabel, CecStand, cecKabelSatz, cecZeilen } from '../../lib/beamer';
 import { Colors } from '../../theme';
 import { Stile } from './stil';
 
@@ -72,7 +72,7 @@ export function BeamerEinstellungen({
   const [laeuft, setLaeuft] = useState(false);
   const [vorn, setVorn] = useState<string | null>(null);
   const [funde, setFunde] = useState<Fund[] | null>(null);
-  const [cec, setCec] = useState<{ stand: CecStand; satz: string } | null>(null);
+  const [cec, setCec] = useState<{ stand: CecStand; satz: string; kabel?: CecKabel } | null>(null);
   const meldung = (err: unknown) => (err instanceof Error ? err.message : 'Das hat nicht geklappt.');
 
   const koerper = () => ({
@@ -131,8 +131,8 @@ export function BeamerEinstellungen({
   const cecHolen = (einschalten: boolean) =>
     aufruf(async () => {
       const antwort = einschalten
-        ? await client.post<{ stand: CecStand; satz: string }>('/api/beamer/cec', {}, { still: true, timeout: 45_000 })
-        : await client.get<{ stand: CecStand; satz: string }>('/api/beamer/cec', { still: true, timeout: 45_000 });
+        ? await client.post<{ stand: CecStand; satz: string; kabel?: CecKabel }>('/api/beamer/cec', {}, { still: true, timeout: 45_000 })
+        : await client.get<{ stand: CecStand; satz: string; kabel?: CecKabel }>('/api/beamer/cec', { still: true, timeout: 45_000 });
       setCec(antwort);
     });
 
@@ -281,7 +281,7 @@ export function BeamerEinstellungen({
         </Text>
         <Text style={styles.text}>1. Der Beamer hört darauf</Text>
         <Text style={styles.klein}>
-          Das prüft und stellt der Hub - der Beamer muss dazu gerade laufen.
+          Das prüft und stellt der Hub - der Beamer muss dazu gerade laufen, am besten auch die PlayStation.
         </Text>
         {knopf('Am Beamer prüfen', 'pulse-outline', () => void cecHolen(false))}
         {cec ? (
@@ -302,9 +302,19 @@ export function BeamerEinstellungen({
             <Text style={styles.klein} accessibilityLiveRegion="polite">
               {cec.satz}
             </Text>
+            {/* Die Schalter sagen, ob er hören würde - das hier, ob
+                etwas ankommt. Dafür die PlayStation vorher einschalten. */}
+            <Text style={styles.klein}>{cecKabelSatz(cec.kabel)}</Text>
+            {cec.kabel && cec.kabel.geraete.length === 0 && cec.kabel.zeilen.length > 0 ? (
+              <Text style={[styles.klein, { color: colors.inkFaint }]} selectable>
+                {cec.kabel.zeilen.slice(0, 12).join('\n')}
+              </Text>
+            ) : null}
           </View>
         ) : null}
-        {cec && !(cec.stand.steuerung && cec.stand.einschalten) && cec.stand.steuerung !== null
+        {/* Auch bei «nicht gestellt»: Festschreiben schadet nie, und dann
+            hängt es nicht mehr an einer Vorgabe, die niemand kennt. */}
+        {cec && !(cec.stand.steuerung && cec.stand.einschalten)
           ? knopf('Am Beamer einschalten', 'power-outline', () => void cecHolen(true))
           : null}
         <Text style={styles.text}>2. Die PlayStation sagt es weiter</Text>

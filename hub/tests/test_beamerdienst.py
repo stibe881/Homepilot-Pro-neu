@@ -37,6 +37,8 @@ class Pappbeamer:
         self.fokus = FOKUS_ANZEIGE
         #: Die Android-Einstellungen im Bereich «global» (für HDMI-CEC).
         self.global_: dict[str, str] = {}
+        #: Was `dumpsys hdmi_control` antwortet.
+        self.cec_dump = ""
 
     async def shell(self, befehl: str) -> str:
         if self.aus:
@@ -49,6 +51,8 @@ class Pappbeamer:
             return "\n".join(
                 f"{name}={self.global_.get(name, 'null')}" for name in beamer.CEC_SCHLUESSEL.values()
             )
+        if befehl.startswith("dumpsys hdmi_control"):
+            return self.cec_dump
         return self.fokus if befehl.startswith("dumpsys") else ""
 
     async def schliessen(self) -> None:
@@ -185,11 +189,33 @@ async def test_a_waker_that_does_not_answer_is_named_instead_of_waited_for(diens
 async def test_the_hub_reads_whether_the_projector_listens_to_hdmi_cec(dienst):
     dienst.einstellungen_setzen(EINST)
     dienst.pappe.global_ = {"hdmi_control_enabled": "1", "hdmi_control_auto_wakeup_enabled": "0"}
+    dienst.pappe.cec_dump = (
+        "mHdmiControlEnabled: true\n  mAutoWakeup: true\n"
+        "  CEC: logical_address: 0x04 device_type: 4 vendor_id: 524486 display_name: PlayStation 5 "
+        "power_status: 0 physical_address: 0x1000 port_id: 1\n"
+    )
     stand = await dienst.cec()
     assert stand["stand"] == {"steuerung": True, "einschalten": False, "ausschalten": None}
     assert "geht nicht mit an" in stand["satz"]
+    # Und was am Kabel ankommt: Die PlayStation hat sich über die Sync Box gemeldet.
+    assert stand["kabel"]["geraete"] == ["PlayStation 5"] and stand["kabel"]["auto_wecken"] is True
     # Nur gelesen: Nichts am Beamer wurde gestellt.
     assert not any(b.startswith("settings put") for b in dienst.pappe.befehle)
+
+
+async def test_a_switch_nobody_ever_set_is_reported_as_default_not_as_off(dienst):
+    """So stand es am Halo+ im Haus: «mit angehen» war nie gestellt.
+
+    Die erste Fassung schrieb dazu «kennt der Beamer nicht» und darunter
+    «geht nicht mit an» - beides falsch: ``null`` heisst, die Vorgabe gilt.
+    """
+    dienst.einstellungen_setzen(EINST)
+    dienst.pappe.global_ = {"hdmi_control_enabled": "1", "hdmi_control_auto_device_off_enabled": "0"}
+    stand = await dienst.cec()
+    assert stand["stand"] == {"steuerung": True, "einschalten": None, "ausschalten": False}
+    assert "Vorgabe" in stand["satz"] and "geht nicht mit an" not in stand["satz"]
+    # Ohne Auskunft vom Beamer bleibt die Liste leer statt zu stolpern.
+    assert stand["kabel"] == {"auto_wecken": None, "geraete": [], "zeilen": []}
 
 
 async def test_switching_cec_on_sets_listening_and_waking_and_leaves_auto_off_alone(dienst):

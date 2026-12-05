@@ -694,7 +694,14 @@ class Beamerdienst:
         if einschalten:
             await self._befehle(beamer.cec_befehle())
         stand = beamer.cec_stand(await self._shell(beamer.cec_lesen_befehl()))
-        return {"stand": stand, "satz": beamer.cec_satz(stand)}
+        # Was der Beamer selbst über sein CEC sagt. Eine Beigabe: Kennt er
+        # den Befehl nicht, bleibt die Auskunft leer und die Schalter
+        # oben stehen trotzdem da.
+        try:
+            kabel = beamer.cec_auskunft(await self._shell(beamer.CEC_AUSKUNFT_BEFEHL))
+        except HomePilotError:
+            kabel = beamer.cec_auskunft("")
+        return {"stand": stand, "satz": beamer.cec_satz(stand), "kabel": kabel}
 
     async def _abbild(self) -> dict[str, str]:
         """Alle Android-Einstellungen des Beamers, je Bereich als Text."""

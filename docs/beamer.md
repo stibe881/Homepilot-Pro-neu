@@ -366,8 +366,15 @@ Der Rechner des Hubs hat kein Bluetooth (`docker01` ist eine VM, siehe
    - **Die Sync Box reicht es durch** - mit aktueller Firmware; ältere
      gaben das Einschalten nicht verlässlich weiter.
 
-   Am Halo+ **nicht geprüft**: ob er die beiden Schalter kennt, und vor
-   allem, ob er ausgeschaltet überhaupt noch aufs Kabel hört. Tut er es
+   Am Halo+ gelesen (5. Dezember): `hdmi_control_enabled` = 1,
+   «ausschalten» = 0, «mit angehen» **nie gestellt** (`null`) - dann
+   gilt die Vorgabe des Systems, bei Android «ja». Die erste Fassung
+   der Karte las `null` als «kennt der Beamer nicht» und schrieb
+   darunter «geht nicht mit an»; beides war falsch. Die Karte zeigt
+   seither auch, welche Geräte sich über das Kabel beim Beamer gemeldet
+   haben (`dumpsys hdmi_control`, `cec_auskunft`): Steht die PlayStation
+   nicht darin, endet CEC an der Sync Box. **Nicht geprüft:** ob er
+   ausgeschaltet überhaupt noch aufs Kabel hört. Tut er es
    nicht, bleibt der Wecker (Punkt 2). Von einem anderen XGIMI wird
    berichtet, dass er so angeht, aber nicht von selbst auf den
    HDMI-Eingang wechselt.
@@ -436,6 +443,13 @@ Zum Ansehen ohne Hub-Zustand: `#/beamer-display?szene=kamin` (auch
 - **Bildrate.** Im Browser am Rechner laufen alle acht Szenen mit 52 bis
   61 Bildern pro Sekunde. Der Halo+ hat einen schwächeren Chip; ob er 60
   hält oder die Auflösung zurücknimmt, zeigt erst das Gerät.
+- **«WLAN nicht verbunden» nach dem Einschalten.** Gemeldet am
+  5. Dezember: Die Meldung kommt meist, wenn der Beamer eine Weile im
+  Standby war, obwohl das WLAN danach steht. Sie stammt vom Beamer, nicht
+  von HomePilot (hier gibt es den Satz nicht) - und sie passt zum Bild:
+  Im Standby trennt er sein WLAN, nach dem Wecken braucht es Sekunden,
+  und was sofort nachsieht, findet keines. Welche App sie zeigt und ob
+  sich das am Beamer abstellen lässt, ist offen.
 - **Der Bluetooth-Wecker** (siehe «Einschalten»): ob der Halo+ auf das
   nachgemachte Signal der Fernbedienung hört. Dass er ausgeschaltet
   weder auf ADB noch auf Wake-on-LAN antwortet, hat sich am 5. Dezember

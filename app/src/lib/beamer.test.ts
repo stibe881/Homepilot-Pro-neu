@@ -1,4 +1,5 @@
 import {
+  cecKabelSatz,
   cecZeilen,
   AnzeigeStand,
   ECKEN_STANDARD,
@@ -473,12 +474,32 @@ describe('was die Anzeige leistet', () => {
 describe('HDMI-CEC', () => {
   it('nennt die drei Schalter des Beamers beim Wort', () => {
     const zeilen = cecZeilen({ steuerung: true, einschalten: false, ausschalten: null });
-    expect(zeilen.map((z) => z.wert)).toEqual(['an', 'aus', 'kennt der Beamer nicht']);
+    expect(zeilen.map((z) => z.wert)).toEqual(['an', 'aus', 'nicht gestellt (Vorgabe gilt)']);
     expect(zeilen.map((z) => z.gut)).toEqual([true, false, null]);
+  });
+
+  it('nennt einen nie gestellten Schalter nicht «aus» und nicht «unbekannt»', () => {
+    // So stand es am Halo+ im Haus: «mit angehen» war nie gestellt, und
+    // die erste Fassung schrieb «kennt der Beamer nicht».
+    const [, einschalten] = cecZeilen({ steuerung: true, einschalten: null, ausschalten: false });
+    expect(einschalten.wert).toBe('nicht gestellt (Vorgabe gilt)');
+    expect(einschalten.gut).toBeNull();
   });
 
   it('wertet «schaltet die Quellen mit aus» nicht - das stellt der Hub auch nicht um', () => {
     expect(cecZeilen({ steuerung: true, einschalten: true, ausschalten: true })[2].gut).toBeNull();
   });
-});
 
+  it('sagt, ob das Signal der PlayStation überhaupt beim Beamer ankommt', () => {
+    expect(cecKabelSatz({ auto_wecken: true, geraete: ['PlayStation 5'], zeilen: ['x'] })).toContain(
+      'gemeldet: PlayStation 5'
+    );
+    // Der Beamer antwortet, nennt aber kein Gerät: CEC endet an der Sync Box.
+    expect(cecKabelSatz({ auto_wecken: null, geraete: [], zeilen: ['mHdmiControlEnabled: true'] })).toContain(
+      'reicht die Sync Box das Signal nicht durch'
+    );
+    // Gar keine Auskunft (alter Hub, fremder Beamer): kein Urteil.
+    expect(cecKabelSatz(undefined)).toContain('gibt dieser Beamer nicht preis');
+    expect(cecKabelSatz({ auto_wecken: null, geraete: [], zeilen: [] })).toContain('nicht preis');
+  });
+});

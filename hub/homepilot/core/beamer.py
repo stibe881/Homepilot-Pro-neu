@@ -204,11 +204,14 @@ def cec_lesen_befehl() -> str:
 
 
 def cec_stand(text: str) -> dict[str, bool | None]:
-    """Die Antwort des Beamers als an/aus/unbekannt (rein, testbar).
+    """Die Antwort des Beamers als an/aus/nicht gestellt (rein, testbar).
 
-    ``None`` heisst: Der Beamer kennt diesen Schalter nicht (``null``) -
-    dann führt sein Hersteller CEC anderswo, und der Hub kann es von hier
-    nicht stellen.
+    ``None`` heisst **nicht gestellt**, nicht «gibt es nicht»: ``settings
+    get`` antwortet ``null`` für jeden Schlüssel, den noch niemand
+    geschrieben hat, und dann gilt die Vorgabe des Systems. Die erste
+    Fassung nannte das «kennt der Beamer nicht» - am Halo+ im Haus stand
+    genau der wichtige Schalter (mit angehen) so da, und der Satz darunter
+    behauptete, er gehe nicht mit an. Bei Android ist die Vorgabe: ja.
     """
     werte: dict[str, str] = {}
     for zeile in str(text or "").splitlines():
@@ -217,6 +220,44 @@ def cec_stand(text: str) -> dict[str, bool | None]:
     return {
         kurz: (None if werte.get(name) not in ("0", "1") else werte[name] == "1")
         for kurz, name in CEC_SCHLUESSEL.items()
+    }
+
+
+#: Was der Beamer selbst über sein HDMI-CEC sagt - nur die Zeilen, die
+#: für «wer weckt wen» zählen.
+CEC_AUSKUNFT_BEFEHL = (
+    "dumpsys hdmi_control | grep -iE "
+    "'wake|display_name|mHdmiControlEnabled|logical_address|mActiveSource|power_status' | head -40"
+)
+_CEC_NAME = re.compile(r"display_name:\s*(.*?)\s+(?:power_status|physical_address|port_id)\b")
+_CEC_WECKEN = re.compile(r"mAutoWakeup:\s*(true|false)", re.IGNORECASE)
+
+
+def cec_auskunft(dump: str) -> dict[str, Any]:
+    """Was der Beamer am HDMI-Kabel sieht (rein, testbar).
+
+    Die Schalter sagen, ob der Beamer hören *würde*. Ob überhaupt etwas
+    bei ihm ankommt, sagt die Liste der Geräte, die sich über CEC bei ihm
+    gemeldet haben: Steht die PlayStation darin, reicht die Sync Box das
+    Signal durch. Steht nichts darin, endet CEC an der Box - dann kann
+    die PlayStation den Beamer über dieses Kabel nicht wecken, wie auch
+    immer er eingestellt ist.
+
+    ``zeilen`` ist der rohe Ausschnitt: Die Ausgabe sieht je nach
+    Hersteller anders aus, und was hier nicht erkannt wird, soll man
+    wenigstens lesen können.
+    """
+    text = str(dump or "")
+    wecken = _CEC_WECKEN.search(text)
+    namen: list[str] = []
+    for name in _CEC_NAME.findall(text):
+        sauber = name.strip()
+        if sauber and sauber not in namen:
+            namen.append(sauber)
+    return {
+        "auto_wecken": (wecken.group(1).lower() == "true") if wecken else None,
+        "geraete": namen,
+        "zeilen": [zeile.strip()[:160] for zeile in text.splitlines() if zeile.strip()][:25],
     }
 
 
@@ -236,19 +277,21 @@ def cec_befehle() -> list[str]:
 
 def cec_satz(stand: dict[str, bool | None]) -> str:
     """Was der Stand bedeutet, in einem Satz (rein, testbar)."""
-    if stand.get("steuerung") is None and stand.get("einschalten") is None:
-        return (
-            "Der Beamer kennt die üblichen Android-Schalter für HDMI-CEC nicht. Dann steht es in seinem "
-            "eigenen Menü - dort nach «HDMI-CEC» oder «HDMI-Steuerung» suchen."
-        )
-    if stand.get("steuerung") and stand.get("einschalten"):
+    steuerung, einschalten = stand.get("steuerung"), stand.get("einschalten")
+    if steuerung is False:
+        return "HDMI-CEC ist am Beamer aus - eine Quelle kann ihn so nicht wecken."
+    if einschalten is False:
+        return "HDMI-CEC ist an, aber der Beamer geht nicht mit an, wenn eine Quelle einschaltet."
+    if steuerung and einschalten:
         return (
             "Der Beamer hört auf HDMI-CEC und geht mit an, wenn eine Quelle einschaltet. Bleibt er trotzdem "
-            "aus, liegt es an der Quelle (PS5: «One-Touch-Wiedergabe») oder an der Sync Box dazwischen."
+            "aus, kommt das Signal nicht bei ihm an (die Sync Box dazwischen) - oder er hört ausgeschaltet "
+            "nicht aufs Kabel."
         )
-    if stand.get("steuerung"):
-        return "HDMI-CEC ist an, aber der Beamer geht nicht mit an, wenn eine Quelle einschaltet."
-    return "HDMI-CEC ist am Beamer aus - eine Quelle kann ihn so nicht wecken."
+    return (
+        "Nicht eigens gestellt - dann gilt die Vorgabe des Beamers (bei Android: er geht mit an). "
+        "«Am Beamer einschalten» schreibt es fest, damit es nicht an der Vorgabe hängt."
+    )
 
 
 def einstellungen_lesen(roh: Any) -> dict[str, Any]:

@@ -382,12 +382,41 @@ def test_the_cec_answer_becomes_on_off_or_unknown():
 
 
 def test_the_cec_sentence_says_where_to_look_next():
-    assert "eigenen Menü" in beamer.cec_satz({"steuerung": None, "einschalten": None, "ausschalten": None})
     assert "ist am Beamer aus" in beamer.cec_satz({"steuerung": False, "einschalten": True})
     assert "geht nicht mit an" in beamer.cec_satz({"steuerung": True, "einschalten": False})
     fertig = beamer.cec_satz({"steuerung": True, "einschalten": True})
     # Ist am Beamer alles an, liegt es woanders - und der Satz sagt, wo.
-    assert "One-Touch-Wiedergabe" in fertig and "Sync Box" in fertig
+    assert "Sync Box" in fertig and "ausgeschaltet" in fertig
+
+
+def test_an_unset_switch_means_the_default_applies_not_that_it_is_off():
+    for stand in (
+        {"steuerung": True, "einschalten": None, "ausschalten": False},
+        {"steuerung": None, "einschalten": None, "ausschalten": None},
+    ):
+        satz = beamer.cec_satz(stand)
+        assert "Vorgabe" in satz and "geht nicht mit an" not in satz and "kennt" not in satz
+
+
+def test_the_projector_tells_which_devices_reached_it_over_the_cable():
+    dump = (
+        "mHdmiControlEnabled: true\n"
+        "  mAutoWakeup: false\n"
+        "  CEC: logical_address: 0x04 device_type: 4 vendor_id: 524486 display_name: PlayStation 5 "
+        "power_status: 1 physical_address: 0x1000 port_id: 1\n"
+        "  CEC: logical_address: 0x08 device_type: 4 vendor_id: 1 display_name: Nintendo Switch "
+        "power_status: 1 physical_address: 0x2000 port_id: 1\n"
+        "  CEC: logical_address: 0x04 device_type: 4 vendor_id: 524486 display_name: PlayStation 5 "
+        "power_status: 0 physical_address: 0x1000 port_id: 1\n"
+    )
+    auskunft = beamer.cec_auskunft(dump)
+    assert auskunft["geraete"] == ["PlayStation 5", "Nintendo Switch"]
+    assert auskunft["auto_wecken"] is False
+    assert auskunft["zeilen"][0] == "mHdmiControlEnabled: true"
+    # Eine Ausgabe in fremder Form: nichts erkannt, aber lesbar weitergereicht.
+    fremd = beamer.cec_auskunft("HdmiCec: enabled\n  one touch play = 1\n")
+    assert fremd["geraete"] == [] and fremd["auto_wecken"] is None and len(fremd["zeilen"]) == 2
+    assert beamer.cec_auskunft("") == {"auto_wecken": None, "geraete": [], "zeilen": []}
 
 
 def test_switching_cec_on_never_touches_auto_device_off():
