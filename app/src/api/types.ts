@@ -215,7 +215,7 @@ export interface HubSettings {
   /** Optionaler Name für die Begrüssung. */
   name?: string;
   /** Erscheinungsbild: system, auto (nach Uhrzeit), light oder dark. */
-  theme?: 'system' | 'auto' | 'light' | 'dark' | 'pink' | 'mitternacht' | 'sand';
+  theme?: 'system' | 'auto' | 'light' | 'dark' | 'pink' | 'mitternacht' | 'sand' | 'graphit';
   /** Welches App-Symbol auf dem Startbildschirm steht. `null` oder
    *  fehlend: das blaue. Am Gerät gespeichert und nicht an der Person -
    *  ein App-Symbol ist eine Eigenschaft der Installation. Wer sich am

@@ -42,6 +42,9 @@ const MODES: { key: ThemeMode; label: string }[] = [
   { key: 'pink', label: 'Neonpink' },
   { key: 'mitternacht', label: 'Mitternacht' },
   { key: 'sand', label: 'Sand' },
+  // Kein weiteres Farbbild, sondern ein eigenes Design (Punkt 763):
+  // kantig, flach, deckende Flächen - siehe graphitColors in theme.tsx.
+  { key: 'graphit', label: 'Graphit' },
 ];
 
 interface Props {

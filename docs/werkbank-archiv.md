@@ -9385,3 +9385,31 @@ Nichts ist entfallen: Tipp öffnet den Raum, langer Druck wählt Bild und
 Knöpfe, Szenen und Klima stehen oben auf dem Bild.
 
 Stellen: `app/src/components/RoomCard.tsx`, `app/src/lib/raster.ts`, `app/src/screens/DashboardScreen.tsx`, `app/src/screens/dashboard/stile.ts`
+
+### 763. «Graphit» – ein eigenes Design, nicht nur eine weitere Farbe ✓ erledigt
+
+Gewünscht: «ein komplett neues Design, das man bei Einstellungen →
+Konto → Erscheinungsbild auswählen kann. Es soll modern aussehen und
+nicht nur verschiedene Farben.» Die bisherigen Bilder (Hell, Dunkel,
+Neonpink, Mitternacht, Sand) sind dieselbe App in anderem Licht:
+Glaskacheln mit grosser Rundung und weichem Schatten über einem
+Verlauf. Ein Erscheinungsbild konnte bisher nur Farben festlegen - die
+Rundungen waren feste Zahlen für alle.
+
+- **Ein Design legt jetzt auch die Form fest** (`formFuer` in
+  `theme.tsx`): Rundungen und ob es Schatten gibt. `ThemeProvider` trägt
+  die Rundungen vor dem Zeichnen in `radius` ein; weil mit dem Design
+  auch die Farben wechseln, bauen alle `makeStyles(colors)` ihre Stile
+  danach neu.
+- **Graphit**: fast schwarzer Grund ohne Verlauf, deckende Flächen
+  statt Glas, keine Schatten, Kacheln mit 14 statt 26 Punkt Rundung,
+  Knöpfe und Pillen mit 10, Limette als einziger lauter Akzent.
+- Der Farbfleck in der Auswahl zeigt Grund und Akzent, sonst sähe er aus
+  wie «Dunkel».
+
+Bekannte Grenze: Stellen, die ihre Rundung als feste Zahl rechnen (der
+Ein/Aus-Ring, das Symbolfeld der Kachel, runde Pfeilknöpfe), bleiben
+rund. Und Stile, die nicht über `makeStyles(colors)` gebaut werden
+(vier Dateien), übernehmen die Form erst nach einem Neustart der App.
+
+Stellen: `app/src/theme.tsx`, `app/src/components/Card.tsx`, `app/src/lib/themenprobe.ts`, `app/src/screens/SettingsScreen.tsx`, `app/src/api/types.ts`
