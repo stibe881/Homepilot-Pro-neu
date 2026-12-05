@@ -9238,3 +9238,35 @@ Der Preis: Ein versehentlicher Tipp startet eine Szene sofort. Ein
 zweiter Tipp auf die richtige oder «Film-Modus» korrigiert es.
 
 Stellen: `app/src/screens/BeamerScreen.tsx`, `app/src/screens/beamer/einstellungen.tsx`, `docs/beamer.md`
+
+### 759. Die Geräteseite ist eine Liste ✓ erledigt
+
+Gemeldet: «Die ganze Seite Einstellungen → Geräte» sei zu kompliziert
+geworden. Sie war ein Raster aus denselben Kacheln wie im Zimmer, nur
+alle auf einmal, darüber Gruppenschalter, Batterien und Lichtgruppen,
+darunter die Werkzeuge - und um ein Gerät umzubenennen, musste man erst
+«Anpassen» einschalten, worauf jede Kachel ihre Knöpfe zeigte. Die
+Seite war zum Bedienen gebaut, gebraucht wird sie zum Verwalten:
+Bedient wird im Zimmer.
+
+- **Eine Zeile je Gerät**, nach Raum gegliedert: Symbol, Name, was es
+  ist und wie es steht (`components/Geraeteliste.tsx`,
+  `geraeteAbschnitte` und `zustandKurz` in `lib/geraetefilter.ts`).
+- **Ein Tipp öffnet das Gerät** als Blatt - dieselbe Kachel wie im
+  Zimmer, gleich im Anpassen-Zustand: umbenennen, Raum, «Was ist das?»,
+  ausblenden. Der Anpassen-Knopf der Seite entfällt.
+- **«Noch einzurichten» steht zuoberst**, weil es das ist, weswegen man
+  herkommt; Batterien und Lichtgruppen stehen unter der Liste, die
+  Werkzeuge zugeklappt zuunterst.
+- **Die Gruppenschalter** («Alle Lichter aus») stehen auf der Licht-
+  und der Storenseite, wo man schaltet.
+- **Sortiert wird nach Raum**; «selbst sortiert» gibt es hier nicht
+  mehr - eine Liste von Hand zu ordnen, die man durchsucht, hat niemand
+  gebraucht. Im Zimmer bleibt die eigene Reihenfolge.
+- **Werkzeuge**: «Gruppe» statt «Kategorie», «Ohne Raum» als Wahl, und
+  «Verwaistes aufräumen» zeigt zuerst, was es löschen würde.
+
+Nicht gemacht: «Mehrere zuweisen» blieb, weil es als einziges ganze
+Gruppen einem Raum gibt.
+
+Stellen: `app/src/components/Geraeteliste.tsx`, `app/src/lib/geraetefilter.ts`, `app/src/screens/DashboardScreen.tsx`, `app/src/components/DeviceTools.tsx`, `scripts/probe.mjs`

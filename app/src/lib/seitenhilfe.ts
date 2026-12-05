@@ -65,7 +65,8 @@ export const SEITENHILFE: Partial<Record<Section, Seitenhilfe>> = {
     punkte: [
       { text: 'Die Suche findet über Name, Raum, Gruppe und Art: «Storen», «Küche» oder «Melder» genügen.' },
       { text: 'Die Knöpfe darunter beantworten die vier häufigen Fragen: Was ist nicht erreichbar, wo ist die Batterie schwach, was hat keinen Raum, was ist ausgeblendet.' },
-      { text: 'Ein neu gefundenes Gerät bekommt hier Name und Raum - «Noch einzurichten» steht zuoberst, solange es offene gibt.' },
+      { text: 'Ein Tipp auf eine Zeile öffnet das Gerät: Dort lässt es sich bedienen, und unter «Anpassen» stehen Name, Raum, Gruppe und der Rest.' },
+      { text: 'Ein neu gefundenes Gerät bekommt hier Name und Raum - «Noch einzurichten» steht über der Liste, solange es offene gibt.' },
       { text: 'Was nicht in Ordnung ist, steht mit Verlauf und Quittierung im eigenen Blatt.', ziel: 'system', knopf: 'Zu System' },
     ],
   },

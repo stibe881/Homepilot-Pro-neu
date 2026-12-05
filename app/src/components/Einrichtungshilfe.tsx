@@ -59,7 +59,10 @@ export function Einrichtungshilfe({
   };
 
   return (
-    <Card>
+    // Ohne Mindesthöhe (Punkt 759): Zugeklappt ist die Karte eine Zeile
+    // über der Geräteliste - als Kachel bemessen, stand darunter ein
+    // leeres Feld von hundert Punkten.
+    <Card style={{ minHeight: 0 }}>
       <Pressable
         onPress={() => setAufgeklappt((auf) => !auf)}
         accessibilityRole="button"

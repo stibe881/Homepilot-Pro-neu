@@ -1093,7 +1093,7 @@ async function geraetewerkzeugeUnten(browser) {
     return {
       einrichten: obenVon('Noch einzurichten'),
       werkzeuge: obenVon('Werkzeuge'),
-      // Eine Kachel, die der Prüfstand immer hat.
+      // Eine Zeile, die der Prüfstand immer hat.
       kachel: obenVon('Licht Wohnzimmer'),
     };
   });
@@ -1103,19 +1103,23 @@ async function geraetewerkzeugeUnten(browser) {
     await seite.close();
     return;
   }
+  // Seit Punkt 759 steht «Noch einzurichten» wieder über der Liste -
+  // zugeklappt, als eine Zeile. Nach unten gewandert war die Karte
+  // (Punkt 550), weil sie offen stand und eine Bildschirmlänge frass;
+  // das misst die Zeile darunter: Ihr Inhalt fehlt, bis man sie öffnet.
   pruefe(
-    lage.einrichten > lage.kachel,
-    '«Noch einzurichten» steht unter den Gerätekacheln',
-    `Karte bei ${Math.round(lage.einrichten)}, Kachel bei ${Math.round(lage.kachel)}`
+    lage.einrichten < lage.kachel,
+    '«Noch einzurichten» steht über der Geräteliste',
+    `Karte bei ${Math.round(lage.einrichten)}, Zeile bei ${Math.round(lage.kachel)}`
+  );
+  pruefe(
+    (await seite.getByPlaceholder('Neues Zimmer, z. B. Büro').count()) === 0,
+    'Und ist zugeklappt'
   );
   pruefe(
     lage.werkzeuge > lage.kachel,
-    '«Werkzeuge» steht unter den Gerätekacheln',
-    `Karte bei ${Math.round(lage.werkzeuge)}, Kachel bei ${Math.round(lage.kachel)}`
-  );
-  pruefe(
-    lage.werkzeuge > lage.einrichten,
-    'Und «Werkzeuge» unter «Noch einzurichten»'
+    '«Werkzeuge» steht unter der Geräteliste',
+    `Karte bei ${Math.round(lage.werkzeuge)}, Zeile bei ${Math.round(lage.kachel)}`
   );
 
   // Zugeklappt: Der Inhalt fehlt, die Überschrift steht.

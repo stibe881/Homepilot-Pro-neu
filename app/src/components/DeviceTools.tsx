@@ -55,6 +55,7 @@ export function DeviceTools({
   // Arbeiten, die man ein paarmal im Jahr macht - sie standen bisher
   // auf jeder Geräteseite offen da und schoben die Liste nach unten.
   const [aufgeklappt, setAufgeklappt] = useState(false);
+  const [zuLoeschen, setZuLoeschen] = useState<number | null>(null);
 
   /** Verwaiste Zuordnungen (Raum/Name) zu Geräten, die es nicht mehr
    *  gibt, obwohl ihre Integration läuft - Punkt 83 der Werkbank. Der Hub
@@ -72,6 +73,17 @@ export function DeviceTools({
         setNote('Nichts verwaist - alle Zuordnungen zeigen auf echte Geräte.');
         return;
       }
+      // Erst sagen, wie viele - dann löschen (Punkt 759). Der Knopf lief
+      // sofort, ohne Rückfrage; der zweite Tipp ist die Bestätigung.
+      if (zuLoeschen !== anzahl) {
+        setZuLoeschen(anzahl);
+        setNote(
+          `${anzahl} verwaiste Zuordnung(en) gefunden - sie zeigen auf Geräte, ` +
+            'die es nicht mehr gibt. Nochmals tippen entfernt sie.'
+        );
+        return;
+      }
+      setZuLoeschen(null);
       await hub.post('/api/entities/orphans/cleanup', undefined, { still: true });
       setNote(
         `${anzahl} verwaiste Zuordnung(en) entfernt - sie zeigten auf Geräte, ` +
@@ -208,7 +220,9 @@ export function DeviceTools({
           style={({ pressed }) => [styles.button, (pressed || busy) && { opacity: 0.7 }]}
         >
           <Ionicons name="trash-outline" size={17} color={colors.ink} />
-          <Text style={styles.buttonText}>Verwaistes aufräumen</Text>
+          <Text style={styles.buttonText}>
+            {zuLoeschen ? `${zuLoeschen} wirklich entfernen` : 'Verwaistes aufräumen'}
+          </Text>
         </Pressable>
       </View>
       ) : null}
@@ -274,13 +288,13 @@ export function DeviceTools({
                         onPress={() => setzeRaum(raum)}
                         style={[styles.chip, busy && { opacity: 0.5 }]}
                       >
-                        <Text style={styles.chipText}>{raum ?? 'Kein Raum'}</Text>
+                        <Text style={styles.chipText}>{raum ?? 'Ohne Raum'}</Text>
                       </Pressable>
                     ))}
                   </View>
                   {groups.length > 0 ? (
                     <>
-                      <Text style={styles.footerLabel}>… oder welche Kategorie?</Text>
+                      <Text style={styles.footerLabel}>… oder welche Gruppe?</Text>
                       <View style={styles.chipWrap}>
                         {[...groups, null].map((gruppe) => (
                           <Pressable
@@ -290,7 +304,7 @@ export function DeviceTools({
                             style={[styles.chip, busy && { opacity: 0.5 }]}
                           >
                             <Text style={styles.chipText}>
-                              {gruppe ?? 'Keine Kategorie'}
+                              {gruppe ?? 'Keine Gruppe'}
                             </Text>
                           </Pressable>
                         ))}

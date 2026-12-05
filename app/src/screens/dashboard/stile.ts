@@ -203,6 +203,21 @@ export const makeStyles = (colors: Colors, typ: Typmass = type) =>
       borderColor: colors.surfaceBorder,
     },
     sortTitel: { color: colors.ink, fontSize: 16, fontWeight: '700', marginBottom: 6 },
+    /** Das Blatt eines Geräts auf der Geräteseite (Punkt 759). */
+    geraetBlatt: {
+      gap: 10,
+      padding: 18,
+      borderRadius: radius.card,
+      backgroundColor: colors.panel,
+      borderWidth: 1,
+      borderColor: colors.surfaceBorder,
+    },
+    geraetBlattKopf: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 12,
+    },
     sortZeile: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 9 },
     sortWort: { color: colors.ink, fontSize: 15, fontWeight: '600' },
     sortHinweis: { color: colors.inkFaint, fontSize: 12, marginTop: 1 },
