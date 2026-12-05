@@ -860,9 +860,6 @@ nicht ein.» Aufwand: klein im Hub, der Rest ist Hardware · Hub+App.
   «Adresse eines Bluetooth-Weckers»: Der Hub ruft sie beim Start auf und
   wiederholt es, solange der Beamer schweigt (`weck_adresse`,
   `_wecksignal` in `core/beamerdienst.py`).
-- **Offen - braucht ein Teil im Haus:** der Wecker selbst, ein ESP32 in
-  Reichweite des Beamers (Rezept in `docs/beamer.md`, «Einschalten»).
-  Ohne ihn bleibt es bei der Fernbedienung.
 - **Gebaut - «PlayStation an → Beamer an» über das HDMI-Kabel:**
   Nachgefragt mit der Verkabelung (PlayStation und Switch an der Hue
   Sync Box, die Box am Beamer). Der Hub liest und setzt über ADB die
@@ -870,7 +867,16 @@ nicht ein.» Aufwand: klein im Hub, der Rest ist Hardware · Hub+App.
   angeht - «Beamer einrichten» → «Mit der PlayStation einschalten». Die
   Karte nennt auch die beiden anderen Stellen (PS5 «One-Touch-
   Wiedergabe», Firmware der Sync Box).
-- **Offen:** ob der Halo+ die Schalter kennt und ausgeschaltet noch aufs
-  Kabel hört - das zeigt erst der Versuch im Haus. Wenn nicht, braucht
-  es den Wecker, und dann bekommt der Beamer eine Liste «einschalten,
-  wenn eines dieser Geräte angeht».
+- **Ausprobiert, geht nicht:** Alle Schalter standen richtig, die
+  PlayStation war über das Kabel am Beamer zu sehen - «der Beamer bleibt
+  aus». Ausgeschaltet hört der Halo+ nicht aufs HDMI-Kabel.
+- **Gebaut - der Hub sieht zu:** eine Liste «geht eines dieser Geräte
+  an, weckt der Hub den Beamer» (`weck_geraete`, `_aufwecken`), «Wecker
+  testen», und die Vorlage für den Wecker selbst: ein M5Stack ATOM U,
+  der die Fernbedienung von sich aus anlernt
+  (`deploy/esphome/xgimi-wecker.yaml`, Anleitung in `docs/beamer.md`).
+- **Im Haus geprüft:** Der ATOM U lernt die Fernbedienung, und der
+  ausgeschaltete Halo+ geht auf seinen Ruf an.
+- **Offen - nur am Gerät zu prüfen:** der Weg über den Hub (PlayStation
+  an → Beamer an), und ob der Beamer danach von selbst auf die
+  PlayStation wechselt.

@@ -706,6 +706,8 @@ export interface BeamerEinstellungen {
   mac: string;
   /** Die Adresse eines Bluetooth-Weckers (ESP32), der den Beamer einschaltet. */
   weck_adresse?: string;
+  /** Geht eines dieser Geräte an, stösst der Hub den Wecker an. */
+  weck_geraete?: string[];
   browser: string;
   aktivitaet: string;
   adresse: string;
@@ -726,6 +728,8 @@ export interface BeamerSicht {
   geraet: { lage: 'ruhe' | 'verbinde' | 'bereit' | 'fehler'; text: string };
   /** Warum das Raumlicht (noch) nicht zur Szene passt - leer, wenn es passt. */
   licht_text?: string;
+  /** Was geschah, als zuletzt ein Gerät den Beamer wecken sollte. */
+  weck_zuletzt?: { zeit: number; text: string } | null;
   einstellungen: BeamerEinstellungen;
   eingerichtet: boolean;
   eigene: EigeneSzene[];
@@ -975,3 +979,31 @@ export function cecKabelSatz(kabel: CecKabel | undefined): string {
   return `Über das HDMI-Kabel gemeldet: ${kabel.geraete.join(', ')}. Das Signal kommt also beim Beamer an.`;
 }
 
+/**
+ * Welche Geräte den Beamer mit einschalten können (rein, testbar).
+ *
+ * Über das HDMI-Kabel weckt die PlayStation den Halo+ nicht - im Haus
+ * ausprobiert. Also sieht der Hub zu, und dafür muss er das Gerät
+ * überhaupt angehen sehen: Das sind die Abspieler (Konsole, Fernseher).
+ * Die PlayStation steht zuoberst, um sie ging es. Die Switch fehlt mit
+ * Absicht: Nintendo sagt dem Hub nicht, wann sie läuft.
+ */
+export function weckQuellen<T extends { id: string; name: string; kind: string; integration?: string }>(
+  entities: T[]
+): T[] {
+  const rang = (entity: T) => (entity.integration === 'playstation' ? 0 : 1);
+  return entities
+    .filter((entity) => entity.kind === 'media_player')
+    .sort((a, b) => rang(a) - rang(b) || a.name.localeCompare(b.name, 'de'));
+}
+
+/** Der Satz über die Liste: wie viele gewählt sind, und was noch fehlt (rein, testbar). */
+export function weckQuellenSatz(gewaehlt: number, hatWecker: boolean): string {
+  if (gewaehlt === 0) return 'Kein Gerät gewählt - der Beamer geht nur an, wenn du ihn einschaltest.';
+  if (!hatWecker) {
+    return 'Gewählt, aber es fehlt der Bluetooth-Wecker (oben, «Verbindung») - ohne ihn kann der Hub den Beamer nicht einschalten.';
+  }
+  return gewaehlt === 1
+    ? 'Geht dieses Gerät an, weckt der Hub den Beamer.'
+    : 'Geht eines dieser Geräte an, weckt der Hub den Beamer.';
+}
