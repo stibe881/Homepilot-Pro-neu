@@ -433,15 +433,14 @@ Beamers. Beides bekommt das Teil nach dem Aufspielen:
 Der Hub ruft die Adresse beim Start einer Szene und wenn ein gewähltes
 Gerät angeht, und er wiederholt es, solange der Beamer schweigt.
 
-**Was davon geprüft ist:** dass die Vorlage gültig ist und baut, und der
-Hub-Teil gegen einen nachgestellten Wecker. **Nicht geprüft**, weil es
-nur am Gerät geht: ob der ATOM U die Fernbedienung hört, und ob der
-Halo+ auf den nachgemachten Ruf angeht. Der Ruf selbst (die 31 Bytes,
-die Reihenfolge der Aufrufe) ist aus dem Projekt oben übernommen, wo er
-für andere XGIMI funktioniert. Dort ist auch von Beamern die Rede, deren
-Kennwert einen Zähler enthält, der sich mit jedem Druck ändert - geht
-der Halo+ nach dem Anlernen genau einmal an und dann nicht mehr, ist es
-das.
+**Im Haus geprüft (5. Dezember, ATOM U und Halo+):** Der ATOM U lernt
+den Kennwert von der Fernbedienung, und der ausgeschaltete Beamer geht
+auf seinen Ruf an. Der Ruf selbst (die 31 Bytes, die Reihenfolge der
+Aufrufe) ist aus dem Projekt oben übernommen. Dort ist auch von Beamern
+die Rede, deren Kennwert einen Zähler enthält, der sich mit jedem Druck
+ändert - ginge der Halo+ eines Tages nicht mehr an, wäre neu anlernen
+der erste Versuch. **Noch nicht geprüft:** der Weg über den Hub
+(«Wecker testen», PlayStation an → Beamer an).
 
 Die Regeln fürs Wecken beim Start einer Szene stehen in `core/beamer.py`
 (`weck_hinweis`, `weck_absage`, `weck_adresse_lesen`), der Ablauf in
@@ -526,10 +525,9 @@ Zum Ansehen ohne Hub-Zustand: `#/beamer-display?szene=kamin` (auch
   Im Standby trennt er sein WLAN, nach dem Wecken braucht es Sekunden,
   und was sofort nachsieht, findet keines. Welche App sie zeigt und ob
   sich das am Beamer abstellen lässt, ist offen.
-- **Der Bluetooth-Wecker** (siehe «Einschalten»): ob der ATOM U die
-  Fernbedienung hört und ob der Halo+ auf den nachgemachten Ruf angeht.
-  Dass er ausgeschaltet weder auf ADB noch auf Wake-on-LAN noch auf
-  HDMI-CEC antwortet, hat sich am 5. Dezember im Haus gezeigt.
+- **Der Weg über den Hub zum Wecker** (siehe «Einschalten»): Anlernen
+  und Wecken am Taster des ATOM U gehen (5. Dezember); dass der Hub ihn
+  anstösst, wenn die PlayStation angeht, ist im Haus noch nicht gesehen.
 - **Wechselt er nach dem Wecken auf die PlayStation?** Offen. Mit CEC
   sollte er beim Hochfahren fragen, wer gerade sendet; tut er es nicht,
   bekommt das Wecken durch ein Gerät einen Befehl «danach auf HDMI».

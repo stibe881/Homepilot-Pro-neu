@@ -875,6 +875,8 @@ nicht ein.» Aufwand: klein im Hub, der Rest ist Hardware · Hub+App.
   testen», und die Vorlage für den Wecker selbst: ein M5Stack ATOM U,
   der die Fernbedienung von sich aus anlernt
   (`deploy/esphome/xgimi-wecker.yaml`, Anleitung in `docs/beamer.md`).
-- **Offen - nur am Gerät zu prüfen:** ob der ATOM U die Fernbedienung
-  hört, ob der Halo+ auf den nachgemachten Ruf angeht, und ob er danach
-  von selbst auf die PlayStation wechselt.
+- **Im Haus geprüft:** Der ATOM U lernt die Fernbedienung, und der
+  ausgeschaltete Halo+ geht auf seinen Ruf an.
+- **Offen - nur am Gerät zu prüfen:** der Weg über den Hub (PlayStation
+  an → Beamer an), und ob der Beamer danach von selbst auf die
+  PlayStation wechselt.
