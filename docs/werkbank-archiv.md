@@ -9358,3 +9358,56 @@ Nichts ist entfallen: Tippen schaltet, Streichen dimmt, Farbreihe,
 langer Druck und Anpassen sind, wo sie waren.
 
 Stellen: `app/src/components/Card.tsx`, `app/src/components/EntityCard.tsx`, `app/src/lib/lichtfarbe.ts`, `app/src/lib/raster.ts`, `app/src/screens/DashboardScreen.tsx`, `app/src/screens/dashboard/stile.ts`
+
+### 762. Ein Blatt deckt – die Seite dahinter scheint nicht durch ✓ erledigt
+
+Gemeldet mit einem Bild vom Rechner: «Die Transparenz stimmt hier noch
+nicht.» Das Blatt der Hue Sync Box lag über der Raumseite, und die
+Kamera im Büro war durch Regler und Text hindurch zu sehen; dazu zog es
+sich über die ganze Breite des Bildschirms.
+
+- **Die Ursache:** Der Grund des Blatts war `colors.surface` - die Farbe
+  der Kacheln, mit Absicht durchscheinend, damit der Verlauf dahinter
+  mitspielt. Für ein Blatt über einer ganzen Seite gibt es `colors.panel`.
+  Derselbe Fehler stand im Lichtblatt.
+- **Gebaut:** beide Blätter decken, und am Rechner sind sie 560 Punkte
+  breit und stehen in der Mitte. Im Browser gemessen: Grund deckend,
+  Breite 560 bei 1900 Punkten Fenster, am Telefon unverändert.
+- **Damit es nicht wiederkommt:** `blattdeckend.test.ts` liest die
+  Quellen - ein Stil namens `blatt` oder `sheet` trägt nicht
+  `colors.surface` als Grund.
+
+Stellen: `app/src/components/Syncblatt.tsx`, `app/src/components/Lichtblatt.tsx`, `app/src/components/blattdeckend.test.ts`
+
+### 763. Ein Beamer, der aufwacht, bleibt nicht «nicht erreichbar» ✓ erledigt
+
+Gemeldet: «Der Beamer ist hier nicht erreichbar, obwohl er läuft.» Die
+Kachel «Beamer Büro» (der XGIMI als Android TV) zeigte «Aus · nicht
+erreichbar», während daneben die PlayStation lief und der Beamer ihr
+Bild zeigte.
+
+- **Die Ursache, aus dem Code gelesen:** Verliert die Bibliothek
+  (`androidtvremote2`) die Verbindung, verbindet sie von selbst neu -
+  ausser der Fernseher lehnt die Anmeldung ab. Dann hört sie **für
+  immer** auf, und als Ablehnung liest sie jeden Abbruch der
+  verschlüsselten Anmeldung. Ein Gerät, das gerade einschläft oder
+  aufwacht, bricht sie mittendrin ab. Ein Fernseher stellt nur das Bild
+  ab; ein Beamer geht jeden Abend ganz aus und wieder an - und trifft
+  es regelmässig. Der Hub schrieb in dem Fall «nicht gekoppelt» in den
+  Zustand und tat sonst nichts; es blieb so bis zum nächsten Neustart.
+- **Gebaut:** Gibt die Bibliothek auf, wirft der Hub die Geräteschleife
+  neu an (`_neu_anlaufen` in `integrations/androidtv.py`). Sie fragt
+  zuerst sechsmal im Abstand von zwanzig Sekunden - so lange bleibt
+  «gekoppelt» stehen -, und erst wenn es dabei bleibt, gilt «nicht
+  gekoppelt»; danach fragt sie alle zehn Minuten weiter.
+- **Die Kachel unterscheidet es:** «nicht gekoppelt · Einstellungen →
+  Verbindungen» statt «nicht erreichbar», wenn der Fernseher die
+  Anmeldung wirklich ablehnt (`offlineSatz` in `lib/funkstille.ts`).
+  Vorher sah beides gleich aus.
+- **Nicht am Gerät bestätigt:** dass es am Beamer genau dieser Fall
+  war. Zeigt die Kachel nach dem Update «nicht gekoppelt», fehlt die
+  Kopplung (Einstellungen → Verbindungen → «Fernseher», der Beamer muss
+  dabei an sein); bleibt sie bei «nicht erreichbar», obwohl er läuft,
+  ist es etwas Drittes.
+
+Stellen: `hub/homepilot/integrations/androidtv.py`, `hub/tests/test_androidtv_kopplung.py`, `app/src/lib/funkstille.ts`
