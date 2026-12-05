@@ -832,6 +832,11 @@ HDMI-Kanäle wechseln usw.» Aufwand: mittel · Hub+App.
   was die Box geantwortet hat, und das Prüfwerkzeug `synccheck`. Was
   genau und warum, steht in `docs/hue-sync.md` - samt den Rückmeldungen
   aus dem Haus, aus denen es entstand.
+- **Gebaut - Feierabend:** «Wenn ich die PlayStation in Standby mache
+  oder den Beamer, schalten sich die Hue-Lichter nicht aus.» Fehlt das
+  Bild (Eingang oder Bildschirm) zwei Abfragen lang, beendet der Hub das
+  Lichtspiel; je Box wählbar auch «und Hue-Lampen im Zimmer aus»
+  (`docs/hue-sync.md`, «Feierabend»).
 - **Offen, weil nur an der Box zu klären:** Geprüft ist alles gegen eine
   nachgebaute Box. Die echte im Büro läuft («An · Spiel · Playstation»),
   hat aber einmal einen Befehl mit 400 abgelehnt - *welchen* und mit

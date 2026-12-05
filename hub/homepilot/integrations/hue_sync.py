@@ -60,7 +60,14 @@ STAERKEN = ("subtle", "moderate", "high", "intense")
 BEFEHLE = [
     "turn_on", "turn_off", "toggle",
     "select_input", "set_mode", "set_brightness", "set_intensity",
+    "set_auto_off",
 ]
+#: Was geschieht, wenn kein Bild mehr kommt - je Box wählbar.
+AUTO_AUS = ("nichts", "beenden", "licht")
+#: So viele Abfragen hintereinander muss das Bild fehlen. Ein Wechsel des
+#: Eingangs oder der Auflösung lässt es kurz verschwinden; das ist kein
+#: Feierabend.
+LEER_RUNDEN = 2
 #: Die Box rechnet die Helligkeit von 0 bis 200.
 HELL_VOLL = 200
 #: So lange wartet das Koppeln darauf, dass jemand den Knopf hält.
@@ -103,8 +110,20 @@ def parse_state(payload: dict[str, Any]) -> dict[str, Any]:
     # Das Ziel steht als «groups/3» oder als blosse Kennung da.
     ziel = str(execution.get("hueTarget") or hue.get("groupId") or "").rsplit("/", 1)[-1]
     bereich = (gruppen.get(ziel) or {}).get("name") if ziel else None
+    def verbunden(eintrag: Any) -> bool | None:
+        # «linked»: Es fliesst ein Bild. «plugged»/«unplugged»: keines.
+        # Alles andere (oder gar keine Angabe) heisst: nicht zu sagen.
+        status = eintrag.get("status") if isinstance(eintrag, dict) else None
+        if status == "linked":
+            return True
+        return False if status in ("plugged", "unplugged") else None
+
     return {
         "state": "on" if execution.get("syncActive") else "off",
+        # Kommt am gewählten Eingang ein Bild, und nimmt der Bildschirm
+        # (Fernseher, Beamer) eines ab? Daran erkennt der Hub Feierabend.
+        "signal": verbunden(hdmi.get(source)) if source else None,
+        "display": verbunden(hdmi.get("output")),
         # Wie die Box zur Hue Bridge steht, und in welchem
         # Entertainment-Bereich sie spielt. Beides braucht es, damit ein
         # Lichtspiel überhaupt anläuft - und beides sah man bisher nicht.
@@ -177,6 +196,33 @@ def befehl_koerper(command: str, data: dict[str, Any], zustand: dict[str, Any]) 
         ziel = str(gemerkt) if gemerkt in MODI else "video"
         return {ziel: {"intensity": staerke}}
     raise HomePilotError(f"Diesen Befehl kennt die Sync Box nicht: {command}")
+
+
+def ohne_bild(zustand: dict[str, Any]) -> str | None:
+    """Warum gerade kein Bild läuft - oder None, wenn eines läuft (rein, testbar).
+
+    Gemeldet aus dem Haus: «Wenn ich die PlayStation in Standby mache oder
+    den Beamer, schalten sich die Hue-Lichter nicht aus.» Die Box sieht
+    beides: Der Eingang liefert nichts mehr, oder der Bildschirm nimmt
+    nichts mehr ab. «Nicht zu sagen» (None) zählt nicht als Feierabend -
+    lieber einmal zu wenig ausschalten als mitten im Film.
+    """
+    if zustand.get("display") is False:
+        return "der Bildschirm ist aus"
+    if zustand.get("signal") is False:
+        return "am Eingang kommt kein Bild mehr"
+    return None
+
+
+def auto_aus_lesen(roh: Any) -> str:
+    """Die Wahl «wenn kein Bild mehr kommt» - im Zweifel nur beenden (rein, testbar).
+
+    ``beenden`` ist die Vorgabe: Ein Lichtspiel ohne Bild nützt niemandem.
+    Die Lampen auszuschalten ist eine eigene Entscheidung - im Wohnzimmer
+    stünde sonst jemand im Dunkeln, sobald der Fernseher ausgeht.
+    """
+    wahl = str(roh or "").strip().lower()
+    return wahl if wahl in AUTO_AUS else "beenden"
 
 
 def ersatz_koerper(gesendet: dict[str, Any], zustand: dict[str, Any]) -> list[dict[str, Any]]:
@@ -399,12 +445,93 @@ class HueSyncIntegration(Integration):
             self.log.warning("Sync Box %s nicht erreichbar: %s", box["host"], err)
             await self.hub.registry.update_state(kennung, {}, available=False)
             return
-        await self.hub.registry.update_state(kennung, parse_state(payload), available=True)
+        zustand = parse_state(payload)
+        zustand["auto_off"] = self._auto_aus(kennung)
+        await self.hub.registry.update_state(kennung, zustand, available=True)
+        await self._feierabend(kennung, box, zustand)
+
+    # ── Feierabend: kein Bild mehr ─────────────────────────────────────
+
+    def _auto_aus(self, kennung: str) -> str:
+        # Die Ablage hält Listen von Einträgen - je Box einer.
+        for eintrag in self.hub.data.get("hue_sync_auto_aus") or []:
+            if isinstance(eintrag, dict) and eintrag.get("id") == kennung:
+                return auto_aus_lesen(eintrag.get("wahl"))
+        return auto_aus_lesen(None)
+
+    async def _feierabend(self, kennung: str, box: dict[str, Any], zustand: dict[str, Any]) -> None:
+        """Das Lichtspiel beenden, wenn das Bild weg ist - und auf Wunsch die Lampen.
+
+        Nur nach einem beobachteten Wechsel: Erst wenn das Lichtspiel mit
+        Bild lief (``mit_bild``) und das Bild danach fehlt, greift der Hub
+        ein. Eine Box, die nie «linked» meldet, löst so nie etwas aus, und
+        wer das Lichtspiel startet, bevor die PlayStation an ist, wird
+        nicht sofort wieder abgeschaltet.
+        """
+        grund = ohne_bild(zustand)
+        an = zustand.get("state") == "on"
+        if grund is None:
+            # Mit Bild: läuft das Lichtspiel, merkt sich der Hub das. Hat es
+            # jemand von Hand beendet, während das Bild weiterläuft, ist
+            # das kein Feierabend - dann vergisst er es wieder.
+            box["mit_bild"] = an and zustand.get("signal") is True
+            box["leer"] = 0
+            return
+        if not box.get("mit_bild"):
+            return
+        box["leer"] = int(box.get("leer") or 0) + 1
+        if box["leer"] < LEER_RUNDEN:
+            return
+        box["mit_bild"], box["leer"] = False, 0
+        wahl = zustand.get("auto_off")
+        if wahl == "nichts":
+            return
+        self.log.info("Sync Box %s: %s - das Lichtspiel endet von selbst", box["host"], grund)
+        if an:
+            status, _ = await self._senden(box, {"syncActive": False})
+            if status < 400:
+                await self.hub.registry.update_state(kennung, {"state": "off"}, available=True)
+        if wahl == "licht":
+            await self._lampen_aus(kennung)
+
+    async def _lampen_aus(self, kennung: str) -> None:
+        """Die Hue-Lampen im Zimmer der Box ausschalten.
+
+        Nur Hue, und nur im selben Zimmer: Das sind die Lampen, die das
+        Lichtspiel gefärbt hat. Die Schreibtischlampe an der Steckdose
+        bleibt, wie sie ist.
+        """
+        box_kachel = self.hub.registry.get(kennung)
+        zimmer = box_kachel.room if box_kachel else None
+        if not zimmer:
+            return
+        for lampe in self.hub.registry.all():
+            if lampe.integration != "hue" or lampe.kind != EntityKind.LIGHT or lampe.room != zimmer:
+                continue
+            if lampe.state.get("state") != "on" or "turn_off" not in lampe.commands:
+                continue
+            try:
+                await self.hub.integrations.dispatch_command(lampe.id, "turn_off", {})
+            except Exception as err:
+                self.log.info("Sync Box: %s liess sich nicht ausschalten: %s", lampe.id, err)
 
     async def handle_command(self, entity: Entity, command: str, data: dict[str, Any]) -> None:
         box = self._boxen.get(entity.id)
         if box is None:
             raise HomePilotError("Diese Sync Box kennt der Hub nicht mehr.")
+        if command == "set_auto_off":
+            # Eine Einstellung des Hubs, kein Befehl an die Box.
+            wahl = str(data.get("mode") or "").strip().lower()
+            if wahl not in AUTO_AUS:
+                raise HomePilotError("Zur Wahl stehen: nichts, beenden, licht.")
+            andere = [
+                eintrag
+                for eintrag in self.hub.data.get("hue_sync_auto_aus") or []
+                if isinstance(eintrag, dict) and eintrag.get("id") != entity.id
+            ]
+            self.hub.data.set("hue_sync_auto_aus", [*andere, {"id": entity.id, "wahl": wahl}])
+            await self.hub.registry.update_state(entity.id, {"auto_off": wahl}, available=entity.available)
+            return
         body = befehl_koerper(command, data, entity.state)
         status, antwort = await self._senden(box, body)
         if status == 400:

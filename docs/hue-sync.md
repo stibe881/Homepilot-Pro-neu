@@ -28,6 +28,33 @@ in dem sie spielt.
 - **Szenen und Abläufe:** «ein» nimmt Eingang und Modus als Beilage mit;
   daneben «nur Eingang» und «nur Modus».
 
+## Feierabend: wenn kein Bild mehr kommt
+
+Gemeldet am 5. Dezember: «Wenn ich die PlayStation in Standby mache oder
+den Beamer, schalten sich die Hue-Lichter nicht aus.»
+
+Die Box meldet je Eingang und für den Ausgang, ob ein Bild fliesst
+(`hdmi.<eingang>.status`, `hdmi.output.status`: `linked` oder nicht). Der
+Hub liest das bei jeder Abfrage (alle 30 Sekunden) und führt es im
+Zustand als `signal` und `display`. Lief das Lichtspiel **mit** Bild und
+fehlt das Bild danach zwei Abfragen lang, macht er Feierabend - je Box
+wählbar im Blatt der Kachel, «Wenn kein Bild mehr kommt»:
+
+- **Nichts tun.**
+- **Lichtspiel beenden** (die Vorgabe).
+- **Beenden und Lampen aus:** zusätzlich gehen die Hue-Lampen im Zimmer
+  der Kachel aus, die gerade an sind. Nur Hue, nur dieses Zimmer.
+
+Nur ein beobachteter Wechsel zählt: Eine Box, die nie `linked` meldet,
+löst nie etwas aus, und wer das Lichtspiel startet, bevor die Konsole an
+ist, wird nicht gleich wieder abgeschaltet. Regeln: `ohne_bild`,
+`auto_aus_lesen`, `_feierabend` in `integrations/hue_sync.py`; die Wahl
+liegt in `hub.data` unter `hue_sync_auto_aus`.
+
+**Nicht an einer echten Box geprüft:** ob sie `linked`/`plugged` so
+meldet, wie die Schnittstellenbeschreibung es sagt. Was sie wirklich
+meldet, zeigt `synccheck --roh`.
+
 ## Wenn sie einen Befehl ablehnt
 
 Die Meldung nennt, was die Box geantwortet hat und was gesendet wurde.

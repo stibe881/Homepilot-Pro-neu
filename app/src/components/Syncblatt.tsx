@@ -4,8 +4,11 @@ import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-nati
 
 import { CommandData, Entity } from '../api/types';
 import {
+  SYNC_AUTO_AUS,
   SYNC_MODI,
   SYNC_STAERKEN,
+  kannAutoAus,
+  syncAutoAus,
   syncEingaenge,
   syncHelligkeit,
   syncModus,
@@ -159,6 +162,19 @@ export function Syncblatt({
               {wahl('Stärke', SYNC_STAERKEN, staerke, (key) => onCommand('set_intensity', { intensity: key }))}
               <Text style={styles.klein}>Wie heftig die Lampen dem Bild folgen - für den Modus, der gerade gilt.</Text>
             </View>
+
+            {/* Gemeldet: «Wenn ich die PlayStation in Standby mache oder den
+                Beamer, schalten sich die Hue-Lichter nicht aus.» */}
+            {kannAutoAus(entity) ? (
+              <View style={styles.gruppe}>
+                <Text style={styles.label}>Wenn kein Bild mehr kommt</Text>
+                {wahl('Ohne Bild', SYNC_AUTO_AUS, syncAutoAus(entity), (key) => onCommand('set_auto_off', { mode: key }))}
+                <Text style={styles.klein}>
+                  Geht die Konsole in den Standby oder der Bildschirm aus, merkt der Hub das nach etwa einer
+                  Minute. «Lampen aus» meint die Hue-Lampen im Zimmer dieser Kachel.
+                </Text>
+              </View>
+            ) : null}
           </ScrollView>
         </View>
       </Blatt>

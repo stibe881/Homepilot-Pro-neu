@@ -1,5 +1,7 @@
 import {
   istSyncBox,
+  kannAutoAus,
+  syncAutoAus,
   syncBoxZeile,
   syncDaten,
   syncEingaenge,
@@ -127,5 +129,14 @@ describe('die Hue Sync Box', () => {
     expect(syncBoxZeile({ host: 'x', erreichbar: false, quelle: 'app', bridge: 'connected' })).toBe(
       'x · nicht erreichbar'
     );
+  });
+
+  it('zeigt die Wahl «wenn kein Bild mehr kommt» und fällt auf die Vorgabe des Hubs zurück', () => {
+    expect(syncAutoAus(box({ auto_off: 'licht' }))).toBe('licht');
+    expect(syncAutoAus(box({}))).toBe('beenden');
+    expect(syncAutoAus(box({ auto_off: 'unsinn' }))).toBe('beenden');
+    // Ein Hub von gestern kennt den Befehl nicht - dann steht die Wahl gar nicht da.
+    expect(kannAutoAus(box({}))).toBe(false);
+    expect(kannAutoAus({ commands: ['turn_on', 'select_input', 'set_auto_off'] })).toBe(true);
   });
 });

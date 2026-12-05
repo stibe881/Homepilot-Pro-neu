@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 
 from homepilot.api import create_app
 from homepilot.core.config import ApiConfig, HubConfig
+from homepilot.core.entity import Entity, EntityKind
 from homepilot.core.errors import HomePilotError
 from homepilot.core.hub import Hub
 from homepilot.integrations import hue_sync
@@ -583,4 +584,141 @@ def test_the_check_tool_says_bridge_area_and_the_likely_reason():
     assert "→ Die Hue Bridge ist belegt" in text
     # Eine Box, die aus ist, bekommt eine Zeile statt eines Absturzes.
     assert synccheck.zeilen({"name": "x", "host": "y", "fehler": "niemand da"})[1] == "  nicht erreichbar: niemand da"
+
+
+# ── Feierabend: kein Bild mehr ─────────────────────────────────────────
+#
+# «Wenn ich die PlayStation in Standby mache oder den Beamer, schalten sich
+# die Philips-Hue-Lichter nicht aus.»
+
+
+def test_the_state_says_whether_a_picture_comes_in_and_whether_the_screen_takes_it():
+    payload = antwort_der_box()
+    payload["hdmi"]["output"] = {"name": "Beamer", "status": "linked"}
+    zustand = hue_sync.parse_state(payload)
+    assert (zustand["signal"], zustand["display"]) == (True, True)
+    assert hue_sync.ohne_bild(zustand) is None
+    payload["hdmi"]["input1"]["status"] = "plugged"
+    assert hue_sync.ohne_bild(hue_sync.parse_state(payload)) == "am Eingang kommt kein Bild mehr"
+    payload["hdmi"]["output"]["status"] = "plugged"
+    assert hue_sync.ohne_bild(hue_sync.parse_state(payload)) == "der Bildschirm ist aus"
+    # Eine Box, die dazu nichts sagt: kein Urteil - lieber einmal zu wenig ausschalten.
+    ohne = antwort_der_box()
+    ohne["hdmi"]["input1"].pop("status")
+    assert hue_sync.parse_state(ohne)["signal"] is None and hue_sync.ohne_bild(hue_sync.parse_state(ohne)) is None
+
+
+def test_ending_the_light_show_is_the_default_and_lamps_off_a_choice():
+    assert hue_sync.auto_aus_lesen(None) == "beenden"
+    assert hue_sync.auto_aus_lesen("LICHT") == "licht"
+    assert hue_sync.auto_aus_lesen("alles aus") == "beenden"
+
+
+async def abfragen(hub: Hub, kennung: str, mal: int = 1) -> None:
+    for _ in range(mal):
+        await hub.integrations.get("hue_sync")._refresh(kennung)
+
+
+async def test_when_the_console_goes_to_standby_the_light_show_ends_by_itself(zwei):
+    hub, haus = zwei
+    await hub.integrations.dispatch_command(B, "turn_on", {})
+    await abfragen(hub, B)
+    haus[BUERO].befehle.clear()
+    # Die PlayStation geht in den Standby: Am Eingang steckt sie noch, liefert aber kein Bild.
+    haus[BUERO].zustand["hdmi"]["input1"]["status"] = "plugged"
+    await abfragen(hub, B)
+    # Einmal ist keinmal - ein Wechsel der Auflösung sieht genauso aus.
+    assert haus[BUERO].befehle == []
+    await abfragen(hub, B)
+    assert haus[BUERO].befehle == [{"syncActive": False}]
+    assert hub.registry.get(B).state["state"] == "off"
+    # Die andere Box läuft weiter, als wäre nichts.
+    assert haus[WOHNZIMMER].befehle == []
+
+
+async def test_a_picture_that_only_flickers_does_not_end_the_evening(zwei):
+    hub, haus = zwei
+    await hub.integrations.dispatch_command(B, "turn_on", {})
+    await abfragen(hub, B)
+    haus[BUERO].befehle.clear()
+    haus[BUERO].zustand["hdmi"]["input1"]["status"] = "plugged"
+    await abfragen(hub, B)
+    haus[BUERO].zustand["hdmi"]["input1"]["status"] = "linked"
+    await abfragen(hub, B, 3)
+    assert haus[BUERO].befehle == []
+    assert hub.registry.get(B).state["state"] == "on"
+
+
+async def test_a_light_show_started_before_the_console_is_not_cut_off_again(zwei):
+    """Nur ein beobachteter Wechsel zählt: mit Bild gelaufen, dann ohne."""
+    hub, haus = zwei
+    haus[BUERO].zustand["hdmi"]["input1"]["status"] = "plugged"
+    await hub.integrations.dispatch_command(B, "turn_on", {})
+    haus[BUERO].befehle.clear()
+    await abfragen(hub, B, 4)
+    assert haus[BUERO].befehle == []
+
+
+async def test_a_projector_in_standby_ends_the_light_show_too(zwei):
+    hub, haus = zwei
+    haus[BUERO].zustand["hdmi"]["output"] = {"name": "Beamer", "status": "linked"}
+    await hub.integrations.dispatch_command(B, "turn_on", {})
+    await abfragen(hub, B)
+    haus[BUERO].befehle.clear()
+    haus[BUERO].zustand["hdmi"]["output"]["status"] = "plugged"
+    await abfragen(hub, B, 2)
+    assert haus[BUERO].befehle == [{"syncActive": False}]
+
+
+async def test_with_lamps_chosen_the_hue_lamps_of_the_room_go_off_and_nothing_else(zwei, monkeypatch):
+    hub, haus = zwei
+    await hub.registry.set_room(B, "Büro")
+
+    async def lampe(kennung: str, integration: str, zimmer: str, an: bool = True) -> None:
+        await hub.registry.add(Entity(
+            id=kennung, kind=EntityKind.LIGHT, name=kennung, integration=integration,
+            state={"state": "on" if an else "off"}, commands=["turn_on", "turn_off"],
+        ))
+        await hub.registry.set_room(kennung, zimmer)
+
+    await lampe("hue.play_links", "hue", "Büro")
+    await lampe("hue.play_aus", "hue", "Büro", an=False)
+    await lampe("hue.stube", "hue", "Wohnzimmer")
+    await lampe("zigbee.schreibtisch", "zigbee2mqtt", "Büro")
+    geschaltet: list[tuple[str, str]] = []
+    echt = hub.integrations.dispatch_command
+
+    async def mitschreiben(entity_id: str, command: str, data: Any = None) -> Any:
+        if entity_id.startswith("hue_sync."):
+            return await echt(entity_id, command, data)
+        geschaltet.append((entity_id, command))
+        return None
+
+    monkeypatch.setattr(hub.integrations, "dispatch_command", mitschreiben)
+    await hub.integrations.dispatch_command(B, "set_auto_off", {"mode": "licht"})
+    assert hub.registry.get(B).state["auto_off"] == "licht"
+    await hub.integrations.dispatch_command(B, "turn_on", {})
+    await abfragen(hub, B)
+    haus[BUERO].zustand["hdmi"]["input1"]["status"] = "plugged"
+    await abfragen(hub, B, 2)
+    # Nur die Hue-Lampe im Büro, die an war: nicht die im Wohnzimmer, nicht
+    # die Schreibtischlampe an der Steckdose, und was aus ist, bleibt aus.
+    assert geschaltet == [("hue.play_links", "turn_off")]
+
+
+async def test_who_chose_nothing_keeps_the_light_show_and_the_choice_survives_a_poll(zwei):
+    hub, haus = zwei
+    await hub.integrations.dispatch_command(B, "set_auto_off", {"mode": "nichts"})
+    await hub.integrations.dispatch_command(B, "turn_on", {})
+    await abfragen(hub, B)
+    haus[BUERO].befehle.clear()
+    haus[BUERO].zustand["hdmi"]["input1"]["status"] = "plugged"
+    await abfragen(hub, B, 3)
+    assert haus[BUERO].befehle == []
+    assert hub.registry.get(B).state["auto_off"] == "nichts"
+    # Die Wahl gilt je Box - die im Wohnzimmer hat die Vorgabe.
+    await abfragen(hub, W)
+    assert hub.registry.get(W).state["auto_off"] == "beenden"
+    with pytest.raises(HomePilotError, match="nichts, beenden, licht"):
+        await hub.integrations.dispatch_command(B, "set_auto_off", {"mode": "irgendwas"})
 

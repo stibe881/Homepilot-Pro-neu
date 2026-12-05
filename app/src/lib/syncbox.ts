@@ -197,3 +197,27 @@ export function syncBoxZeile(box: SyncBoxEintrag): string {
   return teile.join(' · ');
 }
 
+/**
+ * Was geschieht, wenn kein Bild mehr kommt - die PlayStation im Standby,
+ * der Beamer aus. Gemeldet: «Dann schalten sich die Hue-Lichter nicht
+ * aus.» Der Hub sieht an der Box, dass das Bild fehlt, und beendet das
+ * Lichtspiel von selbst; ob auch die Lampen ausgehen, wählt man je Box -
+ * im Wohnzimmer will das nicht jeder.
+ */
+export const SYNC_AUTO_AUS: { key: string; label: string }[] = [
+  { key: 'nichts', label: 'Nichts tun' },
+  { key: 'beenden', label: 'Lichtspiel beenden' },
+  { key: 'licht', label: 'Beenden und Lampen aus' },
+];
+
+/** Kann diese Box von selbst Feierabend machen? Ein älterer Hub kann es nicht. (rein, testbar) */
+export function kannAutoAus(entity: Pick<Entity, 'commands'>): boolean {
+  return entity.commands.includes('set_auto_off');
+}
+
+/** Die Wahl für diese Box - die Vorgabe des Hubs ist «beenden» (rein, testbar). */
+export function syncAutoAus(entity: Pick<Entity, 'state'>): string {
+  const wahl = entity.state.auto_off;
+  return typeof wahl === 'string' && SYNC_AUTO_AUS.some((eintrag) => eintrag.key === wahl) ? wahl : 'beenden';
+}
+
