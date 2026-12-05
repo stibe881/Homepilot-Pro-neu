@@ -9179,3 +9179,29 @@ leere Raum versprach «oder gleich hier», sprang aber zur Geräteseite.
   Dort meldet der Hub nicht, welche Kachel neu ist.
 
 Stellen: `app/src/components/GeraeteHolen.tsx`, `app/src/components/GeraetAnlernen.tsx`, `app/src/lib/einrichten.ts`, `app/src/lib/anlernen.ts`, `app/src/lib/leerzustand.ts`, `app/src/screens/DashboardScreen.tsx`, `app/src/screens/VerbindungenScreen.tsx`
+
+### 757. «Was ist das?» – ein Drucker ist kein Licht ✓ erledigt
+
+Gemeldet mit Bild: eine warm leuchtende Lichtkachel «K2 Plus – An –
+Licht» mit Glühbirne. «Die Karte gibt für mich keinen Sinn, da es kein
+Licht ist, sondern der Creality-K2-Plus-Drucker.» Eine Drucker-Anbindung
+hat der Hub nicht; das Gerät kommt über eine allgemeine herein, und die
+meldet, was an und aus geht, als Licht. Das ist mehr als ein falsches
+Symbol: Ein «Licht» zählt bei «3 von 14 an» mit, steht unter
+«Beleuchtung», und «alle Lichter aus» schaltet es mit ab – mitten im
+Druck.
+
+- **Im Anpassen-Blatt steht «Was ist das?»** für alles, was als Licht
+  oder Schalter gemeldet wird: Licht, Schalter / Steckdose, Drucker,
+  Ventilator, Heizung, Pumpe, Ladegerät, Gerät – oder «Wie gemeldet».
+- **Der Hub führt das Gerät dann auch so** (`core/geraeteart.py`): Die
+  Wahl ändert `kind` selbst, nicht nur das Wort in der App. Was die
+  Integration gemeldet hat, bleibt in `native_kind` stehen.
+- **Die Kachel** ist danach eine gewöhnliche Schalterkachel mit dem
+  gewählten Wort und Symbol, im Raum unter eigener Überschrift.
+
+Nicht gebaut: eine echte Drucker-Kachel mit Fortschritt, Restzeit und
+Temperaturen. Dafür bräuchte es eine Anbindung an den Drucker selbst
+(Moonraker, am K2 Plus nur mit Root-Zugang).
+
+Stellen: `hub/homepilot/core/geraeteart.py`, `hub/homepilot/core/registry.py`, `hub/homepilot/core/entity.py`, `hub/homepilot/core/hub.py`, `hub/homepilot/api/models.py`, `app/src/lib/geraeteart.ts`, `app/src/components/EntityCard.tsx`, `app/src/components/entity/anpassen.tsx`, `app/src/hooks/useHub.ts`

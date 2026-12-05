@@ -76,10 +76,12 @@ const mitMarke = (baum: ReactTestRenderer, marke: string) =>
 const blattOffen = (baum: ReactTestRenderer) =>
   baum.root.findAll((knoten) => knoten.props.accessibilityLabel === 'HDMI-Eingang: Apple TV').length > 0;
 
+// Alles, was als Text auf der Kachel steht - an den Blättern des Baums
+// abgelesen, die nur aus einer Zeichenkette bestehen.
 const texte = (baum: ReactTestRenderer) =>
   baum.root
-    .findAll((knoten) => (knoten.type as unknown) === 'Text')
-    .map((knoten) => [knoten.props.children].flat().join(''));
+    .findAll((knoten) => typeof knoten.props.children === 'string')
+    .map((knoten) => String(knoten.props.children));
 
 describe('Die Kachel der Sync Box', () => {
   it('öffnet mit einem Tipp auf die Fläche das Blatt mit Eingang und Modus', () => {
