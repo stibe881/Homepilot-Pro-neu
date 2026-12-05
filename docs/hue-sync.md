@@ -62,8 +62,29 @@ Den Zustand dahinter zeigt `docker exec homepilot-hub python -m
 homepilot.synccheck` (oder die App unter Prüfwerkzeuge): wie die Box zur
 Bridge steht, in welchem Bereich sie spielt, Modus und Eingänge.
 
-Der naheliegende Grund mit zwei Boxen: Eine Hue Bridge führt nur ein
-Lichtspiel aufs Mal.
+## Zwei Boxen, eine Bridge
+
+Eine Hue Bridge führt nur ein Lichtspiel aufs Mal. Gemeldet am
+5. Dezember, von der echten Box im Büro: «Die Sync Box hat den Befehl
+abgelehnt (400: 16 Invalid State). Die Hue Bridge ist belegt.» Die Box
+meldet das als `connectionState: busy` - schon bevor jemand drückt. Der
+Hub führt beide Boxen und sieht nach, welche es ist (`belegt_von`,
+`_halter` in `integrations/hue_sync.py`; im Zustand `busy_by`):
+
+- **Die Kachel** sagt «Bridge belegt», das **Blatt** nennt die Box, die
+  gerade spielt, und bietet «Dort beenden, hier spielen» an (Befehl
+  `take_over`; `syncBelegt` in `lib/syncbox.ts`).
+- **Läuft das andere Lichtspiel ohne Bild** (Fernseher aus, Konsole im
+  Standby), räumt der Hub es beim «Ein» von selbst weg und startet hier.
+  Bekommt die andere Box ein Bild, bleibt sie - dort schaut jemand, und
+  das entscheidet ein Mensch.
+- **Spielt keine Box des Hubs**, hält etwas anderes die Bridge besetzt:
+  ein Entertainment-Bereich in der Hue-App, ein Fernseher, Hue Sync am
+  Computer. Das sagt der Satz dann, und einen Knopf gibt es nicht.
+
+Zwei Lichtspiele gleichzeitig gehen nur mit zwei Bridges. Ob beide
+Boxen an derselben hängen, liest der Hub aus `bridgeUniqueId`; fehlt die
+Angabe, nimmt er dieselbe an.
 
 ## Was gebaut ist, und woraus es entstand
 

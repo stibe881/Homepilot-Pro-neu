@@ -351,6 +351,32 @@ def test_the_hint_names_the_bridge_when_it_is_the_likely_reason():
     assert hue_sync.hinweis({}) == ""
 
 
+def test_the_hint_names_the_box_that_holds_the_bridge():
+    # Der Hub hat nachgesehen und kennt den Halter beim Namen.
+    satz = hue_sync.hinweis({"bridge": "busy", "busy_by": ["Sync Box Wohnzimmer"]})
+    assert "«Sync Box Wohnzimmer» spielt gerade" in satz and "Dort beenden, hier spielen" in satz
+    # Nachgesehen, aber keine seiner Boxen: Dann ist es etwas ausserhalb.
+    fremd = hue_sync.hinweis({"bridge": "busy", "busy_by": []})
+    assert "keine der Sync Boxen im Hub" in fremd and "Hue-App" in fremd
+    for text in (satz, fremd):
+        assert "Hue Bridge ist belegt" in text and "nur eines aufs Mal" in text
+
+
+def test_only_another_box_that_plays_on_the_same_bridge_holds_it():
+    boxen = [
+        {"id": "b", "name": "Büro", "state": {"state": "off", "bridge_id": "br-1"}},
+        {"id": "w", "name": "Wohnzimmer", "state": {"state": "on", "bridge_id": "br-1"}},
+        {"id": "k", "name": "Keller", "state": {"state": "on", "bridge_id": "br-2"}},
+        {"id": "g", "name": "Gast", "state": {"state": "off", "bridge_id": "br-1"}},
+        {"id": "x", "name": "Unbekannt", "state": {"state": "on"}},
+    ]
+    # Die im Keller hängt an einer anderen Bridge; von «Unbekannt» weiss man es nicht - im Zweifel dieselbe.
+    assert [b["name"] for b in hue_sync.belegt_von("b", boxen)] == ["Wohnzimmer", "Unbekannt"]
+    # Die eigene zählt nie, auch wenn sie spielt.
+    assert [b["id"] for b in hue_sync.belegt_von("w", boxen)] == ["x"]
+    assert hue_sync.belegt_von("b", []) == []
+
+
 def test_the_refusal_says_what_the_box_answered_and_what_was_sent():
     satz = hue_sync.absage_satz(400, {"code": 16, "message": "Invalid State"}, {"syncActive": True}, {"bridge": "busy"})
     assert "(400: 16 Invalid State)" in satz
@@ -722,3 +748,76 @@ async def test_who_chose_nothing_keeps_the_light_show_and_the_choice_survives_a_
     with pytest.raises(HomePilotError, match="nichts, beenden, licht"):
         await hub.integrations.dispatch_command(B, "set_auto_off", {"mode": "irgendwas"})
 
+
+# ── Zwei Boxen, eine Bridge ───────────────────────────────────────────
+#
+# Gemeldet aus dem Haus: «Die Sync Box hat den Befehl abgelehnt (400: 16
+# Invalid State). Die Hue Bridge ist belegt.» Eine Bridge führt nur ein
+# Lichtspiel aufs Mal, und der Hub führt beide Boxen.
+
+
+def eine_bridge(haus, hub, wohnzimmer_bild: str):
+    """Das Wohnzimmer spielt und hält die Bridge; das Büro will auch."""
+    hub.integrations.get("hue_sync")._uebernahme_pause = 0.0
+    wohn, buero = haus[WOHNZIMMER], haus[BUERO]
+    wohn.zustand["execution"].update(syncActive=True, mode="video")
+    wohn.zustand["hdmi"]["input1"]["status"] = wohnzimmer_bild
+    wohn.zustand["hue"] = {"connectionState": "streaming", "bridgeUniqueId": "br-1", "groups": {"1": {"name": "TV"}}}
+    buero.zustand["hue"] = {"connectionState": "busy", "bridgeUniqueId": "br-1", "groups": {"3": {"name": "Büro"}}}
+
+    def belegt(anfrage):
+        if wohn.zustand["execution"]["syncActive"]:
+            return {"code": 16, "message": "Invalid State"}
+        buero.zustand["hue"]["connectionState"] = "connected"
+        return None
+
+    buero.mag_nicht = belegt
+
+
+async def test_a_box_whose_bridge_is_held_names_the_other_box_before_anyone_presses_start(zwei):
+    hub, haus = zwei
+    eine_bridge(haus, hub, "linked")
+    await hub.integrations.get("hue_sync")._refresh(W)
+    await hub.integrations.get("hue_sync")._refresh(B)
+    assert hub.registry.get(B).state["busy_by"] == ["Sync Box Wohnzimmer"]
+    assert hub.registry.get(W).state["busy_by"] == []
+
+
+async def test_a_light_show_running_without_a_picture_gives_way_to_the_box_that_wants_to_start(zwei):
+    hub, haus = zwei
+    eine_bridge(haus, hub, "plugged")
+    await hub.integrations.get("hue_sync")._refresh(W)
+    await hub.integrations.dispatch_command(B, "turn_on", {})
+    assert haus[WOHNZIMMER].befehle == [{"syncActive": False}]
+    assert hub.registry.get(W).state["state"] == "off"
+    assert hub.registry.get(B).state["state"] == "on"
+
+
+async def test_a_light_show_with_a_picture_is_not_ended_unasked(zwei):
+    hub, haus = zwei
+    eine_bridge(haus, hub, "linked")
+    await hub.integrations.get("hue_sync")._refresh(W)
+    with pytest.raises(HomePilotError, match="«Sync Box Wohnzimmer» spielt gerade"):
+        await hub.integrations.dispatch_command(B, "turn_on", {})
+    # Im Wohnzimmer läuft ein Film - der bleibt.
+    assert haus[WOHNZIMMER].befehle == [] and hub.registry.get(W).state["state"] == "on"
+
+
+async def test_taking_over_ends_the_other_light_show_and_starts_this_one(zwei):
+    hub, haus = zwei
+    eine_bridge(haus, hub, "linked")
+    await hub.integrations.get("hue_sync")._refresh(W)
+    await hub.integrations.dispatch_command(B, "take_over", {"mode": "game"})
+    assert haus[WOHNZIMMER].befehle == [{"syncActive": False}]
+    assert haus[BUERO].befehle == [{"syncActive": True, "mode": "game"}]
+    assert hub.registry.get(B).state["state"] == "on" and hub.registry.get(W).state["state"] == "off"
+
+
+async def test_a_bridge_held_by_something_outside_the_hub_is_named_as_such(zwei):
+    hub, haus = zwei
+    hub.integrations.get("hue_sync")._uebernahme_pause = 0.0
+    haus[BUERO].zustand["hue"] = {"connectionState": "busy", "groups": {"3": {"name": "Büro"}}}
+    haus[BUERO].mag_nicht = lambda anfrage: {"code": 16, "message": "Invalid State"}
+    with pytest.raises(HomePilotError, match="keine der Sync Boxen im Hub spielt gerade"):
+        await hub.integrations.dispatch_command(B, "take_over", {})
+    assert haus[WOHNZIMMER].befehle == []

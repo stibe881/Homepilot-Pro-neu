@@ -61,6 +61,9 @@ BEFEHLE = [
     "turn_on", "turn_off", "toggle",
     "select_input", "set_mode", "set_brightness", "set_intensity",
     "set_auto_off",
+    # Die Hue Bridge führt nur ein Lichtspiel aufs Mal: das der anderen
+    # Box beenden und hier starten.
+    "take_over",
 ]
 #: Was geschieht, wenn kein Bild mehr kommt - je Box wählbar.
 AUTO_AUS = ("nichts", "beenden", "licht")
@@ -68,6 +71,9 @@ AUTO_AUS = ("nichts", "beenden", "licht")
 #: Eingangs oder der Auflösung lässt es kurz verschwinden; das ist kein
 #: Feierabend.
 LEER_RUNDEN = 2
+#: So oft sieht der Hub nach, ob die Bridge nach dem Beenden des anderen
+#: Lichtspiels frei ist, bevor er hier startet.
+UEBERNAHME_RUNDEN = 6
 #: Die Box rechnet die Helligkeit von 0 bis 200.
 HELL_VOLL = 200
 #: So lange wartet das Koppeln darauf, dass jemand den Knopf hält.
@@ -128,6 +134,9 @@ def parse_state(payload: dict[str, Any]) -> dict[str, Any]:
         # Entertainment-Bereich sie spielt. Beides braucht es, damit ein
         # Lichtspiel überhaupt anläuft - und beides sah man bisher nicht.
         "bridge": hue.get("connectionState") or None,
+        # An welcher Bridge sie hängt - zwei Boxen stören sich nur an
+        # derselben.
+        "bridge_id": hue.get("bridgeUniqueId") or None,
         "area": bereich or None,
         "areas": len(gruppen),
         "mode": modus,
@@ -256,6 +265,30 @@ def ersatz_koerper(gesendet: dict[str, Any], zustand: dict[str, Any]) -> list[di
     return []
 
 
+def belegt_von(kennung: str, boxen: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Welche anderen Boxen die Hue Bridge gerade besetzt halten (rein, testbar).
+
+    Gemeldet aus dem Haus: «Die Hue Bridge ist belegt - auf ihr läuft
+    schon ein Lichtspiel (etwa das der anderen Sync Box).» Der Hub führt
+    beide Boxen; er muss nicht raten, er kann nachsehen. `boxen`: je Box
+    ``{"id", "name", "state"}`` mit dem Zustand, wie er in der Registry
+    steht. Eine Box an einer anderen Bridge zählt nicht - weiss man von
+    einer der beiden die Bridge nicht, gilt sie als dieselbe.
+    """
+    eigene = next((b for b in boxen if b.get("id") == kennung), None)
+    eigene_bridge = ((eigene or {}).get("state") or {}).get("bridge_id")
+    raus = []
+    for box in boxen:
+        zustand = box.get("state") or {}
+        if box.get("id") == kennung or zustand.get("state") != "on":
+            continue
+        bridge = zustand.get("bridge_id")
+        if eigene_bridge and bridge and bridge != eigene_bridge:
+            continue
+        raus.append(box)
+    return raus
+
+
 def hinweis(zustand: dict[str, Any]) -> str:
     """Woran es liegen dürfte, wenn die Box nicht will (rein, testbar).
 
@@ -266,6 +299,20 @@ def hinweis(zustand: dict[str, Any]) -> str:
     """
     bridge = str(zustand.get("bridge") or "")
     if bridge == "busy":
+        halter = zustand.get("busy_by")
+        if isinstance(halter, list) and halter:
+            namen = " und ".join(f"«{name}»" for name in halter)
+            return (
+                f"Die Hue Bridge ist belegt: {namen} spielt gerade, und eine Bridge führt nur eines "
+                "aufs Mal. Im Blatt dieser Box steht «Dort beenden, hier spielen»."
+            )
+        if isinstance(halter, list):
+            # Der Hub hat nachgesehen: Keine seiner Boxen ist es.
+            return (
+                "Die Hue Bridge ist belegt, aber keine der Sync Boxen im Hub spielt gerade - eine "
+                "Bridge führt nur eines aufs Mal. Dann hält etwas anderes sie besetzt: ein "
+                "Entertainment-Bereich in der Hue-App, ein Fernseher oder Hue Sync am Computer. Dort beenden."
+            )
         return (
             "Die Hue Bridge ist belegt - auf ihr läuft schon ein Lichtspiel (etwa das der anderen "
             "Sync Box). Eine Bridge führt nur eines aufs Mal: das andere zuerst ausschalten."
@@ -377,6 +424,10 @@ def koppel_antwort(status: int, payload: Any) -> str | None:
 
 
 class HueSyncIntegration(Integration):
+
+    #: Die Pause zwischen zwei Blicken auf die Bridge, während das andere
+    #: Lichtspiel endet - im Test null.
+    _uebernahme_pause = 1.0
     name = "hue_sync"
 
     async def setup(self) -> None:
@@ -447,8 +498,57 @@ class HueSyncIntegration(Integration):
             return
         zustand = parse_state(payload)
         zustand["auto_off"] = self._auto_aus(kennung)
+        # Wer die Bridge besetzt hält, wenn sie belegt ist - die App zeigt
+        # es im Blatt, bevor jemand auf «Starten» drückt und eine Absage
+        # bekommt.
+        zustand["busy_by"] = (
+            [str(b["name"]) for b in self._halter(kennung, zustand)] if zustand.get("bridge") == "busy" else []
+        )
         await self.hub.registry.update_state(kennung, zustand, available=True)
         await self._feierabend(kennung, box, zustand)
+
+    # ── Zwei Boxen, eine Bridge ────────────────────────────────────────
+
+    def _halter(self, kennung: str, eigener: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+        """Die anderen Boxen des Hubs, deren Lichtspiel die Bridge besetzt."""
+        boxen = []
+        for andere in self._boxen:
+            kachel = self.hub.registry.get(andere)
+            zustand = eigener if (andere == kennung and eigener is not None) else (kachel.state if kachel else {})
+            boxen.append({"id": andere, "name": kachel.name if kachel else andere, "state": zustand})
+        return belegt_von(kennung, boxen)
+
+    async def _andere_beenden(self, kennung: str, nur_ohne_bild: bool) -> bool:
+        """Das Lichtspiel der anderen Boxen beenden, damit die Bridge frei wird.
+
+        ``nur_ohne_bild``: nur, wenn keine von ihnen gerade ein Bild
+        bekommt - ein Lichtspiel, das seit dem Nachmittag leer weiterläuft,
+        darf einem neuen weichen, ohne dass jemand gefragt wird. Läuft
+        dort ein Film, entscheidet das ein Mensch («Dort beenden, hier
+        spielen»). False: Es gab nichts zu beenden, oder es war nicht zu
+        verantworten.
+        """
+        halter = self._halter(kennung)
+        if not halter:
+            return False
+        if nur_ohne_bild and any(ohne_bild(box["state"]) is None for box in halter):
+            return False
+        for eintrag in halter:
+            box = self._boxen.get(eintrag["id"])
+            if box is None:
+                continue
+            status, _ = await self._senden(box, {"syncActive": False})
+            if status < 400:
+                self.log.info("Sync Box %s: Lichtspiel beendet, damit %s spielen kann", box["host"], kennung)
+                await self.hub.registry.update_state(eintrag["id"], {"state": "off"}, available=True)
+        # Die Bridge braucht einen Augenblick, bis sie wieder frei meldet.
+        for _ in range(UEBERNAHME_RUNDEN):
+            await self._refresh(kennung)
+            kachel = self.hub.registry.get(kennung)
+            if kachel is None or kachel.state.get("bridge") != "busy":
+                break
+            await asyncio.sleep(self._uebernahme_pause)
+        return True
 
     # ── Feierabend: kein Bild mehr ─────────────────────────────────────
 
@@ -532,8 +632,22 @@ class HueSyncIntegration(Integration):
             self.hub.data.set("hue_sync_auto_aus", [*andere, {"id": entity.id, "wahl": wahl}])
             await self.hub.registry.update_state(entity.id, {"auto_off": wahl}, available=entity.available)
             return
+        if command == "take_over":
+            # Ausdrücklich verlangt: das andere Lichtspiel endet, auch
+            # wenn dort ein Bild läuft. Danach ist es ein gewöhnliches «ein».
+            await self._andere_beenden(entity.id, nur_ohne_bild=False)
+            command = "turn_on"
+            entity = self.hub.registry.get(entity.id) or entity
         body = befehl_koerper(command, data, entity.state)
         status, antwort = await self._senden(box, body)
+        if status == 400 and body.get("syncActive") is True:
+            # Gemeldet: «Die Hue Bridge ist belegt.» Hält sie eine Box des
+            # Hubs besetzt, die selbst gar kein Bild mehr bekommt, räumt
+            # der Hub sie von sich aus weg und versucht es noch einmal.
+            await self._refresh(entity.id)
+            frisch = getattr(self.hub.registry.get(entity.id), "state", None) or {}
+            if frisch.get("bridge") == "busy" and await self._andere_beenden(entity.id, nur_ohne_bild=True):
+                status, antwort = await self._senden(box, body)
         if status == 400:
             # Die Box hat verstanden, will aber nicht - so. Erst der frische
             # Zustand (er entscheidet mit, was als Nächstes taugt), dann

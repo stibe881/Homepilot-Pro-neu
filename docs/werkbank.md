@@ -837,9 +837,11 @@ HDMI-Kanäle wechseln usw.» Aufwand: mittel · Hub+App.
   Bild (Eingang oder Bildschirm) zwei Abfragen lang, beendet der Hub das
   Lichtspiel; je Box wählbar auch «und Hue-Lampen im Zimmer aus»
   (`docs/hue-sync.md`, «Feierabend»).
-- **Offen, weil nur an der Box zu klären:** Geprüft ist alles gegen eine
-  nachgebaute Box. Die echte im Büro läuft («An · Spiel · Playstation»),
-  hat aber einmal einen Befehl mit 400 abgelehnt - *welchen* und mit
-  welcher Antwort, zeigt erst der nächste Versuch. Die Wörter für den
-  Bridge-Zustand (`busy`, `invalidgroup` …) stammen aus der
-  Schnittstellenbeschreibung, nicht aus einer Messung.
+- **Gebaut - zwei Boxen, eine Bridge:** Die Absage der echten Box war
+  «400: 16 Invalid State» auf `{"syncActive": true}`, die Bridge `busy` -
+  eine Bridge führt nur ein Lichtspiel aufs Mal. Der Hub nennt jetzt die
+  Box, die spielt, bietet «Dort beenden, hier spielen» an und räumt ein
+  Lichtspiel ohne Bild von selbst weg (`docs/hue-sync.md`).
+- **Offen, weil nur an der Box zu klären:** ob die Übernahme an den
+  echten Boxen so abläuft (wie schnell die Bridge wieder frei meldet),
+  und ob «ohne Bild» dort so gemeldet wird, wie die Nachbildung annimmt.

@@ -9,6 +9,7 @@ import {
   SYNC_STAERKEN,
   kannAutoAus,
   syncAutoAus,
+  syncBelegt,
   syncEingaenge,
   syncHelligkeit,
   syncModus,
@@ -49,6 +50,7 @@ export function Syncblatt({
   const modus = syncModus(entity);
   const staerke = typeof entity.state.intensity === 'string' ? entity.state.intensity : null;
   const helligkeit = syncHelligkeit(entity);
+  const belegt = syncBelegt(entity);
 
   const wahl = (
     was: string,
@@ -120,6 +122,25 @@ export function Syncblatt({
                 {an ? 'Lichtspiel läuft' : 'Lichtspiel starten'}
               </Text>
             </Pressable>
+            {/* Gemeldet: «Die Hue Bridge ist belegt.» Mit zwei Boxen an
+                einer Bridge kann nur eine spielen - das steht hier, bevor
+                der Knopf oben eine Absage bringt, samt dem Ausweg. */}
+            {belegt ? (
+              <View style={styles.hinweis} accessibilityLiveRegion="polite">
+                <Text style={styles.hinweisText}>{belegt.text}</Text>
+                {belegt.uebernehmen ? (
+                  <Pressable
+                    onPress={() => onCommand('take_over')}
+                    accessibilityRole="button"
+                    accessibilityLabel="Dort beenden, hier spielen"
+                    style={({ pressed }) => [styles.hinweisKnopf, pressed && { opacity: 0.7 }]}
+                  >
+                    <Ionicons name="swap-horizontal" size={18} color={colors.ink} />
+                    <Text style={styles.hinweisKnopfText}>Dort beenden, hier spielen</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            ) : null}
             <Text style={styles.klein}>
               Aus heisst Durchleitung: Der Fernseher zeigt sein Bild weiter, nur die Lampen folgen ihm nicht mehr.
             </Text>
@@ -199,6 +220,27 @@ const makeStyles = (colors: Colors, typ: Typmass) =>
     titel: { color: colors.ink, fontSize: typ.cardTitle, fontWeight: '700' },
     leise: { color: colors.inkSoft, fontSize: typ.cardSub },
     klein: { color: colors.inkSoft, fontSize: typ.detail, lineHeight: 17 },
+    hinweis: {
+      gap: 10,
+      padding: 12,
+      borderRadius: radius.control,
+      backgroundColor: colors.surfaceSoft,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.warn,
+    },
+    hinweisText: { color: colors.ink, fontSize: typ.cardSub, lineHeight: 19 },
+    hinweisKnopf: {
+      minHeight: treffer.mindest,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      borderRadius: radius.control,
+      backgroundColor: colors.surface,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.surfaceBorder,
+    },
+    hinweisKnopfText: { color: colors.ink, fontSize: typ.cardSub, fontWeight: '600' },
     label: { color: colors.ink, fontSize: typ.label, fontWeight: '700' },
     gruppe: { gap: 8 },
     zwischen: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },

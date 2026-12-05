@@ -95,6 +95,8 @@ export function syncNotiz(entity: Pick<Entity, 'state' | 'available'>): string |
   const teile: string[] = [];
   const modus = SYNC_MODI.find((m) => m.key === syncModus(entity))?.label;
   if (entity.state.state === 'on' && modus) teile.push(modus);
+  // Vor dem Druck auf «Ein» sagen, dass er abgelehnt würde.
+  if (syncBelegt(entity)) teile.push('Bridge belegt');
   if (typeof entity.state.input === 'string' && entity.state.input) teile.push(entity.state.input);
   return teile.length ? teile.join(' · ') : undefined;
 }
@@ -221,3 +223,33 @@ export function syncAutoAus(entity: Pick<Entity, 'state'>): string {
   return typeof wahl === 'string' && SYNC_AUTO_AUS.some((eintrag) => eintrag.key === wahl) ? wahl : 'beenden';
 }
 
+/**
+ * Die Hue Bridge ist belegt: was dasteht, und ob sich das hier lösen lässt (rein, testbar).
+ *
+ * Gemeldet: «Die Sync Box hat den Befehl abgelehnt (400: 16 Invalid
+ * State). Die Hue Bridge ist belegt.» Eine Bridge führt nur ein
+ * Lichtspiel aufs Mal. Die Box weiss das schon, bevor jemand drückt, und
+ * der Hub weiss, welche seiner Boxen es ist (`busy_by`) - also steht es
+ * im Blatt, samt dem Knopf, der es löst. Ist es keine seiner Boxen (die
+ * Hue-App, ein Fernseher), gibt es nichts zu drücken.
+ */
+export function syncBelegt(
+  entity: Pick<Entity, 'state' | 'available'> & Partial<Pick<Entity, 'commands'>>
+): { text: string; uebernehmen: boolean } | null {
+  if (!entity.available || entity.state.state === 'on' || entity.state.bridge !== 'busy') return null;
+  const halter = Array.isArray(entity.state.busy_by)
+    ? entity.state.busy_by.filter((name): name is string => typeof name === 'string' && name.length > 0)
+    : [];
+  if (halter.length === 0) {
+    return {
+      text:
+        'Die Hue Bridge ist belegt, aber keine der Sync Boxen hier spielt gerade. Etwas anderes hält sie ' +
+        'besetzt - ein Entertainment-Bereich in der Hue-App, ein Fernseher oder Hue Sync am Computer.',
+      uebernehmen: false,
+    };
+  }
+  return {
+    text: `Die Hue Bridge ist belegt: ${halter.map((name) => `«${name}»`).join(' und ')} spielt gerade. Eine Bridge führt nur ein Lichtspiel aufs Mal.`,
+    uebernehmen: Boolean(entity.commands?.includes('take_over')),
+  };
+}
