@@ -9106,3 +9106,45 @@ Dazu zwei Dinge, die den Prüflauf je nach Tageszeit und Last rot machten:
   dort, und nativ tragen sie einen `hitSlop` bis 44 Punkte.
 
 Stellen: `hub/homepilot/integrations/homematic.py`, `hub/tests/test_homematic.py`, `hub/tests/test_wirkung.py`, `app/src/components/TagesZeile.tsx`, `scripts/probe.mjs`
+
+### 753. Der Beamer schaltet sich nicht ein ✓ erledigt
+
+Gemeldet: «Wenn ich bei
+Beamer ein Video abspiele, z. B. Aquarium, schaltet sich der Beamer nicht
+ein. Auch wenn ich die PlayStation einschalte, schaltet sich der Beamer
+nicht ein.» Aufwand: klein im Hub, der Rest ist Hardware · Hub+App.
+
+- **Die Ursache:** Ein ausgeschalteter XGIMI ist nicht im Netz. Der Hub
+  weckte mit Wake-on-LAN und über ADB - beides kommt nicht an. Er hört
+  dann nur auf das Bluetooth-Signal seiner Fernbedienung, und der
+  Rechner des Hubs hat kein Bluetooth (`docker01` ist eine VM).
+- **Gebaut:** Der Hub gibt nicht mehr nach 45 Sekunden mit «antwortet
+  nicht» auf. Nach zehn Sekunden steht in der App, was zu tun ist («mit
+  der Fernbedienung einschalten»), und er wartet bis zu fünf Minuten -
+  sobald der Beamer läuft, beginnt die Szene von selbst. Dazu ein Feld
+  «Adresse eines Bluetooth-Weckers»: Der Hub ruft sie beim Start auf und
+  wiederholt es, solange der Beamer schweigt (`weck_adresse`,
+  `_wecksignal` in `core/beamerdienst.py`).
+- **Gebaut - «PlayStation an → Beamer an» über das HDMI-Kabel:**
+  Nachgefragt mit der Verkabelung (PlayStation und Switch an der Hue
+  Sync Box, die Box am Beamer). Der Hub liest und setzt über ADB die
+  zwei Android-Schalter, mit denen der Beamer auf HDMI-CEC hört und mit
+  angeht - «Beamer einrichten» → «Mit der PlayStation einschalten». Die
+  Karte nennt auch die beiden anderen Stellen (PS5 «One-Touch-
+  Wiedergabe», Firmware der Sync Box).
+- **Ausprobiert, geht nicht:** Alle Schalter standen richtig, die
+  PlayStation war über das Kabel am Beamer zu sehen - «der Beamer bleibt
+  aus». Ausgeschaltet hört der Halo+ nicht aufs HDMI-Kabel.
+- **Gebaut - der Hub sieht zu:** eine Liste «geht eines dieser Geräte
+  an, weckt der Hub den Beamer» (`weck_geraete`, `_aufwecken`), «Wecker
+  testen», und die Vorlage für den Wecker selbst: ein M5Stack ATOM U,
+  der die Fernbedienung von sich aus anlernt
+  (`deploy/esphome/xgimi-wecker.yaml`, Anleitung in `docs/beamer.md`).
+- **Im Haus geprüft (5. Dezember):** Der ATOM U lernt die
+  Fernbedienung, der ausgeschaltete Halo+ geht auf seinen Ruf an, und
+  der Weg über den Hub geht - «das funktioniert nun».
+- **Nicht eigens bestätigt:** ob der Beamer nach dem Wecken von selbst
+  auf die PlayStation wechselt. Bleibt er auf dem Startbildschirm,
+  bekommt das Wecken durch ein Gerät einen Schritt «danach auf HDMI».
+
+Stellen: `hub/homepilot/core/beamer.py`, `hub/homepilot/core/beamerdienst.py`, `hub/homepilot/api/routes/beamer.py`, `deploy/esphome/xgimi-wecker.yaml`, `app/src/screens/beamer/einstellungen.tsx`, `app/src/lib/beamer.ts`, `docs/beamer.md`
