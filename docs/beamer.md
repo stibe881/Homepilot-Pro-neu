@@ -387,7 +387,17 @@ Regeln in `core/beamer.py` (`weck_hinweis`, `weck_absage`,
 
 ## Im Alltag
 
-- **«Auf XGIMI starten»**: Der Hub weckt den Beamer, so gut er kann
+Der Reiter ist seit Punkt 758 eine Fernbedienung: **Ein Tipp auf eine
+Szene startet sie.** Oben steht, was läuft, mit Lautstärke, Sleep-Timer
+und «Film-Modus». Was man an einer Szene einstellt (Regler, Rahmen,
+echte Aufnahme, bei eigenen Szenen Bearbeiten und Löschen), öffnet das
+Regler-Symbol auf der Kachel, ein langer Druck oder «Szene anpassen».
+Schwarzwert und Tonspuren stehen hinter «Feineinstellung»; «Bild
+ausrichten», die Lampenwahl fürs Raumlicht und die Adresse der Anzeige
+stehen zuunterst unter «Einrichten».
+
+- **Starten** (Tipp auf die Szene, oder «Auf XGIMI starten» im
+  Anpassen-Teil): Der Hub weckt den Beamer, so gut er kann
   (siehe «Einschalten»), öffnet die Anzeige, setzt die Film-Befehle und
   danach die des Profils der Szene. Ist der Beamer aus, steht das nach
   zehn Sekunden in der App - und sobald er läuft, beginnt die Szene von

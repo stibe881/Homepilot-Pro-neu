@@ -9205,3 +9205,36 @@ Temperaturen. Dafür bräuchte es eine Anbindung an den Drucker selbst
 (Moonraker, am K2 Plus nur mit Root-Zugang).
 
 Stellen: `hub/homepilot/core/geraeteart.py`, `hub/homepilot/core/registry.py`, `hub/homepilot/core/entity.py`, `hub/homepilot/core/hub.py`, `hub/homepilot/api/models.py`, `app/src/lib/geraeteart.ts`, `app/src/components/EntityCard.tsx`, `app/src/components/entity/anpassen.tsx`, `app/src/hooks/useHub.ts`
+
+### 758. Der Beamer-Reiter ist eine Fernbedienung ✓ erledigt
+
+Gemeldet: «Die ganze Seite Beamer inkl. Beamer-Einstellungen» sei zu
+kompliziert geworden. Gezählt: rund fünfzig Bedienelemente auf der
+Hauptseite, von denen man abends zehn braucht. Ein Tipp auf eine Szene
+wählte sie nur aus; gestartet wurde mit einem Knopf weiter unten, hinter
+Vorschau, Reglern und der Verwaltung der Aufnahmen (YouTube-Adresse,
+Hochladen, Dateiliste). Stopp stand oben, Start in der Mitte, der
+Sleep-Timer erst nach «Bild» und «Ton». Die technische Einrichtung war
+schon abgetrennt, aber eine Spalte von fünfundzwanzig Feldern.
+
+- **Ein Tipp startet die Szene.** Läuft sie schon, öffnet er, was man
+  an ihr einstellt (`startFuer` in `BeamerScreen.tsx`).
+- **Oben steht die Fernbedienung**: was läuft, Lautstärke, Sleep-Timer,
+  «Szene anpassen», «Film-Modus».
+- **Anpassen ist ein eigener Teil**, zu öffnen über das Regler-Symbol
+  der Kachel, einen langen Druck oder «Szene anpassen»: Vorschau,
+  Regler, Rahmen, echte Aufnahme, Bearbeiten und Löschen. Die Vorschau
+  zeichnet damit auch nur noch, wenn man sie sehen will.
+- **«Bild und Ton»** zeigt Helligkeit (und die Lautstärke, solange
+  nichts läuft); Schwarzwert und die fünf Tonspuren stehen hinter
+  «Feineinstellung».
+- **«Einrichten»** zuunterst, zugeklappt: Bild ausrichten, Lampen fürs
+  Raumlicht, Adresse der Anzeige, Verbindung zum Beamer.
+- **«Beamer einrichten»** hat fünf Abschnitte, nur «Verbindung» ist
+  offen; «Bildwerte» und «Schlüssel finden» sind als «für
+  Fortgeschrittene» bezeichnet.
+
+Der Preis: Ein versehentlicher Tipp startet eine Szene sofort. Ein
+zweiter Tipp auf die richtige oder «Film-Modus» korrigiert es.
+
+Stellen: `app/src/screens/BeamerScreen.tsx`, `app/src/screens/beamer/einstellungen.tsx`, `docs/beamer.md`
