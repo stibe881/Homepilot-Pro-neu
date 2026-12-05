@@ -8,6 +8,7 @@ import {
   syncEingangWahl,
   syncHelligkeit,
   syncModus,
+  syncBelegt,
   syncKachelZeile,
   syncZeile,
   syncZusatz,
@@ -140,5 +141,40 @@ describe('die Hue Sync Box', () => {
     // Ein Hub von gestern kennt den Befehl nicht - dann steht die Wahl gar nicht da.
     expect(kannAutoAus(box({}))).toBe(false);
     expect(kannAutoAus({ commands: ['turn_on', 'select_input', 'set_auto_off'] })).toBe(true);
+  });
+});
+
+describe('zwei Boxen an einer Bridge', () => {
+  const belegt = (mehr: Record<string, unknown>, commands?: string[]) => ({
+    ...box({ state: 'off', bridge: 'busy', ...mehr }),
+    ...(commands ? { commands } : {}),
+  });
+
+  it('nennt die Box, die die Bridge hält, und bietet an, dort zu beenden', () => {
+    const stand = syncBelegt(belegt({ busy_by: ['Sync Box Wohnzimmer'] }, ['turn_on', 'take_over']));
+    expect(stand?.text).toContain('«Sync Box Wohnzimmer» spielt gerade');
+    expect(stand?.uebernehmen).toBe(true);
+    // Ein älterer Hub kennt den Befehl noch nicht: der Satz ja, der Knopf nein.
+    expect(syncBelegt(belegt({ busy_by: ['Sync Box Wohnzimmer'] }))?.uebernehmen).toBe(false);
+  });
+
+  it('sagt, wenn es keine der eigenen Boxen ist - dann gibt es nichts zu drücken', () => {
+    const stand = syncBelegt(belegt({ busy_by: [] }, ['turn_on', 'take_over']));
+    expect(stand?.text).toContain('Hue-App');
+    expect(stand?.uebernehmen).toBe(false);
+  });
+
+  it('schweigt, solange die Box selbst spielt oder die Bridge frei ist', () => {
+    expect(syncBelegt(box({ state: 'on', bridge: 'streaming' }))).toBeNull();
+    expect(syncBelegt(box({ state: 'off', bridge: 'connected' }))).toBeNull();
+    expect(syncBelegt(box({ state: 'off', bridge: 'busy' }, false))).toBeNull();
+  });
+
+  it('schreibt es auf die Kachel, bevor jemand drückt', () => {
+    expect(syncKachelZeile(belegt({ input: 'PlayStation', busy_by: ['Sync Box Wohnzimmer'] }))).toBe(
+      'Bridge belegt · PlayStation'
+    );
+    // Läuft das eigene Lichtspiel, ist die Bridge nicht «belegt», sondern in Gebrauch.
+    expect(syncKachelZeile(box({ state: 'on', sync_mode: 'game', bridge: 'streaming' }))).toBe('Spiel');
   });
 });
