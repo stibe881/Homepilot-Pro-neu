@@ -85,4 +85,22 @@ describe('letzterLaufSatz', () => {
     const satz = letzterLaufSatz({ state: 'error', message: 'kaputt' }, JETZT);
     expect(satz!.text.startsWith('Letztes Update:')).toBe(true);
   });
+
+  it('schweigt, wenn der gebaute Stand inzwischen doch läuft', () => {
+    const lauf = {
+      state: 'error',
+      message: 'Portainer hat den Container noch nicht gewechselt',
+      detail: 'Im Container steckt weiterhin 9eef1130, gebaut ist c4e06807.',
+      finished_at: 1000,
+    };
+    expect(letzterLaufSatz(lauf, 1300, '9eef1130')?.art).toBe('fehler');
+    expect(letzterLaufSatz(lauf, 1300, 'c4e06807')).toBeNull();
+    expect(letzterLaufSatz(lauf, 1300, 'c4e06807aa11bb22')).toBeNull();
+  });
+
+  it('behält einen Fehler, der keinen gebauten Stand nennt', () => {
+    const lauf = { state: 'error', message: 'Der Bau ist gescheitert', finished_at: 1000 };
+    expect(letzterLaufSatz(lauf, 1300, 'c4e06807')?.art).toBe('fehler');
+    expect(letzterLaufSatz(lauf, 1300, '')?.art).toBe('fehler');
+  });
 });

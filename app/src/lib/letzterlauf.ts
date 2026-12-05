@@ -45,6 +45,29 @@ export function vorWieLange(sekunden: number): string {
 export type LaufArt = 'fehler' | 'hinweis';
 
 /**
+ * Ist der Stand, den der gescheiterte Lauf gebaut hat, doch noch
+ * angekommen? (rein, testbar)
+ *
+ * Gemeldet: von Hand über Portainer ausgerollt, der Hub lief mit dem
+ * gebauten Stand - und darunter stand weiter in Rot «fehlgeschlagen …
+ * im Container steckt weiterhin 9eef1130, gebaut ist c4e06807». Der Satz
+ * ist das Protokoll von vorhin, und nichts räumt ihn weg, bis das nächste
+ * Update läuft. Er sagt aber selbst, welcher Stand gebaut wurde: Läuft der
+ * Hub genau damit, ist die Meldung überholt.
+ */
+export function inzwischenAngekommen(
+  lauf: LetzterLauf,
+  hubCommit: string | null | undefined
+): boolean {
+  const laeuft = (hubCommit ?? '').trim().toLowerCase();
+  if (laeuft.length < 7) return false;
+  const text = `${lauf.message ?? ''}\n${lauf.detail ?? ''}`;
+  const gebaut = /gebaut ist ([0-9a-f]{7,40})/i.exec(text)?.[1]?.toLowerCase();
+  if (!gebaut) return false;
+  return gebaut.startsWith(laeuft) || laeuft.startsWith(gebaut);
+}
+
+/**
  * Der Satz zum letzten Lauf - oder null, wenn es nichts zu sagen gibt.
  *
  * Ein gelungener Lauf ohne Warnungen bleibt still: Die laufende Fassung
@@ -53,9 +76,11 @@ export type LaufArt = 'fehler' | 'hinweis';
  */
 export function letzterLaufSatz(
   lauf: LetzterLauf | null | undefined,
-  jetztSekunden: number
+  jetztSekunden: number,
+  hubCommit?: string | null
 ): { text: string; art: LaufArt } | null {
   if (!lauf || !lauf.state) return null;
+  if (lauf.state === 'error' && inzwischenAngekommen(lauf, hubCommit)) return null;
   const warnungen = (lauf.warnings ?? []).filter(Boolean);
   const wann = lauf.finished_at ? vorWieLange(jetztSekunden - lauf.finished_at) : null;
   const kopf = wann ? `Letztes Update ${wann}` : 'Letztes Update';

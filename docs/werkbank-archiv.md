@@ -9312,3 +9312,18 @@ Nicht gemacht: «Mehrere zuweisen» blieb, weil es als einziges ganze
 Gruppen einem Raum gibt.
 
 Stellen: `app/src/components/Geraeteliste.tsx`, `app/src/lib/geraetefilter.ts`, `app/src/screens/DashboardScreen.tsx`, `app/src/components/DeviceTools.tsx`, `scripts/probe.mjs`
+
+### 760. Ein überholtes «Update fehlgeschlagen» verschwindet von selbst ✓ erledigt
+
+Gemeldet: Portainer hatte den Container nach dem Bau nicht gewechselt;
+von Hand ausgerollt, lief der Hub mit dem gebauten Stand - und unter dem
+Update-Knopf stand weiter in Rot «fehlgeschlagen … im Container steckt
+weiterhin 9eef1130, gebaut ist c4e06807», direkt unter der Zeile «Stand
+c4e06807». Die Meldung ist das Protokoll des letzten Laufs und bleibt,
+bis der nächste läuft.
+
+Sie nennt den gebauten Stand selbst. Läuft der Hub genau damit, ist sie
+überholt und bleibt weg (`inzwischenAngekommen` in `lib/letzterlauf.ts`).
+Ein Fehler ohne diese Angabe bleibt stehen wie bisher.
+
+Stellen: `app/src/lib/letzterlauf.ts`, `app/src/screens/SystemScreen.tsx`

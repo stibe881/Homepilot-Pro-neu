@@ -169,7 +169,7 @@ export function SystemScreen({
                 </Text>
               ) : null}
             </View>
-            <UpdateButton settings={settings} />
+            <UpdateButton settings={settings} hubCommit={status.build?.commit} />
           </View>
         ) : null}
         {status.build ? <WebVersionNote hubCommit={status.build.commit} /> : null}
@@ -996,7 +996,7 @@ function WebVersionNote({ hubCommit }: { hubCommit: string }) {
  * zwei Sekunden ab und zeigt ihn als Balken. Bei einem reinen Portainer-
  * Webhook gibt es das nicht; dann bleibt es wie bisher bei "läuft".
  */
-function UpdateButton({ settings }: { settings: HubSettings }) {
+function UpdateButton({ settings, hubCommit }: { settings: HubSettings; hubCommit?: string }) {
   const colors = useColors();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [note, setNote] = useState<string | null>(null);
@@ -1050,7 +1050,7 @@ function UpdateButton({ settings }: { settings: HubSettings }) {
         // Läuft nichts: Dann interessiert, wie der letzte Lauf ausging.
         // Er ist der einzige Ort, an dem ein gescheitertes Update noch
         // steht, wenn niemand zugeschaut hat.
-        const rueckblick = letzterLaufSatz(data.last_run, Date.now() / 1000);
+        const rueckblick = letzterLaufSatz(data.last_run, Date.now() / 1000, hubCommit);
         if (rueckblick) {
           setNoteArt(rueckblick.art);
           setNote(rueckblick.text);
