@@ -34,7 +34,7 @@ import re
 import secrets
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -63,7 +63,9 @@ WACH_FREMD = 2
 #: Nach so vielen vergeblichen Prüfungen in Folge gilt der Beamer als aus.
 WACH_STUMM = 6
 #: Wie lange das Hochfahren auf einen schlafenden Beamer wartet.
-WECK_FRIST = 45.0
+WECK_FRIST = 300.0
+#: So oft geht das Wecksignal während des Wartens noch einmal hinaus.
+WECK_NOCHMAL = 20.0
 #: Wie oft ein offener Rückweg auf «Film» neu versucht wird (Sekunden).
 RESET_ABSTAND = 15.0
 
@@ -100,6 +102,22 @@ def lade_ruhe() -> dict[str, Any]:
     }
 
 
+async def _wecker_rufen(adresse: str) -> None:
+    """Den Bluetooth-Wecker anstossen: ein POST an seine Adresse.
+
+    Gedacht für einen ESP32 mit ESPHome neben dem Beamer - dessen
+    Web-Schnittstelle drückt einen Knopf mit ``POST /button/<name>/press``,
+    und der Knopf sendet das Signal der Fernbedienung (docs/beamer.md).
+    Kurz befristet: Schweigt der Wecker, soll das Warten auf den Beamer
+    nicht daran hängen.
+    """
+    frist = aiohttp.ClientTimeout(total=5)
+    async with aiohttp.ClientSession(timeout=frist) as sitzung:
+        async with sitzung.post(adresse) as antwort:
+            if antwort.status >= 400:
+                raise HomePilotError(f"Antwort {antwort.status}")
+
+
 class Beamerdienst:
     def __init__(self, hub: Hub) -> None:
         self.hub = hub
@@ -110,6 +128,8 @@ class Beamerdienst:
         self._kanal: xgimi_adb.AdbKanal | None = None
         self._kanal_fabrik: KanalFabrik = xgimi_adb.AdbKanal
         self._wecken: Callable[[str], bool] = xgimi_adb.wecken
+        #: Den Bluetooth-Wecker anstossen (eine Adresse im Hausnetz).
+        self._wecker_rufen: Callable[[str], Awaitable[None]] = _wecker_rufen
         self._hochfahren_task: asyncio.Task[None] | None = None
         self._task: asyncio.Task[None] | None = None
         #: Der Rückweg auf «Film» steht noch aus (Beamer war nicht erreichbar).
@@ -709,27 +729,54 @@ class Beamerdienst:
             log.warning("Beamer: Film-Werte nicht gesetzt: %s", err)
             return False
 
+    async def _wecksignal(self, einst: dict[str, Any]) -> str:
+        """Alles senden, was den Beamer wecken könnte. Antwort: warum der Wecker schwieg."""
+        if einst["mac"]:
+            try:
+                self._wecken(einst["mac"])
+            except OSError as err:
+                log.info("Beamer: Wake-on-LAN ging nicht hinaus: %s", err)
+        if not einst["weck_adresse"]:
+            return ""
+        try:
+            await self._wecker_rufen(einst["weck_adresse"])
+            return ""
+        except Exception as err:
+            log.warning("Beamer: Der Wecker unter %s antwortet nicht: %s", einst["weck_adresse"], err)
+            return str(err) or type(err).__name__
+
     async def _hochfahren(self, zustand: dict[str, Any]) -> None:
         """Wecken, Anzeige öffnen, Bildprofil setzen - im Hintergrund."""
         einst = self.einstellungen()
         try:
             self._lage("verbinde", "Wecke den Beamer …")
-            if einst["mac"]:
-                try:
-                    self._wecken(einst["mac"])
-                except OSError as err:
-                    log.info("Beamer: Wake-on-LAN ging nicht hinaus: %s", err)
-            # Ein Beamer im Standby nimmt ADB oft erst nach ein paar
-            # Sekunden wieder an: geduldig anklopfen statt beim ersten
-            # Schweigen aufgeben.
-            ende = time.monotonic() + WECK_FRIST
+            wecker_fehler = await self._wecksignal(einst)
+            # Ein ausgeschalteter XGIMI ist nicht im Netz: Wake-on-LAN und
+            # ADB erreichen ihn nicht, nur das Bluetooth-Signal seiner
+            # Fernbedienung (oder eines Weckers, der es nachmacht). Vorher
+            # gab der Hub nach 45 Sekunden mit «antwortet nicht» auf - und
+            # wer dann die Fernbedienung nahm, musste die Szene noch einmal
+            # starten. Jetzt sagt er nach ein paar Sekunden, was zu tun
+            # ist, und wartet: Sobald der Beamer läuft, beginnt die Szene.
+            beginn = time.monotonic()
+            gesagt = False
+            zuletzt = beginn
             while True:
                 try:
                     await self._shell("input keyevent KEYCODE_WAKEUP")
                     break
                 except HomePilotError:
-                    if time.monotonic() >= ende:
-                        raise
+                    jetzt = time.monotonic()
+                    if jetzt - beginn >= WECK_FRIST:
+                        raise HomePilotError(
+                            beamer.weck_absage(max(1, round(WECK_FRIST / 60)), bool(einst["weck_adresse"]))
+                        ) from None
+                    if not gesagt and jetzt - beginn >= beamer.WECK_GEDULD:
+                        gesagt = True
+                        self._lage("verbinde", beamer.weck_hinweis(bool(einst["weck_adresse"]), wecker_fehler))
+                    if jetzt - zuletzt >= WECK_NOCHMAL:
+                        zuletzt = jetzt
+                        await self._wecksignal(einst)
                     await asyncio.sleep(self._pause)
             if not (self._anzeige_offen and self.anzeigen > 0):
                 adresse = self.adresse()

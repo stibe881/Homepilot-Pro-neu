@@ -704,6 +704,8 @@ export interface BeamerEinstellungen {
   host: string;
   port: number;
   mac: string;
+  /** Die Adresse eines Bluetooth-Weckers (ESP32), der den Beamer einschaltet. */
+  weck_adresse?: string;
   browser: string;
   aktivitaet: string;
   adresse: string;

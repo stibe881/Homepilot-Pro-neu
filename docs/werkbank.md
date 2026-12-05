@@ -10,7 +10,7 @@ sucht.
 **Die Nummern bleiben, wo sie sind.** Nie umnummerieren, auch nicht bei
 Erledigtem oder Gestrichenem: Ein späterer «Punkt 273» zeigte sonst auf
 etwas anderes als gemeint. Neues bekommt die nächste freie Nummer -
-zurzeit **753**. Ist ein Punkt gebaut, wandert er samt Begründung ins
+zurzeit **754**. Ist ein Punkt gebaut, wandert er samt Begründung ins
 Archiv; er wird nicht hier abgehakt. Dass jede Nummer genau einmal
 vorkommt, prüft `scripts/werkbank.py` (und mit ihr der Prüflauf).
 
@@ -26,7 +26,7 @@ vorkommt, prüft `scripts/werkbank.py` (und mit ihr der Prüflauf).
 | Abläufe | 9 | 468, 469, 697, 699, 701, 702, 703, 705, 706 |
 | Push-Benachrichtigungen | 12 | 473, 474, 476, 707, 708, 709, 710, 711, 713, 714, 715, 716 |
 | Alarmanlage | 7 | 483, 717, 718, 719, 721, 723, 725 |
-| Selbst gewählt | 25 | 492, 493, 494, 496, 499, 500, 501, 502, 726, 727, 728, 729, 730, 731, 732, 733, 735, 736, 737, 738, 739, 748, 749, 750, 751 |
+| Selbst gewählt | 26 | 492, 493, 494, 496, 499, 500, 501, 502, 726, 727, 728, 729, 730, 731, 732, 733, 735, 736, 737, 738, 739, 748, 749, 750, 751, 753 |
 | Aus früheren Runden | 4 | 223, 237, 268, 353 |
 | Nützlich im Alltag | 1 | 588 |
 | App und Hub | 1 | 589 |
@@ -826,58 +826,40 @@ an der Kachel.** Gefragt war: «Ich habe eine zusätzliche Hue HDMI Sync
 Box, diesmal im Büro. Wie füge ich diese hinzu? Ich möchte sie starten,
 HDMI-Kanäle wechseln usw.» Aufwand: mittel · Hub+App.
 
-- **Gebaut - Hub:** `integrations/hue_sync.py` führt in einer Instanz
-  beliebig viele Boxen. Ein zweiter Eintrag in der config.yaml hätte
-  zwar eine zweite Kachel angelegt, aber die Befehle beider an dieselbe
-  Box geschickt (der Hub führt je Integration eine Instanz). Neue
-  Befehle: `select_input`, `set_mode`, `set_brightness`,
-  `set_intensity`; der Zustand nennt die vier Eingänge mit Namen.
-  Koppeln per Knopf an der Box über `api/routes/huesync.py` - der Zugang
-  liegt in `hue-sync-token.json`, die Kachel ist ohne Neustart da.
-- **Gebaut - App:** Abschnitt «Hue Sync Box» unter Verbindungen
-  (`components/SyncBoxKopplung.tsx`), das Bedienblatt an der Kachel
-  (`components/Syncblatt.tsx`, langer Druck → «Eingang und Modus»).
+- **Gebaut:** mehrere Boxen in einer Instanz, Koppeln in der App,
+  Eingang/Modus/Helligkeit/Stärke an der Kachel und in Szenen und
+  Abläufen, «Neues Zimmer» in der Raumauswahl, eine Absage, die sagt,
+  was die Box geantwortet hat, und das Prüfwerkzeug `synccheck`. Was
+  genau und warum, steht in `docs/hue-sync.md` - samt den Rückmeldungen
+  aus dem Haus, aus denen es entstand.
 - **Offen, weil nur an der Box zu klären:** Geprüft ist alles gegen eine
-  nachgebaute Box mit der veröffentlichten Schnittstelle (`/api/v1`,
-  über echtes HTTPS) - Koppeln, Eingang, Modus, Stärke, Helligkeit. An
-  einer echten Box lief davon bisher nur «an/aus».
-- **Gebaut - Abläufe und Szenen:** «ein» nimmt Eingang und Modus als
-  Beilage mit, in einer einzigen Anfrage an die Box (`befehl_koerper` im
-  Hub, `syncDaten` in `app/src/lib/syncbox.ts`) - eine Szene hat je
-  Gerät eine Aktion, und «Kino» will starten, umstellen und den Modus
-  setzen. Daneben «nur Eingang» und «nur Modus», für das Umstecken ohne
-  Lichtspiel. Der Editor fragt in zwei Reihen (`szenen-editor.tsx`), der
-  Satz eines Ablaufs nennt den Eingang beim Namen (`ablaufsatz.ts`), und
-  die Kachel schreibt unter «An» Modus und Eingang (`syncNotiz`).
-- **Gebaut - nach dem ersten Koppeln im Haus:** Die Frage danach war
-  «wie kann ich sie nun im Büro anzeigen?». Die Raumauswahl bot nur
-  Zimmer an, in denen schon ein Gerät steht; das erste Gerät in einem
-  neuen Zimmer fand seines darum nie. Beide Stellen haben jetzt ein Feld
-  «Neues Zimmer» (`components/Einrichtungshilfe.tsx`, `RoomPicker` in
-  `components/entity/anpassen.tsx`, Regel in `lib/einrichten.ts`). Und
-  zwei `- integration: hue_sync`-Einträge in der config.yaml - je Box
-  einer, wie man es von selbst schreibt - verwaisen keine Kachel mehr:
-  Jede Instanz liest alle Einträge, die zuletzt geladene führt alle
-  Boxen (`alle_eintraege` in `integrations/hue_sync.py`).
-- **Die erste echte Box sagte Nein:** «Die Sync Box hat den Befehl nicht
-  angenommen: 400, Bad Request» - mehr stand nicht da, weder was die Box
-  selbst dazu meldet noch was ihr geschickt wurde. Gebaut: Die Absage
-  nennt jetzt die Antwort der Box (Nummer und Wort) und die Anfrage; nach
-  einem 400 versucht der Hub die anderen Schreibweisen der Schnittstelle
-  (Werte einzeln, ausdrücklicher Modus statt blossem Starten, Stärke als
-  eigener Wert - `ersatz_koerper`); der Zustand trägt, wie die Box zur
-  Hue Bridge steht und in welchem Entertainment-Bereich sie spielt, und
-  daraus kommt ein Rat (`hinweis`: eine Bridge führt nur ein Lichtspiel
-  aufs Mal - mit zwei Boxen der naheliegende Grund). Dasselbe steht unter
-  Verbindungen bei der Box und im neuen Prüfwerkzeug `homepilot.synccheck`
-  (auch in der App unter Prüfwerkzeuge).
-- **«Ich habe es nun so, aber kann nichts umschalten»:** Die Box lief
-  («An · Spiel · Playstation»), aber Eingang und Modus lagen nur hinter
-  dem langen Druck - am Bildschirm mit der Maus findet den niemand. Die
-  Kachel trägt jetzt einen sichtbaren Knopf «Eingang und Modus», und ein
-  Tipp auf die Kachel öffnet dasselbe Blatt (`EntityCard.tsx`,
-  `synckachel.test.tsx`).
-- **Weiterhin offen:** *welcher* Befehl es war und was die Box antwortet
-  - das zeigt erst der nächste Versuch im Haus. Die Wörter für den
+  nachgebaute Box. Die echte im Büro läuft («An · Spiel · Playstation»),
+  hat aber einmal einen Befehl mit 400 abgelehnt - *welchen* und mit
+  welcher Antwort, zeigt erst der nächste Versuch. Die Wörter für den
   Bridge-Zustand (`busy`, `invalidgroup` …) stammen aus der
   Schnittstellenbeschreibung, nicht aus einer Messung.
+
+**753. Der Beamer schaltet sich nicht ein.** Gemeldet: «Wenn ich bei
+Beamer ein Video abspiele, z. B. Aquarium, schaltet sich der Beamer nicht
+ein. Auch wenn ich die PlayStation einschalte, schaltet sich der Beamer
+nicht ein.» Aufwand: klein im Hub, der Rest ist Hardware · Hub+App.
+
+- **Die Ursache:** Ein ausgeschalteter XGIMI ist nicht im Netz. Der Hub
+  weckte mit Wake-on-LAN und über ADB - beides kommt nicht an. Er hört
+  dann nur auf das Bluetooth-Signal seiner Fernbedienung, und der
+  Rechner des Hubs hat kein Bluetooth (`docker01` ist eine VM).
+- **Gebaut:** Der Hub gibt nicht mehr nach 45 Sekunden mit «antwortet
+  nicht» auf. Nach zehn Sekunden steht in der App, was zu tun ist («mit
+  der Fernbedienung einschalten»), und er wartet bis zu fünf Minuten -
+  sobald der Beamer läuft, beginnt die Szene von selbst. Dazu ein Feld
+  «Adresse eines Bluetooth-Weckers»: Der Hub ruft sie beim Start auf und
+  wiederholt es, solange der Beamer schweigt (`weck_adresse`,
+  `_wecksignal` in `core/beamerdienst.py`).
+- **Offen - braucht ein Teil im Haus:** der Wecker selbst, ein ESP32 in
+  Reichweite des Beamers (Rezept in `docs/beamer.md`, «Einschalten»).
+  Ohne ihn bleibt es bei der Fernbedienung.
+- **Offen - «PlayStation an → Beamer an»:** Zuerst HDMI-CEC versuchen
+  (PS5 «One-Touch-Wiedergabe», CEC am Beamer, die Sync Box dazwischen) -
+  das kostet nichts und läuft ohne Hub. Greift das nicht und steht der
+  Wecker, bekommt der Beamer eine Liste «einschalten, wenn eines dieser
+  Geräte angeht»; vorher wäre sie ein Schalter ohne Wirkung.

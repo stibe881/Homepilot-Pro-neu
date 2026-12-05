@@ -108,6 +108,66 @@ async def test_a_projector_that_stays_off_is_reported_with_a_reason(dienst, monk
     assert dienst.sicht()["zustand"]["aktiv"] is True
 
 
+# ── Einschalten: ein ausgeschalteter XGIMI ist nicht im Netz ──────────
+#
+# «Wenn ich ein Video abspiele, schaltet sich der Beamer nicht ein.»
+
+
+async def test_a_projector_that_is_off_is_asked_for_by_name_and_the_scene_starts_once_it_is_on(dienst, monkeypatch):
+    """Der Hub kann ihn nicht einschalten - aber er sagt es und wartet."""
+    monkeypatch.setattr(beamerdienst.beamer, "WECK_GEDULD", 0.0)
+    dienst.pappe.aus = True
+    await dienst.starten({"szene": "aquarium"})
+    await asyncio.sleep(0.02)
+    geraet = dienst.sicht()["geraet"]
+    # Kein Fehler: Es ist noch etwas zu tun, und zwar von Hand.
+    assert geraet["lage"] == "verbinde"
+    assert "Fernbedienung" in geraet["text"] and "startet danach von selbst" in geraet["text"]
+    # Jemand drückt «Ein» auf der Fernbedienung.
+    dienst.pappe.aus = False
+    await dienst._hochfahren_task
+    assert dienst.sicht()["geraet"]["lage"] == "bereit"
+    assert any(b.startswith("am start") for b in dienst.pappe.befehle)
+
+
+async def test_the_bluetooth_waker_is_called_and_called_again_while_the_projector_is_silent(dienst, monkeypatch):
+    monkeypatch.setattr(beamerdienst.beamer, "WECK_GEDULD", 0.0)
+    monkeypatch.setattr(beamerdienst, "WECK_NOCHMAL", 0.0)
+    gerufen: list[str] = []
+
+    async def wecker(adresse: str) -> None:
+        gerufen.append(adresse)
+
+    dienst._wecker_rufen = wecker
+    dienst.einstellungen_setzen({**EINST, "weck_adresse": "http://192.168.1.90/button/xgimi_wecken/press"})
+    dienst.pappe.aus = True
+    await dienst.starten({"szene": "kamin"})
+    await asyncio.sleep(0.02)
+    assert "Wecksignal ist gesendet" in dienst.sicht()["geraet"]["text"]
+    dienst.pappe.aus = False
+    await dienst._hochfahren_task
+    # Einmal gleich, und noch einmal, solange er schwieg - ein Funksignal geht gern verloren.
+    assert len(gerufen) >= 2 and set(gerufen) == {"http://192.168.1.90/button/xgimi_wecken/press"}
+    assert dienst.sicht()["geraet"]["lage"] == "bereit"
+
+
+async def test_a_waker_that_does_not_answer_is_named_instead_of_waited_for(dienst, monkeypatch):
+    monkeypatch.setattr(beamerdienst.beamer, "WECK_GEDULD", 0.0)
+
+    async def stumm(adresse: str) -> None:
+        raise OSError("keine Verbindung")
+
+    dienst._wecker_rufen = stumm
+    dienst.einstellungen_setzen({**EINST, "weck_adresse": "http://192.168.1.90/button/xgimi_wecken/press"})
+    dienst.pappe.aus = True
+    await dienst.starten({"szene": "kamin"})
+    await asyncio.sleep(0.02)
+    text = dienst.sicht()["geraet"]["text"]
+    assert "Bluetooth-Wecker antwortet nicht (keine Verbindung)" in text and "Fernbedienung" in text
+    dienst.pappe.aus = False
+    await dienst._hochfahren_task
+
+
 async def test_switching_scenes_does_not_reload_a_display_that_is_already_showing(dienst):
     await hochgefahren(dienst)
     dienst.anzeigen = 1

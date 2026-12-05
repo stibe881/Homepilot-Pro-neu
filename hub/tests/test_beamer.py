@@ -340,3 +340,31 @@ def test_a_youtube_refusal_is_translated_with_the_way_out():
     assert "Live-Übertragung" in beamer.youtube_absage("ERROR: This live event will begin in 3 hours")
     unbekannt = beamer.youtube_absage("ERROR: [youtube] _7bhJYTi5e0: Something   new\nhappened")
     assert "Something new happened" in unbekannt and "Update" in unbekannt
+
+
+# ── Einschalten ────────────────────────────────────────────────────────
+
+
+def test_the_waker_address_is_a_plain_http_address_or_nothing():
+    lesen = beamer.weck_adresse_lesen
+    assert lesen(" http://192.168.1.90/button/xgimi_wecken/press ") == "http://192.168.1.90/button/xgimi_wecken/press"
+    assert lesen("https://wecker.haus/an") == "https://wecker.haus/an"
+    for unsinn in ("", None, "192.168.1.90", "ftp://x/y", "http://a b/c", "javascript:alert(1)"):
+        assert lesen(unsinn) == ""
+    assert beamer.einstellungen_lesen({"weck_adresse": "http://10.0.0.9/button/w/press"})["weck_adresse"].endswith("/press")
+    assert beamer.einstellungen_lesen({})["weck_adresse"] == ""
+
+
+def test_while_the_projector_is_silent_the_text_says_what_to_do_not_what_failed():
+    ohne = beamer.weck_hinweis(False)
+    assert "Der Beamer ist aus" in ohne and "Fernbedienung" in ohne and "von selbst" in ohne
+    assert "Wecksignal ist gesendet" in beamer.weck_hinweis(True)
+    kaputt = beamer.weck_hinweis(True, "Antwort 404")
+    assert "antwortet nicht (Antwort 404)" in kaputt and "Fernbedienung" in kaputt
+
+
+def test_after_minutes_of_silence_the_refusal_names_the_only_ways_to_switch_it_on():
+    assert beamer.weck_absage(5, False).startswith("Der Beamer antwortet nicht - auch nach 5 Minuten nicht.")
+    assert "Fernbedienung" in beamer.weck_absage(5, False)
+    assert "nah genug" in beamer.weck_absage(5, True)
+

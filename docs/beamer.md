@@ -317,11 +317,57 @@ neue Adresse lädt der Hub beim Speichern und sagt dabei, ob darunter
 wirklich ein Bild oder Video liegt; läuft die Szene gerade, bekommt die
 Wand sofort die neue Fassung.
 
+## Einschalten
+
+Gemeldet am 5. Dezember: «Wenn ich ein Video abspiele, schaltet sich der
+Beamer nicht ein. Auch wenn ich die PlayStation einschalte, nicht.»
+
+**Ein ausgeschalteter XGIMI ist nicht im Netz.** Wake-on-LAN und ADB -
+die beiden Wege, mit denen der Hub bisher weckte - erreichen ihn dann
+nicht. Er hört nur noch auf eines: das Bluetooth-Signal, das seine
+Fernbedienung beim Druck auf «Ein» sendet (ein Rundruf mit der
+Herstellerkennung `0x0046` und einem Kennwert von 16 Bytes, der zu
+genau diesem Beamer gehört). Das ist nicht am Halo+ im Haus gemessen,
+sondern der Stand der Leute, die XGIMI-Beamer in Home Assistant
+einbinden ([Xgimi-4-Home-Assistant](https://github.com/manymuch/Xgimi-4-Home-Assistant));
+es deckt sich mit dem, was im Haus zu sehen war.
+
+Der Rechner des Hubs hat kein Bluetooth (`docker01` ist eine VM, siehe
+`docker-compose.portainer.yml`). Es bleiben drei Wege:
+
+1. **Die Fernbedienung.** Szene starten, den Beamer einschalten - die
+   Szene beginnt dann von selbst. Das geht heute, ohne alles.
+2. **Ein Bluetooth-Wecker.** Ein ESP32 (rund zehn Franken, an einem
+   USB-Netzteil in Reichweite des Beamers) sendet das Signal der
+   Fernbedienung. Vorlage: `assets/esphome-xgimi-wake.yaml` aus dem
+   Projekt oben, dazu eine Zeile `web_server:` - dann drückt ein
+   `POST http://<adresse>/button/<name>/press` den Knopf. Diese Adresse
+   gehört in «Beamer einrichten» → «Adresse eines Bluetooth-Weckers»;
+   der Hub ruft sie beim Start einer Szene auf und alle zwanzig Sekunden
+   wieder, solange der Beamer schweigt. Den Kennwert liest man einmal
+   mit einem Bluetooth-Scanner auf dem Telefon (etwa nRF Connect) von
+   der Fernbedienung ab, während der Beamer aus ist: Herstellerdaten
+   `0x0046`. **Noch nicht im Haus aufgebaut** - der Hub-Teil ist gegen
+   einen nachgestellten Wecker geprüft, das Funksignal gar nicht.
+3. **HDMI-CEC**, für «PlayStation an → Beamer an»: Die PS5 kann beim
+   Einschalten den Bildschirm mitwecken (Einstellungen → System → HDMI →
+   «HDMI-Geräteverbindung» und «One-Touch-Wiedergabe»), wenn der Beamer
+   CEC kennt und eingeschaltet hat. Dazwischen hängt die Hue Sync Box,
+   die CEC durchreichen muss. Das läuft ganz an HomePilot vorbei und ist
+   am Halo+ nicht geprüft; von einem anderen XGIMI wird berichtet, dass
+   er so angeht, aber nicht von selbst auf den HDMI-Eingang wechselt.
+
+Regeln in `core/beamer.py` (`weck_hinweis`, `weck_absage`,
+`weck_adresse_lesen`), der Ablauf in `core/beamerdienst.py`
+(`_hochfahren`, `_wecksignal`).
+
 ## Im Alltag
 
-- **«Auf XGIMI starten»**: Der Hub weckt den Beamer (Wake-on-LAN, dann
-  `KEYCODE_WAKEUP`, bis zu 45 Sekunden lang), öffnet die Anzeige, setzt
-  die Film-Befehle und danach die des Profils der Szene.
+- **«Auf XGIMI starten»**: Der Hub weckt den Beamer, so gut er kann
+  (siehe «Einschalten»), öffnet die Anzeige, setzt die Film-Befehle und
+  danach die des Profils der Szene. Ist der Beamer aus, steht das nach
+  zehn Sekunden in der App - und sobald er läuft, beginnt die Szene von
+  selbst (der Hub wartet bis zu fünf Minuten).
 - **«Film-Modus (Reset)»**: Film-Befehle, Anzeige schwarz, zurück auf den
   Startbildschirm. Raumlicht zurück auf den Stand von vorher.
 - **Sleep-Timer** (30/60/90 Minuten): Die letzten 20 Sekunden blendet das
@@ -375,8 +421,10 @@ Zum Ansehen ohne Hub-Zustand: `#/beamer-display?szene=kamin` (auch
 - **Bildrate.** Im Browser am Rechner laufen alle acht Szenen mit 52 bis
   61 Bildern pro Sekunde. Der Halo+ hat einen schwächeren Chip; ob er 60
   hält oder die Auflösung zurücknimmt, zeigt erst das Gerät.
-- **ADB im Standby.** Ob der Halo+ im Standby auf ADB antwortet oder
-  Wake-on-LAN braucht (und ob er WoL über WLAN überhaupt hört).
+- **Der Bluetooth-Wecker** (siehe «Einschalten»): ob der Halo+ auf das
+  nachgemachte Signal der Fernbedienung hört. Dass er ausgeschaltet
+  weder auf ADB noch auf Wake-on-LAN antwortet, hat sich am 5. Dezember
+  im Haus gezeigt.
 - **Bildwerte.** Ob sich Bildmodus und Helligkeit über `settings put`
   setzen lassen - siehe «Bildwerte finden».
 - **Ton.** Browser spielen Ton erst nach einem Tastendruck, wenn der

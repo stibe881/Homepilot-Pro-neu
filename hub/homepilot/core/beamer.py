@@ -121,6 +121,57 @@ def befehle_lesen(roh: Any) -> list[str]:
     return raus
 
 
+# ── Einschalten ────────────────────────────────────────────────────────
+#
+# Gemeldet aus dem Haus: «Wenn ich ein Video abspiele, schaltet sich der
+# Beamer nicht ein.» Der Hub weckte bis dahin mit Wake-on-LAN und über
+# ADB - beides geht übers Netz, und ein ausgeschalteter XGIMI ist nicht
+# im Netz. Er hört nur noch auf eines: das Bluetooth-Signal, das seine
+# Fernbedienung beim Druck auf «Ein» sendet. Der Rechner des Hubs hat
+# kein Bluetooth (eine VM); senden kann es ein kleiner ESP32 neben dem
+# Beamer, den der Hub über eine Adresse anstösst (docs/beamer.md).
+
+#: So lange gilt Schweigen noch als «er fährt gerade hoch».
+WECK_GEDULD = 10.0
+
+
+def weck_adresse_lesen(roh: Any) -> str:
+    """Die Adresse des Weckers - nur ``http(s)://…`` ohne Leerraum (rein, testbar)."""
+    text = str(roh or "").strip()
+    if not re.fullmatch(r"https?://[^\s]{3,300}", text):
+        return ""
+    return text
+
+
+def weck_hinweis(hat_wecker: bool, wecker_fehler: str = "") -> str:
+    """Was dasteht, solange der Beamer nach dem Wecken schweigt (rein, testbar).
+
+    Kein Fehler, sondern eine Auskunft, was jetzt zu tun ist: Der Hub
+    wartet weiter, und sobald der Beamer läuft, beginnt die Szene.
+    """
+    if hat_wecker and wecker_fehler:
+        return (
+            f"Der Bluetooth-Wecker antwortet nicht ({wecker_fehler}). Den Beamer mit der "
+            "Fernbedienung einschalten - die Szene startet dann von selbst."
+        )
+    if hat_wecker:
+        return "Das Wecksignal ist gesendet - der Beamer fährt hoch, die Szene startet gleich von selbst."
+    return (
+        "Der Beamer ist aus. Übers Netz lässt er sich nicht einschalten - er hört dann nur auf seine "
+        "Fernbedienung. Bitte dort einschalten; die Szene startet danach von selbst."
+    )
+
+
+def weck_absage(minuten: int, hat_wecker: bool) -> str:
+    """Der Satz, wenn der Beamer auch nach langem Warten nicht kam (rein, testbar)."""
+    wie = (
+        "Der Bluetooth-Wecker hat ihn nicht erreicht - steht er nah genug, und stimmt sein Kennwert?"
+        if hat_wecker
+        else "Einschalten kann ihn nur seine Fernbedienung (oder ein Bluetooth-Wecker, siehe «Beamer einrichten»)."
+    )
+    return f"Der Beamer antwortet nicht - auch nach {minuten} Minuten nicht. {wie}"
+
+
 def einstellungen_lesen(roh: Any) -> dict[str, Any]:
     """Die Einstellungen des Beamers, vollständig und bereinigt (rein, testbar).
 
@@ -141,6 +192,8 @@ def einstellungen_lesen(roh: Any) -> dict[str, Any]:
         "host": host if gueltiger_host(host) else "",
         "port": int(_anteil(roh.get("port"), 5555, 1, 65535)),
         "mac": mac.lower().replace("-", ":") if _MAC.fullmatch(mac) else "",
+        # Wer den Beamer wirklich einschalten kann (siehe `weck_hinweis`).
+        "weck_adresse": weck_adresse_lesen(roh.get("weck_adresse")),
         # Welche App die Anzeige zeigt. Leer heisst: der Standardbrowser des
         # Beamers - dann kann der Wachhund aber nicht wissen, welche App
         # «die Anzeige» ist, und bleibt aus.

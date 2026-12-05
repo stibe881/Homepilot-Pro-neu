@@ -53,6 +53,7 @@ export function BeamerEinstellungen({
   const [host, setHost] = useState(e.host);
   const [port, setPort] = useState(String(e.port));
   const [mac, setMac] = useState(e.mac);
+  const [weckAdresse, setWeckAdresse] = useState(e.weck_adresse ?? '');
   const [browser, setBrowser] = useState(e.browser);
   const [aktivitaet, setAktivitaet] = useState(e.aktivitaet);
   const [adresse, setAdresse] = useState(e.adresse);
@@ -77,6 +78,7 @@ export function BeamerEinstellungen({
     host: host.trim(),
     port: Number(port) || 5555,
     mac: mac.trim(),
+    weck_adresse: weckAdresse.trim(),
     browser: browser.trim(),
     aktivitaet: aktivitaet.trim(),
     adresse: adresse.trim(),
@@ -215,7 +217,11 @@ export function BeamerEinstellungen({
       <Card style={styles.karte}>
         {feld('Adresse des XGIMI', host, setHost, '192.168.1.80', 'Am Beamer: Einstellungen → Geräteeinstellungen → Info → siebenmal auf «Build» tippen, dann unter Entwickleroptionen «USB-Debugging» einschalten. Der Schalter gilt auch fürs WLAN - einen eigenen dafür hat der Beamer nicht.')}
         {feld('Port', port, setPort, '5555', undefined, true)}
-        {feld('MAC-Adresse (zum Wecken)', mac, setMac, 'aa:bb:cc:dd:ee:ff', 'Für Wake-on-LAN aus dem Standby. Leer lassen, wenn der Beamer im Standby per ADB erreichbar bleibt.')}
+        {feld('MAC-Adresse (zum Wecken)', mac, setMac, 'aa:bb:cc:dd:ee:ff', 'Für Wake-on-LAN. Am Halo+ hilft es nicht: Ausgeschaltet ist er nicht im Netz.')}
+        {/* Gemeldet: «Wenn ich ein Video abspiele, schaltet sich der Beamer
+            nicht ein.» Übers Netz geht das nicht - der Satz darunter sagt,
+            was stattdessen geht. */}
+        {feld('Adresse eines Bluetooth-Weckers (optional)', weckAdresse, setWeckAdresse, 'http://192.168.1.90/button/xgimi_wecken/press', 'Ein ausgeschalteter XGIMI hört nur auf das Bluetooth-Signal seiner Fernbedienung. Ohne Wecker schaltest du ihn dort ein - die Szene startet danach von selbst. Ein kleiner ESP32 neben dem Beamer kann das Signal senden; der Hub ruft dafür diese Adresse auf.')}
         {knopf('Verbindung testen', 'pulse-outline', pruefen)}
         <Text style={styles.klein}>
           Beim ersten Mal erscheint am Beamer «USB-Debugging zulassen?» - mit «Immer von diesem
