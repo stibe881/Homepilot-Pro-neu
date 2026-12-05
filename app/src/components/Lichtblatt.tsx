@@ -202,7 +202,12 @@ const makeStyles = (colors: Colors) =>
       justifyContent: 'flex-end',
     },
     blatt: {
-      backgroundColor: colors.surface,
+      // `panel`, nicht `surface` - siehe Syncblatt: `surface` scheint
+      // durch, und ein Blatt soll decken.
+      backgroundColor: colors.panel,
+      width: '100%',
+      maxWidth: 560,
+      alignSelf: 'center',
       borderTopLeftRadius: radius.card,
       borderTopRightRadius: radius.card,
       padding: 20,

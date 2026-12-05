@@ -207,7 +207,15 @@ const makeStyles = (colors: Colors, typ: Typmass) =>
   StyleSheet.create({
     hinter: { flex: 1, backgroundColor: 'rgba(0,0,0,0.35)', justifyContent: 'flex-end' },
     blatt: {
-      backgroundColor: colors.surface,
+      // `panel`, nicht `surface`: `surface` ist durchscheinend (für
+      // Kacheln auf dem Verlauf). Als Grund eines Blatts schien die
+      // ganze Seite dahinter durch - gemeldet mit einem Bild, auf dem
+      // die Kamera im Büro durch die Regler hindurch zu sehen war.
+      backgroundColor: colors.panel,
+      // Am Rechner nicht zwei Meter breit: ein Blatt, kein Band.
+      width: '100%',
+      maxWidth: 560,
+      alignSelf: 'center',
       borderTopLeftRadius: radius.card,
       borderTopRightRadius: radius.card,
       paddingTop: 20,

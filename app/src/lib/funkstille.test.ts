@@ -27,6 +27,16 @@ describe('offlineSatz', () => {
     );
   });
 
+  it('nennt einen Fernseher, der die Anmeldung ablehnt, nicht «nicht erreichbar»', () => {
+    // Gemeldet: «Der Beamer ist hier nicht erreichbar, obwohl er läuft.»
+    const tv = { integration: 'androidtv', commands: ['turn_on'] };
+    expect(offlineSatz({ ...tv, state: { state: 'off', paired: false } }, 'vor 2 Std.')).toBe(
+      'nicht gekoppelt · Einstellungen → Verbindungen',
+    );
+    // Gekoppelt und trotzdem weg: Das ist der andere Fall.
+    expect(offlineSatz({ ...tv, state: { state: 'off', paired: true } }, null)).toBe('nicht erreichbar');
+  });
+
   it('kommt ohne Zeitangabe aus', () => {
     expect(offlineSatz({ integration: 'overkiz', commands: ['open'] }, null)).toBe(
       'meldet sich nicht · steuern geht trotzdem',
