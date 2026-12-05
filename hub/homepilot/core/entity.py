@@ -177,6 +177,14 @@ class Entity:
     # die Batterienliste), bekommt es in der Warnung und auf der
     # Einkaufsliste wieder. Nur Werte aus watchrules.BATTERIETYPEN.
     battery_type: str | None = None
+    # Was das Gerät im Haushalt ist, wenn die Integration es nicht weiss
+    # (Punkt 757, core/geraeteart.py): «drucker», «ventilator» … Der
+    # 3D-Drucker kam als Licht herein und ging bei «alle Lichter aus»
+    # mit aus. Die Wahl ändert darum ``kind`` selbst; was die Integration
+    # gemeldet hat, bleibt in ``native_kind`` stehen - sonst gäbe es
+    # keinen Weg zurück.
+    device_art: str | None = None
+    native_kind: str | None = None
     # Kennung der Lampe, in der diese Entität aufgeht – gesetzt, wenn sie
     # Mitglied einer zusammengefassten Leuchte ist. Eine Deckenlampe mit
     # fünf Spots soll ein Licht sein, nicht fünf: Wer das hier stehen hat,
@@ -240,6 +248,8 @@ class Entity:
             "room_only": self.room_only,
             "contact_kind": self.contact_kind,
             "battery_type": self.battery_type,
+            "device_art": self.device_art,
+            "native_kind": self.native_kind or self.kind,
             "combined_into": self.combined_into,
             "remote_scenes": list(self.remote_scenes),
             "last_seen": self.last_seen,

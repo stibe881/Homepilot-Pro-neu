@@ -92,6 +92,13 @@ export interface Entity {
    *  Hub noch Gerät wissen es; wer es einträgt, liest es in der Warnung
    *  und auf der Einkaufsliste wieder (lib/batterien.ts). */
   battery_type?: string | null;
+  /** Was das Gerät im Haushalt ist, wenn die Integration es nicht weiss
+   *  (Punkt 757): «drucker», «ventilator» … Der Hub führt es dann als
+   *  Schalter statt als Licht - `kind` ist schon die wirksame Art,
+   *  `native_kind` das, was die Integration gemeldet hat
+   *  (lib/geraeteart.ts, GERAETEARTEN). */
+  device_art?: string | null;
+  native_kind?: string;
   /** Kennung der Leuchte, in der dieses Licht aufgeht.
    *
    *  Eine Deckenlampe mit fünf Spots ist ein Licht, nicht fünf: Wer das

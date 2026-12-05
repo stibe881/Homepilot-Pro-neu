@@ -41,6 +41,8 @@ import {
   isTelevision,
   kachelHerkunft,
   zeigtStopp,
+  artWaehlbar,
+  deviceKindIcon,
 } from '../lib/geraeteart';
 import { medienSchalter } from '../lib/medienschalter';
 import { musiklisteMoeglich } from '../lib/blattgrund';
@@ -53,6 +55,7 @@ import { TvSteuerkreuz } from './TvSteuerkreuz';
 import {
   AnpassenBlatt,
   BatterietypWahl,
+  GeraeteartWahl,
   GroupPicker,
   KachelMenue,
   RenameDialog,
@@ -190,6 +193,9 @@ interface Props {
   onContactKind?: (value: 'window' | 'door') => void;
   /** Batterietyp setzen (Punkt 633) - null heisst «unbekannt». */
   onBatteryType?: (value: string | null) => void;
+  /** Die Art eines Lichts oder Schalters setzen (Punkt 757) - null
+   *  heisst «wie gemeldet». */
+  onDeviceArt?: (value: string | null) => void;
   /** Anpassen-Modus: Gerät einer Gruppe zuordnen (oder lösen). */
   groups?: string[];
   onSetGroup?: (group: string | null) => void;
@@ -263,6 +269,7 @@ export function EntityCard({
   onRoomOnly,
   onContactKind,
   onBatteryType,
+  onDeviceArt,
   groups,
   onSetGroup,
   doorConfirm,
@@ -304,6 +311,8 @@ export function EntityCard({
   const [renameOpen, setRenameOpen] = useState(false);
   // Punkt 633: die Wahl des Batterietyps aus dem Anpassen-Blatt.
   const [batterieWahl, setBatterieWahl] = useState(false);
+  // Punkt 757: «Was ist das?» - Drucker statt Licht.
+  const [artWahl, setArtWahl] = useState(false);
   const [menueOffen, setMenueOffen] = useState(false);
   // Das Lichtblatt (Punkt 649) - grosser Regler, Farbe, Weisston.
   const [lichtOffen, setLichtOffen] = useState(false);
@@ -1407,6 +1416,17 @@ export function EntityCard({
           }}
         />
       ) : null}
+      {editing && onDeviceArt ? (
+        <GeraeteartWahl
+          visible={artWahl}
+          current={entity.device_art}
+          onClose={() => setArtWahl(false)}
+          onSelect={(art) => {
+            setArtWahl(false);
+            onDeviceArt(art);
+          }}
+        />
+      ) : null}
       {editing ? (
         <AnpassenBlatt
           visible={blattOffen}
@@ -1511,6 +1531,20 @@ export function EntityCard({
             // eingelegt hat - hier trägt er es ein.
             ...(onBatteryType && hatBatterie(entity)
               ? [batterietypZeile(entity, () => setBatterieWahl(true))]
+              : []),
+            // Punkt 757: Die Anbindung meldet alles, was an und aus
+            // geht, als Licht - der 3D-Drucker stand als warm
+            // leuchtende Lichtkachel da. Hier sagt man, was es ist.
+            ...(onDeviceArt && artWaehlbar(entity)
+              ? [
+                  {
+                    key: 'art',
+                    icon: deviceKindIcon(entity),
+                    label: 'Was ist das?',
+                    wert: deviceKindLabel(entity),
+                    onPress: () => setArtWahl(true),
+                  },
+                ]
               : []),
             ...(onContactKind && istKontakt(entity)
               ? [

@@ -6,8 +6,14 @@
  * Fernbedienung für fünf. Wer das nicht sieht, schaltet im Ablauf einen
  * einzelnen Spot statt der Deckenlampe.
  */
+import { readFileSync } from 'fs';
+import { join } from 'path';
+
 import type { Entity } from '../api/types';
 import {
+  GERAETEARTEN,
+  artNachWahl,
+  artWaehlbar,
   deviceKindIcon,
   deviceKindLabel,
   geraeteartMuster,
@@ -154,6 +160,32 @@ describe('deviceKindIcon', () => {
     expect(deviceKindLabel(box)).toBe('Lichtspiel');
     expect(deviceKindIcon(box)).toBe('color-filter-outline');
     expect(deviceKindLabel(geraet({ kind: 'switch', commands: ['turn_on'] }))).toBe('Schalter / Steckdose');
+  });
+
+  it('nennt einen als Licht gemeldeten Drucker beim gewählten Namen', () => {
+    // Punkt 757: Der Hub führt ihn nach der Wahl als Schalter.
+    const drucker = geraet({ kind: 'switch', native_kind: 'light', device_art: 'drucker', commands: ['turn_on'] });
+    expect(deviceKindLabel(drucker)).toBe('Drucker');
+    expect(deviceKindIcon(drucker)).toBe('print-outline');
+    expect(artWaehlbar(drucker)).toBe(true);
+    expect(artNachWahl(drucker, null)).toBe('light');
+    expect(artNachWahl(drucker, 'ventilator')).toBe('switch');
+  });
+
+  it('bietet die Wahl nur an, wo eine Integration raten musste', () => {
+    expect(artWaehlbar(geraet({ kind: 'cover' }))).toBe(false);
+    expect(artWaehlbar(geraet({ kind: 'light', integration: 'group' }))).toBe(false);
+    expect(artWaehlbar(geraet({ kind: 'switch', commands: ['select_input'] }))).toBe(false);
+  });
+
+  it('führt dieselben Arten wie der Hub', () => {
+    // Die Wahl geht an den Hub, und der kennt nur seine eigene Liste
+    // (core/geraeteart.py) - eine Art, die nur hier stünde, fiele dort
+    // wortlos auf «wie gemeldet» zurück.
+    const quelle = readFileSync(join(__dirname, '../../../hub/homepilot/core/geraeteart.py'), 'utf8');
+    const block = quelle.slice(quelle.indexOf('ARTEN: dict'), quelle.indexOf('WAEHLBAR'));
+    const imHub = [...block.matchAll(/^\s+"([a-z]+)": EntityKind\.(LIGHT|SWITCH)/gm)].map((m) => `${m[1]}:${m[2].toLowerCase()}`);
+    expect(imHub).toEqual(GERAETEARTEN.map((art) => `${art.key}:${art.kind}`));
   });
 
   it('hat für jede Art ein Symbol', () => {

@@ -100,6 +100,55 @@ export function isTelevision(entity: Entity): boolean {
   );
 }
 
+/**
+ * Was ein Licht oder Schalter im Haushalt wirklich ist (Punkt 757).
+ *
+ * Gemeldet mit Bild: eine warm leuchtende Lichtkachel «K2 Plus – An –
+ * Licht». Der K2 Plus ist ein 3D-Drucker; seine Anbindung meldet alles,
+ * was an und aus geht, als Licht. Wer es besser weiss, wählt es im
+ * Anpassen-Blatt - und der Hub führt das Gerät dann auch so
+ * (hub: core/geraeteart.py, dieselben Schlüssel; ein Test hält die
+ * Listen gleich): Ein Drucker geht bei «alle Lichter aus» nicht mit aus.
+ */
+export const GERAETEARTEN: { key: string; label: string; icon: Symbolname; kind: 'light' | 'switch' }[] = [
+  { key: 'licht', label: 'Licht', icon: 'bulb-outline', kind: 'light' },
+  { key: 'steckdose', label: 'Schalter / Steckdose', icon: 'flash-outline', kind: 'switch' },
+  { key: 'drucker', label: 'Drucker', icon: 'print-outline', kind: 'switch' },
+  { key: 'ventilator', label: 'Ventilator', icon: 'aperture-outline', kind: 'switch' },
+  { key: 'heizung', label: 'Heizung', icon: 'flame-outline', kind: 'switch' },
+  { key: 'pumpe', label: 'Pumpe', icon: 'water-outline', kind: 'switch' },
+  { key: 'ladegeraet', label: 'Ladegerät', icon: 'battery-charging-outline', kind: 'switch' },
+  { key: 'geraet', label: 'Gerät', icon: 'cube-outline', kind: 'switch' },
+];
+
+/** Die gewählte Art, wenn es eine gibt (rein, testbar). */
+export function gewaehlteArt(entity: Pick<Entity, 'device_art'>) {
+  return GERAETEARTEN.find((art) => art.key === entity.device_art) ?? null;
+}
+
+/**
+ * Lässt sich die Art dieses Geräts wählen? (rein, testbar)
+ *
+ * Nur was die Integration als Licht oder Schalter meldet - und davon
+ * nicht, was gar kein Gerät ist: zusammengefasste Leuchten, Merker und
+ * die Sync Box wissen selbst, was sie sind.
+ */
+export function artWaehlbar(entity: Entity): boolean {
+  const gemeldet = entity.native_kind ?? entity.kind;
+  if (gemeldet !== 'light' && gemeldet !== 'switch') return false;
+  if (entity.integration === 'group' || entity.integration === 'helpers') return false;
+  if (entity.combined_into) return false;
+  return !(Array.isArray(entity.commands) && istSyncBox(entity));
+}
+
+/** Als was die App das Gerät nach einer Wahl führt (rein, testbar) -
+ *  dieselbe Regel wie `wirksame_art` im Hub, für die Zeit, bis er
+ *  geantwortet hat. */
+export function artNachWahl(entity: Entity, wahl: string | null): string {
+  const gemeldet = entity.native_kind ?? entity.kind;
+  return GERAETEARTEN.find((art) => art.key === wahl)?.kind ?? gemeldet;
+}
+
 export function deviceKindLabel(entity: Entity): string {
   const deviceClass = String(entity.state?.device_class ?? '');
 
@@ -121,7 +170,8 @@ export function deviceKindLabel(entity: Entity): string {
       // Lichtspiel an und aus geht - eine Steckdose ist sie nicht, und
       // unter «Schalter / Steckdose» suchte sie im Zimmer niemand.
       if (Array.isArray(entity.commands) && istSyncBox(entity)) return 'Lichtspiel';
-      return 'Schalter / Steckdose';
+      // Im Anpassen-Blatt gewählt (Punkt 757): «Drucker», «Ventilator» …
+      return gewaehlteArt(entity)?.label ?? 'Schalter / Steckdose';
 
     case 'binary_sensor':
       // Anwesenheit sieht wie ein Melder aus, ist aber keiner: Sie sagt,
@@ -224,7 +274,7 @@ export function deviceKindIcon(entity: Entity): Symbolname {
     case 'switch':
       if (entity.integration === 'helpers') return 'flag-outline';
       if (Array.isArray(entity.commands) && istSyncBox(entity)) return 'color-filter-outline';
-      return 'flash-outline';
+      return gewaehlteArt(entity)?.icon ?? 'flash-outline';
     case 'binary_sensor':
       if (deviceClass === 'motion' || deviceClass === 'presence') return 'walk-outline';
       if (deviceClass === 'occupancy') return 'walk-outline';

@@ -277,3 +277,47 @@ async def test_meta_says_whether_a_contact_hangs_on_a_window_or_a_door():
     zweite.meta_provider = {"demo.light": {"contact_kind": "tuer"}}.get
     await zweite.add(make_light())
     assert zweite.get("demo.light").contact_kind is None
+
+
+async def test_printer_reported_as_light_becomes_a_switch_when_marked_as_printer():
+    # Punkt 757: Der 3D-Drucker kam als Licht herein - und ging bei
+    # «alle Lichter aus» mit aus. Die Wahl ändert die Art selbst.
+    registry = EntityRegistry(EventBus())
+    registry.meta_provider = {"demo.light": {"device_art": "drucker"}}.get
+    await registry.add(make_light())
+
+    drucker = registry.get("demo.light")
+    assert drucker.kind == EntityKind.SWITCH
+    assert drucker.as_dict()["device_art"] == "drucker"
+    # Was die Integration gemeldet hat, bleibt stehen - sonst gäbe es
+    # keinen Weg zurück.
+    assert drucker.as_dict()["native_kind"] == EntityKind.LIGHT
+
+
+async def test_clearing_the_device_art_restores_the_reported_kind():
+    registry = EntityRegistry(EventBus())
+    registry.meta_provider = {"demo.light": {"device_art": "ventilator"}}.get
+    await registry.add(make_light())
+
+    await registry.set_meta("demo.light", {})
+
+    assert registry.get("demo.light").kind == EntityKind.LIGHT
+    assert registry.get("demo.light").device_art is None
+
+
+async def test_device_art_is_ignored_for_unknown_words_and_other_kinds():
+    registry = EntityRegistry(EventBus())
+    registry.meta_provider = {
+        "demo.light": {"device_art": "raumschiff"},
+        "demo.store": {"device_art": "licht"},
+    }.get
+    await registry.add(make_light())
+    await registry.add(
+        Entity(id="demo.store", kind=EntityKind.COVER, name="Store", integration="demo")
+    )
+
+    assert registry.get("demo.light").kind == EntityKind.LIGHT
+    # Aus einer Store wird kein Licht: Nur Licht und Schalter kennen
+    # dieselben zwei Befehle.
+    assert registry.get("demo.store").kind == EntityKind.COVER
+    assert registry.get("demo.store").device_art is None

@@ -6,6 +6,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from . import geraeteart
 from .entity import Entity, remote_scenes_lesen
 from .errors import UnknownEntityError
 from .eventlog import worth_recording
@@ -59,6 +60,22 @@ class EntityRegistry:
         entity.contact_kind = art if art in ("window", "door") else None
         entity.battery_type = meta.get("battery_type") or None
         entity.remote_scenes = remote_scenes_lesen(meta.get("remote_scenes"))
+        self._art_anwenden(entity, meta)
+
+    @staticmethod
+    def _art_anwenden(entity: Entity, meta: dict[str, Any]) -> None:
+        """Die in der App gewählte Geräteart auf ``kind`` legen (Punkt 757).
+
+        Was die Integration gemeldet hat, wird beim ersten Mal gemerkt -
+        von dort aus rechnet jede spätere Wahl, auch die Rücknahme.
+        """
+        if entity.native_kind is None:
+            entity.native_kind = entity.kind
+        art = geraeteart.art_pruefen(meta.get("device_art"))
+        if entity.native_kind not in geraeteart.WAEHLBAR:
+            art = None
+        entity.device_art = art
+        entity.kind = geraeteart.wirksame_art(entity.native_kind, art)
 
     def _aus_protokoll(self, entity: Entity, state: dict[str, Any]) -> bool:
         """«Seit wann steht das so?» aus dem Protokoll holen (in place).
@@ -219,6 +236,7 @@ class EntityRegistry:
         entity.contact_kind = art if art in ("window", "door") else None
         entity.battery_type = meta.get("battery_type") or None
         entity.remote_scenes = remote_scenes_lesen(meta.get("remote_scenes"))
+        self._art_anwenden(entity, meta)
         await self.bus.publish(
             "state_changed",
             {

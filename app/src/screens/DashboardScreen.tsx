@@ -2444,6 +2444,12 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
           ? (value) => setEntityMeta(entity.id, { battery_type: value })
           : undefined
       }
+      // Punkt 757: was das Gerät wirklich ist - Drucker statt Licht.
+      onDeviceArt={
+        darfAnpassen
+          ? (value) => setEntityMeta(entity.id, { device_art: value })
+          : undefined
+      }
       doorConfirm={prefs.doorConfirm}
       szenen={fernbedienungsSzenen(entity, scenes)}
       onSzene={activateScene}

@@ -19,6 +19,8 @@ import { holbareGeraete } from '../lib/einrichten';
 import { deviceKindIcon, deviceKindLabel } from '../lib/geraeteart';
 import { Colors, radius, type, useColors } from '../theme';
 
+import { Tastaturplatz } from './Tastaturplatz';
+
 export function GeraeteHolen({
   visible,
   raum,
@@ -49,6 +51,7 @@ export function GeraeteHolen({
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={schliessen}>
+      <Tastaturplatz>
       <View style={styles.sheet}>
         <View style={styles.inhalt}>
           <View style={styles.kopf}>
@@ -60,7 +63,7 @@ export function GeraeteHolen({
             </Pressable>
           </View>
           <View style={styles.suchfeld}>
-            <Ionicons name="search-outline" size={16} color={colors.inkSoft} />
+            <Ionicons name="search" size={16} color={colors.inkSoft} />
             <TextInput
               value={suche}
               onChangeText={setSuche}
@@ -145,6 +148,7 @@ export function GeraeteHolen({
           </Pressable>
         </View>
       </View>
+      </Tastaturplatz>
     </Modal>
   );
 }
