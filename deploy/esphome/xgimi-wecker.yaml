@@ -1,0 +1,324 @@
+# Der Bluetooth-Wecker für den XGIMI-Beamer (Punkt 753 der Werkbank).
+#
+# Ein ausgeschalteter XGIMI ist nicht im Netz und hört auch nicht aufs
+# HDMI-Kabel - am Halo+ im Haus ausprobiert. Er hört nur auf den Rundruf,
+# den seine Fernbedienung beim Druck auf «Ein» über Bluetooth sendet.
+# Dieses Teil macht den Rundruf nach, und der Hub stösst es an:
+#
+#     POST http://<adresse>/button/wecken/press
+#
+# Gebaut für den M5Stack ATOM U (ESP32-PICO-D4, steckt direkt in einem
+# USB-Netzteil). Auf einem anderen ESP32 passt alles ausser dem Taster
+# (GPIO39) und dem Lämpchen (GPIO27) - beide Abschnitte dann streichen.
+#
+# Es steht absichtlich nichts Persönliches darin:
+#  - Das WLAN trägt man nach dem Aufspielen ein - über USB (Improv, auf
+#    web.esphome.io «Connect» → «Configure Wi-Fi») oder über das eigene
+#    Netz «XGIMI-Wecker», das das Teil aufspannt, solange es keines kennt.
+#  - Den Kennwert des Beamers (16 Bytes, zu genau diesem Gerät gehörig)
+#    lernt es von der Fernbedienung: Taster zwei Sekunden halten, dann bei
+#    ausgeschaltetem Beamer die Ein-Taste der Fernbedienung drücken.
+#    Er bleibt über einen Stromausfall hinweg gespeichert und lässt sich
+#    auf der Seite des Teils auch von Hand eintragen.
+#
+# Der Rundruf selbst (die 31 Bytes und die Reihenfolge der Aufrufe) stammt
+# aus github.com/manymuch/Xgimi-4-Home-Assistant
+# (assets/esphome-xgimi-wake.yaml). Dort steht der Kennwert fest im Code;
+# hier kommt er aus dem Speicher.
+#
+# Bauen: `esphome compile xgimi-wecker.yaml` (geprüft mit ESPHome 2026.6).
+# Anleitung für das Haus: docs/beamer.md, «Der Bluetooth-Wecker».
+
+esphome:
+  name: xgimi-wecker
+  friendly_name: XGIMI-Wecker
+
+esp32:
+  board: m5stack-atom
+  framework:
+    type: esp-idf
+
+logger:
+
+ota:
+  # Über das Netz nachladen - mit `esphome run` oder, ohne jedes Werkzeug,
+  # mit einer .bin-Datei auf der Seite des Teils.
+  - platform: esphome
+  - platform: web_server
+
+wifi:
+  # Kein Netz im Code: siehe oben. Findet das Teil keines, spannt es
+  # «XGIMI-Wecker» auf und fragt dort danach.
+  ap:
+    ssid: "XGIMI-Wecker"
+
+captive_portal:
+
+improv_serial:
+
+web_server:
+  port: 80
+  # Die Seite kommt aus dem Teil selbst, nicht aus dem Internet - sie soll
+  # auch gehen, wenn das Haus gerade keines hat.
+  local: true
+
+esp32_ble:
+  id: xgimi_ble
+  # Unter diesem Namen meldet sich die Fernbedienung. Nicht ändern.
+  name: "Bluetooth 4.0 RC"
+  advertising: true
+
+esp32_ble_tracker:
+  id: ble_tracker
+  scan_parameters:
+    # Gelauscht wird nur beim Anlernen. Suchen und Senden teilen sich das
+    # eine Funkteil, und der Weckruf soll es für sich haben.
+    continuous: false
+    active: false
+  on_ble_manufacturer_data_advertise:
+    # 0x0046 ist die Kennung, unter der die Fernbedienung ruft; ihre
+    # Beilage ist genau 16 Bytes lang. Alles andere ist nicht sie.
+    - manufacturer_id: "0046"
+      then:
+        - if:
+            condition:
+              lambda: 'return id(lernt) && x.size() == 16;'
+            then:
+              - globals.set:
+                  id: lernt
+                  value: 'false'
+              - text.set:
+                  id: kennwert
+                  value: !lambda |-
+                    char hex[33];
+                    for (size_t i = 0; i < 16; i++) {
+                      snprintf(hex + i * 2, 3, "%02X", x[i]);
+                    }
+                    return std::string(hex);
+              - logger.log:
+                  format: "Kennwert gelernt: %s"
+                  args: ['id(kennwert).state.c_str()']
+              - script.stop: anlernen
+              - esp32_ble_tracker.stop_scan:
+              - script.execute:
+                  id: leuchten
+                  rot: 0.0
+                  gruen: 1.0
+                  blau: 0.0
+                  dauer: 3000
+
+globals:
+  - id: lernt
+    type: bool
+    restore_value: false
+    initial_value: 'false'
+
+text:
+  - platform: template
+    id: kennwert
+    # 32 Hex-Zeichen, etwa 12D7C7899B9F80FFFFFF3043524B544D. Leer, solange
+    # nichts gelernt ist - dann weckt das Teil nicht, es blinkt rot.
+    name: "Kennwert"
+    icon: "mdi:key-variant"
+    mode: text
+    optimistic: true
+    restore_value: true
+    min_length: 0
+    max_length: 32
+    initial_value: ""
+
+script:
+  - id: leuchten
+    mode: restart
+    parameters:
+      rot: float
+      gruen: float
+      blau: float
+      dauer: int
+    then:
+      - light.turn_on:
+          id: laempchen
+          brightness: 40%
+          red: !lambda 'return rot;'
+          green: !lambda 'return gruen;'
+          blue: !lambda 'return blau;'
+      - delay: !lambda 'return dauer;'
+      - light.turn_off: laempchen
+
+  - id: anlernen
+    mode: restart
+    then:
+      - globals.set:
+          id: lernt
+          value: 'true'
+      - logger.log: "Anlernen: jetzt bei ausgeschaltetem Beamer die Ein-Taste der Fernbedienung druecken."
+      - script.execute:
+          id: leuchten
+          rot: 1.0
+          gruen: 0.6
+          blau: 0.0
+          dauer: 60000
+      - esp32_ble_tracker.start_scan:
+          continuous: true
+      # Eine Minute Zeit. Kommt nichts, hört das Lauschen wieder auf -
+      # sonst lernte das Teil irgendwann die Fernbedienung des Nachbarn.
+      - delay: 60s
+      - globals.set:
+          id: lernt
+          value: 'false'
+      - esp32_ble_tracker.stop_scan:
+      - logger.log: "Anlernen: keine Fernbedienung gehoert."
+      - script.execute:
+          id: leuchten
+          rot: 1.0
+          gruen: 0.0
+          blau: 0.0
+          dauer: 3000
+
+  - id: weckruf
+    mode: restart
+    then:
+      - if:
+          condition:
+            lambda: 'return id(kennwert).state.size() != 32;'
+          then:
+            - logger.log:
+                level: ERROR
+                format: "Kein Kennwert - zuerst die Fernbedienung anlernen."
+            - script.execute:
+                id: leuchten
+                rot: 1.0
+                gruen: 0.0
+                blau: 0.0
+                dauer: 3000
+            - script.stop: weckruf
+      - script.stop: anlernen
+      - globals.set:
+          id: lernt
+          value: 'false'
+      - esp32_ble_tracker.stop_scan:
+      - script.execute:
+          id: leuchten
+          rot: 0.0
+          gruen: 0.0
+          blau: 1.0
+          dauer: 5000
+      - delay: 250ms
+
+      # Den gewöhnlichen Rundruf anhalten, bevor der rohe eingesetzt wird.
+      - lambda: |-
+          esp_ble_gap_stop_advertising();
+      - delay: 150ms
+
+      # Genau 31 Bytes: Flags, die Dienstkennung 0x1812 (Eingabegerät), das
+      # Erscheinungsbild 961 (Fernbedienung) und die Herstellerdaten -
+      # 0x46 0x00, dann der Kennwert des Beamers.
+      - lambda: |-
+          static uint8_t ruf[] = {
+            0x02, 0x01, 0x06,
+            0x03, 0x03, 0x12, 0x18,
+            0x03, 0x19, 0xC1, 0x03,
+            0x13, 0xFF, 0x46, 0x00,
+            0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00
+          };
+          const std::string &hex = id(kennwert).state;
+          for (size_t i = 0; i < 16; i++) {
+            ruf[15 + i] = (uint8_t) strtoul(hex.substr(i * 2, 2).c_str(), nullptr, 16);
+          }
+
+          // Der Name steht in der Antwort auf Nachfrage, weil der Rundruf
+          // schon voll ist. Er muss «Bluetooth 4.0 RC» bleiben.
+          static uint8_t antwort[] = {
+            0x11, 0x09,
+            'B', 'l', 'u', 'e', 't', 'o', 'o', 't', 'h',
+            ' ', '4', '.', '0', ' ', 'R', 'C'
+          };
+
+          const esp_err_t ruf_ergebnis = esp_ble_gap_config_adv_data_raw(ruf, sizeof(ruf));
+          const esp_err_t antwort_ergebnis =
+            esp_ble_gap_config_scan_rsp_data_raw(antwort, sizeof(antwort));
+          if (ruf_ergebnis != ESP_OK || antwort_ergebnis != ESP_OK) {
+            ESP_LOGE("wecker", "Rundruf liess sich nicht einrichten: %d / %d",
+                     ruf_ergebnis, antwort_ergebnis);
+          }
+      - delay: 250ms
+
+      - lambda: |-
+          static esp_ble_adv_params_t werte{};
+          werte.adv_int_min = 0x20;
+          werte.adv_int_max = 0x40;
+          werte.adv_type = ADV_TYPE_IND;
+          werte.own_addr_type = BLE_ADDR_TYPE_PUBLIC;
+          werte.channel_map = ADV_CHNL_ALL;
+          werte.adv_filter_policy = ADV_FILTER_ALLOW_SCAN_ANY_CON_ANY;
+          const esp_err_t ergebnis = esp_ble_gap_start_advertising(&werte);
+          if (ergebnis != ESP_OK) {
+            ESP_LOGE("wecker", "Rundruf liess sich nicht starten: %d", ergebnis);
+          } else {
+            ESP_LOGI("wecker", "Weckruf gesendet.");
+          }
+
+      # Rund vier Sekunden rufen, dann zurück zum gewöhnlichen Rundruf.
+      - delay: 4s
+      - lambda: |-
+          esp_ble_gap_stop_advertising();
+      - delay: 150ms
+      - lambda: |-
+          id(xgimi_ble).advertising_start();
+
+button:
+  - platform: template
+    # Klein geschrieben, damit die Adresse in beiden Schreibweisen von
+    # ESPHome dieselbe ist: /button/wecken/press.
+    name: "wecken"
+    id: wecken
+    icon: "mdi:projector"
+    on_press:
+      - script.execute: weckruf
+
+  - platform: template
+    name: "anlernen"
+    id: anlernen_knopf
+    icon: "mdi:remote"
+    on_press:
+      - script.execute: anlernen
+
+# ── Nur ATOM U: Taster und Lämpchen ────────────────────────────────────
+
+binary_sensor:
+  - platform: gpio
+    id: taster
+    internal: true
+    pin:
+      number: GPIO39
+      inverted: true
+    filters:
+      # GPIO39 zuckt am ESP32, sobald das WLAN sendet. Ohne die Wartezeit
+      # ginge der Beamer mitten in der Nacht von selbst an.
+      - delayed_on: 50ms
+      - delayed_off: 50ms
+    on_multi_click:
+      # Kurz: wecken. Zwei Sekunden halten: Fernbedienung anlernen.
+      - timing:
+          - ON for at most 1s
+          - OFF for at least 100ms
+        then:
+          - script.execute: weckruf
+      - timing:
+          - ON for at least 2s
+        then:
+          - script.execute: anlernen
+
+light:
+  - platform: esp32_rmt_led_strip
+    id: laempchen
+    internal: true
+    pin: GPIO27
+    num_leds: 1
+    chipset: SK6812
+    rgb_order: GRB
+    restore_mode: ALWAYS_OFF
+    default_transition_length: 0s

@@ -143,6 +143,15 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         except HomePilotError as err:
             raise lesbar(err) from err
 
+    @app.post("/api/beamer/wecker")
+    async def beamer_wecker(request: Request) -> dict[str, Any]:
+        """Den Bluetooth-Wecker einmal anstossen - antwortet er überhaupt?"""
+        verwalter(request)
+        try:
+            return await dienst.wecker_testen()
+        except HomePilotError as err:
+            raise lesbar(err) from err
+
     @app.get("/api/beamer/cec")
     async def beamer_cec(request: Request) -> dict[str, Any]:
         """Hört der Beamer auf HDMI-CEC - weckt ihn also die PlayStation?"""

@@ -172,6 +172,82 @@ def weck_absage(minuten: int, hat_wecker: bool) -> str:
     return f"Der Beamer antwortet nicht - auch nach {minuten} Minuten nicht. {wie}"
 
 
+# ── Mit einem Gerät einschalten ────────────────────────────────────────
+#
+# «Wenn ich die PlayStation einschalte, schaltet sich der Beamer nicht
+# ein.» Über das HDMI-Kabel (CEC, weiter unten) geht es am Halo+ nicht:
+# Im Haus ausprobiert, alle Schalter standen richtig, die PlayStation war
+# am Beamer zu sehen - und er blieb aus. Ausgeschaltet hört er nicht aufs
+# Kabel. Also sieht der Hub selbst zu: Geht eines der gewählten Geräte
+# an, stösst er den Bluetooth-Wecker an.
+
+#: Was als «läuft» gilt. Eine PlayStation meldet «on», ein Fernseher
+#: auch «playing» oder «paused»; «idle» und «standby» sind es nicht.
+_LAEUFT = frozenset({"on", "playing", "paused"})
+
+#: So lange klopft der Hub, wenn ein Gerät den Beamer wecken soll. Kürzer
+#: als beim Start einer Szene: Dort wartet jemand vor der App, hier nicht.
+WECK_GERAETE_FRIST = 120.0
+
+
+def weck_geraete_lesen(roh: Any) -> list[str]:
+    """Die Geräte, die den Beamer mit einschalten - Kennungen, ohne Doppelte (rein, testbar)."""
+    if not isinstance(roh, list):
+        return []
+    raus: list[str] = []
+    for eintrag in roh:
+        kennung = str(eintrag or "").strip()
+        if kennung and kennung not in raus:
+            raus.append(kennung)
+    return raus[:10]
+
+
+def geht_an(alt: Any, neu: Any) -> bool:
+    """Ist das Gerät gerade angegangen? (rein, testbar)
+
+    Nur der Wechsel zählt. Eine PlayStation, die läuft und ihr Spiel
+    wechselt, meldet sich auch - sie soll den Beamer nicht jedes Mal
+    anstossen, den jemand vielleicht mit Absicht ausgeschaltet hat.
+    """
+    vorher = str((alt or {}).get("state") or "") if isinstance(alt, dict) else ""
+    nachher = str((neu or {}).get("state") or "") if isinstance(neu, dict) else ""
+    return nachher in _LAEUFT and vorher not in _LAEUFT
+
+
+def weck_geraet_satz(name: str, ergebnis: str, wecker_fehler: str = "") -> str:
+    """Was nach «Gerät ging an» mit dem Beamer geschah (rein, testbar).
+
+    `ergebnis`: ``lief`` (er war schon an), ``geweckt``, ``stumm`` (kam
+    nicht) oder ``ohne`` (kein Wecker eingetragen). Der Satz steht in den
+    Beamer-Einstellungen - sonst wüsste niemand, ob der Hub das
+    Einschalten überhaupt bemerkt hat.
+    """
+    if ergebnis == "lief":
+        return f"{name} ging an - der Beamer lief schon."
+    if ergebnis == "geweckt":
+        return f"{name} ging an - der Beamer ist geweckt."
+    if ergebnis == "ohne":
+        return (
+            f"{name} ging an - aber es ist kein Bluetooth-Wecker eingetragen, "
+            "und anders lässt sich der Beamer nicht einschalten."
+        )
+    if wecker_fehler:
+        return f"{name} ging an - der Bluetooth-Wecker antwortet nicht ({wecker_fehler})."
+    return (
+        f"{name} ging an - der Wecker hat gesendet, der Beamer kam nicht. "
+        "Steht der Wecker nah genug, und ist die Fernbedienung angelernt?"
+    )
+
+
+def wecker_probe_satz() -> str:
+    """Was nach einem geglückten «Wecker testen» dasteht (rein, testbar)."""
+    return (
+        "Der Wecker hat geantwortet. Leuchtet er blau, sendet er - der Beamer sollte jetzt "
+        "angehen. Leuchtet er rot, kennt er die Fernbedienung noch nicht: seinen Taster zwei "
+        "Sekunden halten und bei ausgeschaltetem Beamer die Ein-Taste der Fernbedienung drücken."
+    )
+
+
 # ── HDMI-CEC: die Quelle weckt den Beamer ──────────────────────────────
 #
 # «Wenn ich die PlayStation einschalte, schaltet sich der Beamer nicht
@@ -322,6 +398,8 @@ def einstellungen_lesen(roh: Any) -> dict[str, Any]:
         "mac": mac.lower().replace("-", ":") if _MAC.fullmatch(mac) else "",
         # Wer den Beamer wirklich einschalten kann (siehe `weck_hinweis`).
         "weck_adresse": weck_adresse_lesen(roh.get("weck_adresse")),
+        # Geht eines davon an, stösst der Hub den Wecker an.
+        "weck_geraete": weck_geraete_lesen(roh.get("weck_geraete")),
         # Welche App die Anzeige zeigt. Leer heisst: der Standardbrowser des
         # Beamers - dann kann der Wachhund aber nicht wissen, welche App
         # «die Anzeige» ist, und bleibt aus.

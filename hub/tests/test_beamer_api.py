@@ -79,6 +79,20 @@ def test_only_who_may_edit_the_configuration_reads_or_sets_cec_on_the_projector(
         assert ohne.status_code >= 400 and isinstance(ohne.json()["detail"], str)
 
 
+def test_only_who_may_edit_the_configuration_presses_the_bluetooth_waker():
+    _, client = make()
+    with client:
+        assert client.post("/api/beamer/wecker", headers=auth("t-resident")).status_code == 403
+        # Kein Wecker eingetragen: ein Satz, kein Absturz.
+        ohne = client.post("/api/beamer/wecker", headers=auth("t-owner"))
+        assert ohne.status_code >= 400 and "kein Bluetooth-Wecker" in ohne.json()["detail"]
+        # Die Geräteliste gehört zur Einrichtung, nicht zum Alltag.
+        nein = client.put("/api/beamer/einstellungen", json={"weck_geraete": ["demo.tv"]}, headers=auth("t-resident"))
+        assert nein.status_code == 403
+        ja = client.put("/api/beamer/einstellungen", json={"weck_geraete": ["demo.tv"]}, headers=auth("t-owner"))
+        assert ja.json()["einstellungen"]["weck_geraete"] == ["demo.tv"]
+
+
 def test_the_adb_commands_are_shown_only_to_who_may_change_them():
     _, client = make()
     with client:

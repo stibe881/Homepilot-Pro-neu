@@ -4,7 +4,16 @@ import { Pressable, Switch, Text, TextInput, View } from 'react-native';
 
 import { HubClient } from '../../api/client';
 import { Card } from '../../components/Card';
-import { BILDPROFILE, BeamerSicht, Bildprofil, CecKabel, CecStand, cecKabelSatz, cecZeilen } from '../../lib/beamer';
+import {
+  BILDPROFILE,
+  BeamerSicht,
+  Bildprofil,
+  CecKabel,
+  CecStand,
+  cecKabelSatz,
+  cecZeilen,
+  weckQuellenSatz,
+} from '../../lib/beamer';
 import { Colors } from '../../theme';
 import { Stile } from './stil';
 
@@ -36,6 +45,7 @@ export function BeamerEinstellungen({
   sicht,
   client,
   hubAdresse,
+  quellen,
   onGeaendert,
   onFertig,
   styles,
@@ -44,6 +54,8 @@ export function BeamerEinstellungen({
   sicht: BeamerSicht;
   client: HubClient;
   hubAdresse: string;
+  /** Die Geräte, die den Beamer mit einschalten können (`weckQuellen`). */
+  quellen: { id: string; name: string; room?: string | null }[];
   onGeaendert: () => void;
   onFertig: () => void;
   styles: Stile;
@@ -124,6 +136,29 @@ export function BeamerEinstellungen({
       setHinweis(
         `Verbunden: ${stand.modell || 'Beamer'}. Vorn ist ${stand.vordergrund ?? 'nichts Erkennbares (Standby?)'}.`
       );
+    });
+
+  // Den Wecker einmal drücken. Erst speichern: Gedrückt wird die Adresse,
+  // die im Feld steht - beim Einrichten ist das die eben eingetippte.
+  const weckerTesten = () =>
+    aufruf(async () => {
+      await client.put('/api/beamer/einstellungen', koerper(), { still: true });
+      const antwort = await client.post<{ text: string }>('/api/beamer/wecker', {}, { still: true, timeout: 15_000 });
+      onGeaendert();
+      setHinweis(antwort.text);
+    });
+
+  // Sofort speichern, wie die Lampenwahl: Ein Haken, der erst nach
+  // «Speichern» ganz unten gilt, gilt in der Praxis nie.
+  const gewaehlt = e.weck_geraete ?? [];
+  const quelleUmschalten = (id: string) =>
+    aufruf(async () => {
+      await client.put(
+        '/api/beamer/einstellungen',
+        { weck_geraete: gewaehlt.includes(id) ? gewaehlt.filter((g) => g !== id) : [...gewaehlt, id] },
+        { still: true }
+      );
+      onGeaendert();
     });
 
   // HDMI-CEC lesen oder einschalten. Beides braucht den laufenden Beamer:
@@ -232,7 +267,8 @@ export function BeamerEinstellungen({
         {/* Gemeldet: «Wenn ich ein Video abspiele, schaltet sich der Beamer
             nicht ein.» Übers Netz geht das nicht - der Satz darunter sagt,
             was stattdessen geht. */}
-        {feld('Adresse eines Bluetooth-Weckers (optional)', weckAdresse, setWeckAdresse, 'http://192.168.1.90/button/xgimi_wecken/press', 'Ein ausgeschalteter XGIMI hört nur auf das Bluetooth-Signal seiner Fernbedienung. Ohne Wecker schaltest du ihn dort ein - die Szene startet danach von selbst. Ein kleiner ESP32 neben dem Beamer kann das Signal senden; der Hub ruft dafür diese Adresse auf.')}
+        {feld('Adresse eines Bluetooth-Weckers (optional)', weckAdresse, setWeckAdresse, 'http://192.168.1.90/button/wecken/press', 'Ein ausgeschalteter XGIMI hört nur auf das Bluetooth-Signal seiner Fernbedienung. Ein ESP32 neben dem Beamer (etwa ein M5Stack ATOM U im USB-Netzteil) sendet es nach; der Hub ruft dafür diese Adresse auf. Die Vorlage liegt im Repository unter deploy/esphome/xgimi-wecker.yaml. Ohne Wecker schaltest du den Beamer mit der Fernbedienung ein - die Szene startet danach von selbst.')}
+        {weckAdresse.trim() ? knopf('Wecker testen', 'bluetooth-outline', weckerTesten) : null}
         {knopf('Verbindung testen', 'pulse-outline', pruefen)}
         <Text style={styles.klein}>
           Beim ersten Mal erscheint am Beamer «USB-Debugging zulassen?» - mit «Immer von diesem
@@ -275,9 +311,64 @@ export function BeamerEinstellungen({
           Netz kann der Hub das nicht - das HDMI-Kabel kann es. */}
       <Text style={styles.gruppe}>Mit der PlayStation einschalten</Text>
       <Card style={styles.karte}>
+        {/* Im Haus ausprobiert: Alle Schalter standen richtig, die
+            PlayStation war am Beamer zu sehen - und er blieb aus.
+            Ausgeschaltet hört der Halo+ nicht aufs HDMI-Kabel. Also sieht
+            der Hub zu und stösst den Bluetooth-Wecker an. */}
         <Text style={styles.klein}>
-          Schaltet die PlayStation ein, sagt sie es über das HDMI-Kabel weiter (HDMI-CEC), und ein Beamer, der
-          darauf hört, geht mit an. Dafür müssen drei Stellen stimmen:
+          Über das HDMI-Kabel weckt die PlayStation diesen Beamer nicht - ausgeschaltet hört er nicht darauf.
+          Der Hub übernimmt es: Er sieht, wenn ein Gerät angeht, und stösst den Bluetooth-Wecker an.
+        </Text>
+        {quellen.length === 0 ? (
+          <Text style={styles.klein}>
+            Der Hub kennt noch kein Gerät, dem er das Einschalten ansieht. Die PlayStation koppelst du unter
+            Einstellungen → Verbindungen.
+          </Text>
+        ) : (
+          quellen.map((quelle) => {
+            const dabei = gewaehlt.includes(quelle.id);
+            return (
+              <Pressable
+                key={quelle.id}
+                onPress={() => void quelleUmschalten(quelle.id)}
+                disabled={laeuft}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: dabei }}
+                style={[styles.zeile, { minHeight: 44 }]}
+              >
+                <Ionicons
+                  name={dabei ? 'checkbox' : 'square-outline'}
+                  size={22}
+                  color={dabei ? colors.accent : colors.inkSoft}
+                />
+                <Text style={[styles.text, { flex: 1 }]}>
+                  {quelle.name}
+                  {quelle.room ? <Text style={styles.leise}> · {quelle.room}</Text> : null}
+                </Text>
+              </Pressable>
+            );
+          })
+        )}
+        {quellen.length > 0 ? (
+          <Text style={styles.klein}>{weckQuellenSatz(gewaehlt.length, Boolean(e.weck_adresse))}</Text>
+        ) : null}
+        {sicht.weck_zuletzt ? (
+          <Text style={styles.klein} accessibilityLiveRegion="polite">
+            Zuletzt: {sicht.weck_zuletzt.text}
+          </Text>
+        ) : null}
+        <Text style={styles.klein}>
+          Die Nintendo Switch fehlt in der Liste: Nintendo sagt dem Hub nicht, wann sie läuft. Für sie bleibt der
+          Taster am Wecker oder die Fernbedienung.
+        </Text>
+      </Card>
+
+      <Text style={styles.gruppe}>HDMI-Kabel (CEC)</Text>
+      <Card style={styles.karte}>
+        <Text style={styles.klein}>
+          Einschalten kann das Kabel diesen Beamer nicht. Es bleibt trotzdem nützlich: Läuft er, sagt ihm die
+          PlayStation darüber, dass sie da ist, und er wechselt auf ihren Eingang. Dafür müssen drei Stellen
+          stimmen:
         </Text>
         <Text style={styles.text}>1. Der Beamer hört darauf</Text>
         <Text style={styles.klein}>
@@ -326,10 +417,6 @@ export function BeamerEinstellungen({
         <Text style={styles.klein}>
           Sie hängt dazwischen. In der Hue-Sync-App die Firmware aktuell halten - ältere Fassungen gaben das
           Einschalten nicht verlässlich weiter.
-        </Text>
-        <Text style={styles.klein}>
-          Danach den Beamer ausschalten und die PlayStation einschalten. Geht er nicht mit an, hört er im
-          ausgeschalteten Zustand nicht aufs Kabel - dann bleibt nur ein Bluetooth-Wecker (oben, «Verbindung»).
         </Text>
       </Card>
 

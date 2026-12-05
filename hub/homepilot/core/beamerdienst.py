@@ -66,6 +66,9 @@ WACH_STUMM = 6
 WECK_FRIST = 300.0
 #: So oft geht das Wecksignal während des Wartens noch einmal hinaus.
 WECK_NOCHMAL = 20.0
+#: So lange nach dem Start des Hubs weckt kein Gerät den Beamer: Dann
+#: melden sich alle neu, auch die, die längst laufen.
+WECK_SCHONFRIST = 90.0
 #: Wie oft ein offener Rückweg auf «Film» neu versucht wird (Sekunden).
 RESET_ABSTAND = 15.0
 
@@ -132,6 +135,13 @@ class Beamerdienst:
         self._wecker_rufen: Callable[[str], Awaitable[None]] = _wecker_rufen
         self._hochfahren_task: asyncio.Task[None] | None = None
         self._task: asyncio.Task[None] | None = None
+        #: Ein Gerät ging an, der Beamer wird geweckt (`_aufwecken`).
+        self._weck_task: asyncio.Task[None] | None = None
+        self._abmelden: Callable[[], None] | None = None
+        #: Seit wann der Dienst läuft - für die Schonfrist nach dem Start.
+        self._gestartet = 0.0
+        #: Was zuletzt geschah, als ein Gerät anging: {"zeit", "text"}.
+        self._weck_zuletzt: dict[str, Any] | None = None
         #: Der Rückweg auf «Film» steht noch aus (Beamer war nicht erreichbar).
         self._reset_offen = False
         #: Wie die Lampen standen, bevor eine Szene sie färbte.
@@ -544,6 +554,8 @@ class Beamerdienst:
                 bool(self._zustand.get("licht")),
                 self._licht_probleme,
             ),
+            # Was geschah, als zuletzt ein Gerät den Beamer wecken sollte.
+            "weck_zuletzt": dict(self._weck_zuletzt) if self._weck_zuletzt else None,
         }
 
     def _melden(self) -> None:
@@ -774,6 +786,96 @@ class Beamerdienst:
             log.warning("Beamer: Der Wecker unter %s antwortet nicht: %s", einst["weck_adresse"], err)
             return str(err) or type(err).__name__
 
+    # ── Ein Gerät geht an: den Beamer wecken ───────────────────────────
+
+    def _auf_zustand(self, _event_type: str, data: dict[str, Any]) -> None:
+        """Geht eines der gewählten Geräte an, den Beamer wecken."""
+        kennung = str(data.get("entity_id") or "")
+        if not beamer.geht_an(data.get("old_state"), data.get("new_state")):
+            return
+        einst = self.einstellungen()
+        if kennung not in einst["weck_geraete"] or not beamer.eingerichtet(einst):
+            return
+        # Nach einem Neustart des Hubs melden sich alle Geräte neu, und
+        # eine PlayStation, die seit Stunden läuft, «geht an». Das ist
+        # kein Einschalten - der Beamer bleibt, wie er ist.
+        if time.monotonic() - self._gestartet < WECK_SCHONFRIST:
+            return
+        # Startet gerade eine Szene, weckt die schon; und zweimal
+        # nebeneinander klopfen bringt nichts.
+        for task in (self._hochfahren_task, self._weck_task):
+            if task is not None and not task.done():
+                return
+        roh = data.get("entity")
+        name = str((roh.get("name") if isinstance(roh, dict) else "") or kennung)
+        self._weck_task = asyncio.create_task(self._aufwecken(name))
+
+    def _weck_merken(self, text: str) -> None:
+        self._weck_zuletzt = {"zeit": time.time(), "text": text}
+        log.info("Beamer: %s", text)
+        self._melden()
+
+    async def _erreichbar(self) -> bool:
+        try:
+            await self._shell("echo ok")
+            return True
+        except HomePilotError:
+            return False
+
+    async def _aufwecken(self, name: str) -> None:
+        """Den Beamer wecken, weil ein Gerät anging - und festhalten, wie es ausging.
+
+        Zuerst nachsehen, ob er schon läuft: Dann wird nichts gesendet.
+        Das Wecksignal ist dasselbe wie der Ein-Knopf der Fernbedienung,
+        und was der an einem laufenden Beamer auslöst, soll niemand
+        herausfinden müssen.
+        """
+        einst = self.einstellungen()
+        try:
+            if await self._erreichbar():
+                self._weck_merken(beamer.weck_geraet_satz(name, "lief"))
+                return
+            if not einst["weck_adresse"]:
+                self._weck_merken(beamer.weck_geraet_satz(name, "ohne"))
+                return
+            beginn = time.monotonic()
+            zuletzt = beginn
+            fehler = await self._wecksignal(einst)
+            while True:
+                if await self._erreichbar():
+                    self._weck_merken(beamer.weck_geraet_satz(name, "geweckt"))
+                    return
+                jetzt = time.monotonic()
+                if jetzt - beginn >= beamer.WECK_GERAETE_FRIST:
+                    self._weck_merken(beamer.weck_geraet_satz(name, "stumm", fehler))
+                    return
+                if jetzt - zuletzt >= WECK_NOCHMAL:
+                    zuletzt = jetzt
+                    fehler = await self._wecksignal(einst)
+                await asyncio.sleep(self._pause)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("Beamer: Wecken nach «%s ging an» fehlgeschlagen", name)
+
+    async def wecker_testen(self) -> dict[str, Any]:
+        """Den Bluetooth-Wecker einmal anstossen - beim Einrichten.
+
+        Anders als beim Start einer Szene ist ein stummer Wecker hier
+        ein Fehler: Genau danach wurde gefragt.
+        """
+        adresse = self.einstellungen()["weck_adresse"]
+        if not adresse:
+            raise HomePilotError("Es ist kein Bluetooth-Wecker eingetragen.")
+        try:
+            await self._wecker_rufen(adresse)
+        except Exception as err:
+            raise HomePilotError(
+                f"Der Wecker unter {adresse} antwortet nicht ({str(err) or type(err).__name__}). "
+                "Ist er am Strom und im WLAN, und stimmt die Adresse?"
+            ) from err
+        return {"ok": True, "text": beamer.wecker_probe_satz()}
+
     async def _hochfahren(self, zustand: dict[str, Any]) -> None:
         """Wecken, Anzeige öffnen, Bildprofil setzen - im Hintergrund."""
         einst = self.einstellungen()
@@ -964,10 +1066,15 @@ class Beamerdienst:
 
     def start(self) -> None:
         self.restore()
+        self._gestartet = time.monotonic()
+        self._abmelden = self.hub.bus.subscribe("state_changed", self._auf_zustand)
         self._task = asyncio.create_task(self._lauf())
 
     async def stop(self) -> None:
-        for name in ("_task", "_hochfahren_task", "_lade_task"):
+        if self._abmelden is not None:
+            self._abmelden()
+            self._abmelden = None
+        for name in ("_task", "_hochfahren_task", "_lade_task", "_weck_task"):
             task = getattr(self, name)
             if task is not None:
                 task.cancel()

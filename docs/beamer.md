@@ -337,20 +337,13 @@ Der Rechner des Hubs hat kein Bluetooth (`docker01` ist eine VM, siehe
 
 1. **Die Fernbedienung.** Szene starten, den Beamer einschalten - die
    Szene beginnt dann von selbst. Das geht heute, ohne alles.
-2. **Ein Bluetooth-Wecker.** Ein ESP32 (rund zehn Franken, an einem
-   USB-Netzteil in Reichweite des Beamers) sendet das Signal der
-   Fernbedienung. Vorlage: `assets/esphome-xgimi-wake.yaml` aus dem
-   Projekt oben, dazu eine Zeile `web_server:` - dann drückt ein
-   `POST http://<adresse>/button/<name>/press` den Knopf. Diese Adresse
-   gehört in «Beamer einrichten» → «Adresse eines Bluetooth-Weckers»;
-   der Hub ruft sie beim Start einer Szene auf und alle zwanzig Sekunden
-   wieder, solange der Beamer schweigt. Den Kennwert liest man einmal
-   mit einem Bluetooth-Scanner auf dem Telefon (etwa nRF Connect) von
-   der Fernbedienung ab, während der Beamer aus ist: Herstellerdaten
-   `0x0046`. **Noch nicht im Haus aufgebaut** - der Hub-Teil ist gegen
-   einen nachgestellten Wecker geprüft, das Funksignal gar nicht.
-3. **HDMI-CEC**, für «PlayStation an → Beamer an». Verkabelt ist es im
-   Haus so: PlayStation und Switch an der Hue Sync Box im Büro, die Box
+2. **Ein Bluetooth-Wecker.** Ein ESP32 an einem USB-Netzteil in
+   Reichweite des Beamers sendet das Signal der Fernbedienung; der Hub
+   stösst ihn über eine Adresse an. Im Haus ist es ein M5Stack ATOM U.
+   Aufbau und Einrichtung: «Der Bluetooth-Wecker» weiter unten.
+3. **HDMI-CEC** - am Halo+ **weckt es nicht** (am 5. Dezember im Haus
+   ausprobiert, siehe unten). Gedacht war es für «PlayStation an →
+   Beamer an». Verkabelt ist es im Haus so: PlayStation und Switch an der Hue Sync Box im Büro, die Box
    am Beamer. Schaltet die PlayStation ein, sagt sie es über das Kabel
    weiter («One Touch Play»), und ein Beamer, der darauf hört, geht mit
    an - ganz ohne Hub. Drei Stellen müssen stimmen:
@@ -375,15 +368,84 @@ Der Rechner des Hubs hat kein Bluetooth (`docker01` ist eine VM, siehe
    haben (`dumpsys hdmi_control`, `cec_auskunft`): Steht die PlayStation
    nicht darin, endet CEC an der Sync Box. Am Halo+ gesehen (5. Dezember, nach
    «Am Beamer einschalten»): beide Schalter an, über das Kabel gemeldet
-   «PlayStation 5» - die Sync Box reicht CEC also durch. **Nicht
-   geprüft:** ob er ausgeschaltet überhaupt noch aufs Kabel hört. Tut er es
-   nicht, bleibt der Wecker (Punkt 2). Von einem anderen XGIMI wird
-   berichtet, dass er so angeht, aber nicht von selbst auf den
-   HDMI-Eingang wechselt.
+   «PlayStation 5» - die Sync Box reicht CEC also durch. **Und dann der
+   Versuch:** Beamer aus, PlayStation ein - **der Beamer blieb aus.**
+   Ausgeschaltet hört der Halo+ nicht aufs Kabel; an den Einstellungen
+   liegt es nicht. CEC bleibt für den laufenden Beamer nützlich (er
+   erfährt darüber, dass die PlayStation da ist), zum Einschalten
+   braucht es den Wecker.
 
-Regeln in `core/beamer.py` (`weck_hinweis`, `weck_absage`,
-`weck_adresse_lesen`), der Ablauf in `core/beamerdienst.py`
-(`_hochfahren`, `_wecksignal`).
+### Mit einem Gerät einschalten
+
+Weil das Kabel den Beamer nicht weckt, sieht der Hub selbst zu:
+«Beamer einrichten» → «Mit der PlayStation einschalten» führt eine Liste
+von Geräten (`weck_geraete`). Geht eines davon an, prüft der Hub, ob der
+Beamer schon läuft - wenn nicht, stösst er den Wecker an und wiederholt
+das alle zwanzig Sekunden, bis der Beamer antwortet oder zwei Minuten
+um sind (`_auf_zustand`, `_aufwecken` in `core/beamerdienst.py`; die
+Regeln `geht_an`, `weck_geraet_satz` in `core/beamer.py`). Was zuletzt
+geschah, steht unter der Liste («Zuletzt: PlayStation ging an - der
+Beamer ist geweckt.»).
+
+- Es zählt nur der **Wechsel** auf «an». Eine laufende PlayStation, die
+  ihr Spiel wechselt, weckt nicht noch einmal - sonst ginge ein Beamer
+  wieder an, den jemand mit Absicht ausgeschaltet hat.
+- In den ersten neunzig Sekunden nach dem Start des Hubs weckt nichts:
+  Dann melden sich alle Geräte neu, auch die, die seit Stunden laufen.
+- Eine Szene startet dabei **nicht** - wer spielen will, will kein
+  Kaminfeuer.
+- Die **Nintendo Switch** steht nicht in der Liste: Nintendo sagt dem
+  Hub nicht, wann sie läuft. Für sie bleibt der Taster am Wecker.
+
+### Der Bluetooth-Wecker
+
+Die Vorlage liegt in `deploy/esphome/xgimi-wecker.yaml` (ESPHome,
+geprüft mit 2026.6). Gebaut für den **M5Stack ATOM U**; auf einem
+anderen ESP32 streicht man die Abschnitte für Taster und Lämpchen. Es
+steht nichts Persönliches darin - weder das WLAN noch der Kennwert des
+Beamers. Beides bekommt das Teil nach dem Aufspielen:
+
+1. **Aufspielen.** Bauen mit `esphome compile xgimi-wecker.yaml`; die
+   Datei `firmware.factory.bin` liegt danach unter
+   `.esphome/build/xgimi-wecker/.pioenvs/xgimi-wecker/`. Den ATOM U in
+   einen Rechner stecken, in Chrome oder Edge `https://web.esphome.io`
+   öffnen → «Connect» → den Anschluss wählen → «Install» → die Datei.
+2. **WLAN.** Gleich danach auf derselben Seite «Configure Wi-Fi» - oder
+   mit dem Telefon ins Netz «XGIMI-Wecker» gehen, das das Teil aufspannt,
+   solange es keines kennt. Nur 2,4 GHz. Die Adresse, die es bekommt, im
+   Router festhalten.
+3. **Hinstellen.** In ein USB-Netzteil in der Nähe des Beamers - nicht
+   in den Beamer selbst, dessen Buchse ist ohne Strom, wenn er aus ist.
+4. **Fernbedienung anlernen.** Beamer aus. Den Taster am ATOM U zwei
+   Sekunden halten (oder auf seiner Seite `http://<adresse>/` den Knopf
+   «anlernen») - er leuchtet orange und lauscht eine Minute. Jetzt die
+   Ein-Taste der Fernbedienung drücken: Grün heisst gelernt, der
+   Kennwert (32 Zeichen) steht danach auf der Seite. Rot nach einer
+   Minute: nichts gehört.
+5. **Probieren.** Beamer wieder aus, eine halbe Minute warten, den
+   Taster kurz drücken: Blau heisst «sendet», und der Beamer sollte
+   angehen. Rot: kein Kennwert.
+6. **Im Hub eintragen.** «Beamer einrichten» → «Adresse eines
+   Bluetooth-Weckers»: `http://<adresse>/button/wecken/press`, dann
+   «Wecker testen» (`POST /api/beamer/wecker`). Darunter, bei «Mit der
+   PlayStation einschalten», die PlayStation ankreuzen.
+
+Der Hub ruft die Adresse beim Start einer Szene und wenn ein gewähltes
+Gerät angeht, und er wiederholt es, solange der Beamer schweigt.
+
+**Was davon geprüft ist:** dass die Vorlage gültig ist und baut, und der
+Hub-Teil gegen einen nachgestellten Wecker. **Nicht geprüft**, weil es
+nur am Gerät geht: ob der ATOM U die Fernbedienung hört, und ob der
+Halo+ auf den nachgemachten Ruf angeht. Der Ruf selbst (die 31 Bytes,
+die Reihenfolge der Aufrufe) ist aus dem Projekt oben übernommen, wo er
+für andere XGIMI funktioniert. Dort ist auch von Beamern die Rede, deren
+Kennwert einen Zähler enthält, der sich mit jedem Druck ändert - geht
+der Halo+ nach dem Anlernen genau einmal an und dann nicht mehr, ist es
+das.
+
+Die Regeln fürs Wecken beim Start einer Szene stehen in `core/beamer.py`
+(`weck_hinweis`, `weck_absage`, `weck_adresse_lesen`), der Ablauf in
+`core/beamerdienst.py` (`_hochfahren`, `_wecksignal`).
 
 ## Im Alltag
 
@@ -464,10 +526,13 @@ Zum Ansehen ohne Hub-Zustand: `#/beamer-display?szene=kamin` (auch
   Im Standby trennt er sein WLAN, nach dem Wecken braucht es Sekunden,
   und was sofort nachsieht, findet keines. Welche App sie zeigt und ob
   sich das am Beamer abstellen lässt, ist offen.
-- **Der Bluetooth-Wecker** (siehe «Einschalten»): ob der Halo+ auf das
-  nachgemachte Signal der Fernbedienung hört. Dass er ausgeschaltet
-  weder auf ADB noch auf Wake-on-LAN antwortet, hat sich am 5. Dezember
-  im Haus gezeigt.
+- **Der Bluetooth-Wecker** (siehe «Einschalten»): ob der ATOM U die
+  Fernbedienung hört und ob der Halo+ auf den nachgemachten Ruf angeht.
+  Dass er ausgeschaltet weder auf ADB noch auf Wake-on-LAN noch auf
+  HDMI-CEC antwortet, hat sich am 5. Dezember im Haus gezeigt.
+- **Wechselt er nach dem Wecken auf die PlayStation?** Offen. Mit CEC
+  sollte er beim Hochfahren fragen, wer gerade sendet; tut er es nicht,
+  bekommt das Wecken durch ein Gerät einen Befehl «danach auf HDMI».
 - **Bildwerte.** Ob sich Bildmodus und Helligkeit über `settings put`
   setzen lassen - siehe «Bildwerte finden».
 - **Ton.** Browser spielen Ton erst nach einem Tastendruck, wenn der

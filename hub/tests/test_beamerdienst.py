@@ -181,6 +181,120 @@ async def test_a_waker_that_does_not_answer_is_named_instead_of_waited_for(diens
     await dienst._hochfahren_task
 
 
+# ── Ein Gerät geht an: der Hub weckt den Beamer ───────────────────────
+#
+# Über das HDMI-Kabel ging es am Halo+ nicht (im Haus ausprobiert): Die
+# PlayStation war am Beamer zu sehen, alle Schalter standen richtig, und
+# er blieb aus. Also sieht der Hub zu und stösst den Wecker an.
+
+WECKER = "http://192.168.1.90/button/wecken/press"
+
+
+@pytest.fixture
+async def mit_konsole(dienst, hub, monkeypatch):
+    """Eine ausgeschaltete PlayStation, die den Beamer mit einschalten soll."""
+    monkeypatch.setattr(beamerdienst, "WECK_SCHONFRIST", 0.0)
+    monkeypatch.setattr(beamerdienst, "WECK_NOCHMAL", 0.0)
+    await hub.registry.add(
+        Entity(
+            id="playstation.ps5", kind=EntityKind.MEDIA_PLAYER, name="PlayStation", integration="playstation",
+            state={"state": "off"}, commands=["turn_on", "turn_off"],
+        )
+    )
+    dienst.gerufen = []
+
+    async def wecker(adresse: str) -> None:
+        dienst.gerufen.append(adresse)
+
+    dienst._wecker_rufen = wecker
+    dienst.einstellungen_setzen({**EINST, "weck_adresse": WECKER, "weck_geraete": ["playstation.ps5"]})
+    return dienst
+
+
+async def test_the_playstation_switching_on_wakes_the_projector_through_the_bluetooth_waker(mit_konsole, hub):
+    dienst = mit_konsole
+    dienst.pappe.aus = True
+    await hub.registry.update_state("playstation.ps5", {"state": "on"})
+    await asyncio.sleep(0.02)
+    assert dienst.gerufen and set(dienst.gerufen) == {WECKER}
+    dienst.pappe.aus = False
+    await dienst._weck_task
+    assert dienst.sicht()["weck_zuletzt"]["text"] == "PlayStation ging an - der Beamer ist geweckt."
+    # Keine Szene gestartet: Wer spielen will, will kein Kaminfeuer.
+    assert dienst.sicht()["zustand"]["aktiv"] is False
+
+
+async def test_a_projector_that_already_runs_gets_no_wake_signal(mit_konsole, hub):
+    dienst = mit_konsole
+    await hub.registry.update_state("playstation.ps5", {"state": "on"})
+    await dienst._weck_task
+    assert dienst.gerufen == []
+    assert "lief schon" in dienst.sicht()["weck_zuletzt"]["text"]
+
+
+async def test_a_console_that_only_changes_its_game_does_not_knock_again(mit_konsole, hub):
+    dienst = mit_konsole
+    await hub.registry.update_state("playstation.ps5", {"state": "on"})
+    await dienst._weck_task
+    erster = dienst._weck_task
+    await hub.registry.update_state("playstation.ps5", {"state": "on", "app": "Astro Bot"})
+    assert dienst._weck_task is erster
+
+
+async def test_a_device_that_is_not_chosen_leaves_the_projector_alone(mit_konsole, hub):
+    dienst = mit_konsole
+    dienst.einstellungen_setzen({"weck_geraete": []})
+    dienst.pappe.aus = True
+    await hub.registry.update_state("playstation.ps5", {"state": "on"})
+    await asyncio.sleep(0.02)
+    assert dienst._weck_task is None and dienst.gerufen == []
+
+
+async def test_devices_reporting_after_a_hub_restart_do_not_wake_the_projector(mit_konsole, hub, monkeypatch):
+    # Nach «Update» melden sich alle neu - eine laufende PlayStation «geht an».
+    monkeypatch.setattr(beamerdienst, "WECK_SCHONFRIST", 90.0)
+    dienst = mit_konsole
+    dienst.pappe.aus = True
+    await hub.registry.update_state("playstation.ps5", {"state": "on"})
+    await asyncio.sleep(0.02)
+    assert dienst._weck_task is None and dienst.gerufen == []
+
+
+async def test_a_projector_that_stays_dark_is_reported_with_what_to_check(mit_konsole, hub, monkeypatch):
+    monkeypatch.setattr(beamerdienst.beamer, "WECK_GERAETE_FRIST", 0.0)
+    dienst = mit_konsole
+    dienst.pappe.aus = True
+    await hub.registry.update_state("playstation.ps5", {"state": "on"})
+    await dienst._weck_task
+    text = dienst.sicht()["weck_zuletzt"]["text"]
+    assert "der Beamer kam nicht" in text and "angelernt" in text
+
+
+async def test_without_a_waker_the_note_says_that_nothing_can_switch_the_projector_on(mit_konsole, hub):
+    dienst = mit_konsole
+    dienst.einstellungen_setzen({"weck_adresse": ""})
+    dienst.pappe.aus = True
+    await hub.registry.update_state("playstation.ps5", {"state": "on"})
+    await dienst._weck_task
+    assert "kein Bluetooth-Wecker eingetragen" in dienst.sicht()["weck_zuletzt"]["text"]
+
+
+async def test_testing_the_waker_presses_it_once_and_names_a_silent_one(mit_konsole):
+    dienst = mit_konsole
+    antwort = await dienst.wecker_testen()
+    assert dienst.gerufen == [WECKER] and "blau" in antwort["text"]
+
+    async def stumm(adresse: str) -> None:
+        raise OSError("keine Verbindung")
+
+    dienst._wecker_rufen = stumm
+    with pytest.raises(HomePilotError, match="antwortet nicht .keine Verbindung"):
+        await dienst.wecker_testen()
+    dienst.einstellungen_setzen({"weck_adresse": ""})
+    with pytest.raises(HomePilotError, match="kein Bluetooth-Wecker"):
+        await dienst.wecker_testen()
+
+
 # ── HDMI-CEC: die PlayStation weckt den Beamer ────────────────────────
 #
 # «Wenn ich die PlayStation einschalte, schaltet sich der Beamer nicht ein.»

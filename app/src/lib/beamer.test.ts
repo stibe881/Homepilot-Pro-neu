@@ -1,4 +1,6 @@
 import {
+  weckQuellen,
+  weckQuellenSatz,
   cecKabelSatz,
   cecZeilen,
   AnzeigeStand,
@@ -501,5 +503,25 @@ describe('HDMI-CEC', () => {
     // Gar keine Auskunft (alter Hub, fremder Beamer): kein Urteil.
     expect(cecKabelSatz(undefined)).toContain('gibt dieser Beamer nicht preis');
     expect(cecKabelSatz({ auto_wecken: null, geraete: [], zeilen: [] })).toContain('nicht preis');
+  });
+});
+
+describe('mit einem Gerät einschalten', () => {
+  const geraete = [
+    { id: 'hue.stehlampe', name: 'Stehlampe', kind: 'light', integration: 'hue' },
+    { id: 'sonos.kueche', name: 'Küche', kind: 'media_player', integration: 'sonos' },
+    { id: 'playstation.ps5', name: 'PlayStation', kind: 'media_player', integration: 'playstation' },
+    { id: 'androidtv.stube', name: 'Fernseher', kind: 'media_player', integration: 'androidtv' },
+  ];
+
+  it('bietet die Abspieler an, die PlayStation zuoberst - keine Lampen', () => {
+    expect(weckQuellen(geraete).map((g) => g.id)).toEqual(['playstation.ps5', 'androidtv.stube', 'sonos.kueche']);
+  });
+
+  it('sagt, dass ohne Wecker die Wahl allein nichts einschaltet', () => {
+    expect(weckQuellenSatz(0, true)).toContain('Kein Gerät gewählt');
+    expect(weckQuellenSatz(1, false)).toContain('fehlt der Bluetooth-Wecker');
+    expect(weckQuellenSatz(1, true)).toBe('Geht dieses Gerät an, weckt der Hub den Beamer.');
+    expect(weckQuellenSatz(2, true)).toContain('eines dieser Geräte');
   });
 });

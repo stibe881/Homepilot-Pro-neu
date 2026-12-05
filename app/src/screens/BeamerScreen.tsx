@@ -28,6 +28,7 @@ import {
   schlafText,
   startAuftrag,
   szenenIn,
+  weckQuellen,
   tonFuer,
 } from '../lib/beamer';
 import { useColors, useTyp } from '../theme';
@@ -253,6 +254,7 @@ export function BeamerScreen({
         sicht={sicht}
         client={client}
         hubAdresse={settings.url}
+        quellen={weckQuellen(entities)}
         onGeaendert={beamer.laden}
         onFertig={() => setAnsicht('haupt')}
         styles={styles}

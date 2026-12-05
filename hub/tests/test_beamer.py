@@ -372,6 +372,52 @@ def test_after_minutes_of_silence_the_refusal_names_the_only_ways_to_switch_it_o
 # ── HDMI-CEC ───────────────────────────────────────────────────────────
 
 
+def test_only_switching_on_counts_not_a_running_device_reporting_again():
+    an = beamer.geht_an
+    assert an({"state": "off"}, {"state": "on"})
+    assert an({"state": "standby"}, {"state": "playing"})
+    assert an(None, {"state": "on"})
+    # Läuft schon: Spielwechsel, Pause, neue Lautstärke.
+    assert not an({"state": "on"}, {"state": "on", "app": "Astro Bot"})
+    assert not an({"state": "playing"}, {"state": "paused"})
+    # Geht aus, oder döst nur.
+    assert not an({"state": "on"}, {"state": "off"})
+    assert not an({"state": "off"}, {"state": "idle"})
+    assert not an({"state": "off"}, None)
+
+
+def test_the_devices_that_wake_the_projector_are_kept_as_a_clean_list():
+    lesen = beamer.weck_geraete_lesen
+    assert lesen(["playstation.ps5", " ", "playstation.ps5", None, "androidtv.stube"]) == [
+        "playstation.ps5", "androidtv.stube",
+    ]
+    assert lesen("playstation.ps5") == [] and lesen(None) == []
+    assert beamer.einstellungen_lesen({})["weck_geraete"] == []
+    assert beamer.einstellungen_lesen({"weck_geraete": ["a.b"]})["weck_geraete"] == ["a.b"]
+
+
+def test_the_note_after_a_device_switched_on_says_how_it_ended():
+    satz = beamer.weck_geraet_satz
+    assert satz("PlayStation", "geweckt") == "PlayStation ging an - der Beamer ist geweckt."
+    assert "lief schon" in satz("PlayStation", "lief")
+    assert "kein Bluetooth-Wecker" in satz("PlayStation", "ohne")
+    assert "antwortet nicht (Antwort 404)" in satz("PlayStation", "stumm", "Antwort 404")
+    assert "nah genug" in satz("PlayStation", "stumm")
+
+
+def test_the_waker_firmware_offers_the_address_the_app_suggests():
+    """Die Vorlage für den ESP32 und das Beispiel in der App müssen zusammenpassen:
+    Wer die Adresse abschreibt, soll den Knopf treffen."""
+    from pathlib import Path
+
+    wurzel = Path(__file__).resolve().parents[2]
+    vorlage = (wurzel / "deploy" / "esphome" / "xgimi-wecker.yaml").read_text(encoding="utf-8")
+    assert 'name: "wecken"' in vorlage
+    app = (wurzel / "app" / "src" / "screens" / "beamer" / "einstellungen.tsx").read_text(encoding="utf-8")
+    assert "/button/wecken/press" in app
+    assert "/button/wecken/press" in (wurzel / "docs" / "beamer.md").read_text(encoding="utf-8")
+
+
 def test_the_cec_answer_becomes_on_off_or_unknown():
     text = "hdmi_control_enabled=1\nhdmi_control_auto_wakeup_enabled=0\nhdmi_control_auto_device_off_enabled=null\n"
     assert beamer.cec_stand(text) == {"steuerung": True, "einschalten": False, "ausschalten": None}
