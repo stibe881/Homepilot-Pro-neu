@@ -43,6 +43,7 @@ from .. import __version__
 from . import (
     config_edit,
     erinnerungen,
+    geraeteart,
     liveaktivitaet,
     livekarten,
     metrics,
@@ -601,6 +602,7 @@ class Hub:
         contact_kind: Any = UNSET,
         battery_type: Any = UNSET,
         remote_scenes: Any = UNSET,
+        device_art: Any = UNSET,
     ) -> None:
         """Setzt Anzeigename, Favorit-Flag oder Gruppe einer Entität.
 
@@ -638,6 +640,10 @@ class Hub:
             # Liste räumt die Auswahl weg (unten, "Leere Felder
             # entfernen" behandelt sie darum wie die anderen Felder).
             current["remote_scenes"] = remote_scenes_lesen(remote_scenes)
+        if device_art is not UNSET:
+            # Punkt 757: nur eine bekannte Art - alles andere heisst
+            # «wie gemeldet» und fällt unten als leeres Feld heraus.
+            current["device_art"] = geraeteart.art_pruefen(device_art)
         # Leere Felder entfernen, damit der Eintrag nicht anwächst.
         #
         # `scene_toggles` geht andersherum: Der Normalfall ist «ja»,

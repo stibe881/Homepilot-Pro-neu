@@ -3,7 +3,14 @@
  * Raum, ausgeblendet – und die Reihenfolgen dazu.
  */
 import { Entity } from '../api/types';
-import { SORTIERUNGEN, passtFilter, sortiereGeraete, sortierungsWort } from './geraetefilter';
+import {
+  SORTIERUNGEN,
+  geraeteAbschnitte,
+  passtFilter,
+  sortiereGeraete,
+  sortierungsWort,
+  zustandKurz,
+} from './geraetefilter';
 
 const geraet = (patch: Partial<Entity>): Entity =>
   ({
@@ -101,13 +108,57 @@ describe('sortierungsWort', () => {
     // Der Knopf zeigt dieses Wort, das Blatt darunter dieselbe Liste -
     // zwei Fassungen davon hiessen, dass der Knopf «nach Art» sagt und
     // die Liste «Nach Gerätetyp» anhakt.
-    expect(sortierungsWort('selbst')).toBe('Eigene Reihenfolge');
+    // «Eigene Reihenfolge» steht nicht mehr zur Wahl (Punkt 759).
+    expect(sortierungsWort('selbst')).toBe('');
     expect(sortierungsWort('raum')).toBe('Nach Raum');
     expect(SORTIERUNGEN.map((eintrag) => eintrag.key)).toEqual([
-      'selbst',
       'raum',
       'art',
       'gesehen',
     ]);
+  });
+});
+
+describe('geraeteAbschnitte', () => {
+  const art = (e: Entity) => (e.kind === 'light' ? 'Licht' : 'Store');
+  const liste = [
+    geraet({ id: 'a', name: 'A', room: 'Bad' }),
+    geraet({ id: 'b', name: 'B', room: 'Bad', kind: 'cover' }),
+    geraet({ id: 'c', name: 'C', room: 'Küche' }),
+    geraet({ id: 'd', name: 'D', room: null }),
+  ];
+
+  it('gliedert nach Raum und stellt, was keinen hat, unter «Ohne Raum»', () => {
+    const abschnitte = geraeteAbschnitte(sortiereGeraete(liste, 'raum', art), 'raum', art);
+    expect(abschnitte.map((a) => [a.titel, a.geraete.map((g) => g.id)])).toEqual([
+      ['Bad', ['a', 'b']],
+      ['Küche', ['c']],
+      ['Ohne Raum', ['d']],
+    ]);
+  });
+
+  it('gliedert nach Art, wenn so sortiert ist', () => {
+    const abschnitte = geraeteAbschnitte(sortiereGeraete(liste, 'art', art), 'art', art);
+    expect(abschnitte.map((a) => a.titel)).toEqual(['Licht', 'Store']);
+  });
+
+  it('lässt «lange nicht gesehen» am Stück - dort ist die Reihenfolge die Auskunft', () => {
+    const abschnitte = geraeteAbschnitte(liste, 'gesehen', art);
+    expect(abschnitte).toHaveLength(1);
+    expect(abschnitte[0].titel).toBe('');
+    expect(geraeteAbschnitte([], 'gesehen', art)).toEqual([]);
+  });
+});
+
+describe('zustandKurz', () => {
+  it('sagt in einem Wort, was das Gerät gerade tut', () => {
+    expect(zustandKurz(geraet({ available: true, state: { state: 'on', brightness: 40 } }))).toBe('40 %');
+    expect(zustandKurz(geraet({ available: true, state: { state: 'off' } }))).toBe('Aus');
+    expect(zustandKurz(geraet({ available: true, kind: 'sensor', state: { value: 21.5, unit: '°C' } }))).toBe('21.5 °C');
+    expect(zustandKurz(geraet({ available: true, kind: 'cover', state: { position: 0 } }))).toBe('Zu');
+  });
+
+  it('nennt ein stummes Gerät zuerst stumm', () => {
+    expect(zustandKurz(geraet({ available: false, state: { state: 'on' } }))).toBe('Nicht erreichbar');
   });
 });

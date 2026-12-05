@@ -95,3 +95,19 @@ export function boxWechsel(
   }
   return { art: 'ansicht' };
 }
+
+/**
+ * Hat der Player gerade nichts zu zeigen? (rein, testbar) - Punkt 755.
+ *
+ * Im Raumkopf stand der ganze Player auch dann, wenn nichts lief:
+ * «Nichts läuft», drei Transportknöpfe, Zufall, Wiederholen und ein
+ * Lautstärkebalken - sechs Bedienelemente für nichts. Ruhig heisst:
+ * weder spielt etwas, noch steht ein Titel da, zu dem man zurückkönnte.
+ * Ein pausiertes Lied ist **nicht** ruhig - dort will man weiterspielen
+ * und sieht darum Titel und Knöpfe.
+ */
+export function spielerRuhig(state: { state?: unknown; track?: unknown }): boolean {
+  if (state.state === 'playing') return false;
+  if (state.state === 'paused' && typeof state.track === 'string' && state.track) return false;
+  return true;
+}

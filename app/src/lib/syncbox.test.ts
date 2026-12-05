@@ -9,7 +9,7 @@ import {
   syncHelligkeit,
   syncModus,
   syncBelegt,
-  syncNotiz,
+  syncKachelZeile,
   syncZeile,
   syncZusatz,
 } from './syncbox';
@@ -73,12 +73,14 @@ describe('die Hue Sync Box', () => {
     expect(syncHelligkeit(box({}))).toBe(0.5);
   });
 
-  it('schreibt Modus und Eingang unter «An» auf die Kachel, bei «Aus» nur den Eingang', () => {
-    expect(syncNotiz(box({ state: 'on', sync_mode: 'game', input: 'PlayStation' }))).toBe('Spiel · PlayStation');
-    // Aus hat keinen Modus - durchgeleitet wird trotzdem, und von wo, will man wissen.
-    expect(syncNotiz(box({ state: 'off', sync_mode: 'game', input: 'PlayStation' }))).toBe('PlayStation');
-    expect(syncNotiz(box({ state: 'on' }))).toBeUndefined();
-    expect(syncNotiz(box({ state: 'on', input: 'Apple TV' }, false))).toBeUndefined();
+  it('sagt auf der Kachel, dass das Lichtspiel aus ist - nicht die PlayStation', () => {
+    expect(syncKachelZeile(box({ state: 'on', sync_mode: 'game', input: 'PlayStation' }))).toBe('Spiel · PlayStation');
+    // «Aus · PlayStation» las sich, als sei die Konsole aus.
+    expect(syncKachelZeile(box({ state: 'off', sync_mode: 'game', input: 'PlayStation' }))).toBe(
+      'Lichtspiel aus · PlayStation'
+    );
+    expect(syncKachelZeile(box({ state: 'on' }))).toBe('Lichtspiel läuft');
+    expect(syncKachelZeile(box({ state: 'off' }))).toBe('Lichtspiel aus');
   });
 
   it('bietet im Editor immer vier Eingänge an, auch wenn die Box gerade nichts meldet', () => {
@@ -169,8 +171,10 @@ describe('zwei Boxen an einer Bridge', () => {
   });
 
   it('schreibt es auf die Kachel, bevor jemand drückt', () => {
-    expect(syncNotiz(belegt({ input: 'PlayStation', busy_by: ['Sync Box Wohnzimmer'] }))).toBe(
+    expect(syncKachelZeile(belegt({ input: 'PlayStation', busy_by: ['Sync Box Wohnzimmer'] }))).toBe(
       'Bridge belegt · PlayStation'
     );
+    // Läuft das eigene Lichtspiel, ist die Bridge nicht «belegt», sondern in Gebrauch.
+    expect(syncKachelZeile(box({ state: 'on', sync_mode: 'game', bridge: 'streaming' }))).toBe('Spiel');
   });
 });

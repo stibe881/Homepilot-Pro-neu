@@ -63,6 +63,13 @@ export function BeamerEinstellungen({
 }) {
   const e = sicht.einstellungen;
   const [host, setHost] = useState(e.host);
+  const [offen, setOffen] = useState({
+    verbindung: true,
+    anzeige: false,
+    playstation: false,
+    bildwerte: false,
+    schluessel: false,
+  });
   const [port, setPort] = useState(String(e.port));
   const [mac, setMac] = useState(e.mac);
   const [weckAdresse, setWeckAdresse] = useState(e.weck_adresse ?? '');
@@ -243,6 +250,26 @@ export function BeamerEinstellungen({
     </Pressable>
   );
 
+  // Fünf Abschnitte, je zugeklappt bis auf den ersten (Punkt 758): Die
+  // Seite war eine Spalte von fünfundzwanzig Feldern, und wer nur die
+  // Adresse des Beamers nachtragen wollte, scrollte an ADB-Befehlslisten
+  // vorbei. «Speichern» unten gilt weiterhin für alles auf einmal.
+  const klappe = (key: keyof typeof offen, titel: string, unter: string) => (
+    <Pressable
+      onPress={() => setOffen({ ...offen, [key]: !offen[key] })}
+      accessibilityRole="button"
+      accessibilityState={{ expanded: offen[key] }}
+      accessibilityLabel={titel}
+      style={[styles.zwischen, { paddingVertical: 4 }]}
+    >
+      <View style={{ flex: 1 }}>
+        <Text style={styles.gruppe}>{titel}</Text>
+        {offen[key] ? null : <Text style={[styles.klein, { color: colors.onGradientSoft }]}>{unter}</Text>}
+      </View>
+      <Ionicons name={offen[key] ? 'chevron-up' : 'chevron-down'} size={20} color={colors.onGradient} />
+    </Pressable>
+  );
+
   return (
     <View style={styles.stapel}>
       <View style={styles.kopf}>
@@ -259,7 +286,8 @@ export function BeamerEinstellungen({
         </Card>
       ) : null}
 
-      <Text style={styles.gruppe}>Verbindung</Text>
+      {klappe('verbindung', 'Verbindung', 'Adresse des Beamers, Wecken, Verbindungstest.')}
+      {offen.verbindung ? (
       <Card style={styles.karte}>
         {feld('Adresse des XGIMI', host, setHost, '192.168.1.80', 'Am Beamer: Einstellungen → Geräteeinstellungen → Info → siebenmal auf «Build» tippen, dann unter Entwickleroptionen «USB-Debugging» einschalten. Der Schalter gilt auch fürs WLAN - einen eigenen dafür hat der Beamer nicht.')}
         {feld('Port', port, setPort, '5555', undefined, true)}
@@ -275,8 +303,10 @@ export function BeamerEinstellungen({
           Computer» bestätigen.
         </Text>
       </Card>
+      ) : null}
 
-      <Text style={styles.gruppe}>Anzeige</Text>
+      {klappe('anzeige', 'Anzeige', 'Browser am Beamer, Wachhund, Standby.')}
+      {offen.anzeige ? (
       <Card style={styles.karte}>
         {feld('Browser (Paketname)', browser, setBrowser, 'de.ozerov.fully', 'Die App, die die Anzeige zeigt - ein Kiosk-Browser wie Fully Kiosk. Den Browser am Beamer öffnen, «Verbindung testen» drücken und übernehmen.')}
         {vorn && vorn !== browser ? (
@@ -305,11 +335,14 @@ export function BeamerEinstellungen({
           <Switch value={standby} onValueChange={setStandby} accessibilityLabel="Nach dem Sleep-Timer in den Standby" trackColor={{ false: colors.surfaceBorder, true: colors.accent }} />
         </View>
       </Card>
+      ) : null}
 
       {/* Gemeldet: «Wenn ich die PlayStation einschalte, schaltet sich der
           Beamer nicht ein. Ich muss ihn immer selber einschalten.» Übers
           Netz kann der Hub das nicht - das HDMI-Kabel kann es. */}
-      <Text style={styles.gruppe}>Mit der PlayStation einschalten</Text>
+      {klappe('playstation', 'Mit der PlayStation einschalten', 'HDMI-CEC prüfen und einschalten.')}
+      {offen.playstation ? (
+      <>
       <Card style={styles.karte}>
         {/* Im Haus ausprobiert: Alle Schalter standen richtig, die
             PlayStation war am Beamer zu sehen - und er blieb aus.
@@ -419,8 +452,11 @@ export function BeamerEinstellungen({
           Einschalten nicht verlässlich weiter.
         </Text>
       </Card>
+      </>
+      ) : null}
 
-      <Text style={styles.gruppe}>Bildwerte</Text>
+      {klappe('bildwerte', 'Bildwerte', 'Für Fortgeschrittene: ADB-Befehle je Bildprofil.')}
+      {offen.bildwerte ? (
       <Card style={styles.karte}>
         {befehle('Film (Normalzustand)', film, setFilm, 'Ein ADB-Befehl je Zeile. Diese Werte setzt der Hub bei «Film-Modus», nach dem Sleep-Timer und wenn der Wachhund anschlägt - und vor jedem Szenenprofil.')}
         {BILDPROFILE.map((profil) => (
@@ -429,8 +465,10 @@ export function BeamerEinstellungen({
           </React.Fragment>
         ))}
       </Card>
+      ) : null}
 
-      <Text style={styles.gruppe}>Schlüssel finden</Text>
+      {klappe('schluessel', 'Schlüssel finden', 'Für Fortgeschrittene: herausfinden, wie der Beamer einen Bildwert annimmt.')}
+      {offen.schluessel ? (
       <Card style={styles.karte}>
         <Text style={styles.leise}>
           Wie der Beamer eine Bildeinstellung über ADB annimmt, findet man so: Beamer auf «Film»
@@ -487,6 +525,7 @@ export function BeamerEinstellungen({
           </>
         ) : null}
       </Card>
+      ) : null}
 
       <Pressable
         onPress={() => speichern(onFertig)}

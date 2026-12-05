@@ -5,6 +5,7 @@ import {
   gekoppeltSatz,
   matterCodeGueltig,
   restText,
+  neueKacheln,
 } from './anlernen';
 
 describe('restText', () => {
@@ -64,5 +65,25 @@ describe('gekoppeltSatz', () => {
     expect(gekoppeltSatz(['Stehlampe', 'Kontakt'], 7)).toBe('Aufgenommen: Stehlampe, Kontakt.');
     expect(gekoppeltSatz([], 7)).toMatch(/Knoten 7/);
     expect(gekoppeltSatz([], null)).toBe('Aufgenommen.');
+  });
+});
+
+describe('neueKacheln', () => {
+  const kachel = (teile: object) =>
+    ({ id: 'z.x', name: 'Aqara Tür', kind: 'binary_sensor', integration: 'zigbee2mqtt', available: true, commands: [], state: {}, room: null, ...teile }) as never;
+
+  it('findet die Kacheln eines fertig angelernten Geräts, die noch keinen Raum haben', () => {
+    const alle = [
+      kachel({ id: 'a' }),
+      kachel({ id: 'b', name: 'Aqara Tür Batterie' }),
+      kachel({ id: 'c', room: 'Flur' }),
+      kachel({ id: 'd', integration: 'hue' }),
+    ];
+    const treffer = neueKacheln({ name: 'Aqara Tür', model: 'MCCGQ14LM', status: 'successful' }, alle);
+    expect(treffer.map((e: { id: string }) => e.id)).toEqual(['a', 'b']);
+  });
+
+  it('fragt nicht nach dem Raum, solange das Gerät erst angeklopft hat', () => {
+    expect(neueKacheln({ name: 'Aqara Tür', model: '', status: 'joined' }, [kachel({})])).toEqual([]);
   });
 });

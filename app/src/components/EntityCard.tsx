@@ -17,7 +17,7 @@ import { altZusatz, deckkraft, frische } from '../lib/altwert';
 import { offlineSatz } from '../lib/funkstille';
 import { uebernahmeZeile, zustandsText } from '../lib/haushalt';
 import { KachelEintrag, kachelAktionen } from '../lib/kachelmenue';
-import { istSyncBox, syncNotiz } from '../lib/syncbox';
+import { istSyncBox, syncKachelZeile } from '../lib/syncbox';
 import { zustandName } from '../lib/hausmusik';
 import { hatWarteschlange } from '../lib/musikliste';
 import { lichtkachel } from '../lib/lichtfarbe';
@@ -29,7 +29,7 @@ import { useJetzt } from '../hooks/useRestzeit';
 import { useColors, useTyp } from '../theme';
 import { warnZahl, warnZahlSatz } from '../lib/warnzeile';
 import { Bar } from './Bar';
-import { Card, CardFooter } from './Card';
+import { Card, CardFooter, PowerButton } from './Card';
 import { faelltAuf, standZeile, unbestaetigtZeile } from '../lib/kachelstand';
 import { Musikliste } from './Musikliste';
 import { ColorRow } from './ColorRow';
@@ -41,6 +41,8 @@ import {
   isTelevision,
   kachelHerkunft,
   zeigtStopp,
+  artWaehlbar,
+  deviceKindIcon,
 } from '../lib/geraeteart';
 import { medienSchalter } from '../lib/medienschalter';
 import { musiklisteMoeglich } from '../lib/blattgrund';
@@ -53,6 +55,7 @@ import { TvSteuerkreuz } from './TvSteuerkreuz';
 import {
   AnpassenBlatt,
   BatterietypWahl,
+  GeraeteartWahl,
   GroupPicker,
   KachelMenue,
   RenameDialog,
@@ -190,6 +193,9 @@ interface Props {
   onContactKind?: (value: 'window' | 'door') => void;
   /** Batterietyp setzen (Punkt 633) - null heisst «unbekannt». */
   onBatteryType?: (value: string | null) => void;
+  /** Die Art eines Lichts oder Schalters setzen (Punkt 757) - null
+   *  heisst «wie gemeldet». */
+  onDeviceArt?: (value: string | null) => void;
   /** Anpassen-Modus: Gerät einer Gruppe zuordnen (oder lösen). */
   groups?: string[];
   onSetGroup?: (group: string | null) => void;
@@ -263,6 +269,7 @@ export function EntityCard({
   onRoomOnly,
   onContactKind,
   onBatteryType,
+  onDeviceArt,
   groups,
   onSetGroup,
   doorConfirm,
@@ -304,6 +311,8 @@ export function EntityCard({
   const [renameOpen, setRenameOpen] = useState(false);
   // Punkt 633: die Wahl des Batterietyps aus dem Anpassen-Blatt.
   const [batterieWahl, setBatterieWahl] = useState(false);
+  // Punkt 757: «Was ist das?» - Drucker statt Licht.
+  const [artWahl, setArtWahl] = useState(false);
   const [menueOffen, setMenueOffen] = useState(false);
   // Das Lichtblatt (Punkt 649) - grosser Regler, Farbe, Weisston.
   const [lichtOffen, setLichtOffen] = useState(false);
@@ -340,7 +349,8 @@ export function EntityCard({
         // für alles, was seltener ist.
         favorit: Boolean(onToggleFavorite),
         istFavorit: Boolean(favorite),
-        raum: Boolean(onRename),
+        // Nur wo das Raumblatt auch gezeichnet wird - siehe unten.
+        raum: Boolean(onSetRoom && rooms),
         // Nur wo es etwas zu merken gibt und wer schalten darf.
         doppeltipp: onDoppeltipp ? doppelLabel : null,
       });
@@ -437,8 +447,10 @@ export function EntityCard({
     !!snapshotUri &&
     entity.state.state === 'online' &&
     entity.state.privacy !== 'on';
+  // Die Sync Box trägt Namen und Knopf in einer Reihe (Punkt 754).
+  const syncKachel = entity.kind === 'switch' && !editing && istSyncBox(entity);
   const eigenerName =
-    !!szeneKachel || (entity.kind === 'light' && !editing) || kameraVoll;
+    !!szeneKachel || (entity.kind === 'light' && !editing) || kameraVoll || syncKachel;
   /**
    * Der Knopf unten rechts bedeutet auf jeder Kachel «ein/aus» - nur
    * auf der Musikbox tat er bisher etwas anderes.
@@ -658,38 +670,61 @@ export function EntityCard({
       }
 
       case 'switch':
-        // Die Sync Box sagt unter «An» auch, von welchem Eingang und in
-        // welchem Modus (Punkt 751) - Strom misst sie keinen.
-        return (
-          <View style={{ gap: 8 }}>
-            <BigValue
-              value={isOn ? 'An' : 'Aus'}
-              on={isOn}
-              note={istSyncBox(entity) ? syncNotiz(entity) : powerNote()}
-            />
-            {/* Der sichtbare Weg zum Umschalten. Das Blatt lag zuerst nur
-                hinter dem langen Druck - «ich habe es nun so, aber kann
-                nichts umschalten» war die Antwort darauf, am Bildschirm
-                mit der Maus erst recht: Einen langen Druck sucht dort
-                niemand. */}
-            {istSyncBox(entity) ? (
+        // Die Sync Box (Punkt 754): Name oben, darunter eine Zeile, was
+        // läuft und von welchem Eingang, rechts der Ein/Aus-Knopf. Die
+        // ganze Fläche links öffnet das Blatt mit Eingang und Modus.
+        //
+        // Vorher war sie eine Schalterkachel mit eingeschobenem Knopf:
+        // gross «Aus», klein «Playstation», eine Pille «Eingang und
+        // Modus», dann erst der Name und «Schalter / Steckdose». Vier
+        // Zeilen, und keine sagte, was die Kachel ist.
+        if (syncKachel) {
+          return (
+            <View style={styles.syncReihe}>
               <Pressable
                 onPress={() => setSyncOffen(true)}
+                onLongPress={langerDruck}
                 disabled={!entity.available}
                 accessibilityRole="button"
-                accessibilityLabel="Eingang und Modus"
-                hitSlop={{ top: 6, bottom: 6 }}
-                style={({ pressed }) => [styles.syncGriff, pressed && { opacity: 0.6 }]}
+                accessibilityLabel={`${entity.name}: Eingang und Modus`}
+                style={({ pressed }) => [styles.syncFlaeche, pressed && { opacity: 0.6 }]}
               >
-                <Ionicons name="git-compare-outline" size={15} color={colors.inkSoft} />
-                <Text style={styles.syncGriffText} numberOfLines={1}>
-                  Eingang und Modus
-                </Text>
+                <Ionicons
+                  name={isOn ? 'color-filter' : 'color-filter-outline'}
+                  size={22}
+                  color={isOn ? colors.accent : colors.inkSoft}
+                />
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text numberOfLines={2} maxFontSizeMultiplier={MAX_SCHRIFT} style={styles.syncName}>
+                    {entity.name}
+                  </Text>
+                  <Text numberOfLines={1} maxFontSizeMultiplier={MAX_SCHRIFT} style={styles.syncZeile}>
+                    {pending
+                      ? 'wird geschaltet …'
+                      : !entity.available
+                        ? offlineText
+                        : entity.unbestaetigt
+                          ? unbestaetigtZeile(syncKachelZeile(entity))
+                          : syncKachelZeile(entity)}
+                  </Text>
+                </View>
+                {/* Der Hinweis, dass hinter der Fläche mehr steckt - der
+                    Knopf «Eingang und Modus» sagte dasselbe mit einer
+                    ganzen Zeile. */}
                 <Ionicons name="chevron-forward" size={16} color={colors.inkFaint} />
               </Pressable>
-            ) : null}
-          </View>
-        );
+              {toggleMitDoppeltipp ? (
+                <PowerButton
+                  on={isOn}
+                  onPress={toggleMitDoppeltipp}
+                  pending={pending}
+                  label={isOn ? 'Lichtspiel ausschalten' : 'Lichtspiel einschalten'}
+                />
+              ) : null}
+            </View>
+          );
+        }
+        return <BigValue value={isOn ? 'An' : 'Aus'} on={isOn} note={powerNote()} />;
 
       // Der Einschlaf-Timer des Fernsehers als eigene Kachel: dieselbe
       // Bedienung wie in der Fernsehkachel, nur ohne den Fernseher drum
@@ -1381,6 +1416,17 @@ export function EntityCard({
           }}
         />
       ) : null}
+      {editing && onDeviceArt ? (
+        <GeraeteartWahl
+          visible={artWahl}
+          current={entity.device_art}
+          onClose={() => setArtWahl(false)}
+          onSelect={(art) => {
+            setArtWahl(false);
+            onDeviceArt(art);
+          }}
+        />
+      ) : null}
       {editing ? (
         <AnpassenBlatt
           visible={blattOffen}
@@ -1485,6 +1531,20 @@ export function EntityCard({
             // eingelegt hat - hier trägt er es ein.
             ...(onBatteryType && hatBatterie(entity)
               ? [batterietypZeile(entity, () => setBatterieWahl(true))]
+              : []),
+            // Punkt 757: Die Anbindung meldet alles, was an und aus
+            // geht, als Licht - der 3D-Drucker stand als warm
+            // leuchtende Lichtkachel da. Hier sagt man, was es ist.
+            ...(onDeviceArt && artWaehlbar(entity)
+              ? [
+                  {
+                    key: 'art',
+                    icon: deviceKindIcon(entity),
+                    label: 'Was ist das?',
+                    wert: deviceKindLabel(entity),
+                    onPress: () => setArtWahl(true),
+                  },
+                ]
               : []),
             ...(onContactKind && istKontakt(entity)
               ? [

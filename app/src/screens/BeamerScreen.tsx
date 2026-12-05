@@ -91,6 +91,12 @@ export function BeamerScreen({
   // das Kaminfeuer von gestern auf 80 %.
   const [tonVorab, setTonVorab] = useState<Record<string, Partial<Record<Tonspur, number>>>>({});
   const [lampenOffen, setLampenOffen] = useState(false);
+  // Punkt 758: Die Hauptseite ist die Fernbedienung. Was man an einer
+  // Szene einstellt, was man fein justiert und was man einmal
+  // einrichtet, steht je hinter einem Griff.
+  const [detailOffen, setDetailOffen] = useState(false);
+  const [feinOffen, setFeinOffen] = useState(false);
+  const [einrichtenOffen, setEinrichtenOffen] = useState(false);
   const [jetzt, setJetzt] = useState(() => Date.now() / 1000);
   useTakt(() => setJetzt(Date.now() / 1000), sicht?.zustand.schlaf ? 1000 : null);
 
@@ -185,6 +191,29 @@ export function BeamerScreen({
       'post',
       '/api/beamer/start',
       startAuftrag(szene, werte, eigene, { rahmen: rahmenAn, ton })
+    );
+  };
+
+  /**
+   * Eine Szene mit einem Tipp starten (Punkt 758).
+   *
+   * Vorher wählte der Tipp sie nur aus; gestartet wurde mit einem Knopf
+   * weiter unten, hinter Vorschau, Reglern und der Verwaltung der
+   * Aufnahmen. Hier gilt, was für diese Szene zuletzt eingestellt war -
+   * dieselbe Rechnung wie für die gewählte Szene oben, nur für eine
+   * beliebige.
+   */
+  const startFuer = (ziel: Szene) => {
+    const eigen = ziel.id.startsWith(EIGEN_PREFIX);
+    const bau = eigen ? (sicht.eigene.find((e) => `${EIGEN_PREFIX}${e.id}` === ziel.id) ?? null) : null;
+    const film = eigen ? null : (sicht.einstellungen.aufnahmen?.[ziel.id] ?? null);
+    tun(
+      'post',
+      '/api/beamer/start',
+      startAuftrag(ziel, reglerWerte(ziel, vorab[ziel.id]), bau ?? (film ? mitAufnahme(ziel, film) : null), {
+        rahmen: rahmenWahl[ziel.id] ?? (film ? false : ziel.rahmenAn),
+        ton: { ...tonFuer(film?.ton ? { ton: {} } : ziel, zustand.ton.laut), ...tonVorab[ziel.id] },
+      })
     );
   };
 
@@ -343,6 +372,68 @@ export function BeamerScreen({
             Anzeige öffnet.{darfEinrichten ? ' Oben rechts die Adresse des XGIMI eintragen.' : ''}
           </Text>
         ) : null}
+        {zustand.aktiv ? (
+          <>
+            <View style={styles.trenner} />
+            <View>
+          <View style={styles.reglerKopf}>
+            <Text style={styles.text}>Lautstärke</Text>
+            <Text style={styles.reglerWert}>{Math.round(zustand.ton.laut * 100)} %</Text>
+          </View>
+          <Schieber label="Lautstärke" wert={zustand.ton.laut} onAendern={(wert) => aendern({ ton: { laut: wert } })} />
+        </View>
+            <View style={styles.zwischen}>
+              <Text style={styles.text}>Sleep-Timer</Text>
+              <View style={styles.chips}>
+          <Pressable
+            onPress={() => tun('post', '/api/beamer/schlaf', { minuten: null })}
+            accessibilityRole="radio"
+            accessibilityState={{ selected: !zustand.schlaf }}
+            style={[styles.chip, !zustand.schlaf && styles.chipAn]}
+          >
+            <Text style={[styles.chipText, !zustand.schlaf && styles.chipTextAn]}>Aus</Text>
+          </Pressable>
+          {[30, 60, 90].map((minuten) => {
+            const an = zustand.schlaf?.minuten === minuten;
+            return (
+              <Pressable
+                key={minuten}
+                onPress={() => tun('post', '/api/beamer/schlaf', { minuten })}
+                disabled={!zustand.aktiv}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: an, disabled: !zustand.aktiv }}
+                style={[styles.chip, an && styles.chipAn, !zustand.aktiv && { opacity: 0.45 }]}
+              >
+                <Text style={[styles.chipText, an && styles.chipTextAn]}>{minuten} min</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+            </View>
+            {zustand.schlaf ? (
+              <Text style={styles.leise}>
+                {schlafText(zustand.schlaf.bis, jetzt)} - dann blenden Bild und Ton aus, und der Beamer geht
+                auf «Film».
+              </Text>
+            ) : null}
+            {laufende ? (
+              <Pressable
+                onPress={() => {
+                  setGewaehlt(laufende.id);
+                  setDetailOffen(!detailOffen);
+                }}
+                accessibilityRole="button"
+                accessibilityState={{ expanded: detailOffen }}
+                style={styles.zwischen}
+              >
+                <Text style={styles.text}>Szene anpassen</Text>
+                <Ionicons name={detailOffen ? 'chevron-up' : 'chevron-down'} size={20} color={colors.inkSoft} />
+              </Pressable>
+            ) : null}
+          </>
+        ) : (
+          <Text style={styles.klein}>Eine Szene antippen startet sie.</Text>
+        )}
         {zustand.aktiv || sicht.reset_offen ? (
           <Pressable
             onPress={() => tun('post', '/api/beamer/reset')}
@@ -377,13 +468,23 @@ export function BeamerScreen({
           return (
             <Pressable
               key={karte.id}
+              // Ein Tipp startet (Punkt 758). Läuft die Szene schon, öffnet
+              // er, was man an ihr einstellt - ein zweiter Start wäre
+              // derselbe Befehl noch einmal.
               onPress={() => {
                 setGewaehlt(karte.id);
                 setLoeschFrage(false);
+                if (an) setDetailOffen(true);
+                else if (!beschaeftigt) startFuer(karte);
               }}
-              accessibilityRole="radio"
-              accessibilityState={{ selected: szene?.id === karte.id }}
-              accessibilityLabel={`${karte.name}: ${karte.kurz}${an ? ' - läuft' : ''}`}
+              onLongPress={() => {
+                setGewaehlt(karte.id);
+                setLoeschFrage(false);
+                setDetailOffen(true);
+              }}
+              accessibilityRole="button"
+              accessibilityState={{ selected: an }}
+              accessibilityLabel={an ? `${karte.name} läuft - anpassen` : `${karte.name} starten: ${karte.kurz}`}
               style={({ pressed }) => [
                 styles.szene,
                 szene?.id === karte.id && styles.szeneGewaehlt,
@@ -409,6 +510,21 @@ export function BeamerScreen({
                       <Text style={styles.markeText}>gefilmt</Text>
                     </View>
                   ) : null}
+                  {/* Einstellen, ohne zu starten: Regler, Rahmen, echte
+                      Aufnahme, bei eigenen Szenen Bearbeiten und Löschen. */}
+                  <Pressable
+                    onPress={() => {
+                      setGewaehlt(karte.id);
+                      setLoeschFrage(false);
+                      setDetailOffen(true);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${karte.name} anpassen`}
+                    hitSlop={10}
+                    style={{ marginLeft: 'auto' }}
+                  >
+                    <Ionicons name="options-outline" size={20} color="rgba(255,255,255,0.92)" />
+                  </Pressable>
                 </View>
                 <View>
                   <Text style={styles.szeneName} numberOfLines={2}>
@@ -442,7 +558,7 @@ export function BeamerScreen({
         </Pressable>
       </View>
 
-      {szene && vorschau ? (
+      {szene && vorschau && detailOffen ? (
         <Card style={styles.karte}>
           {vorschauRuht ? (
             <LinearGradient
@@ -460,10 +576,37 @@ export function BeamerScreen({
           ) : (
             <BeamerVorschau zustand={vorschau} medium={medium} farben={szene.farben} icon={szene.icon} />
           )}
-          <View>
-            <Text style={styles.kartenTitel}>{szene.name}</Text>
-            <Text style={styles.leise}>{szene.kurz}</Text>
+          <View style={styles.zwischen}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.kartenTitel}>{szene.name}</Text>
+              <Text style={styles.leise}>{szene.kurz}</Text>
+            </View>
+            <Pressable
+              onPress={() => setDetailOffen(false)}
+              accessibilityRole="button"
+              accessibilityLabel="Anpassen schliessen"
+              hitSlop={10}
+            >
+              <Ionicons name="close" size={22} color={colors.inkSoft} />
+            </Pressable>
           </View>
+          <Pressable
+            onPress={starten}
+            disabled={beschaeftigt || laeuft}
+            accessibilityRole="button"
+            accessibilityLabel={`${szene.name} auf dem XGIMI starten`}
+            style={({ pressed }) => [
+              styles.knopf,
+              styles.knopfHaupt,
+              (pressed || beschaeftigt) && { opacity: 0.75 },
+              laeuft && { opacity: 0.5 },
+            ]}
+          >
+            <Ionicons name={laeuft ? 'checkmark-circle' : 'play'} size={22} color={colors.onAccent} />
+            <Text style={[styles.knopfText, styles.knopfTextHaupt]}>
+              {laeuft ? 'Läuft auf dem XGIMI' : zustand.aktiv ? 'Auf diese Szene wechseln' : 'Auf XGIMI starten'}
+            </Text>
+          </Pressable>
           {(aufnahme ? [] : szene.regler).map((regler) => (
             <View key={regler.key}>
               <View style={styles.reglerKopf}>
@@ -562,27 +705,14 @@ export function BeamerScreen({
               }}
             />
           ) : null}
-          <Pressable
-            onPress={starten}
-            disabled={beschaeftigt || laeuft}
-            accessibilityRole="button"
-            accessibilityLabel={`${szene.name} auf dem XGIMI starten`}
-            style={({ pressed }) => [
-              styles.knopf,
-              styles.knopfHaupt,
-              (pressed || beschaeftigt) && { opacity: 0.75 },
-              laeuft && { opacity: 0.5 },
-            ]}
-          >
-            <Ionicons name={laeuft ? 'checkmark-circle' : 'play'} size={22} color={colors.onAccent} />
-            <Text style={[styles.knopfText, styles.knopfTextHaupt]}>
-              {laeuft ? 'Läuft auf dem XGIMI' : zustand.aktiv ? 'Auf diese Szene wechseln' : 'Auf XGIMI starten'}
-            </Text>
-          </Pressable>
         </Card>
       ) : null}
 
-      <Text style={styles.gruppe}>Bild</Text>
+      {/* Bild und Ton (Punkt 758): oben, was man abends anfasst -
+          Helligkeit, und die Lautstärke, solange nichts läuft (läuft
+          etwas, steht sie oben bei Stopp und Timer). Schwarzwert und
+          die fünf Tonspuren stellt man einmal ein; sie stehen dahinter. */}
+      <Text style={styles.gruppe}>Bild und Ton</Text>
       <Card style={styles.karte}>
         <View>
           <View style={styles.reglerKopf}>
@@ -591,6 +721,30 @@ export function BeamerScreen({
           </View>
           <Schieber label="Helligkeit" wert={zustand.helligkeit} onAendern={(wert) => aendern({ helligkeit: Math.max(0.05, wert) })} />
         </View>
+        {zustand.aktiv ? null : (
+        <View>
+          <View style={styles.reglerKopf}>
+            <Text style={styles.text}>Lautstärke</Text>
+            <Text style={styles.reglerWert}>{Math.round(zustand.ton.laut * 100)} %</Text>
+          </View>
+          <Schieber label="Lautstärke" wert={zustand.ton.laut} onAendern={(wert) => aendern({ ton: { laut: wert } })} />
+        </View>
+        )}
+        <View style={styles.trenner} />
+        <Pressable
+          onPress={() => setFeinOffen(!feinOffen)}
+          accessibilityRole="button"
+          accessibilityState={{ expanded: feinOffen }}
+          style={styles.zwischen}
+        >
+          <View style={{ flex: 1 }}>
+            <Text style={styles.text}>Feineinstellung</Text>
+            <Text style={styles.klein}>Schwarzwert und die Mischung der Geräusche.</Text>
+          </View>
+          <Ionicons name={feinOffen ? 'chevron-up' : 'chevron-down'} size={20} color={colors.inkSoft} />
+        </Pressable>
+        {feinOffen ? (
+          <>
         <View>
           <View style={styles.reglerKopf}>
             <Text style={styles.text}>Schwarzwert</Text>
@@ -601,30 +755,6 @@ export function BeamerScreen({
             Hebt das Schwarz leicht an - gegen Flimmern in dunklen Szenen und für eine Wand, die
             nicht weiss ist.
           </Text>
-        </View>
-        <View style={styles.trenner} />
-        <Pressable
-          onPress={() => setAnsicht('ausrichten')}
-          accessibilityRole="button"
-          accessibilityLabel="Bild an der Wand ausrichten"
-          style={styles.zwischen}
-        >
-          <View style={{ flex: 1 }}>
-            <Text style={styles.text}>Bild ausrichten</Text>
-            <Text style={styles.klein}>Vier Eckpunkte, getrennt für Fenster und ganze Wand.</Text>
-          </View>
-          <Ionicons name="chevron-forward" size={20} color={colors.inkSoft} />
-        </Pressable>
-      </Card>
-
-      <Text style={styles.gruppe}>Ton</Text>
-      <Card style={styles.karte}>
-        <View>
-          <View style={styles.reglerKopf}>
-            <Text style={styles.text}>Lautstärke</Text>
-            <Text style={styles.reglerWert}>{Math.round(zustand.ton.laut * 100)} %</Text>
-          </View>
-          <Schieber label="Lautstärke" wert={zustand.ton.laut} onAendern={(wert) => aendern({ ton: { laut: wert } })} />
         </View>
         {TONSPUREN.map((spur) => (
           <View key={spur.key}>
@@ -646,42 +776,8 @@ export function BeamerScreen({
           Der Ton kommt aus dem Beamer. Bleibt er stumm: einmal eine Taste der Fernbedienung
           drücken - Browser spielen erst nach einem Tastendruck.
         </Text>
-      </Card>
-
-      <Text style={styles.gruppe}>Sleep-Timer</Text>
-      <Card style={styles.karte}>
-        <View style={styles.chips}>
-          <Pressable
-            onPress={() => tun('post', '/api/beamer/schlaf', { minuten: null })}
-            accessibilityRole="radio"
-            accessibilityState={{ selected: !zustand.schlaf }}
-            style={[styles.chip, !zustand.schlaf && styles.chipAn]}
-          >
-            <Text style={[styles.chipText, !zustand.schlaf && styles.chipTextAn]}>Aus</Text>
-          </Pressable>
-          {[30, 60, 90].map((minuten) => {
-            const an = zustand.schlaf?.minuten === minuten;
-            return (
-              <Pressable
-                key={minuten}
-                onPress={() => tun('post', '/api/beamer/schlaf', { minuten })}
-                disabled={!zustand.aktiv}
-                accessibilityRole="radio"
-                accessibilityState={{ selected: an, disabled: !zustand.aktiv }}
-                style={[styles.chip, an && styles.chipAn, !zustand.aktiv && { opacity: 0.45 }]}
-              >
-                <Text style={[styles.chipText, an && styles.chipTextAn]}>{minuten} min</Text>
-              </Pressable>
-            );
-          })}
-        </View>
-        <Text style={styles.leise}>
-          {zustand.schlaf
-            ? `${schlafText(zustand.schlaf.bis, jetzt)} - dann blenden Bild und Ton aus, und der Beamer geht auf «Film».`
-            : zustand.aktiv
-              ? 'Bild und Ton blenden am Ende sanft aus.'
-              : 'Braucht eine laufende Szene.'}
-        </Text>
+          </>
+        ) : null}
       </Card>
 
       <Text style={styles.gruppe}>Raumlicht</Text>
@@ -710,6 +806,38 @@ export function BeamerScreen({
             {sicht.licht_text}
           </Text>
         ) : null}
+      </Card>
+
+      {/* Was man einmal einrichtet, steht zuunterst und zugeklappt: das
+          Bild an der Wand ausrichten, die Lampen fürs Raumlicht wählen,
+          die Adresse der Anzeige. Es stand auf derselben Ebene wie der
+          Sleep-Timer - fünfzig Bedienelemente, von denen man abends
+          zehn braucht. */}
+      <Pressable
+        onPress={() => setEinrichtenOffen(!einrichtenOffen)}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: einrichtenOffen }}
+        accessibilityLabel="Einrichten"
+        style={[styles.zwischen, { paddingVertical: 6 }]}
+      >
+        <Text style={[styles.gruppe, { flex: 1 }]}>Einrichten</Text>
+        <Ionicons name={einrichtenOffen ? 'chevron-up' : 'chevron-down'} size={20} color={colors.onGradient} />
+      </Pressable>
+      {einrichtenOffen ? (
+        <Card style={styles.karte}>
+        <Pressable
+          onPress={() => setAnsicht('ausrichten')}
+          accessibilityRole="button"
+          accessibilityLabel="Bild an der Wand ausrichten"
+          style={styles.zwischen}
+        >
+          <View style={{ flex: 1 }}>
+            <Text style={styles.text}>Bild ausrichten</Text>
+            <Text style={styles.klein}>Vier Eckpunkte, getrennt für Fenster und ganze Wand.</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={20} color={colors.inkSoft} />
+        </Pressable>
+          <View style={styles.trenner} />
         <Pressable
           onPress={() => setLampenOffen(!lampenOffen)}
           accessibilityRole="button"
@@ -755,10 +883,9 @@ export function BeamerScreen({
                 );
               })
           : null}
-      </Card>
-
-      {sicht.adresse ? (
-        <Card style={styles.karte}>
+          {sicht.adresse ? (
+            <>
+              <View style={styles.trenner} />
           <Text style={styles.text}>Adresse der Anzeige</Text>
           <Text style={styles.klein} selectable>
             {sicht.adresse}
@@ -776,6 +903,24 @@ export function BeamerScreen({
               <Ionicons name="open-outline" size={18} color={colors.ink} />
               <Text style={styles.knopfText}>In diesem Browser öffnen</Text>
             </Pressable>
+          ) : null}
+            </>
+          ) : null}
+          {darfEinrichten ? (
+            <>
+              <View style={styles.trenner} />
+              <Pressable
+                onPress={() => setAnsicht('einstellungen')}
+                accessibilityRole="button"
+                style={styles.zwischen}
+              >
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.text}>Verbindung zum Beamer</Text>
+                  <Text style={styles.klein}>Adresse, Anzeige, PlayStation, Bildwerte.</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={20} color={colors.inkSoft} />
+              </Pressable>
+            </>
           ) : null}
         </Card>
       ) : null}

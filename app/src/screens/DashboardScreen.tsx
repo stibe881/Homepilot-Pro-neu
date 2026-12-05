@@ -144,6 +144,8 @@ import {
 } from '../lib/bereichsriegel';
 import { schleier } from '../lib/nachtabsenkung';
 import { Einrichtungshilfe } from '../components/Einrichtungshilfe';
+import { GeraeteHolen } from '../components/GeraeteHolen';
+import { Geraeteliste } from '../components/Geraeteliste';
 import { EinstellungsKopf } from '../components/einstellungen/Kopf';
 import { EinstellungsUebersicht } from '../components/einstellungen/Uebersicht';
 import { Wechselblatt } from '../components/einstellungen/Wechselblatt';
@@ -517,7 +519,9 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
   // Filter und Sortierung der Geräteliste – die vier Fragen, mit denen
   // man diese Seite öffnet, plus die Reihenfolge dazu.
   const [deviceFilter, setDeviceFilter] = useState<GeraeteFilter>('');
-  const [deviceSort, setDeviceSort] = useState<GeraeteSortierung>('selbst');
+  const [deviceSort, setDeviceSort] = useState<GeraeteSortierung>('raum');
+  // Das Gerät, dessen Blatt auf der Geräteseite offen ist (Punkt 759).
+  const [geraetOffen, setGeraetOffen] = useState<string | null>(null);
   const [sortOffen, setSortOffen] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
   // Das ···-Menü im Raumkopf: klappt «Anpassen» und «Reihenfolge» auf.
@@ -525,6 +529,8 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
   // Schlafzimmer nicht offen stehen.
   // «Szene aufnehmen» steht hinter dem ···-Menü und klappt darunter auf.
   const [szeneAufnehmen, setSzeneAufnehmen] = useState(false);
+  // «Gerät hinzufügen» im offenen Zimmer (Punkt 756).
+  const [holenOffen, setHolenOffen] = useState(false);
   useEffect(() => {
     setRaumMenue(false);
     setSzeneAufnehmen(false);
@@ -2011,10 +2017,10 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
   // Welche Ansicht hat gerade eine eigene Reihenfolge? Räume je Raum,
   // die Geräteart-Seiten je Seite. «Alle» auf der Startseite bewusst
   // nicht: Dort gruppiert die Ansicht selbst.
+  // Die Geräteseite hat keine mehr (Punkt 759): Sie ist eine Liste nach
+  // Raum oder Art, und gezogen wird dort, wo man die Reihenfolge sieht.
   const orderScope =
-    section === 'devices'
-      ? 'devices'
-      : section === 'light'
+    section === 'light'
         ? 'light'
         : section === 'covers'
           ? 'covers'
@@ -2084,7 +2090,11 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
         ? nachZeit([...shown].sort(byOrder))
         : nachZeit(shown.filter((entity) => !isActive(entity)).sort(byFavorite))
       : section === 'devices'
-        ? sortiereGeraete([...found].sort(byOrder), deviceSort, deviceKindLabel)
+        ? sortiereGeraete(
+            [...found].sort((a, b) => a.name.localeCompare(b.name, 'de-CH')),
+            deviceSort,
+            deviceKindLabel
+          )
         : section === 'cameras' && eigenePrefs.kameraDynamisch && !editing
           ? // Sobald etwas los ist, ist die feste Reihenfolge die
             // falsche: Dann will man die Kamera sehen, an der sich etwas
@@ -2200,6 +2210,9 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
   // stehen, während sie spielt. Was nicht mitzählt (aufgegangene Spots,
   // Ausgeblendetes), sortiert raumFakten selbst aus.
   const raumKopf = categorized ? raumFakten(inRoom, hidden) : '';
+  const geraetBlatt = geraetOffen ? (entities.find((entity) => entity.id === geraetOffen) ?? null) : null;
+  // Ein wirkliches Zimmer - nicht «Alle» und nicht der Topf ohne Raum.
+  const echterRaum = section === 'home' && room !== ALL_ROOMS && room !== NO_ROOM;
   // Bewegt sich gerade etwas im Zimmer? Der Melder hat dafür keine
   // Kachel mehr - ein Männchen hinter der Faktenzeile sagt es, und nur
   // solange es stimmt (lib/bewegung.ts).
@@ -2327,7 +2340,19 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
     );
   }
 
-  const renderCard = (entity: Entity, imRaumblock = false) => (
+  // Die beiden Grössen von aussen unter eigenem Namen: Im Blatt eines
+  // einzelnen Geräts (Punkt 759) gelten andere, und dort heissen sie
+  // gleich wie hier - damit die hundertfünfzig Zeilen darunter nicht
+  // zwei Fälle unterscheiden müssen.
+  const rasterBreite = cardWidth;
+  const imAnpassModus = editing;
+  const renderCard = (entity: Entity, imRaumblock = false, blattBreite?: number) => {
+    // Im Blatt ist die Kachel immer im Anpassen-Modus: Dort steht unter
+    // der Bedienung die Zeile «Anpassen» mit Name, Raum, Gruppe und dem
+    // Rest - ohne dass man die ganze Seite umschalten muss.
+    const editing = blattBreite !== undefined ? darfAnpassen : imAnpassModus;
+    const cardWidth = blattBreite ?? rasterBreite;
+    return (
     <EntityCard
       key={entity.id}
       entity={entity}
@@ -2400,8 +2425,12 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
       // gedämpft und mit «Stand 17:42» (Punkt 271, lib/altwert.ts).
       verbunden={status === 'connected'}
       onToggleUngezaehlt={() => setUngezaehlt(toggleIn(ungezaehlt, entity.id))}
-      rooms={editing ? roomOrder : undefined}
-      onSetRoom={editing ? (zimmer) => setEntityRoom(entity.id, zimmer) : undefined}
+      // Nicht nur im Anpassen-Modus (Punkt 754): Der lange Druck bietet
+      // «In anderen Raum» gerade ausserhalb an - und ohne Raumliste
+      // öffnete der Eintrag ein Blatt, das nie gezeichnet wurde. Der
+      // Tipp tat schlicht nichts.
+      rooms={darfAnpassen ? roomOrder : undefined}
+      onSetRoom={darfAnpassen ? (zimmer) => setEntityRoom(entity.id, zimmer) : undefined}
       onRename={
         // Nicht mehr nur im Anpassen-Modus: Ausserhalb hängt daran der
         // lange Druck auf die Kachel.
@@ -2433,6 +2462,12 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
       onBatteryType={
         darfAnpassen
           ? (value) => setEntityMeta(entity.id, { battery_type: value })
+          : undefined
+      }
+      // Punkt 757: was das Gerät wirklich ist - Drucker statt Licht.
+      onDeviceArt={
+        darfAnpassen
+          ? (value) => setEntityMeta(entity.id, { device_art: value })
           : undefined
       }
       doorConfirm={prefs.doorConfirm}
@@ -2487,7 +2522,8 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
         ) : undefined
       }
     />
-  );
+    );
+  };
 
   /**
    * Kacheln einer Liste ziehbar machen.
@@ -3174,6 +3210,8 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
             user={user}
             darfDienste={(user?.capabilities ?? []).includes('edit_config')}
             entities={entities}
+            raeume={roomOrder}
+            onRaum={darfAnpassen ? (entityId, raum) => setEntityRoom(entityId, [raum]) : undefined}
             stand={status}
             scenes={scenes}
             onSetRemoteScenes={
@@ -3389,16 +3427,23 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
                   </Pressable>
                 </Pressable>
               </Modal>
-              {/* Batterien und Stumme im Detail – vorher unter System,
-                  also auf dem Bildschirm für den Hub statt dem für die
-                  Geräte. */}
-              <DeviceHealth
-                entities={entities}
-                offen={batterienOffen}
-                onOffen={setBatterienOffen}
-              />
             </>
           ) : null}
+          {/* «Noch einzurichten» steht wieder oben (Punkt 759) - aber
+              zugeklappt, als eine Zeile. Nach unten gewandert war die
+              Karte mit Punkt 550, weil sie offen stand und bei achtzig
+              Geräten ohne Raum eine Bildschirmlänge frass. Zugeklappt
+              ist sie ein Hinweis, und der gehört vor die Liste: Wer ein
+              neues Gerät sucht, sucht es zuerst hier. */}
+          {section === 'devices' && darfAnpassen && !searching ? (
+            <Einrichtungshilfe
+              entities={entities}
+              raeume={rooms.filter((name) => name !== ALL_ROOMS)}
+              onRaum={(entityId, raum) => setEntityRoom(entityId, [raum])}
+              onName={(entityId, name) => setEntityMeta(entityId, { name })}
+            />
+          ) : null}
+
           {searching ? (
             <Text style={styles.searchCount}>
               {rest.length === 0
@@ -3718,7 +3763,11 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
                   ganze Breite, statt den Titel zu quetschen. */}
               <View style={styles.raumKopfReihe}>
               <View style={styles.raumKopfLinks}>
-              <View style={styles.raumHeld}>
+              {/* Steht rechts der Player (Punkt 755), gehört das Klima
+                  zum Namen und nicht an den rechten Rand der linken
+                  Hälfte: Dort stand «24,6°» unmittelbar neben «Radio»
+                  und «Spotify» und las sich wie ein Teil der Musik. */}
+              <View style={[styles.raumHeld, kopfSpieler && styles.raumHeldEng]}>
                 <Text
                   style={[styles.raumTitel, { flexShrink: 1 }]}
                   numberOfLines={1}
@@ -3819,10 +3868,9 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
               Gruppe dieselbe Fähigkeit (edit_devices); nur Gäste bleiben
               beim Bedienen. */}
           {darfAnpassen &&
-          (section === 'home' ||
-            section === 'devices' ||
-            section === 'light' ||
-            section === 'covers') &&
+          // Nicht auf der Geräteseite (Punkt 759): Dort öffnet ein Tipp
+          // auf die Zeile das Gerät samt allem, was sich anpassen lässt.
+          (section === 'home' || section === 'light' || section === 'covers') &&
           // Im Raum steht der Knopf hinter dem ···-Menü; nur während des
           // Anpassens bleibt «Fertig» immer sichtbar.
           (section !== 'home' || room === ALL_ROOMS || raumMenue || editing) ? (
@@ -3859,6 +3907,19 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
               dort ist, hat jemand die Küche umgeschaltet. Nur im Raum,
               denn nur dort ist «jetzt» eine Stimmung und nicht der
               Zustand des ganzen Hauses. */}
+          {/* Vom Zimmer aus hereinholen (Punkt 756): Bisher sah man hier
+              nur, was schon drin war - wer ein Gerät vermisste, musste
+              das Zimmer verlassen und es unter allen anderen suchen. */}
+          {darfAnpassen && echterRaum && !searching && raumMenue ? (
+            <Pressable
+              onPress={() => setHolenOffen(true)}
+              accessibilityRole="button"
+              style={({ pressed }) => [styles.reorderButton, pressed && { opacity: 0.8 }]}
+            >
+              <Ionicons name="add" size={16} color={colors.onGradient} />
+              <Text style={styles.reorderText}>Gerät hinzufügen</Text>
+            </Pressable>
+          ) : null}
           {darfSzenen && categorized && !searching && raumMenue ? (
             <Pressable
               onPress={() => setSzeneAufnehmen((offen) => !offen)}
@@ -3887,25 +3948,22 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
             />
           ) : null}
 
-          {section === 'devices' && !editing && !searching && groupNames.length > 0 ? (
+          {/* Die Gruppen schalten ist Bedienung, nicht Einrichtung (Punkt
+              759): «Storen Süd runter» gehört auf die Storenseite, nicht
+              über die Liste aller Geräte unter den Einstellungen. */}
+          {(section === 'light' || section === 'covers') && !editing ? (
             <GroupControls
-              entities={entities}
-              groups={groupNames}
+              entities={entities.filter((entity) =>
+                section === 'light' ? entity.kind === 'light' : entity.kind === 'cover'
+              )}
+              groups={groupNames.filter((name) =>
+                entities.some(
+                  (entity) =>
+                    entity.group === name &&
+                    (section === 'light' ? entity.kind === 'light' : entity.kind === 'cover')
+                )
+              )}
               onCommand={guardedCommand}
-            />
-          ) : null}
-
-          {/* Leuchten zusammenfassen prägt die Ansicht für alle im Haus
-              und ist damit Einrichtung, nicht Bedienung: Die Karte
-              bleibt bei der Besitzerin. Ohne diese Bedingung stand sie
-              auch vor Mitbewohnern - mit Knöpfen, die der Hub mit
-              «keine Berechtigung» abweist. */}
-          {section === 'devices' && istBesitzer && !editing && !searching ? (
-            <LightGroups
-              settings={settings}
-              headers={{ Authorization: `Bearer ${settings.token}` }}
-              entities={entities}
-              rooms={roomOrder}
             />
           ) : null}
 
@@ -4193,8 +4251,44 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
               </Text>
             </View>
           ) : null}
-          {!grouped && !categorized && !roomTiles ? (
+          {section === 'devices' ? (
+            <Geraeteliste
+              entities={rest}
+              sortierung={deviceSort}
+              hidden={hidden}
+              onOeffnen={(entity) => setGeraetOffen(entity.id)}
+            />
+          ) : !grouped && !categorized && !roomTiles ? (
             <View style={styles.grid}>{cardWidth ? rest.map(renderCell) : null}</View>
+          ) : null}
+          {/* Das Blatt eines Geräts: dieselbe Kachel wie im Raum, mit
+              der Zeile «Anpassen» darunter. */}
+          {section === 'devices' && geraetBlatt ? (
+            <Modal
+              visible
+              transparent
+              animationType="fade"
+              onRequestClose={() => setGeraetOffen(null)}
+            >
+              <Pressable style={styles.sortHintergrund} onPress={() => setGeraetOffen(null)}>
+                <Pressable style={styles.geraetBlatt} onPress={() => {}}>
+                  <View style={styles.geraetBlattKopf}>
+                    <Text style={styles.sortTitel} numberOfLines={1}>
+                      {geraetBlatt.room ?? 'Ohne Raum'}
+                    </Text>
+                    <Pressable
+                      onPress={() => setGeraetOffen(null)}
+                      accessibilityRole="button"
+                      accessibilityLabel="Schliessen"
+                      hitSlop={10}
+                    >
+                      <Ionicons name="close" size={24} color={colors.ink} />
+                    </Pressable>
+                  </View>
+                  {renderCard(geraetBlatt, false, Math.min(400, width - 84))}
+                </Pressable>
+              </Pressable>
+            </Modal>
           ) : null}
 
           {/* Leer ist auch ein Zimmer, in dem zwar etwas hängt, aber
@@ -4210,26 +4304,56 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
                 status === 'connected',
                 ohneKachel
               )}
-              onAktion={() => setSection('devices')}
+              // Im Zimmer öffnet der Knopf die Liste zum Hereinholen -
+              // «oder gleich hier» stand schon lange im Text, nur gab
+              // es den Weg nicht: Der Knopf sprang zur Geräteseite.
+              onAktion={() =>
+                darfAnpassen && echterRaum ? setHolenOffen(true) : setSection('devices')
+              }
+            />
+          ) : null}
+          {echterRaum ? (
+            <GeraeteHolen
+              visible={holenOffen}
+              raum={room}
+              entities={entities}
+              onHolen={(ids) => {
+                ids.forEach((id) => setEntityRoom(id, [room]));
+                setNote(
+                  ids.length === 1
+                    ? `1 Gerät steht jetzt in «${room}»`
+                    : `${ids.length} Geräte stehen jetzt in «${room}»`
+                );
+              }}
+              onClose={() => setHolenOffen(false)}
             />
           ) : null}
 
-          {/* Einrichten und Werkzeug ganz zuletzt (Punkt 550).
-              Beides standen sie über der Geräteliste - also vor dem,
-              weswegen man die Seite öffnet. Bei achtzig Geräten ohne
-              Raum war «Noch einzurichten» eine Bildschirmlänge, durch
-              die man jedes Mal scrollte, um an ein Gerät zu kommen.
-              Einrichten tut man einmal je Gerät, aufräumen ein paarmal
-              im Jahr; gesucht wird täglich. Beide Karten sind zudem
-              zugeklappt - «Noch einzurichten» behält seine Zeile
-              «78 ohne Raum», damit man sieht, ob sich das Aufmachen
-              lohnt. */}
-          {section === 'devices' && darfAnpassen ? (
-            <Einrichtungshilfe
+          {/* Was man selten braucht, steht unter der Liste (Punkt 759):
+              Batterien und Funk, Lampen zusammenfassen, Werkzeuge. */}
+          {section === 'devices' && !searching ? (
+            <>
+              {/* Batterien und Stumme im Detail – vorher unter System,
+                  also auf dem Bildschirm für den Hub statt dem für die
+                  Geräte. */}
+              <DeviceHealth
+                entities={entities}
+                offen={batterienOffen}
+                onOffen={setBatterienOffen}
+              />
+            </>
+          ) : null}
+          {/* Leuchten zusammenfassen prägt die Ansicht für alle im Haus
+              und ist damit Einrichtung, nicht Bedienung: Die Karte
+              bleibt bei der Besitzerin. Ohne diese Bedingung stand sie
+              auch vor Mitbewohnern - mit Knöpfen, die der Hub mit
+              «keine Berechtigung» abweist. */}
+          {section === 'devices' && istBesitzer && !searching ? (
+            <LightGroups
+              settings={settings}
+              headers={{ Authorization: `Bearer ${settings.token}` }}
               entities={entities}
-              raeume={rooms.filter((name) => name !== ALL_ROOMS)}
-              onRaum={(entityId, raum) => setEntityRoom(entityId, [raum])}
-              onName={(entityId, name) => setEntityMeta(entityId, { name })}
+              rooms={roomOrder}
             />
           ) : null}
 

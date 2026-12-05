@@ -9,6 +9,7 @@ import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 
 
 import { CommandData, Entity } from '../../api/types';
 import { BATTERIETYPEN } from '../../lib/batterien';
+import { GERAETEARTEN } from '../../lib/geraeteart';
 import { neuerRaumName } from '../../lib/einrichten';
 import { EINSCHALT_WAHL, einschaltWort, kannEinschalten } from '../../lib/einschaltverhalten';
 import {
@@ -728,6 +729,49 @@ export function BatterietypWahl({
                   {active ? (
                     <Ionicons name="checkmark" size={20} color={colors.accent} />
                   ) : null}
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </Pressable>
+      </Pressable>
+    </Modal>
+  );
+}
+
+/** «Was ist das?» - die Art eines Lichts oder Schalters wählen (Punkt 757). */
+export function GeraeteartWahl({
+  visible,
+  current,
+  onClose,
+  onSelect,
+}: {
+  visible: boolean;
+  current: string | null | undefined;
+  onClose: () => void;
+  onSelect: (art: string | null) => void;
+}) {
+  const colors = useColors();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      <Pressable style={styles.roomBackdrop} onPress={onClose}>
+        <Pressable style={styles.roomSheet} onPress={() => {}}>
+          <Text style={styles.roomSheetTitle}>Was ist das?</Text>
+          <ScrollView>
+            {[{ key: '__gemeldet', label: 'Wie gemeldet', icon: 'refresh-outline' as const, value: null }, ...GERAETEARTEN.map((art) => ({ ...art, value: art.key as string | null }))].map((option) => {
+              const active = option.value === (current ?? null);
+              return (
+                <Pressable
+                  key={option.key}
+                  onPress={() => onSelect(option.value)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  style={[styles.roomOption, active && styles.roomOptionActive]}
+                >
+                  <Ionicons name={option.icon} size={18} color={colors.inkSoft} />
+                  <Text style={[styles.roomOptionText, { flex: 1, marginLeft: 10 }]}>{option.label}</Text>
+                  {active ? <Ionicons name="checkmark" size={20} color={colors.accent} /> : null}
                 </Pressable>
               );
             })}

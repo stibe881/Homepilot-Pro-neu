@@ -1,3 +1,4 @@
+import { artNachWahl } from '../lib/geraeteart';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
@@ -853,6 +854,8 @@ export function useHub(url: string | null, token: string | null) {
         /** Nur Fernseher und Spielkonsole: bis zu zwei Szenen an der
          *  Fernbedienung (Punkt 646). */
         remote_scenes?: string[];
+        /** Nur Licht und Schalter: was das Gerät wirklich ist (Punkt 757). */
+        device_art?: string | null;
       }
     ) => {
       setEntityMap((prev) => {
@@ -867,6 +870,12 @@ export function useHub(url: string | null, token: string | null) {
         if (meta.contact_kind !== undefined) next.contact_kind = meta.contact_kind;
         if (meta.battery_type !== undefined) next.battery_type = meta.battery_type;
         if (meta.remote_scenes !== undefined) next.remote_scenes = meta.remote_scenes;
+        if (meta.device_art !== undefined) {
+          // Die Art gleich mit umstellen - der Hub tut dasselbe, und
+          // bis er antwortet, stünde der Drucker sonst weiter als Licht da.
+          next.device_art = meta.device_art;
+          next.kind = artNachWahl(entity, meta.device_art);
+        }
         return { ...prev, [entityId]: next };
       });
       try {

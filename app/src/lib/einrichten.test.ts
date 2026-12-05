@@ -1,6 +1,6 @@
 import type { Entity } from '../api/types';
 
-import { namensVorschlag, nachVerpackung, neuerRaumName, offeneGeraete, offenSatz } from './einrichten';
+import { holbareGeraete, namensVorschlag, nachVerpackung, neuerRaumName, offeneGeraete, offenSatz } from './einrichten';
 
 const RAEUME = ['Küche', 'Bad', 'Wohnzimmer'];
 
@@ -105,5 +105,29 @@ describe('neuerRaumName', () => {
 
   it('macht aus nichts kein Zimmer', () => {
     expect(neuerRaumName('   ', ['Büro'])).toBe('');
+  });
+});
+
+describe('holbareGeraete', () => {
+  const alle = [
+    geraet({ id: 'a', name: 'Stehlampe', room: 'Bad' }),
+    geraet({ id: 'b', name: 'Neue Steckdose', room: null }),
+    geraet({ id: 'c', name: 'Deckenlicht', room: 'Küche' }),
+    geraet({ id: 'd', name: 'Wetter', kind: 'weather', room: null }),
+    geraet({ id: 'e', name: 'Box', room: 'Bad', rooms: ['Bad', 'Küche'] }),
+  ];
+
+  it('stellt zuoberst, was noch keinen Raum hat, und lässt weg, was schon im Zimmer ist', () => {
+    const liste = holbareGeraete(alle, 'Küche');
+    // Deckenlicht steht in der Küche, die Box zählt dort mit, und das
+    // Wetter braucht keinen Raum.
+    expect(liste.map((e) => e.entity.id)).toEqual(['b', 'a']);
+    expect(liste[0].von).toBeNull();
+    expect(liste[1].von).toBe('Bad');
+  });
+
+  it('sucht nach Gerät und nach dem Raum, aus dem es käme', () => {
+    expect(holbareGeraete(alle, 'Wohnzimmer', 'steck').map((e) => e.entity.id)).toEqual(['b']);
+    expect(holbareGeraete(alle, 'Wohnzimmer', 'bad').map((e) => e.entity.id)).toEqual(['e', 'a']);
   });
 });

@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { hubClient } from '../api/client';
-import { HubSettings } from '../api/types';
+import { Entity, HubSettings } from '../api/types';
 import {
   ANLERN_MINUTEN,
   AnlernStand,
@@ -11,6 +11,7 @@ import {
   gefundenZeile,
   gekoppeltSatz,
   matterCodeGueltig,
+  neueKacheln,
 } from '../lib/anlernen';
 import { kann } from '../lib/plattform';
 import { Colors, radius, type, useColors } from '../theme';
@@ -37,7 +38,18 @@ import { QrScanner } from './QrScanner';
  * Sekunden - nicht über den WebSocket, weil ein anklopfendes Gerät
  * keine Entität ist und dort nie vorbeikäme.
  */
-export function GeraetAnlernen({ settings }: { settings: HubSettings }) {
+export function GeraetAnlernen({
+  settings,
+  entities = [],
+  raeume = [],
+  onRaum,
+}: {
+  settings: HubSettings;
+  /** Für die Frage nach dem Raum gleich nach dem Anlernen (Punkt 756). */
+  entities?: Entity[];
+  raeume?: string[];
+  onRaum?: (entityId: string, raum: string) => void;
+}) {
   const hub = useMemo(
     () => hubClient(settings.url, settings.token),
     [settings.url, settings.token]
@@ -74,10 +86,13 @@ export function GeraetAnlernen({ settings }: { settings: HubSettings }) {
   return (
     <Abschnitt
       titel="Gerät hinzufügen"
-      hinweis="Das neue Gerät steht danach unter Geräte → Noch einzurichten und bekommt dort Raum und Namen."
+      hinweis="Ist das Gerät gefunden, fragt die Karte gleich nach dem Raum. Sonst holst du es im Raum über ··· → «Gerät hinzufügen» herein."
     >
       {stand.zigbee ? (
         <ZigbeeKarte
+          entities={entities}
+          raeume={raeume}
+          onRaum={onRaum}
           stand={stand.zigbee}
           onOeffnen={async (minuten) => {
             const neu = await hub.post<AnlernStand>(
@@ -108,9 +123,15 @@ export function GeraetAnlernen({ settings }: { settings: HubSettings }) {
 function ZigbeeKarte({
   stand,
   onOeffnen,
+  entities,
+  raeume,
+  onRaum,
 }: {
   stand: AnlernStand;
   onOeffnen: (minuten: number) => Promise<void>;
+  entities: Entity[];
+  raeume: string[];
+  onRaum?: (entityId: string, raum: string) => void;
 }) {
   const colors = useColors();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -148,13 +169,36 @@ function ZigbeeKarte({
       {stand.gefunden.length > 0 ? (
         <View style={styles.liste}>
           {stand.gefunden.map((eintrag) => (
-            <View key={eintrag.name} style={styles.gefunden}>
+            <View key={eintrag.name} style={{ gap: 6 }}>
+            <View style={styles.gefunden}>
               <Ionicons
                 name={eintrag.status === 'successful' ? 'checkmark-circle' : 'ellipse-outline'}
                 size={16}
                 color={eintrag.status === 'successful' ? colors.on : colors.inkFaint}
               />
               <Text style={styles.gefundenText}>{gefundenZeile(eintrag)}</Text>
+            </View>
+            {/* Gleich hier nach dem Raum fragen: Der Verweis auf «Geräte →
+                Noch einzurichten» schickte einen mit dem neuen Gerät in
+                der Hand auf eine andere Seite, ganz nach unten. */}
+            {onRaum && raeume.length > 0 && neueKacheln(eintrag, entities).length > 0 ? (
+              <View style={styles.raumWahl}>
+                <Text style={styles.raumFrage}>In welchen Raum?</Text>
+                {raeume.map((raum) => (
+                  <Pressable
+                    key={raum}
+                    onPress={() =>
+                      neueKacheln(eintrag, entities).forEach((entity) => onRaum(entity.id, raum))
+                    }
+                    accessibilityRole="button"
+                    accessibilityLabel={`${eintrag.name} in ${raum}`}
+                    style={({ pressed }) => [styles.raumChip, pressed && { opacity: 0.6 }]}
+                  >
+                    <Text style={styles.raumChipText}>{raum}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
             </View>
           ))}
         </View>
@@ -298,6 +342,16 @@ const makeStyles = (colors: Colors) =>
     name: { color: colors.ink, fontSize: type.cardTitle, fontWeight: '700' },
     zeile: { color: colors.inkSoft, fontSize: 13, lineHeight: 18, marginTop: 2 },
     liste: { gap: 6 },
+    raumWahl: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, paddingLeft: 24 },
+    raumFrage: { color: colors.inkSoft, fontSize: type.detail, fontWeight: '700', marginRight: 2 },
+    raumChip: {
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+      borderRadius: radius.pill,
+      borderWidth: 1,
+      borderColor: colors.surfaceBorder,
+    },
+    raumChipText: { color: colors.ink, fontSize: type.chip, fontWeight: '600' },
     gefunden: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     gefundenText: { color: colors.ink, fontSize: 14, flex: 1 },
     fehler: { color: colors.danger, fontSize: 13, lineHeight: 18 },

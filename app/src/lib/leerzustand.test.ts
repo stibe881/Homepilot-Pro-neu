@@ -13,7 +13,7 @@ test('jede Geräteart nennt die Integrationen, die sie bringt', () => {
 test('ein leerer Raum bietet den ersten Schritt an', () => {
   const bild = leerbild('home', 'Keller', true);
   expect(bild.titel).toBe('Keller ist noch leer');
-  expect(bild.aktion).toBe('Geräte zuordnen');
+  expect(bild.aktion).toBe('Gerät hinzufügen');
 });
 
 test('ganz ohne Geräte zeigt der Satz auf die config.yaml', () => {

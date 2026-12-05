@@ -43,7 +43,7 @@ describe('Syncblatt: die Hue Bridge ist belegt', () => {
     expect(JSON.stringify(baum.toJSON())).toContain('«Hue Sync Wohnzimmer» spielt gerade');
     const treffer = knopf(baum);
     expect(treffer.length).toBeGreaterThan(0);
-    act(() => treffer[0].props.onPress());
+    act(() => (treffer[0].props as { onPress: () => void }).onPress());
     expect(onCommand).toHaveBeenCalledWith('take_over');
   });
 

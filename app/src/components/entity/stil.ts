@@ -199,19 +199,12 @@ export const makeStyles = (colors: Colors, typ: Typmass = type) =>
     alignItems: 'center',
   },
   roomFertigText: { color: colors.onAccent, fontSize: 15, fontWeight: '700' },
-  // Der Griff «Eingang und Modus» auf der Kachel der Sync Box - dieselbe
-  // Pille wie «App wechseln» am Fernseher.
-  syncGriff: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingVertical: 7,
-    paddingHorizontal: 12,
-    borderRadius: radius.pill,
-    borderWidth: 1,
-    borderColor: colors.surfaceBorder,
-  },
-  syncGriffText: { color: colors.ink, fontSize: 13, fontWeight: '600', flex: 1 },
+  // Die Kachel der Sync Box (Punkt 754): links die Fläche, die das
+  // Blatt öffnet, rechts der Ein/Aus-Knopf.
+  syncReihe: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  syncFlaeche: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  syncName: { color: colors.ink, fontSize: 16, fontWeight: '700' },
+  syncZeile: { color: colors.inkSoft, fontSize: 13, marginTop: 1 },
   // «Neues Zimmer» unter der Liste: Feld und Knopf in einer Zeile.
   neuesZimmer: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10 },
   neuesZimmerKnopf: {

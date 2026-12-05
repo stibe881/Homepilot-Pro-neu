@@ -835,6 +835,10 @@ class MetaRequest(BaseModel):
     #: unverändert, eine leere Liste räumt die Auswahl weg - siehe
     #: core/entity.py, remote_scenes_lesen.
     remote_scenes: list[str] | None = None
+    #: Nur für Licht und Schalter (Punkt 757): was das Gerät wirklich
+    #: ist - «drucker», «ventilator», … (core/geraeteart.ARTEN). None
+    #: heisst «wie die Integration es meldet».
+    device_art: str | None = None
 
 
 class EinladungRequest(BaseModel):

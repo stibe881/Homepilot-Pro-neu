@@ -9,7 +9,7 @@ import { hatEigeneAuswahl, istMusikbox, quellenSymbol, stoppZiel } from '../lib/
 import { hatWarteschlange } from '../lib/musikliste';
 import { trockenSatz } from '../lib/giessen';
 import { Regenstand, balkenHoehen, regenSatz } from '../lib/regen';
-import { boxLabel } from '../lib/boxwahl';
+import { spielerRuhig, boxLabel } from '../lib/boxwahl';
 import { panelContent } from '../lib/seitenspalte';
 import { stundenZeilen } from '../lib/stundenwetter';
 import { uvWort } from '../lib/uv';
@@ -171,6 +171,14 @@ export function MediaPanel({
   // Was als Nächstes läuft – hinter Cover und Titel.
   const [listeOffen, setListeOffen] = useState(false);
   const command = (name: string, data?: CommandData) => onCommand(entity.id, name, data);
+  // Im Raumkopf, und es läuft nichts (Punkt 755): eine Zeile statt des
+  // ganzen Players. Was man dann braucht, ist der Anfang - Playlist,
+  // Sender, Weiterspielen -, nicht Zufall und Lautstärke von nichts.
+  const ruhig = imKopf && spielerRuhig(entity.state);
+  // Zufall und Wiederholen im Raumkopf erst auf Wunsch: Man stellt sie
+  // einmal im Monat, und sie kosteten eine ganze Zeile.
+  const [mehrOffen, setMehrOffen] = useState(false);
+  const hatModi = entity.commands.includes('shuffle') || entity.commands.includes('repeat');
   const istQuelle = hatEigeneAuswahl(entity);
   // Der Wähler führt nur noch Boxen, also steht auch nur die Box darauf.
   // Vorher stand dort der Name der Quelle – neben einem Chip, auf dem
@@ -204,6 +212,21 @@ export function MediaPanel({
           <>
             <Ionicons name="musical-notes-outline" size={18} color={colors.inkSoft} />
             <Text style={styles.heading}>{titel}</Text>
+          </>
+        ) : null}
+        {ruhig ? (
+          <>
+            <Pressable
+              onPress={() => command('play')}
+              accessibilityRole="button"
+              accessibilityLabel="Abspielen"
+              style={styles.playButton}
+            >
+              <Ionicons name="play" size={18} color={colors.ink} />
+            </Pressable>
+            <Text style={styles.ruhigText} numberOfLines={1}>
+              Nichts läuft
+            </Text>
           </>
         ) : null}
         {boxen.length > 0 ? (
@@ -320,6 +343,8 @@ export function MediaPanel({
             })}
         </View>
       ) : null}
+      {ruhig ? null : (
+        <>
       {/* Cover und Titel öffnen, was als Nächstes kommt – aber nur, wenn
           es etwas zu zeigen gibt. Eine Karte, die auf Antippen nichts tut,
           ist schlimmer als eine, die gar nicht darauf reagiert. */}
@@ -412,9 +437,22 @@ export function MediaPanel({
             <Ionicons name="play-skip-forward" size={18} color={colors.ink} />
           </Pressable>
         ) : null}
+        {imKopf && hatModi ? (
+          <Pressable
+            onPress={() => setMehrOffen((v) => !v)}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: mehrOffen }}
+            accessibilityLabel="Zufall und Wiederholen"
+            style={[styles.playButton, { marginLeft: 'auto' }]}
+          >
+            <Ionicons name="ellipsis-horizontal" size={18} color={colors.inkSoft} />
+          </Pressable>
+        ) : null}
       </View>
 
-      <ShuffleRepeat entity={entity} onCommand={(name, data) => command(name, data)} />
+      {!imKopf || mehrOffen ? (
+        <ShuffleRepeat entity={entity} onCommand={(name, data) => command(name, data)} />
+      ) : null}
 
       {entity.commands.includes('set_volume') ? (
         <View style={styles.volumeRow}>
@@ -435,6 +473,9 @@ export function MediaPanel({
           <Ionicons name="volume-high" size={18} color={colors.inkSoft} />
         </View>
       ) : null}
+
+        </>
+      )}
 
       {entity.commands.includes('play_playlist') ? (
         // Ohne Boxen-Zeile: Die Lautsprecherwahl sitzt oben in der Kopfzeile.
@@ -791,6 +832,8 @@ const makeStyles = (colors: Colors) =>
     nowPlayingText: { flex: 1, gap: 2 },
     mediaTrack: { color: colors.ink, fontSize: 16, fontWeight: '600' },
     mediaArtist: { color: colors.inkSoft, fontSize: 13 },
+    // «Nichts läuft» in der einen Zeile des ruhigen Players (Punkt 755).
+    ruhigText: { color: colors.inkSoft, fontSize: 14, flexShrink: 1 },
     mediaButtons: { flexDirection: 'row', gap: 8, marginTop: 2 },
     playButton: {
       width: 40,

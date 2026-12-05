@@ -119,3 +119,52 @@ export function neuerRaumName(text: string, raeume: string[]): string {
   const klein = sauber.toLocaleLowerCase('de-CH');
   return raeume.find((raum) => raum.toLocaleLowerCase('de-CH') === klein) ?? sauber;
 }
+
+/** Eine Zeile im Blatt «Geräte in den Raum holen». */
+export interface Holbar {
+  entity: Entity;
+  /** Wo das Gerät heute steht - `null` heisst: noch nirgends. */
+  von: string | null;
+}
+
+/**
+ * Was sich in ein Zimmer holen lässt (rein, testbar) - Punkt 756.
+ *
+ * Der fehlende Weg: Im offenen Zimmer sah man nur, was schon darin war.
+ * Ein Gerät hereinholen hiess, das Zimmer zu verlassen, das Gerät unter
+ * hundert anderen zu suchen und dort fünfmal zu tippen. Hier steht die
+ * Liste vom Zimmer aus gesehen.
+ *
+ * Zuerst, was noch keinen Raum hat - das ist fast immer das Gesuchte.
+ * Dahinter alles andere, mit dem Zimmer, aus dem es käme: Wer dort
+ * tippt, **zügelt** das Gerät, und das soll man vorher lesen. Was schon
+ * im Zimmer ist, fehlt.
+ */
+export function holbareGeraete(entities: Entity[], raum: string, suche = ''): Holbar[] {
+  const begriff = suche.trim().toLowerCase();
+  const ohne: Holbar[] = [];
+  const andere: Holbar[] = [];
+  for (const entity of entities) {
+    if (OHNE_RAUM.has(entity.kind)) continue;
+    const raeume =
+      Array.isArray(entity.rooms) && entity.rooms.length > 0
+        ? entity.rooms
+        : entity.room
+          ? [entity.room]
+          : [];
+    if (raeume.includes(raum)) continue;
+    const von = raeume[0] ?? null;
+    if (
+      begriff &&
+      !entity.name.toLowerCase().includes(begriff) &&
+      !(von ?? '').toLowerCase().includes(begriff)
+    ) {
+      continue;
+    }
+    (von ? andere : ohne).push({ entity, von });
+  }
+  const nachName = (a: Holbar, b: Holbar) => a.entity.name.localeCompare(b.entity.name, 'de-CH');
+  const nachRaum = (a: Holbar, b: Holbar) =>
+    (a.von ?? '').localeCompare(b.von ?? '', 'de-CH') || nachName(a, b);
+  return [...ohne.sort(nachName), ...andere.sort(nachRaum)];
+}

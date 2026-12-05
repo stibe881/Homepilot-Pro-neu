@@ -83,22 +83,23 @@ export function syncHelligkeit(entity: Pick<Entity, 'state'>): number {
 }
 
 /**
- * Was unter «An»/«Aus» auf der Kachel steht (rein, testbar).
+ * Die Zeile unter dem Namen auf der Kachel (rein, testbar) - Punkt 754.
  *
- * Die Kachel sagte nur «An» - von welchem Eingang und in welchem Modus,
- * stand erst im Blatt hinter dem langen Druck. Gerade der Eingang ist
- * aber das, was man wissen will, wenn der Fernseher schwarz bleibt.
- * Der Modus nur, solange das Lichtspiel läuft: Aus hat keinen.
+ * Vorher stand gross «Aus» und klein darunter «Playstation»: Das las
+ * sich, als sei die PlayStation aus. Aus ist aber das Lichtspiel, und
+ * der Eingang ist bloss, woher das Bild kommt. Darum steht das Wort
+ * «Lichtspiel» dabei, sobald es aus ist; läuft es, sagt der Modus
+ * («Video», «Spiel») schon, was gemeint ist.
  */
-export function syncNotiz(entity: Pick<Entity, 'state' | 'available'>): string | undefined {
-  if (!entity.available) return undefined;
-  const teile: string[] = [];
+export function syncKachelZeile(entity: Pick<Entity, 'state'>): string {
+  const an = entity.state.state === 'on';
   const modus = SYNC_MODI.find((m) => m.key === syncModus(entity))?.label;
-  if (entity.state.state === 'on' && modus) teile.push(modus);
-  // Vor dem Druck auf «Ein» sagen, dass er abgelehnt würde.
-  if (syncBelegt(entity)) teile.push('Bridge belegt');
-  if (typeof entity.state.input === 'string' && entity.state.input) teile.push(entity.state.input);
-  return teile.length ? teile.join(' · ') : undefined;
+  const eingang = typeof entity.state.input === 'string' && entity.state.input ? entity.state.input : null;
+  // Ist die Hue Bridge belegt, würde «Ein» abgelehnt - das steht da,
+  // bevor jemand drückt (siehe `syncBelegt`).
+  const aus = entity.state.bridge === 'busy' ? 'Bridge belegt' : 'Lichtspiel aus';
+  const vorn = an ? (modus ?? 'Lichtspiel läuft') : aus;
+  return eingang ? `${vorn} · ${eingang}` : vorn;
 }
 
 /**

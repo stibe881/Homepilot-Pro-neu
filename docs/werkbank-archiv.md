@@ -9148,3 +9148,167 @@ nicht ein.» Aufwand: klein im Hub, der Rest ist Hardware · Hub+App.
   bekommt das Wecken durch ein Gerät einen Schritt «danach auf HDMI».
 
 Stellen: `hub/homepilot/core/beamer.py`, `hub/homepilot/core/beamerdienst.py`, `hub/homepilot/api/routes/beamer.py`, `deploy/esphome/xgimi-wecker.yaml`, `app/src/screens/beamer/einstellungen.tsx`, `app/src/lib/beamer.ts`, `docs/beamer.md`
+
+### 754. Die Kachel der Sync Box sagt, was sie ist – und «In anderen Raum» tut wieder etwas ✓ erledigt
+
+Gemeldet mit Bild: «Die Karte gibt für mich keinen Sinn, wie sie
+aufgebaut ist.» Von oben nach unten stand dort gross «Aus», klein
+«Playstation», eine Pille «Eingang und Modus», dann der Name «Hue Sync
+Büro» und zuletzt «Schalter / Steckdose» – unter einer Überschrift, die
+ebenfalls «Schalter / Steckdose» hiess. Jede Zeile hatte ihren Grund
+(die Box ist für den Hub ein Schalter, der Name steht im gemeinsamen
+Kartenfuss, die Pille kam mit Punkt 751 dazu, weil der lange Druck
+niemand fand), zusammen las es sich aber, als sei die PlayStation aus
+und das Ganze eine Steckdose.
+
+- **Name oben, eine Zeile darunter, Knopf rechts.** «Hue Sync Büro» /
+  «Lichtspiel aus · Playstation» bzw. «Spiel · Playstation». Das Wort
+  «Lichtspiel» steht dabei, sobald es aus ist: Aus ist das Lichtspiel,
+  nicht die Konsole (`syncKachelZeile` in `lib/syncbox.ts`).
+- **Die Fläche öffnet das Blatt.** Ein Chevron sagt es; die Pille
+  «Eingang und Modus» entfällt. Hinter dem langen Druck liegt der Weg
+  damit weiterhin nicht – er ist der Tipp auf die Kachel.
+- **Sie heisst «Lichtspiel»**, nicht «Schalter / Steckdose»
+  (`deviceKindLabel`, `deviceKindIcon`), und steht im Zimmer unter
+  dieser Überschrift.
+- **«In anderen Raum» im Menü des langen Drucks tat nichts.** Der
+  Eintrag öffnete das Raumblatt, aber die Kachel bekam die Raumliste nur
+  im Anpassen-Modus – und dort gibt es das Menü nicht. Die Liste kommt
+  jetzt immer mit, wenn man anpassen darf.
+
+Stellen: `app/src/components/EntityCard.tsx`, `app/src/components/entity/stil.ts`, `app/src/lib/syncbox.ts`, `app/src/lib/geraeteart.ts`, `app/src/screens/DashboardScreen.tsx`
+
+### 755. Der Player im Raumkopf braucht im Leerlauf nur eine Zeile ✓ erledigt
+
+Gemeldet mit Bild: «Dies sieht nicht gut aus.» Im offenen Büro stand
+rechts im Kopf der ganze Player, obwohl nichts lief: Quellen-Chips,
+«Nichts läuft», drei Transportknöpfe, Zufall, Wiederholen, ein
+Lautstärkebalken und die Box-Auswahl. Unmittelbar links daneben «24,6°
+/ 30 % Feuchte» – das Klima des Raums, am rechten Rand der linken
+Hälfte, und damit optisch ein Teil der Musik.
+
+- **Ruhig heisst eine Zeile**: Play, «Nichts läuft», die Box. Darunter
+  bleiben die Quellen und der Knopf zu Playlists bzw. Sendern – das,
+  womit man anfängt. Titel, Transport und Lautstärke kommen, sobald
+  etwas spielt oder ein Lied angehalten ist (`spielerRuhig` in
+  `lib/boxwahl.ts`).
+- **Zufall und Wiederholen** stehen im Raumkopf hinter «…».
+- **Das Klima steht beim Raumnamen**, sobald rechts ein Player steht.
+
+Auf der Startseite bleibt der Player, wie er war: Dort hat er eine
+eigene Spalte.
+
+Stellen: `app/src/components/SidePanel.tsx`, `app/src/lib/boxwahl.ts`, `app/src/screens/DashboardScreen.tsx`, `app/src/screens/dashboard/stile.ts`
+
+### 756. Ein Gerät holt man im Raum herein ✓ erledigt
+
+Gemeldet: «Gerät zu einem Raum hinzufügen» sei zu kompliziert geworden.
+Es gab vier Wege, jeder mit eigener Bedienung – das Anpassen-Blatt
+(fünf bis sechs Tipps je Gerät), «In anderen Raum» im langen Druck (tat
+nichts, Punkt 754), «Noch einzurichten» und «Mehrere zuweisen» ganz
+unten auf der Geräteseite. Keiner begann dort, wo man steht, wenn einem
+ein Gerät fehlt: im Raum. Dort sah man nur, was schon drin war, und der
+leere Raum versprach «oder gleich hier», sprang aber zur Geräteseite.
+
+- **«Gerät hinzufügen» im offenen Raum** (··· und im leeren Raum): eine
+  Liste mit Suche, zuoberst was noch keinen Raum hat, dahinter der Rest
+  mit dem Raum, aus dem er käme. Antippen setzt den Haken, ein Knopf
+  holt alle Markierten (`components/GeraeteHolen.tsx`, `holbareGeraete`
+  in `lib/einrichten.ts`).
+- **Nach dem Anlernen fragt die Karte gleich nach dem Raum**, sobald
+  das Zigbee-Gerät fertig ausgefragt ist (`neueKacheln` in
+  `lib/anlernen.ts`). Für Matter bleibt es beim Hereinholen im Raum:
+  Dort meldet der Hub nicht, welche Kachel neu ist.
+
+Stellen: `app/src/components/GeraeteHolen.tsx`, `app/src/components/GeraetAnlernen.tsx`, `app/src/lib/einrichten.ts`, `app/src/lib/anlernen.ts`, `app/src/lib/leerzustand.ts`, `app/src/screens/DashboardScreen.tsx`, `app/src/screens/VerbindungenScreen.tsx`
+
+### 757. «Was ist das?» – ein Drucker ist kein Licht ✓ erledigt
+
+Gemeldet mit Bild: eine warm leuchtende Lichtkachel «K2 Plus – An –
+Licht» mit Glühbirne. «Die Karte gibt für mich keinen Sinn, da es kein
+Licht ist, sondern der Creality-K2-Plus-Drucker.» Eine Drucker-Anbindung
+hat der Hub nicht; das Gerät kommt über eine allgemeine herein, und die
+meldet, was an und aus geht, als Licht. Das ist mehr als ein falsches
+Symbol: Ein «Licht» zählt bei «3 von 14 an» mit, steht unter
+«Beleuchtung», und «alle Lichter aus» schaltet es mit ab – mitten im
+Druck.
+
+- **Im Anpassen-Blatt steht «Was ist das?»** für alles, was als Licht
+  oder Schalter gemeldet wird: Licht, Schalter / Steckdose, Drucker,
+  Ventilator, Heizung, Pumpe, Ladegerät, Gerät – oder «Wie gemeldet».
+- **Der Hub führt das Gerät dann auch so** (`core/geraeteart.py`): Die
+  Wahl ändert `kind` selbst, nicht nur das Wort in der App. Was die
+  Integration gemeldet hat, bleibt in `native_kind` stehen.
+- **Die Kachel** ist danach eine gewöhnliche Schalterkachel mit dem
+  gewählten Wort und Symbol, im Raum unter eigener Überschrift.
+
+Nicht gebaut: eine echte Drucker-Kachel mit Fortschritt, Restzeit und
+Temperaturen. Dafür bräuchte es eine Anbindung an den Drucker selbst
+(Moonraker, am K2 Plus nur mit Root-Zugang).
+
+Stellen: `hub/homepilot/core/geraeteart.py`, `hub/homepilot/core/registry.py`, `hub/homepilot/core/entity.py`, `hub/homepilot/core/hub.py`, `hub/homepilot/api/models.py`, `app/src/lib/geraeteart.ts`, `app/src/components/EntityCard.tsx`, `app/src/components/entity/anpassen.tsx`, `app/src/hooks/useHub.ts`
+
+### 758. Der Beamer-Reiter ist eine Fernbedienung ✓ erledigt
+
+Gemeldet: «Die ganze Seite Beamer inkl. Beamer-Einstellungen» sei zu
+kompliziert geworden. Gezählt: rund fünfzig Bedienelemente auf der
+Hauptseite, von denen man abends zehn braucht. Ein Tipp auf eine Szene
+wählte sie nur aus; gestartet wurde mit einem Knopf weiter unten, hinter
+Vorschau, Reglern und der Verwaltung der Aufnahmen (YouTube-Adresse,
+Hochladen, Dateiliste). Stopp stand oben, Start in der Mitte, der
+Sleep-Timer erst nach «Bild» und «Ton». Die technische Einrichtung war
+schon abgetrennt, aber eine Spalte von fünfundzwanzig Feldern.
+
+- **Ein Tipp startet die Szene.** Läuft sie schon, öffnet er, was man
+  an ihr einstellt (`startFuer` in `BeamerScreen.tsx`).
+- **Oben steht die Fernbedienung**: was läuft, Lautstärke, Sleep-Timer,
+  «Szene anpassen», «Film-Modus».
+- **Anpassen ist ein eigener Teil**, zu öffnen über das Regler-Symbol
+  der Kachel, einen langen Druck oder «Szene anpassen»: Vorschau,
+  Regler, Rahmen, echte Aufnahme, Bearbeiten und Löschen. Die Vorschau
+  zeichnet damit auch nur noch, wenn man sie sehen will.
+- **«Bild und Ton»** zeigt Helligkeit (und die Lautstärke, solange
+  nichts läuft); Schwarzwert und die fünf Tonspuren stehen hinter
+  «Feineinstellung».
+- **«Einrichten»** zuunterst, zugeklappt: Bild ausrichten, Lampen fürs
+  Raumlicht, Adresse der Anzeige, Verbindung zum Beamer.
+- **«Beamer einrichten»** hat fünf Abschnitte, nur «Verbindung» ist
+  offen; «Bildwerte» und «Schlüssel finden» sind als «für
+  Fortgeschrittene» bezeichnet.
+
+Der Preis: Ein versehentlicher Tipp startet eine Szene sofort. Ein
+zweiter Tipp auf die richtige oder «Film-Modus» korrigiert es.
+
+Stellen: `app/src/screens/BeamerScreen.tsx`, `app/src/screens/beamer/einstellungen.tsx`, `docs/beamer.md`
+
+### 759. Die Geräteseite ist eine Liste ✓ erledigt
+
+Gemeldet: «Die ganze Seite Einstellungen → Geräte» sei zu kompliziert
+geworden. Sie war ein Raster aus denselben Kacheln wie im Zimmer, nur
+alle auf einmal, darüber Gruppenschalter, Batterien und Lichtgruppen,
+darunter die Werkzeuge - und um ein Gerät umzubenennen, musste man erst
+«Anpassen» einschalten, worauf jede Kachel ihre Knöpfe zeigte. Die
+Seite war zum Bedienen gebaut, gebraucht wird sie zum Verwalten:
+Bedient wird im Zimmer.
+
+- **Eine Zeile je Gerät**, nach Raum gegliedert: Symbol, Name, was es
+  ist und wie es steht (`components/Geraeteliste.tsx`,
+  `geraeteAbschnitte` und `zustandKurz` in `lib/geraetefilter.ts`).
+- **Ein Tipp öffnet das Gerät** als Blatt - dieselbe Kachel wie im
+  Zimmer, gleich im Anpassen-Zustand: umbenennen, Raum, «Was ist das?»,
+  ausblenden. Der Anpassen-Knopf der Seite entfällt.
+- **«Noch einzurichten» steht zuoberst**, weil es das ist, weswegen man
+  herkommt; Batterien und Lichtgruppen stehen unter der Liste, die
+  Werkzeuge zugeklappt zuunterst.
+- **Die Gruppenschalter** («Alle Lichter aus») stehen auf der Licht-
+  und der Storenseite, wo man schaltet.
+- **Sortiert wird nach Raum**; «selbst sortiert» gibt es hier nicht
+  mehr - eine Liste von Hand zu ordnen, die man durchsucht, hat niemand
+  gebraucht. Im Zimmer bleibt die eigene Reihenfolge.
+- **Werkzeuge**: «Gruppe» statt «Kategorie», «Ohne Raum» als Wahl, und
+  «Verwaistes aufräumen» zeigt zuerst, was es löschen würde.
+
+Nicht gemacht: «Mehrere zuweisen» blieb, weil es als einziges ganze
+Gruppen einem Raum gibt.
+
+Stellen: `app/src/components/Geraeteliste.tsx`, `app/src/lib/geraetefilter.ts`, `app/src/screens/DashboardScreen.tsx`, `app/src/components/DeviceTools.tsx`, `scripts/probe.mjs`
