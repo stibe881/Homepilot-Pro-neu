@@ -10,7 +10,7 @@ sucht.
 **Die Nummern bleiben, wo sie sind.** Nie umnummerieren, auch nicht bei
 Erledigtem oder Gestrichenem: Ein späterer «Punkt 273» zeigte sonst auf
 etwas anderes als gemeint. Neues bekommt die nächste freie Nummer -
-zurzeit **767**. Ist ein Punkt gebaut, wandert er samt Begründung ins
+zurzeit **768**. Ist ein Punkt gebaut, wandert er samt Begründung ins
 Archiv; er wird nicht hier abgehakt. Dass jede Nummer genau einmal
 vorkommt, prüft `scripts/werkbank.py` (und mit ihr der Prüflauf).
 
@@ -867,3 +867,22 @@ vordefinierte Sätze: «Die KI muss wissen, was ich will.»
 - **Offen - die App:** Schlüssel und Gewohnheiten eintragen, ein Blatt
   zum Sprechen. Und am echten Haus: Kein Satz ist je gegen das echte
   Modell gelaufen - die Tests ersetzen es.
+
+**767. Google Home - der Lautsprecher schaltet über HomePilot.** «Es
+muss über die Google-Home-Speaker funktionieren», ohne vordefinierte
+Sätze. Den Satz gibt Google nicht heraus; aber seit Gemini auf den
+Lautsprechern läuft, versteht der Lautsprecher freie Sätze selbst und
+steuert, was in Google Home eingebunden ist. Also hängt sich der Hub dort
+ein wie ein Hersteller (Cloud-to-cloud).
+- **Gebaut:** `/oauth/authorize` (Zustimmung mit einem Kopplungscode aus
+  der App statt Passwort - die Seite steht offen im Internet),
+  `/oauth/token`, `/smarthome` mit SYNC, QUERY, EXECUTE, DISCONNECT.
+  Lichter, Steckdosen, Storen, Temperaturfühler und Szenen gehen an
+  Google, Schlösser und Alarmanlage nie. Google handelt als der
+  Benutzer, der verknüpft hat. Übersicht: `docs/google-home.md`.
+  Stellen: `hub/homepilot/core/googlehome.py`, `core/googlehomedienst.py`,
+  `api/routes/googlehome.py`, `api/googleseite.py`,
+  `app/src/components/GoogleHomeKopplung.tsx`, `app/src/lib/googlehome.ts`.
+- **Offen, weil nur mit Google zu klären:** die Verknüpfung in der
+  Google-Home-App, ob die Konsole die Felder so nennt wie in der
+  Anleitung, und was Gemini aus «ich bin heute im Homeoffice» macht.

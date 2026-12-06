@@ -86,6 +86,9 @@ from .routes import (
     funk as routes_funk,
 )
 from .routes import (
+    googlehome as routes_googlehome,
+)
+from .routes import (
     grundriss as routes_grundriss,
 )
 from .routes import (
@@ -277,6 +280,13 @@ def create_app(hub: Hub) -> FastAPI:
         return grund if grund is not None and grund.art == "fenster_zu" else None
 
     def current_user(request: Request) -> User:
+        # Google Home handelt für einen Bewohner (Punkt 767): Die Route
+        # hat das Token von Google geprüft und den Benutzer an die Anfrage
+        # gehängt. ``request.state`` füllt nur der Hub selbst - von aussen
+        # lässt sich dort nichts hineinschreiben.
+        vertreten = getattr(request.state, "handelt_als", None)
+        if isinstance(vertreten, User) and vertreten.active():
+            return vertreten
         # Sobald der Hub von aussen erreichbar ist, klopfen Scanner an.
         # Die Bremse zählt nur Fehlversuche – wer ein gültiges Token hat,
         # darf so oft, wie er will.
@@ -394,6 +404,7 @@ def create_app(hub: Hub) -> FastAPI:
         routes_beamer.register,
         routes_huesync.register,
         routes_jarvis.register,
+        routes_googlehome.register,
         routes_nintendo.register,
         routes_diagnose.register,
     ):

@@ -4,6 +4,10 @@ Die Sprachsteuerung läuft über die verknüpften Google-Home-Lautsprecher.
 HomePilot selbst hört nicht zu – Google erkennt den Befehl und schaltet das
 Gerät, das in der App denselben Namen trägt.
 
+Seit Punkt 767 kann sich der Hub selbst bei Google Home einhängen - dann
+kennt Google auch die Geräte und Szenen, die nur HomePilot hat. Einrichtung
+in [google-home.md](google-home.md).
+
 ## Voraussetzungen
 
 - Die Geräte sind in Google Home eingebunden (direkt oder über deren
