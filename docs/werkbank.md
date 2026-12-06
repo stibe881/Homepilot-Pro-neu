@@ -10,7 +10,7 @@ sucht.
 **Die Nummern bleiben, wo sie sind.** Nie umnummerieren, auch nicht bei
 Erledigtem oder Gestrichenem: Ein späterer «Punkt 273» zeigte sonst auf
 etwas anderes als gemeint. Neues bekommt die nächste freie Nummer -
-zurzeit **766**. Ist ein Punkt gebaut, wandert er samt Begründung ins
+zurzeit **767**. Ist ein Punkt gebaut, wandert er samt Begründung ins
 Archiv; er wird nicht hier abgehakt. Dass jede Nummer genau einmal
 vorkommt, prüft `scripts/werkbank.py` (und mit ihr der Prüflauf).
 
@@ -845,3 +845,25 @@ HDMI-Kanäle wechseln usw.» Aufwand: mittel · Hub+App.
 - **Offen, weil nur an der Box zu klären:** ob die Übernahme an den
   echten Boxen so abläuft (wie schnell die Bridge wieder frei meldet),
   und ob «ohne Bild» dort so gemeldet wird, wie die Nachbildung annimmt.
+
+**766. Jarvis - ein Satz statt einer Befehlsliste.** Der Wunsch: «Hey
+Google, ich arbeite heute im Homeoffice» - das Arbeitslicht im Büro geht
+an, und das Haus fragt, ob es die Termine vorlesen soll. Ohne
+vordefinierte Sätze: «Die KI muss wissen, was ich will.»
+- **Gebaut - der Kopf im Hub:** Ein Sprachmodell (Anthropic) bekommt das
+  Haus als Werkzeug: Geräte, Szenen, Termine, Durchsage. Es handelt mit
+  den Rechten dessen, der spricht (jeder Aufruf geht durch dieselbe
+  Routen-Funktion wie ein Tipp auf die Kachel), schaltet Schlösser und
+  Alarmanlage nie, und eine Rückfrage hält das Gespräch drei Minuten
+  offen. Der Zugangsschlüssel liegt in `jarvis-token.json` neben der
+  Datendatei. Stellen: `hub/homepilot/core/jarvis.py`,
+  `core/jarvisdienst.py`, `api/routes/jarvis.py`.
+- **Offen - das Ohr:** Die Google-Lautsprecher geben ihr Mikrofon
+  niemandem heraus; ein fremder Dienst erfährt höchstens «Routine X
+  ausgelöst», nie den Satz. Freie Sätze brauchen deshalb ein eigenes
+  Mikrofon (ESP32 mit Weckwort, oder die App); die Google-Box bleibt die
+  Stimme. Welcher Weg, entscheidet der Besitzer - bis dahin hat Jarvis
+  keinen Eingang ausser der Route.
+- **Offen - die App:** Schlüssel und Gewohnheiten eintragen, ein Blatt
+  zum Sprechen. Und am echten Haus: Kein Satz ist je gegen das echte
+  Modell gelaufen - die Tests ersetzen es.

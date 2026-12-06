@@ -95,6 +95,9 @@ from .routes import (
     huesync as routes_huesync,
 )
 from .routes import (
+    jarvis as routes_jarvis,
+)
+from .routes import (
     konsolenzeit as routes_konsolenzeit,
 )
 from .routes import (
@@ -390,6 +393,7 @@ def create_app(hub: Hub) -> FastAPI:
         routes_konsolenzeit.register,
         routes_beamer.register,
         routes_huesync.register,
+        routes_jarvis.register,
         routes_nintendo.register,
         routes_diagnose.register,
     ):

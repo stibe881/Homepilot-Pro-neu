@@ -168,8 +168,14 @@ async def speak(
     volume: int | None = None,
     base: str | None = None,
     source: dict[str, Any] | None = None,
+    limit: int = MAX_TEXT,
 ) -> dict[str, Any]:
-    """Eine Durchsage machen. Wirft HomePilotError mit lesbarem Grund."""
+    """Eine Durchsage machen. Wirft HomePilotError mit lesbarem Grund.
+
+    ``limit`` hebt nur Jarvis an (Punkt 766): «Deine fünf Termine von
+    heute» passen nicht in die Länge, die für «Essen ist fertig» gedacht
+    ist. Für Durchsagen aus App und Abläufen bleibt es bei MAX_TEXT.
+    """
     # Ohne Wunsch aus App oder Ablauf: eine feste, verständliche
     # Lautstärke. Vorher spielte die Ansage so laut, wie die Box gerade
     # stand - nach leiser Abendmusik war «Essen ist fertig» ein Flüstern,
@@ -180,10 +186,10 @@ async def speak(
     cleaned = (text or "").strip()
     if not cleaned:
         raise HomePilotError("Ohne Text keine Durchsage.")
-    if len(cleaned) > MAX_TEXT:
+    if len(cleaned) > limit:
         raise HomePilotError(
             "Bitte kurz halten - eine Durchsage ist kein Vortrag "
-            f"(höchstens {MAX_TEXT} Zeichen)."
+            f"(höchstens {limit} Zeichen)."
         )
     address = (base or "").rstrip("/") or base_url(hub)
     if not address:

@@ -70,6 +70,9 @@ beleg = ["pypdf>=4.0"]
 ocr = ["pytesseract>=0.3.10", "Pillow>=10"]
 # Haustür-Live-Aktivität: direkter APNs-Versand (HTTP/2 + ES256-Signatur).
 # Nur dafür - der übrige Push läuft über Expo mit aiohttp.
+# Jarvis, der Sprachassistent (Punkt 766): das Sprachmodell von Anthropic.
+# Ohne Zugangsschlüssel bleibt er stumm; der Rest des Hubs braucht es nicht.
+jarvis = ["anthropic>=2.0"]
 apns = ["httpx[http2]>=0.27", "cryptography>=42"]
 dev = [
     "pytest>=8",
@@ -77,6 +80,8 @@ dev = [
     "httpx>=0.27",
     # CCU-Simulator für die Homematic-Tests; fehlt er, werden sie übersprungen.
     "pydevccu>=0.1.8",
+    # Jarvis: Die Tests ersetzen den Kunden, die Fehlerklassen sind echt.
+    "anthropic>=2.0",
     # Nicht zum Laufen nötig (die Integration ist ein Extra), sondern zum
     # Prüfen: Der Test vergleicht die Feldnamen, die roborock.py abfragt,
     # mit denen, die die Bibliothek wirklich hat. Ohne sie lief dieser

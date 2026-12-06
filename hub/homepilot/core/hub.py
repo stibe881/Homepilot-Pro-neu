@@ -67,6 +67,7 @@ from .eventlog import EventLog
 from .events import EventBus
 from .guestpass import PassStore
 from .integration import IntegrationManager
+from .jarvisdienst import JarvisDienst
 from .konsolenwache import Konsolenwache
 from .kurzverlauf import Kurzverlauf
 from .lautplan import Lautplan
@@ -165,6 +166,7 @@ class Hub:
         # Beamer-Ambiente (core/beamerdienst.py): Szenen auf der Wand,
         # und der sichere Rückweg des Beamers auf «Film».
         self.beamer = Beamerdienst(self)
+        self.jarvis = JarvisDienst(self)
         # Wandelt Kamerabilder in HLS um – läuft nur, solange jemand zuschaut.
         # Bevorzugt über mediamtx (Low-Latency), sonst über ffmpeg.
         self.streams = StreamManager(
