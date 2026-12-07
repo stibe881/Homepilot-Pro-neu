@@ -1,7 +1,7 @@
 import { artNachWahl } from '../lib/geraeteart';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 import { onHubFehler } from '../api/client';
 import { Activity, CommandData, Entity, EntityState, Scene, ServerMessage, User } from '../api/types';
@@ -17,6 +17,7 @@ import {
   PONG_FRIST_MS,
   nachSchliessen,
   pongAusgeblieben,
+  verbindungRuht,
 } from '../lib/verbindungsstand';
 import { QueuedCommand, enqueue, stillFresh } from '../lib/warteschlange';
 import { useTakt } from './useTakt';
@@ -306,6 +307,11 @@ export function useHub(url: string | null, token: string | null) {
     // machte das Schliessen eines abgemeldeten Sockets genau die
     // Schleife wieder auf, die es beenden soll.
     let halt = false;
+    // Die App liegt im Hintergrund: keine Verbindung, kein Anklopfen
+    // (siehe `verbindungRuht`). Schon beim Einhängen gefragt - iOS
+    // startet die App für eine Standortmeldung auch, ohne dass jemand
+    // sie öffnet, und dann soll sie gar nicht erst verbinden.
+    let ruht = verbindungRuht(AppState.currentState, Platform.OS);
 
     const setzeStatus = (next: ConnectionStatus) => {
       statusRef.current = next;
@@ -483,7 +489,7 @@ export function useHub(url: string | null, token: string | null) {
 
       ws.onclose = (event) => {
         pongTimerRaeumen();
-        if (disposed || halt) return;
+        if (disposed || halt || ruht) return;
         // Der Code sagt, warum: 4401 heisst abgemeldet, und dann ist
         // jeder weitere Versuch vergeblich (Punkt 579 der Werkbank);
         // 4403 heisst Pause bis zur Zeit im Grund (Punkt 624).
@@ -510,7 +516,7 @@ export function useHub(url: string | null, token: string | null) {
       if (ws && ws.readyState !== WebSocket.CLOSED) ws.close();
     };
 
-    connect();
+    if (!ruht) connect();
 
     // Rückkehr aus dem Hintergrund: Das Betriebssystem friert die Verbindung
     // ein, ohne dass zwingend onclose feuert. Der Socket sieht danach offen
@@ -521,7 +527,20 @@ export function useHub(url: string | null, token: string | null) {
     // Deshalb beim Aktivieren neu verbinden. Die erste Antwort des Hubs ist
     // ein vollständiger Schnappschuss, damit stimmt alles wieder.
     const appState = AppState.addEventListener('change', (next) => {
-      if (next !== 'active' || disposed) return;
+      if (disposed) return;
+      if (verbindungRuht(next, Platform.OS)) {
+        // In den Hintergrund: Verbindung zu, und nichts, was sie von
+        // selbst wieder aufmacht. Der Stand auf dem Bildschirm bleibt
+        // stehen, bis jemand zurückkommt.
+        ruht = true;
+        if (retryTimer) clearTimeout(retryTimer);
+        retryTimer = undefined;
+        pongTimerRaeumen();
+        if (ws && ws.readyState !== WebSocket.CLOSED) ws.close();
+        return;
+      }
+      if (next !== 'active') return;
+      ruht = false;
       // Ein abgemeldetes Gerät klopft auch nach dem Aufwachen nicht an:
       // Die Antwort wäre dieselbe, und der Balken sagt schon, was zu
       // tun ist.
