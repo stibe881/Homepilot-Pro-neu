@@ -238,7 +238,7 @@ def geht_an(alt: Any, neu: Any) -> bool:
 
 #: Das Wort im Feld «Nach dem Einschalten», das kein ADB-Befehl ist,
 #: sondern ein Auftrag an den Hub: den HDMI-Eingang beim Beamer erfragen
-#: und dorthin schalten (`hdmi_eingaenge`, `hdmi_befehl`).
+#: und dorthin schalten (`hdmi_eingaenge`, `hdmi_befehle`).
 HDMI_MARKE = "hdmi"
 
 #: Die Fernbedienungstaste «HDMI 1» (KEYCODE_TV_INPUT_HDMI_1) - der
@@ -300,14 +300,27 @@ def hdmi_eingaenge(auskunft: str) -> list[str]:
     return [*verbunden, *(k for k in funde if k not in verbunden)]
 
 
-def hdmi_befehl(eingang: str) -> str:
-    """Der ADB-Befehl, der auf diesen Eingang schaltet (rein, testbar).
+#: Die App, mit der ein XGIMI sein HDMI-Bild zeigt, und ihr Aufruf - am
+#: Halo+ im Haus ausgelesen (`dumpsys package com.xgimi.xhplayer`).
+XGIMI_HDMI = "-a com.xgimi.action.hdmiPlayer -n com.xgimi.xhplayer/.InputActivity"
 
-    Der übliche Weg auf Android TV: die Adresse des Eingangs ansehen
-    lassen - die Fernseh-App des Geräts nimmt sie und zeigt sein Bild.
+
+def hdmi_befehle(eingang: str) -> list[str]:
+    """Die ADB-Befehle, die auf diesen Eingang schalten - der Reihe nach zu versuchen (rein, testbar).
+
+    Zuerst der übliche Weg auf Android TV: die Adresse des Eingangs
+    ansehen lassen - die Fernseh-App des Geräts nimmt sie und zeigt sein
+    Bild. Der Halo+ im Haus hat keine solche App («unable to resolve
+    Intent»); er zeigt HDMI über seine eigene, und die muss man beim
+    Namen nennen. Ohne die Adresse des Eingangs geht sie zwar auf,
+    bleibt aber schwarz - am Gerät ausprobiert: erst mit beidem kam das
+    Bild der PlayStation.
     """
     adresse = "content://android.media.tv/passthrough/" + quote(eingang, safe="")
-    return f"am start -a android.intent.action.VIEW -d {adresse} -f 0x10000000"
+    befehle = [f"am start -a android.intent.action.VIEW -d {adresse} -f 0x10000000"]
+    if eingang.startswith("com.xgimi."):
+        befehle.append(f"am start {XGIMI_HDMI} -d {adresse} -f 0x10000000")
+    return befehle
 
 
 def hdmi_satz(eingang: str, fehler: str = "") -> str:

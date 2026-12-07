@@ -380,7 +380,15 @@ def test_the_hdmi_inputs_come_from_the_projector_connected_ones_first():
         "com.mediatek.tvinput/.hdmi.HDMIInputService/HW4",
     ]
     assert beamer.hdmi_eingaenge("") == []
-    assert beamer.hdmi_befehl("a.b/.hdmi.X/HW5").endswith("passthrough/a.b%2F.hdmi.X%2FHW5 -f 0x10000000")
+    assert beamer.hdmi_befehle("a.b/.hdmi.X/HW5") == [
+        "am start -a android.intent.action.VIEW -d content://android.media.tv/passthrough/a.b%2F.hdmi.X%2FHW5 -f 0x10000000"
+    ]
+    # Der Halo+ im Haus: Seine eigene HDMI-App, beim Namen genannt und
+    # **mit** der Adresse des Eingangs - ohne sie blieb das Bild schwarz.
+    assert beamer.hdmi_befehle("com.xgimi.tvinput/.inputservice.Hdmi1TvInputService/HW1")[1] == (
+        "am start -a com.xgimi.action.hdmiPlayer -n com.xgimi.xhplayer/.InputActivity -d content://android.media.tv/"
+        "passthrough/com.xgimi.tvinput%2F.inputservice.Hdmi1TvInputService%2FHW1 -f 0x10000000"
+    )
     assert "nicht stellen (Error: nix)" in beamer.hdmi_satz("", "Error: nix")
 
 

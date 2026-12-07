@@ -41,6 +41,8 @@ class Pappbeamer:
         self.cec_dump = ""
         #: Was `dumpsys tv_input` antwortet.
         self.eingaenge = ""
+        #: Wie der Halo+: Den üblichen Android-TV-Aufruf nimmt niemand an.
+        self.ohne_fernseh_app = False
 
     async def shell(self, befehl: str) -> str:
         if self.aus:
@@ -57,6 +59,8 @@ class Pappbeamer:
             return self.cec_dump
         if befehl == "dumpsys tv_input":
             return self.eingaenge
+        if befehl.startswith("am start -a android.intent.action.VIEW") and self.ohne_fernseh_app:
+            return "Error: Activity not started, unable to resolve Intent { act=android.intent.action.VIEW }"
         return self.fokus if befehl.startswith("dumpsys") else ""
 
     async def schliessen(self) -> None:
@@ -1072,3 +1076,22 @@ async def test_without_a_waker_the_projector_tile_says_what_is_missing(dienst, h
     with pytest.raises(ConnectionError) as fernseher:
         await tv.handle_command(kachel("192.168.1.81"), "turn_on", {})
     assert str(fernseher.value) == NICHT_ERREICHBAR
+
+
+async def test_an_xgimi_without_a_tv_app_gets_its_own_hdmi_player_called_by_name(mit_konsole, hub):
+    """Aus dem Haus: «unable to resolve Intent» auf den üblichen Aufruf -
+    der Halo+ zeigt HDMI über seine eigene App, und nur mit der Adresse
+    des Eingangs kam das Bild."""
+    dienst = mit_konsole
+    dienst.pappe.ohne_fernseh_app = True
+    dienst.pappe.eingaenge = (
+        "  com.xgimi.tvinput/.inputservice.Hdmi1TvInputService/HW1: {info: TvInputInfo{"
+        "id=com.xgimi.tvinput/.inputservice.Hdmi1TvInputService/HW1}, state: 0}\n"
+    )
+    assert dienst.wecken_fuer("192.168.1.80", "«Beamer» sollte angehen") is True
+    await dienst._weck_task
+    assert dienst.pappe.befehle[-1] == (
+        "am start -a com.xgimi.action.hdmiPlayer -n com.xgimi.xhplayer/.InputActivity -d content://android.media.tv/"
+        "passthrough/com.xgimi.tvinput%2F.inputservice.Hdmi1TvInputService%2FHW1 -f 0x10000000"
+    )
+    assert dienst.sicht()["weck_zuletzt"]["text"].endswith("Auf HDMI gestellt (HW1).")

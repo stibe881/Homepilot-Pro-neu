@@ -931,11 +931,15 @@ class Beamerdienst:
         if not eingaenge:
             await self._shell(beamer.HDMI_TASTE)
             return beamer.hdmi_satz("")
-        antwort = await self._shell(beamer.hdmi_befehl(eingaenge[0]))
-        # `am start` meldet ein Scheitern im Text, nicht im Rückgabewert.
-        if "error" in antwort.lower():
+        antwort = ""
+        for befehl in beamer.hdmi_befehle(eingaenge[0]):
+            antwort = await self._shell(befehl)
+            # `am start` meldet ein Scheitern im Text, nicht im Rückgabewert.
+            if "error" not in antwort.lower():
+                break
+        else:
             await self._shell(beamer.HDMI_TASTE)
-            return beamer.hdmi_satz("", antwort.strip().splitlines()[-1])
+            return beamer.hdmi_satz("", antwort.strip().splitlines()[-1] if antwort.strip() else "")
         return beamer.hdmi_satz(eingaenge[0])
 
     async def wecker_testen(self) -> dict[str, Any]:

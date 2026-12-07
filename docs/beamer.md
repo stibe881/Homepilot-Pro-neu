@@ -454,7 +454,7 @@ Weckt der Hub den Beamer über die Kachel oder weil ein Gerät anging
 (Punkt 772), schickt er danach die Befehle aus «Nach dem Einschalten»
 (`nach_wecken`) - als Vorgabe das Wort `hdmi`: Der Hub fragt den Beamer
 nach seinem HDMI-Eingang (`dumpsys tv_input`) und schaltet dorthin
-(`hdmi_eingaenge`, `hdmi_befehl`); nennt er keinen, bleibt die Taste
+(`hdmi_eingaenge`, `hdmi_befehle`); nennt er keinen, bleibt die Taste
 «HDMI 1». Wie es ausging, steht hinter dem Satz vom letzten Wecken.
 Eine leere Liste stellt es ab.
 

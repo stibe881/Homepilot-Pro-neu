@@ -9645,8 +9645,11 @@ Stellen: `hub/homepilot/integrations/hue.py`, `hub/tests/test_hue_bruecken.py`, 
   seinem HDMI-Eingang (`dumpsys tv_input`, Vorgabe `hdmi`) und lässt
   dessen Adresse öffnen; die Taste bleibt als Notbehelf. Was geschah,
   steht hinter dem Satz vom letzten Wecken.
-- **Nicht im Haus geprüft:** Ob der Halo+ seinen Eingang so nennt und
-  die Adresse annimmt - der Satz in den Beamer-Einstellungen sagt es.
+- **Am Halo+ ausprobiert:** Den üblichen Aufruf nimmt er nicht an
+  («unable to resolve Intent»). Er zeigt HDMI über seine eigene App
+  (`com.xgimi.xhplayer/.InputActivity`); ohne die Adresse des Eingangs
+  geht sie auf und bleibt schwarz, mit ihr kommt das Bild. Der Hub
+  versucht darum beide Aufrufe der Reihe nach (`hdmi_befehle`).
 
 Stellen: `hub/homepilot/core/beamerdienst.py` (`_aufwecken`, `_nach_wecken`), `hub/homepilot/core/beamer.py` (`nach_wecken_lesen`), `app/src/screens/beamer/einstellungen.tsx`
 
