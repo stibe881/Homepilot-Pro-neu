@@ -159,6 +159,8 @@ class Beamerdienst:
         self._gemerkt: dict[str, str] = {}
         #: Kurze Pausen beim Wecken - im Test null.
         self._pause = 2.0
+        #: Die Wartezeit vor den Befehlen nach dem Wecken - im Test null.
+        self._nach_wecken_pause = beamer.NACH_WECKEN_PAUSE
         #: Warum die Anzeige ihr Video nicht abspielen kann - oder leer.
         self._anzeige_fehler = ""
         #: Was die Anzeige zuletzt über ihre Leistung meldete - oder None.
@@ -845,20 +847,32 @@ class Beamerdienst:
         for task in (self._hochfahren_task, self._weck_task):
             if task is not None and not task.done():
                 return True
-        self._weck_task = asyncio.create_task(self._aufwecken("", anlass))
+        # `gleich`: Wer hier fragt, hat den Beamer schon vergeblich
+        # gesucht - die Kachel ruft nur, wenn seine Leitung fehlt.
+        self._weck_task = asyncio.create_task(self._aufwecken("", anlass, gleich=True))
         return True
 
-    async def _aufwecken(self, name: str, anlass: str = "") -> None:
+    async def _aufwecken(self, name: str, anlass: str = "", gleich: bool = False) -> None:
         """Den Beamer wecken, weil ein Gerät anging - und festhalten, wie es ausging.
 
         Zuerst nachsehen, ob er schon läuft: Dann wird nichts gesendet.
         Das Wecksignal ist dasselbe wie der Ein-Knopf der Fernbedienung,
         und was der an einem laufenden Beamer auslöst, soll niemand
         herausfinden müssen.
+
+        ``gleich``: ohne dieses Nachsehen senden. Gemeldet aus dem Haus:
+        «Es dauert ca. 30 Sekunden, bis der Beamer eingeschaltet ist.»
+        Das Nachsehen ist ein Verbindungsversuch über ADB, und an einem
+        ausgeschalteten Beamer läuft der bis zu einer halben Minute ins
+        Leere - erst danach ging das Wecksignal hinaus. Wer über die
+        Kachel kommt, weiss schon, dass er aus ist.
         """
         einst = self.einstellungen()
         try:
-            if await self._erreichbar():
+            fehler = ""
+            if gleich and einst["weck_adresse"]:
+                fehler = await self._wecksignal(einst)
+            elif await self._erreichbar():
                 self._weck_merken(beamer.weck_geraet_satz(name, "lief", anlass=anlass))
                 return
             if not einst["weck_adresse"]:
@@ -866,10 +880,12 @@ class Beamerdienst:
                 return
             beginn = time.monotonic()
             zuletzt = beginn
-            fehler = await self._wecksignal(einst)
+            if not gleich:
+                fehler = await self._wecksignal(einst)
             while True:
                 if await self._erreichbar():
                     self._weck_merken(beamer.weck_geraet_satz(name, "geweckt", anlass=anlass))
+                    await self._nach_wecken(einst)
                     return
                 jetzt = time.monotonic()
                 if jetzt - beginn >= beamer.WECK_GERAETE_FRIST:
@@ -882,7 +898,24 @@ class Beamerdienst:
         except asyncio.CancelledError:
             raise
         except Exception:
-            log.exception("Beamer: Wecken nach «%s ging an» fehlgeschlagen", name)
+            log.exception("Beamer: Wecken nach «%s ging an» fehlgeschlagen", name or anlass)
+
+    async def _nach_wecken(self, einst: dict[str, Any]) -> None:
+        """Den frisch geweckten Beamer auf den Eingang stellen (etwa HDMI).
+
+        Nur hier, nicht beim Start einer Szene: Dort öffnet der Hub seine
+        eigene Anzeige, und ein Wechsel auf HDMI nähme sie gleich wieder
+        weg. Ein Fehlschlag steht im Log und ändert nichts daran, dass
+        der Beamer läuft.
+        """
+        if not einst["nach_wecken"]:
+            return
+        await asyncio.sleep(self._nach_wecken_pause)
+        try:
+            await self._befehle(einst["nach_wecken"])
+            log.info("Beamer: nach dem Wecken gesendet: %s", "; ".join(einst["nach_wecken"]))
+        except HomePilotError as err:
+            log.warning("Beamer: Befehle nach dem Wecken gingen nicht durch: %s", err)
 
     async def wecker_testen(self) -> dict[str, Any]:
         """Den Bluetooth-Wecker einmal anstossen - beim Einrichten.

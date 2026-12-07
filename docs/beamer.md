@@ -450,6 +450,11 @@ Die Regeln fürs Wecken beim Start einer Szene stehen in `core/beamer.py`
 (`weck_hinweis`, `weck_absage`, `weck_adresse_lesen`), der Ablauf in
 `core/beamerdienst.py` (`_hochfahren`, `_wecksignal`).
 
+Weckt der Hub den Beamer über die Kachel oder weil ein Gerät anging
+(Punkt 772), schickt er danach die Befehle aus «Nach dem Einschalten»
+(`nach_wecken`) - als Vorgabe die Taste «HDMI 1» (`input keyevent 243`),
+damit das Bild der Konsole da ist. Eine leere Liste stellt es ab.
+
 ## Im Alltag
 
 Der Reiter ist seit Punkt 758 eine Fernbedienung: **Ein Tipp auf eine

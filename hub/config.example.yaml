@@ -157,6 +157,12 @@ integrations:
   # - integration: hue
   #   host: 192.168.1.20
   #   app_key: "${HUE_APP_KEY}"
+  #   # Zwei Bridges im Haus (eine Bridge führt nur ein Lichtspiel aufs
+  #   # Mal - mit zwei Sync Boxen braucht es zwei)? Einen zweiten solchen
+  #   # Eintrag darunter, mit eigener Adresse und eigenem Schlüssel:
+  #   # - integration: hue
+  #   #   host: 192.168.1.21
+  #   #   app_key: "${HUE_APP_KEY_BUERO}"
   #   # Die auf der Bridge gespeicherten Szenen kommen als eigene Geräte
   #   # mit (hue.scene_<Kennung>, Art «Lichtszene», ein Befehl: activate).
   #   # Sie lassen sich damit in Szenen und Abläufe aufnehmen wie jede

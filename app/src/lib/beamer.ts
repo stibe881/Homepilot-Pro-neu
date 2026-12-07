@@ -713,6 +713,8 @@ export interface BeamerEinstellungen {
   adresse: string;
   /** Nur für die, die sie ändern dürfen. */
   film?: string[];
+  /** ADB-Befehle, die der Hub schickt, sobald der geweckte Beamer läuft (etwa: auf HDMI). */
+  nach_wecken?: string[];
   profile?: Record<Bildprofil, string[]>;
   licht_sync: boolean;
   lichter: string[];

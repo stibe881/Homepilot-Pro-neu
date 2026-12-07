@@ -9590,3 +9590,57 @@ bis es fertig ist.»
   lohnt, zeigen die Zeiten.
 
 Stellen: `hub/Dockerfile`, `deploy/rebuild-hub.sh`, `hub/tests/test_abbild_schichten.py`
+
+### 771. Zwei Hue Bridges: jede Sync Box bekommt ihre eigene
+
+- **Gemeldet:** «PS zocken» startete Beamer und PlayStation, die Sync
+  Box im Büro aber lehnte ab: «400: 16 Invalid State … Die Hue Bridge
+  ist belegt.» Im Wohnzimmer lief ein Lichtspiel. «Ich habe doch zwei
+  Sync Boxen.»
+- **Warum:** Die Grenze liegt bei der Bridge, nicht bei den Boxen -
+  eine Hue Bridge führt ein Lichtspiel aufs Mal. Beide gleichzeitig
+  geht nur mit einer zweiten Bridge für das Büro.
+- **Was im Weg stand:** Der Hub führte genau eine Bridge. Ein zweiter
+  Eintrag `- integration: hue` legte eine zweite Instanz an und
+  verdrängte die erste - die Lampen der ersten Bridge hätten niemanden
+  mehr gehabt, der sie schaltet.
+- **Gebaut:** Eine Instanz führt alle Bridges (`bruecken_lesen`, wie
+  bei den Sync Boxen). Jede Lampe und jede Szene merkt sich ihre Bridge
+  (`_heimat`); Befehle gehen dorthin, jede Bridge hat ihren eigenen
+  Ereignisstrom, und fällt eine aus, gelten nur ihre Geräte als nicht
+  erreichbar. Der Entertainment-Bereich fürs Büro (Punkt 769) wird auf
+  allen Bridges gesucht.
+- **Dazu:** Scheitert ein Gerät in einer Szene, nennt die App Name und
+  Grund statt nur der Kennung (`szenenAbsageSatz`); «Bridge belegt»
+  ohne bekannten Halter nennt zuerst die Box, die im Hub nicht
+  gekoppelt ist; eine Wecker-Adresse ohne `http://` oder ohne den
+  Knopf-Pfad wird ergänzt (`weck_adresse_lesen`).
+- **Nicht im Haus geprüft:** Eine zweite Bridge gab es beim Bauen noch
+  nicht - geprüft ist mit nachgestellten Bridges.
+- **Beim Umzug zu wissen:** Die Lampen bekommen an der neuen Bridge
+  neue Kennungen. Sie stehen als neue Geräte da; die drei Büro-Abläufe
+  entstehen nicht neu (`einmalig`), ihre Lampen muss man von Hand
+  ersetzen. Schritte: `docs/hue-sync.md`.
+
+Stellen: `hub/homepilot/integrations/hue.py`, `hub/tests/test_hue_bruecken.py`, `docs/hue-sync.md`
+
+### 772. Beamer über die Kachel: sofort wecken, danach auf HDMI
+
+- **Gemeldet:** «PS zocken» schaltet Beamer und PlayStation ein, aber
+  «es dauert ca. 30 Sekunden, bis der Beamer eingeschaltet ist», und
+  «ich muss noch manuell auf HDMI wechseln».
+- **Die 30 Sekunden:** Vor dem Wecksignal sah der Hub nach, ob der
+  Beamer schon läuft - ein Verbindungsversuch über ADB, der an einem
+  ausgeschalteten Gerät bis zu einer halben Minute ins Leere läuft.
+  Wer über die Kachel kommt, weiss schon, dass er aus ist: Das Signal
+  geht jetzt zuerst hinaus (`gleich` in `_aufwecken`). Was bleibt, ist
+  die Zeit, die der Beamer selbst zum Hochfahren braucht.
+- **HDMI:** Sobald der geweckte Beamer antwortet, schickt der Hub die
+  Befehle aus «Nach dem Einschalten» (`nach_wecken`, Beamer einrichten).
+  Vorgabe ist die Taste «HDMI 1» (`input keyevent 243`); eine leere
+  Liste stellt es ab. Nur nach dem Wecken über Kachel oder Gerät, nicht
+  beim Start einer Beamer-Szene - die zeigt die eigene Anzeige.
+- **Nicht im Haus geprüft:** Ob der Halo+ die Taste annimmt. Wenn
+  nicht, gehört der passende Befehl ins Feld.
+
+Stellen: `hub/homepilot/core/beamerdienst.py` (`_aufwecken`, `_nach_wecken`), `hub/homepilot/core/beamer.py` (`nach_wecken_lesen`), `app/src/screens/beamer/einstellungen.tsx`

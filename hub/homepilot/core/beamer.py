@@ -236,6 +236,33 @@ def geht_an(alt: Any, neu: Any) -> bool:
     return nachher in _LAEUFT and vorher not in _LAEUFT
 
 
+#: Die Fernbedienungstaste «HDMI 1» (KEYCODE_TV_INPUT_HDMI_1) - was der
+#: Hub nach dem Wecken schickt, solange niemand etwas anderes eingetragen
+#: hat. Am Halo+ im Haus noch nicht ausprobiert; nimmt er die Taste nicht,
+#: gehört der passende Befehl ins Feld «Nach dem Einschalten».
+NACH_WECKEN_VORGABE = ["input keyevent 243"]
+
+#: So lange nach der ersten Antwort wartet der Hub damit: Der Beamer
+#: antwortet über ADB, bevor seine Oberfläche steht, und eine Taste in
+#: den Startbildschirm hinein geht verloren.
+NACH_WECKEN_PAUSE = 6.0
+
+
+def nach_wecken_lesen(roh: Any) -> list[str]:
+    """Die Befehle nach dem Einschalten - ohne Eintrag die Vorgabe (rein, testbar).
+
+    Gemeldet aus dem Haus: «PS zocken» schaltet Beamer und PlayStation
+    ein, «aber ich muss noch manuell auf HDMI wechseln». Der Beamer
+    startet in seine eigene Oberfläche; wer ihn für die Konsole weckt,
+    will das Bild der Konsole. ``None`` (nie eingestellt) ergibt die
+    Vorgabe, eine **leere** Liste heisst «nichts schicken» - sonst liesse
+    es sich nicht abstellen.
+    """
+    if roh is None:
+        return list(NACH_WECKEN_VORGABE)
+    return befehle_lesen(roh)
+
+
 def weck_geraet_satz(name: str, ergebnis: str, wecker_fehler: str = "", anlass: str = "") -> str:
     """Was nach «Gerät ging an» mit dem Beamer geschah (rein, testbar).
 
@@ -445,6 +472,8 @@ def einstellungen_lesen(roh: Any) -> dict[str, Any]:
         # zuletzt von einer App gesehene Hub-Adresse.
         "adresse": str(roh.get("adresse") or "").strip().rstrip("/")[:200],
         "film": befehle_lesen(roh.get("film")),
+        # Was der Hub schickt, sobald der geweckte Beamer läuft.
+        "nach_wecken": nach_wecken_lesen(roh.get("nach_wecken")),
         "profile": {name: befehle_lesen(profile_roh.get(name)) for name in PROFILE},
         "licht_sync": bool(roh.get("licht_sync")),
         "lichter": [str(e) for e in lichter if str(e or "").strip()][:20]

@@ -5,6 +5,9 @@ Konfiguration:
     host: 192.168.1.20
     app_key: "..."   # siehe config.example.yaml zum Erzeugen
 
+Zwei Bridges im Haus? Dann zwei solche Einträge untereinander (oder ein
+Eintrag mit weiteren unter ``bridges:``) - eine Instanz führt alle.
+
 Liest alle Lichter, lauscht auf den SSE-Eventstream der Bridge für
 Live-Updates und pollt zusätzlich als Fallback.
 
@@ -377,35 +380,97 @@ def light_body(command: str, data: dict[str, Any], war_an: bool) -> dict[str, An
     return body
 
 
+def bruecken_lesen(eigener: dict[str, Any], alle: Any) -> list[dict[str, str]]:
+    """Alle Hue Bridges der config.yaml, jede einmal (rein, testbar).
+
+    Aus dem Haus: Eine Bridge führt nur **ein** Lichtspiel aufs Mal. Mit
+    einer Sync Box im Wohnzimmer und einer im Büro kam darum eine zweite
+    Bridge dazu, die nur die Lampen im Büro führt. Der Hub legt je
+    Eintrag ``- integration: hue`` eine Instanz an und behält nur die
+    letzte - die Lampen der ersten Bridge hätten danach niemanden mehr,
+    der sie schaltet. Darum liest jede Instanz **alle** Einträge (und was
+    einer unter ``bridges:`` trägt), und am Ende führt eine einzige alle
+    Bridges. Der eigene Eintrag steht immer dabei, auch wenn er nicht aus
+    der Datei kommt, wie in einem Test. Einträge ohne Adresse oder
+    Schlüssel fallen weg; dieselbe Adresse zählt nur einmal.
+    """
+    aus_datei = [
+        eintrag
+        for eintrag in (alle if isinstance(alle, list) else [])
+        if isinstance(eintrag, dict) and eintrag.get("integration") == "hue"
+    ]
+    if not any(eintrag is eigener or eintrag == eigener for eintrag in aus_datei):
+        aus_datei = [eigener, *aus_datei]
+    bruecken: list[dict[str, str]] = []
+    for eintrag in aus_datei:
+        weitere = eintrag.get("bridges")
+        for kandidat in [eintrag, *(weitere if isinstance(weitere, list) else [])]:
+            if not isinstance(kandidat, dict):
+                continue
+            host = str(kandidat.get("host") or "").strip()
+            app_key = str(kandidat.get("app_key") or "").strip()
+            if not host or not app_key or any(b["host"] == host for b in bruecken):
+                continue
+            bruecken.append({"host": host, "app_key": app_key})
+    return bruecken
+
+
 class HueIntegration(Integration):
     name = "hue"
 
     async def setup(self) -> None:
-        host = self.config.get("host")
-        app_key = self.config.get("app_key")
-        if not host or not app_key:
+        bruecken = bruecken_lesen(self.config, getattr(self.hub.config, "integrations", None))
+        if not bruecken:
             raise ConfigError("hue braucht 'host' und 'app_key' in der Konfiguration")
+        # Wer schon lief, gibt ab - sonst lauschten zwei Instanzen an
+        # derselben Bridge und meldeten jede Änderung doppelt.
+        vorgaenger = self.hub.integrations.get(self.name)
+        if vorgaenger is not None and vorgaenger is not self:
+            await vorgaenger.teardown()
 
-        self._base = f"https://{host}"
-        # Die Bridge nutzt ein selbstsigniertes Zertifikat – Verifikation
-        # ist für das lokale Gerät deshalb deaktiviert.
-        self._session = self.http_session(
-            connector=aiohttp.TCPConnector(ssl=False),
-            headers={"hue-application-key": app_key},
-            timeout=aiohttp.ClientTimeout(total=None),
-        )
-        # Die Szenen der Bridge, in der Reihenfolge, in der sie kommt.
+        #: Je Bridge: Adresse, Sitzung und ihre Szenen.
+        self._bruecken: list[dict[str, Any]] = []
+        #: Kennung einer Lampe oder Szene → die Bridge, an der sie hängt.
+        self._heimat: dict[str, dict[str, Any]] = {}
+        for eintrag in bruecken:
+            self._bruecken.append(
+                {
+                    "host": eintrag["host"],
+                    "base": f"https://{eintrag['host']}",
+                    # Die Bridge nutzt ein selbstsigniertes Zertifikat –
+                    # Verifikation ist für das lokale Gerät deshalb
+                    # deaktiviert.
+                    "session": self.http_session(
+                        connector=aiohttp.TCPConnector(ssl=False),
+                        headers={"hue-application-key": eintrag["app_key"]},
+                        timeout=aiohttp.ClientTimeout(total=None),
+                    ),
+                    "scenes": [],
+                }
+            )
+        # Die Szenen aller Bridges, in der Reihenfolge, in der sie kommen.
         self._scenes: list[HueScene] = []
         await self._refresh()
-        self.start_task(self._event_loop())
+        for bruecke in self._bruecken:
+            self.start_task(self._event_loop(bruecke))
         self.start_polling(self._refresh)
+
+    def _bruecke_fuer(self, kennung: str) -> dict[str, Any]:
+        """Die Bridge, an der diese Lampe oder Szene hängt.
+
+        Unbekanntes geht an die erste: So war es, als es nur eine gab,
+        und eine Kennung, die noch keine Bridge gemeldet hat, ist dort am
+        ehesten zuhause.
+        """
+        return self._heimat.get(kennung) or self._bruecken[0]
 
     # ── Bridge → Hub ───────────────────────────────────────────────────────
 
-    async def _get(self, resource: str) -> dict[str, Any]:
+    async def _get(self, resource: str, bruecke: dict[str, Any] | None = None) -> dict[str, Any]:
         """Eine CLIP-v2-Ressource holen (light, scene, room, zone …)."""
-        async with self._session.get(
-            f"{self._base}/clip/v2/resource/{resource}",
+        bruecke = bruecke or self._bruecken[0]
+        async with bruecke["session"].get(
+            f"{bruecke['base']}/clip/v2/resource/{resource}",
             timeout=aiohttp.ClientTimeout(total=15),
         ) as response:
             response.raise_for_status()
@@ -413,35 +478,51 @@ class HueIntegration(Integration):
             return payload
 
     async def _refresh(self) -> None:
+        for bruecke in self._bruecken:
+            await self._refresh_bruecke(bruecke)
+
+    async def _refresh_bruecke(self, bruecke: dict[str, Any]) -> None:
         try:
-            payload = await self._get("light")
+            payload = await self._get("light", bruecke)
         except Exception as err:
-            self.log.warning("Hue Bridge nicht erreichbar: %s", err)
+            self.log.warning("Hue Bridge %s nicht erreichbar: %s", bruecke["host"], err)
+            # Nur ihre eigenen Geräte: Fällt die Bridge im Büro aus,
+            # bleibt das Wohnzimmer bedienbar.
+            allein = len(self._bruecken) == 1
             for entity in self.hub.registry.all():
-                if entity.integration == self.name:
+                if entity.integration != self.name:
+                    continue
+                if allein or self._heimat.get(entity.id.split(".", 1)[1].removeprefix("scene_")) is bruecke:
                     await self.hub.registry.update_state(entity.id, {}, available=False)
             return
 
         for light in payload.get("data", []):
-            await self._apply_light(light)
+            await self._apply_light(light, bruecke)
         # Szenen im selben Takt: Wer in der Hue-App eine anlegt oder
         # umbenennt, soll sie hier finden, ohne den Hub neu zu starten.
-        await self._load_scenes()
+        await self._load_scenes(bruecke)
 
-    async def _load_scenes(self) -> None:
+    async def _load_scenes(self, bruecke: dict[str, Any] | None = None) -> None:
         """Die auf der Bridge gespeicherten Szenen holen.
 
         Sie gehören der Bridge, nicht dem Hub: Farben und Helligkeiten
         stecken dort, und nur die Bridge kann sie in einem Zug setzen. Der
         Hub kann sie deshalb aufrufen, aber nicht nachbauen.
         """
+        bruecke = bruecke or self._bruecken[0]
         try:
-            payload = await self._get("scene")
-            rooms = parse_rooms(await self._get("room"), await self._get("zone"))
+            payload = await self._get("scene", bruecke)
+            rooms = parse_rooms(await self._get("room", bruecke), await self._get("zone", bruecke))
         except Exception as err:
-            self.log.warning("Hue-Szenen nicht abrufbar: %s", err)
+            self.log.warning("Hue-Szenen von %s nicht abrufbar: %s", bruecke["host"], err)
             return
-        await self._apply_scenes(parse_scenes(payload, rooms))
+        bruecke["scenes"] = parse_scenes(payload, rooms)
+        for scene in bruecke["scenes"]:
+            self._heimat[scene.id] = bruecke
+        # Immer die Szenen aller Bridges zusammen: `_apply_scenes` räumt
+        # weg, was nicht mehr in der Liste steht - mit nur einer Bridge
+        # darin verschwänden die Szenen der anderen.
+        await self._apply_scenes([scene for b in self._bruecken for scene in b["scenes"]])
 
     async def _apply_scenes(self, scenes: list[HueScene]) -> None:
         """Die Szenen der Bridge als Entitäten führen.
@@ -500,17 +581,27 @@ class HueIntegration(Integration):
         Namens, oder sie antwortet gerade nicht. Wer fragt, muss mit
         beidem leben können.
         """
-        try:
-            bereiche = await self._get("entertainment_configuration")
-            lampen = bereich_lampen(bereiche, name)
-            if lampen == []:
-                lampen = bereich_lampen(
-                    bereiche, name, await self._get("entertainment"), await self._get("device")
+        for bruecke in self._bruecken:
+            try:
+                bereiche = await self._get("entertainment_configuration", bruecke)
+                lampen = bereich_lampen(bereiche, name)
+                if lampen == []:
+                    lampen = bereich_lampen(
+                        bereiche,
+                        name,
+                        await self._get("entertainment", bruecke),
+                        await self._get("device", bruecke),
+                    )
+            except Exception as err:
+                self.log.info(
+                    "Hue: Entertainment-Bereich «%s» an %s nicht lesbar: %s", name, bruecke["host"], err
                 )
-        except Exception as err:
-            self.log.info("Hue: Entertainment-Bereich «%s» nicht lesbar: %s", name, err)
-            return None
-        return None if lampen is None else [self.entity_id(lampe) for lampe in lampen]
+                continue
+            # Die erste Bridge, die den Bereich kennt, gilt: Nach dem
+            # Umzug der Büro-Lampen kennt ihn nur noch die neue.
+            if lampen is not None:
+                return [self.entity_id(lampe) for lampe in lampen]
+        return None
 
     def scenes(self) -> list[str]:
         """Namen der Bridge-Szenen – für die Auswahl in der App."""
@@ -545,17 +636,20 @@ class HueIntegration(Integration):
         await self._recall(scene_id)
 
     async def _recall(self, scene_id: str) -> None:
-        async with self._session.put(
-            f"{self._base}/clip/v2/resource/scene/{scene_id}",
+        bruecke = self._bruecke_fuer(scene_id)
+        async with bruecke["session"].put(
+            f"{bruecke['base']}/clip/v2/resource/scene/{scene_id}",
             json={"recall": {"action": "active"}},
             timeout=aiohttp.ClientTimeout(total=15),
         ) as response:
             response.raise_for_status()
 
-    async def _apply_light(self, light: dict[str, Any]) -> None:
+    async def _apply_light(self, light: dict[str, Any], bruecke: dict[str, Any] | None = None) -> None:
         resource_id = light.get("id")
         if not resource_id:
             return
+        if bruecke is not None:
+            self._heimat[resource_id] = bruecke
         entity_id = self.entity_id(resource_id)
         changes: dict[str, Any] = {}
         if "on" in light:
@@ -612,12 +706,12 @@ class HueIntegration(Integration):
         elif changes:
             await self.hub.registry.update_state(entity_id, changes, available=True)
 
-    async def _event_loop(self) -> None:
+    async def _event_loop(self, bruecke: dict[str, Any]) -> None:
         """SSE-Eventstream der Bridge – liefert Änderungen praktisch sofort."""
         while True:
             try:
-                async with self._session.get(
-                    f"{self._base}/eventstream/clip/v2",
+                async with bruecke["session"].get(
+                    f"{bruecke['base']}/eventstream/clip/v2",
                     headers={"Accept": "text/event-stream"},
                     timeout=aiohttp.ClientTimeout(total=None, sock_read=None),
                 ) as response:
@@ -626,14 +720,18 @@ class HueIntegration(Integration):
                         line = raw_line.decode("utf-8", "ignore").strip()
                         if not line.startswith("data:"):
                             continue
-                        await self._handle_events(json.loads(line[5:].strip()))
+                        await self._handle_events(json.loads(line[5:].strip()), bruecke)
             except asyncio.CancelledError:
                 raise
             except Exception as err:
-                self.log.debug("Hue-Eventstream unterbrochen (%s), reconnect in 10s", err)
+                self.log.debug(
+                    "Hue-Eventstream von %s unterbrochen (%s), reconnect in 10s", bruecke["host"], err
+                )
                 await asyncio.sleep(10)
 
-    async def _handle_events(self, events: list[dict[str, Any]]) -> None:
+    async def _handle_events(
+        self, events: list[dict[str, Any]], bruecke: dict[str, Any] | None = None
+    ) -> None:
         for event in events:
             art = event.get("type")
             if art in ("add", "delete") and any(
@@ -642,13 +740,13 @@ class HueIntegration(Integration):
                 # In der Hue-App wurde eine Szene angelegt oder gelöscht.
                 # Die Liste sofort neu holen statt bis zum nächsten Takt
                 # zu warten: Wer sie gerade angelegt hat, sucht sie jetzt.
-                await self._load_scenes()
+                await self._load_scenes(bruecke)
                 continue
             if art != "update":
                 continue
             for item in event.get("data", []):
                 if item.get("type") == "light":
-                    await self._apply_light(item)
+                    await self._apply_light(item, bruecke)
                 elif item.get("type") == "scene":
                     await self._apply_scene_event(item)
 
@@ -691,8 +789,9 @@ class HueIntegration(Integration):
         body = light_body(command, data, entity.state.get("state") == "on")
 
         resource_id = entity.id.split(".", 1)[1]
-        async with self._session.put(
-            f"{self._base}/clip/v2/resource/light/{resource_id}",
+        bruecke = self._bruecke_fuer(resource_id)
+        async with bruecke["session"].put(
+            f"{bruecke['base']}/clip/v2/resource/light/{resource_id}",
             json=body,
             timeout=aiohttp.ClientTimeout(total=15),
         ) as response:

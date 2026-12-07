@@ -70,6 +70,7 @@ async def dienst(hub):
     d.geweckt = []
     d._wecken = lambda mac: d.geweckt.append(mac) or True
     d._pause = 0.0
+    d._nach_wecken_pause = 0.0
     d.einstellungen_setzen(EINST)
     return d
 
@@ -989,6 +990,40 @@ async def test_switching_the_projector_tile_on_calls_the_bluetooth_waker(mit_kon
     dienst.pappe.aus = False
     await dienst._weck_task
     assert dienst.sicht()["weck_zuletzt"]["text"] == "«Beamer Büro» sollte angehen - der Beamer ist geweckt."
+    # Gemeldet: «Ich muss noch manuell auf HDMI wechseln.» Der geweckte
+    # Beamer bekommt die Taste «HDMI 1», solange nichts anderes eingetragen ist.
+    assert dienst.pappe.befehle[-1] == "input keyevent 243"
+
+
+async def test_the_tile_sends_the_wake_signal_before_it_looks_for_the_projector(mit_konsole, hub):
+    """Gemeldet: «Es dauert ca. 30 Sekunden, bis der Beamer eingeschaltet
+    ist.» Das Nachsehen über ADB lief am ausgeschalteten Beamer ins Leere,
+    und erst danach ging das Signal hinaus."""
+    dienst = mit_konsole
+    dienst.pappe.aus = True
+    reihenfolge: list[str] = []
+
+    async def wecker(adresse: str) -> None:
+        reihenfolge.append("signal")
+
+    async def erreichbar() -> bool:
+        reihenfolge.append("nachsehen")
+        return True
+
+    dienst._wecker_rufen = wecker
+    dienst._erreichbar = erreichbar
+    dienst.pappe.aus = False
+    assert dienst.wecken_fuer("192.168.1.80", "«Beamer» sollte angehen") is True
+    await dienst._weck_task
+    assert reihenfolge[:2] == ["signal", "nachsehen"]
+
+
+async def test_an_empty_list_switches_the_input_change_off(mit_konsole, hub):
+    dienst = mit_konsole
+    dienst.einstellungen_setzen({**dienst.einstellungen(), "nach_wecken": []})
+    assert dienst.wecken_fuer("192.168.1.80", "«Beamer» sollte angehen") is True
+    await dienst._weck_task
+    assert "input keyevent 243" not in dienst.pappe.befehle
 
 
 async def test_without_a_waker_the_projector_tile_says_what_is_missing(dienst, hub):

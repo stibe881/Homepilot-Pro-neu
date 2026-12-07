@@ -355,6 +355,16 @@ def test_the_waker_address_is_a_plain_http_address_or_nothing():
     assert beamer.einstellungen_lesen({})["weck_adresse"] == ""
 
 
+def test_after_waking_the_projector_goes_to_hdmi_unless_someone_says_otherwise():
+    lesen = beamer.nach_wecken_lesen
+    # Nie eingestellt: die Vorgabe. Leer: ausdrücklich nichts.
+    assert lesen(None) == ["input keyevent 243"]
+    assert lesen([]) == []
+    assert lesen("# nichts\nam start -n x/.y") == ["am start -n x/.y"]
+    assert beamer.einstellungen_lesen({})["nach_wecken"] == ["input keyevent 243"]
+    assert beamer.einstellungen_lesen({"nach_wecken": []})["nach_wecken"] == []
+
+
 def test_a_bare_waker_address_gets_its_scheme_and_the_button_of_the_template():
     # Aus dem Haus: Der Wecker war eingetragen, sein Taster weckte den
     # Beamer, der Hub nicht - die blosse Adresse fiel still durch.
