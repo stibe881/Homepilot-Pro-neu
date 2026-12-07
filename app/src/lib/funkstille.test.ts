@@ -33,13 +33,28 @@ describe('offlineSatz', () => {
     expect(offlineSatz({ ...tv, state: { state: 'off', paired: false } }, 'vor 2 Std.')).toBe(
       'nicht gekoppelt · Einstellungen → Verbindungen',
     );
-    // Gekoppelt und trotzdem weg: Das ist der andere Fall.
-    expect(offlineSatz({ ...tv, state: { state: 'off', paired: true } }, null)).toBe('nicht erreichbar');
+    // Gekoppelt und trotzdem weg: Dann ist er aus (Punkt 768).
+    expect(offlineSatz({ ...tv, state: { state: 'off', paired: true } }, null)).toBe('aus oder im Ruhezustand');
   });
 
   it('kommt ohne Zeitangabe aus', () => {
     expect(offlineSatz({ integration: 'overkiz', commands: ['open'] }, null)).toBe(
       'meldet sich nicht · steuern geht trotzdem',
     );
+  });
+
+  it('nennt einen schweigenden Beamer «aus» statt «nicht erreichbar»', () => {
+    // Gemeldet: «nicht erreichbar, obwohl beide nur im Standby sind» -
+    // ein ausgeschalteter Beamer ist nicht im Netz, und Einschalten geht.
+    expect(
+      offlineSatz({ integration: 'androidtv', commands: ['turn_on'], state: { paired: true } }, 'vor 5 Std.'),
+    ).toBe('aus oder im Ruhezustand · zuletzt vor 5 Std.');
+    expect(offlineSatz({ integration: 'playstation', commands: ['turn_on'] }, null)).toBe(
+      'aus oder im Ruhezustand',
+    );
+    // Die fehlende Kopplung geht vor - dort hilft kein Einschalten.
+    expect(
+      offlineSatz({ integration: 'androidtv', commands: ['turn_on'], state: { paired: false } }, null),
+    ).toContain('nicht gekoppelt');
   });
 });

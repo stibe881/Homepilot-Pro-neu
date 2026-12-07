@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { SzenenSymbol } from '../components/SzenenSymbol';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Image, Pressable, ScrollView, Text, View } from 'react-native';
 
@@ -2007,8 +2008,8 @@ export function AutomationsScreen({
                         },
                       ]}
                     >
-                      <Ionicons
-                        name={szenenSymbol(scene) as keyof typeof Ionicons.glyphMap}
+                      <SzenenSymbol
+                        icon={szenenSymbol(scene)}
                         size={20}
                         color={laeuft(scene) ? colors.onAccent : colors.inkSoft}
                       />

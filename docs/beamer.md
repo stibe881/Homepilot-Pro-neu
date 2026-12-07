@@ -341,6 +341,10 @@ Der Rechner des Hubs hat kein Bluetooth (`docker01` ist eine VM, siehe
    Reichweite des Beamers sendet das Signal der Fernbedienung; der Hub
    stösst ihn über eine Adresse an. Im Haus ist es ein M5Stack ATOM U.
    Aufbau und Einrichtung: «Der Bluetooth-Wecker» weiter unten.
+   Auch der Ein-Knopf an der Kachel «Beamer Büro» und der Schritt
+   «Beamer ein» in einer Szene gehen seit Punkt 768 über ihn - vorher
+   antwortete die Kachel «Fernseher nicht erreichbar», weil sie nur die
+   Power-Taste über das Netz kannte.
 3. **HDMI-CEC** - am Halo+ **weckt es nicht** (am 5. Dezember im Haus
    ausprobiert, siehe unten). Gedacht war es für «PlayStation an →
    Beamer an». Verkabelt ist es im Haus so: PlayStation und Switch an der Hue Sync Box im Büro, die Box

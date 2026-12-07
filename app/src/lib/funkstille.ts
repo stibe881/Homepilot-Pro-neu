@@ -15,6 +15,9 @@
 /** Integrationen, bei denen «still» nicht «taub» heisst. */
 export const FUNK_INTEGRATIONEN = ['overkiz'];
 
+/** Integrationen, deren Geräte ausgeschaltet vom Netz verschwinden. */
+export const SCHLAEFER = ['androidtv', 'playstation'];
+
 export function offlineSatz(
   entity: { integration: string; commands: string[]; state?: Record<string, unknown> },
   zuletzt: string | null,
@@ -25,6 +28,16 @@ export function offlineSatz(
   // die Kachel, was fehlt und wo man es behebt.
   if (entity.state?.paired === false) {
     return 'nicht gekoppelt · Einstellungen → Verbindungen';
+  }
+  // Ein Beamer oder eine Konsole, die schweigt, ist fast immer bloss aus
+  // (Punkt 768). Gemeldet: «Der Beamer und die PlayStation sind nicht
+  // erreichbar, obwohl beide nur im Standby sind.» Ausgeschaltet ist ein
+  // XGIMI nicht im Netz, und eine PS5 antwortet im Ruhemodus nicht
+  // immer - «Einschalten» klopft trotzdem (Bluetooth-Wecker, Weckpaket).
+  // «Nicht erreichbar» hielt davon ab, es zu versuchen.
+  if (SCHLAEFER.includes(entity.integration) && entity.commands.includes('turn_on')) {
+    const ruhe = 'aus oder im Ruhezustand';
+    return zuletzt ? `${ruhe} · zuletzt ${zuletzt}` : ruhe;
   }
   const funk =
     FUNK_INTEGRATIONEN.includes(entity.integration) && entity.commands.length > 0;

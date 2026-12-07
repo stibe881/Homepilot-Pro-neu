@@ -4,6 +4,7 @@
  * Herausgelöst aus AutomationsScreen.tsx (Punkt 21 der Werkbank).
  */
 import { Ionicons } from '@expo/vector-icons';
+import { SzenenSymbol } from '../../components/SzenenSymbol';
 import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 
@@ -83,6 +84,11 @@ export const SCENE_ICONS = [
   'happy-outline',
   'people-outline',
   'restaurant-outline',
+  // Fürs Spielen (Punkt 769). Das Nintendo-Zeichen kommt aus einem
+  // zweiten Zeichensatz - siehe lib/szenensymbol.ts.
+  'game-controller-outline',
+  'logo-playstation',
+  'mdi:nintendo-switch',
 ];
 
 /** Geräte-Checkliste statt Zeilen mit Dropdown: antippen nimmt ein Gerät in
@@ -956,8 +962,8 @@ export function SceneEditor({
                 accessibilityState={{ selected: draft.icon === icon }}
                 style={[styles.choice, draft.icon === icon && styles.choiceActive]}
               >
-                <Ionicons
-                  name={icon as keyof typeof Ionicons.glyphMap}
+                <SzenenSymbol
+                  icon={icon}
                   size={18}
                   color={draft.icon === icon ? colors.surfaceStrong : colors.inkSoft}
                 />

@@ -163,6 +163,56 @@ def parse_scenes(
     return scenes
 
 
+def bereich_lampen(
+    bereiche: dict[str, Any] | None,
+    name: str,
+    dienste: dict[str, Any] | None = None,
+    geraete: dict[str, Any] | None = None,
+) -> list[str] | None:
+    """Die Lampen eines Entertainment-Bereichs (rein, testbar) - None, wenn es ihn nicht gibt.
+
+    Eine Sync Box spielt nicht in einem Zimmer, sondern in einem
+    Entertainment-Bereich der Bridge, und der ist eine eigene Auswahl:
+    die Leisten hinter der Leinwand ja, die Spots an der Decke nein.
+    «Alle anderen Lichter aus» (Punkt 769) braucht genau diese Grenze.
+
+    ``bereiche`` ist die Antwort auf ``entertainment_configuration``.
+    Die Lampen stehen dort als ``light_services``; fehlt die Liste (die
+    Bridge führt sie als veraltet), geht der Weg über die Plätze des
+    Bereichs: Entertainment-Dienst → Gerät → dessen Lampe (``dienste``,
+    ``geraete``).
+    """
+    gesucht = name.strip().casefold()
+    for bereich in (bereiche or {}).get("data") or []:
+        if str((bereich.get("metadata") or {}).get("name") or "").strip().casefold() != gesucht:
+            continue
+        lampen = [
+            str(eintrag.get("rid"))
+            for eintrag in bereich.get("light_services") or []
+            if isinstance(eintrag, dict) and eintrag.get("rtype") == "light" and eintrag.get("rid")
+        ]
+        if lampen:
+            return lampen
+        besitzer = {
+            str(dienst.get("id")): str((dienst.get("owner") or {}).get("rid") or "")
+            for dienst in (dienste or {}).get("data") or []
+        }
+        lampe_von: dict[str, list[str]] = {}
+        for geraet in (geraete or {}).get("data") or []:
+            lampe_von[str(geraet.get("id"))] = [
+                str(dienst.get("rid"))
+                for dienst in geraet.get("services") or []
+                if isinstance(dienst, dict) and dienst.get("rtype") == "light" and dienst.get("rid")
+            ]
+        for platz in (bereich.get("locations") or {}).get("service_locations") or []:
+            dienst_id = str(((platz or {}).get("service") or {}).get("rid") or "")
+            for lampe in lampe_von.get(besitzer.get(dienst_id, ""), []):
+                if lampe not in lampen:
+                    lampen.append(lampe)
+        return lampen
+    return None
+
+
 def matching_room(hue_room: str | None, known: list[str]) -> str | None:
     """Der Raum des Hubs zu diesem Hue-Raum – oder keiner (rein, testbar).
 
@@ -442,6 +492,25 @@ class HueIntegration(Integration):
             ):
                 await self.hub.registry.remove(entity.id)
         self.log.info("Hue: %d Szenen gefunden", len(scenes))
+
+    async def bereich_lampen(self, name: str) -> list[str] | None:
+        """Die Kennungen der Lampen eines Entertainment-Bereichs - None, wenn unbekannt.
+
+        Unbekannt heisst beides: Die Bridge kennt keinen Bereich dieses
+        Namens, oder sie antwortet gerade nicht. Wer fragt, muss mit
+        beidem leben können.
+        """
+        try:
+            bereiche = await self._get("entertainment_configuration")
+            lampen = bereich_lampen(bereiche, name)
+            if lampen == []:
+                lampen = bereich_lampen(
+                    bereiche, name, await self._get("entertainment"), await self._get("device")
+                )
+        except Exception as err:
+            self.log.info("Hue: Entertainment-Bereich «%s» nicht lesbar: %s", name, err)
+            return None
+        return None if lampen is None else [self.entity_id(lampe) for lampe in lampen]
 
     def scenes(self) -> list[str]:
         """Namen der Bridge-Szenen – für die Auswahl in der App."""

@@ -822,7 +822,33 @@ class Beamerdienst:
         except HomePilotError:
             return False
 
-    async def _aufwecken(self, name: str) -> None:
+    def wecken_fuer(self, host: str, anlass: str) -> bool | None:
+        """Jemand will das Gerät unter ``host`` einschalten - ist es der Beamer?
+
+        Gemeldet (Punkt 768): «Beamer Büro: Fernseher nicht erreichbar –
+        ist er am Strom und im selben Netz?», am Beamer im Standby. Seine
+        Kachel gehört der Android-TV-Integration, und die kennt nur die
+        Power-Taste über das Netz - an einem Gerät, das ausgeschaltet gar
+        nicht im Netz ist. Der Wecker, der ihn wirklich einschaltet, hing
+        nur am Start einer Szene und an «ein Gerät ging an». Jetzt fragt
+        die Kachel hier nach.
+
+        ``None``: nicht der Beamer. ``False``: der Beamer, aber ohne
+        Wecker. ``True``: Das Wecken läuft (im Hintergrund, wie bei
+        `_auf_zustand`; wie es ausging, steht in den Beamer-Einstellungen).
+        """
+        einst = self.einstellungen()
+        if not host or einst["host"] != host:
+            return None
+        if not einst["weck_adresse"]:
+            return False
+        for task in (self._hochfahren_task, self._weck_task):
+            if task is not None and not task.done():
+                return True
+        self._weck_task = asyncio.create_task(self._aufwecken("", anlass))
+        return True
+
+    async def _aufwecken(self, name: str, anlass: str = "") -> None:
         """Den Beamer wecken, weil ein Gerät anging - und festhalten, wie es ausging.
 
         Zuerst nachsehen, ob er schon läuft: Dann wird nichts gesendet.
@@ -833,21 +859,21 @@ class Beamerdienst:
         einst = self.einstellungen()
         try:
             if await self._erreichbar():
-                self._weck_merken(beamer.weck_geraet_satz(name, "lief"))
+                self._weck_merken(beamer.weck_geraet_satz(name, "lief", anlass=anlass))
                 return
             if not einst["weck_adresse"]:
-                self._weck_merken(beamer.weck_geraet_satz(name, "ohne"))
+                self._weck_merken(beamer.weck_geraet_satz(name, "ohne", anlass=anlass))
                 return
             beginn = time.monotonic()
             zuletzt = beginn
             fehler = await self._wecksignal(einst)
             while True:
                 if await self._erreichbar():
-                    self._weck_merken(beamer.weck_geraet_satz(name, "geweckt"))
+                    self._weck_merken(beamer.weck_geraet_satz(name, "geweckt", anlass=anlass))
                     return
                 jetzt = time.monotonic()
                 if jetzt - beginn >= beamer.WECK_GERAETE_FRIST:
-                    self._weck_merken(beamer.weck_geraet_satz(name, "stumm", fehler))
+                    self._weck_merken(beamer.weck_geraet_satz(name, "stumm", fehler, anlass=anlass))
                     return
                 if jetzt - zuletzt >= WECK_NOCHMAL:
                     zuletzt = jetzt

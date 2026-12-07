@@ -963,3 +963,52 @@ async def test_the_display_s_figures_reach_the_app_without_waking_the_wall(diens
     # Ohne verbundene Anzeige sind es Zahlen von gestern.
     dienst.anzeigen = 0
     assert dienst.sicht()["anzeige_stand"] is None
+
+
+# ── «Einschalten» an der Kachel des Beamers (Punkt 768) ─────────────────
+
+
+async def test_switching_the_projector_tile_on_calls_the_bluetooth_waker(mit_konsole, hub):
+    """Gemeldet: «Beamer Büro: Fernseher nicht erreichbar – ist er am Strom
+    und im selben Netz?», am Beamer im Standby. Die Kachel gehört der
+    Android-TV-Integration, und die erreicht ein ausgeschaltetes Gerät
+    nicht; der Wecker schon."""
+    from homepilot.integrations.androidtv import AndroidTvIntegration
+
+    dienst = mit_konsole
+    dienst.pappe.aus = True
+    tv = AndroidTvIntegration(hub, {})
+    tv._geraete["androidtv.192_168_1_80"] = {"host": "192.168.1.80"}
+    kachel = Entity(
+        id="androidtv.192_168_1_80", kind=EntityKind.MEDIA_PLAYER, name="Beamer Büro",
+        integration="androidtv", state={"state": "off"}, commands=["turn_on"],
+    )
+    await tv.handle_command(kachel, "turn_on", {})
+    await asyncio.sleep(0.02)
+    assert dienst.gerufen and set(dienst.gerufen) == {WECKER}
+    dienst.pappe.aus = False
+    await dienst._weck_task
+    assert dienst.sicht()["weck_zuletzt"]["text"] == "«Beamer Büro» sollte angehen - der Beamer ist geweckt."
+
+
+async def test_without_a_waker_the_projector_tile_says_what_is_missing(dienst, hub):
+    from homepilot.integrations.androidtv import NICHT_ERREICHBAR, AndroidTvIntegration
+
+    tv = AndroidTvIntegration(hub, {})
+    tv._geraete["androidtv.192_168_1_80"] = {"host": "192.168.1.80"}
+    tv._geraete["androidtv.192_168_1_81"] = {"host": "192.168.1.81"}
+
+    def kachel(host: str) -> Entity:
+        return Entity(
+            id=f"androidtv.{host.replace('.', '_')}", kind=EntityKind.MEDIA_PLAYER, name="Gerät",
+            integration="androidtv", state={"state": "off"}, commands=["turn_on"],
+        )
+
+    with pytest.raises(ConnectionError) as ohne:
+        await tv.handle_command(kachel("192.168.1.80"), "turn_on", {})
+    assert str(ohne.value) == beamer.OHNE_WECKER
+    # Ein gewöhnlicher Fernseher bleibt bei seiner Absage - für ihn gibt
+    # es keinen Wecker.
+    with pytest.raises(ConnectionError) as fernseher:
+        await tv.handle_command(kachel("192.168.1.81"), "turn_on", {})
+    assert str(fernseher.value) == NICHT_ERREICHBAR

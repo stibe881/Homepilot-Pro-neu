@@ -214,29 +214,43 @@ def geht_an(alt: Any, neu: Any) -> bool:
     return nachher in _LAEUFT and vorher not in _LAEUFT
 
 
-def weck_geraet_satz(name: str, ergebnis: str, wecker_fehler: str = "") -> str:
+def weck_geraet_satz(name: str, ergebnis: str, wecker_fehler: str = "", anlass: str = "") -> str:
     """Was nach «Gerät ging an» mit dem Beamer geschah (rein, testbar).
 
     `ergebnis`: ``lief`` (er war schon an), ``geweckt``, ``stumm`` (kam
     nicht) oder ``ohne`` (kein Wecker eingetragen). Der Satz steht in den
     Beamer-Einstellungen - sonst wüsste niemand, ob der Hub das
-    Einschalten überhaupt bemerkt hat.
+    Einschalten überhaupt bemerkt hat. `anlass` ersetzt den Satzanfang,
+    wenn kein Gerät anging, sondern jemand den Beamer selbst einschalten
+    wollte (Punkt 768).
     """
+    kopf = anlass or f"{name} ging an"
     if ergebnis == "lief":
-        return f"{name} ging an - der Beamer lief schon."
+        return f"{kopf} - der Beamer lief schon."
     if ergebnis == "geweckt":
-        return f"{name} ging an - der Beamer ist geweckt."
+        return f"{kopf} - der Beamer ist geweckt."
     if ergebnis == "ohne":
         return (
-            f"{name} ging an - aber es ist kein Bluetooth-Wecker eingetragen, "
+            f"{kopf} - aber es ist kein Bluetooth-Wecker eingetragen, "
             "und anders lässt sich der Beamer nicht einschalten."
         )
     if wecker_fehler:
-        return f"{name} ging an - der Bluetooth-Wecker antwortet nicht ({wecker_fehler})."
+        return f"{kopf} - der Bluetooth-Wecker antwortet nicht ({wecker_fehler})."
     return (
-        f"{name} ging an - der Wecker hat gesendet, der Beamer kam nicht. "
+        f"{kopf} - der Wecker hat gesendet, der Beamer kam nicht. "
         "Steht der Wecker nah genug, und ist die Fernbedienung angelernt?"
     )
+
+
+#: Was «Einschalten» an der Kachel eines Beamers antwortet, für den kein
+#: Wecker eingetragen ist (Punkt 768). Der Satz sagt, warum es nicht geht
+#: und wo man es ändert - «ist er am Strom und im selben Netz?» schickte
+#: jemanden zum Stecker, an dem nichts fehlte.
+OHNE_WECKER = (
+    "Der Beamer ist ausgeschaltet und dann nicht im Netz – er hört nur auf das "
+    "Bluetooth-Signal seiner Fernbedienung. Mit einem Bluetooth-Wecker schaltet ihn "
+    "der Hub ein: Beamer → «Beamer einrichten» → «Adresse eines Bluetooth-Weckers»."
+)
 
 
 def wecker_probe_satz() -> str:

@@ -41,8 +41,17 @@ Systemseite nennt das Extra unter «Was fehlt».
 
 Der Konsole in der Fritzbox (oder wo auch immer) eine feste Adresse
 geben; der Hub spricht sie über die IP an. Nach dem Hub-Start steht die
-Kachel da - «nicht erreichbar», falls die Konsole ganz aus ist (nicht
-Ruhemodus), sonst mit Zustand.
+Kachel da - «aus oder im Ruhezustand», falls die Konsole nicht
+antwortet, sonst mit Zustand.
+
+Damit sie sich aus dem Ruhemodus wecken lässt, müssen an der Konsole
+unter Einstellungen → System → Energie sparen → «Im Ruhemodus verfügbare
+Funktionen» beide Schalter an sein: «Mit dem Internet verbunden bleiben»
+und «Einschalten der PS5 aus dem Netzwerk aktivieren». Der Hub klopft
+auch an eine Konsole, die schweigt (gezielt und als Rundruf, Punkt 768)
+- eine PS5 im Ruhemodus antwortet nach ein paar Stunden oft nicht mehr
+auf die Statusfrage. Rührt sie sich danach nicht, sagt die Absage genau
+das.
 
 **2. Die PSN-Anmeldung** - in der App unter Einstellungen → Verbindungen,
 Abschnitt «PlayStation», «Mit PSN anmelden». Es öffnet sich die

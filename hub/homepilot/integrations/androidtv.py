@@ -39,6 +39,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from ..core import beamer
 from ..core.entity import Entity, EntityKind
 from ..core.errors import ConfigError
 from ..core.integration import Integration
@@ -1009,9 +1010,15 @@ class AndroidTvIntegration(Integration):
                     command,
                 )
                 return
+            if gekoppelt and command in ("turn_on", "toggle") and self._wecker(entity):
+                return
             raise ConnectionError(absage(gekoppelt))
         if command == "toggle":
             command = "turn_off" if entity.state.get("state") == "on" else "turn_on"
+        if command == "turn_on" and leitung_offen(remote) is False and self._wecker(entity):
+            # Die Fernbedienung gibt es noch, ihre Leitung nicht mehr -
+            # der Beamer ist seit dem letzten Abend aus.
+            return
         if command in ("turn_on", "turn_off"):
             # Es gibt nur eine Power-Taste; nichts tun, wenn der Zustand schon stimmt.
             if (command == "turn_on") != bool(remote.is_on):
@@ -1032,6 +1039,29 @@ class AndroidTvIntegration(Integration):
             await self._set_sleep(entity.id, data.get("minutes"))
             return
         self._taste(entity.id, remote, KEYMAP[command])
+
+    def _wecker(self, entity: Entity) -> bool:
+        """Ein Gerät einschalten, das der Hub über das Netz nicht erreicht.
+
+        Ein Fernseher im Standby bleibt im Netz und hört auf die
+        Power-Taste. Ein Beamer nicht: Ausgeschaltet ist der XGIMI vom
+        Netz, und nur sein Bluetooth-Wecker holt ihn zurück - den führt
+        der Beamerdienst (Punkt 753). Ist dieses Gerät der dort
+        eingetragene Beamer, geht «Einschalten» an ihn (Punkt 768).
+        ``False`` heisst: kein Beamer, es bleibt bei der üblichen Absage.
+        """
+        geraet = self._geraete.get(entity.id) or {}
+        dienst = getattr(self.hub, "beamer", None)
+        fragen = getattr(dienst, "wecken_fuer", None)
+        if not callable(fragen):
+            return False
+        antwort = fragen(str(geraet.get("host") or ""), f"«{entity.label}» sollte angehen")
+        if antwort is None:
+            return False
+        if antwort is False:
+            raise ConnectionError(beamer.OHNE_WECKER)
+        self.log.info("%s ist aus - der Bluetooth-Wecker des Beamers ist angestossen", entity.label)
+        return True
 
     def _taste(self, entity_id: str, remote: Any, key: str) -> None:
         # Erst nachsehen, ob die Leitung steht: Eine Taste in eine

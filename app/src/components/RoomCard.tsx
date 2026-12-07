@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { SzenenSymbol } from './SzenenSymbol';
 import { LinearGradient } from 'expo-linear-gradient';
 import React, { useMemo, useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -264,8 +265,9 @@ export function RoomCard({
         }
         style={({ pressed }) => [styles.szene, aktiv && styles.szeneAn, pressed && { opacity: 0.6 }]}
       >
-        <Ionicons
-          name={(scene.icon as keyof typeof Ionicons.glyphMap) || 'sparkles'}
+        <SzenenSymbol
+          icon={scene.icon}
+          ersatz="sparkles"
           size={12}
           color="#FFFFFF"
         />

@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { SzenenSymbol } from './SzenenSymbol';
 import React, { useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
@@ -99,8 +100,8 @@ export function TagesZeile({
           hitSlop={{ top: 5, bottom: 5 }}
           style={({ pressed }) => [styles.griff, pressed && { opacity: 0.5 }]}
         >
-          <Ionicons
-            name={szenenGriff.icon as keyof typeof Ionicons.glyphMap}
+          <SzenenSymbol
+            icon={szenenGriff.icon}
             size={15}
             color={colors.accent}
           />

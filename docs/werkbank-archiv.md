@@ -9470,3 +9470,84 @@ Bild zeigte.
   ist es etwas Drittes.
 
 Stellen: `hub/homepilot/integrations/androidtv.py`, `hub/tests/test_androidtv_kopplung.py`, `app/src/lib/funkstille.ts`
+
+### 768. «Einschalten» klopft auch an ein Gerät, das schweigt – Beamer und PlayStation ✓ erledigt
+
+(766 und 767 sind auf einem anderen Zweig vergeben - Jarvis und Google
+Home -, deshalb geht es hier mit 768 weiter.)
+
+Gemeldet: «Der Beamer und die PlayStation sind nicht erreichbar, obwohl
+beide nur im Standby sind.» Beim Einschalten: «Beamer Büro: Fernseher
+nicht erreichbar – ist er am Strom und im selben Netz?» und
+«PlayStation 5: PlayStation nicht erreichbar – ist sie am Strom und im
+selben Netz?» Beide am Strom, im Netz, im Standby.
+
+- **Die Ursache, beide Male dieselbe:** Der Hub versuchte das
+  Einschalten gar nicht erst, weil das Gerät auf seine Statusfrage nicht
+  antwortete. Einschalten ist aber genau der Befehl für ein Gerät, das
+  nicht antwortet.
+- **Beamer:** Seine Kachel gehört der Android-TV-Integration, und die
+  kennt nur die Power-Taste über das Netz - an einem XGIMI, der
+  ausgeschaltet nicht im Netz ist (Punkt 753). Der Bluetooth-Wecker,
+  der ihn wirklich einschaltet, hing nur am Start einer Beamer-Szene
+  und an «ein Gerät ging an». Jetzt fragt die Kachel beim Beamerdienst
+  nach (`wecken_fuer` in `core/beamerdienst.py`, `_wecker` in
+  `integrations/androidtv.py`): Ist das Gerät der dort eingetragene
+  Beamer, stösst «Einschalten» den Wecker an. Ohne eingetragenen Wecker
+  sagt die Absage, was fehlt und wo man es einträgt.
+- **PlayStation:** Das Weckpaket geht jetzt auch an eine stille Konsole
+  hinaus - gezielt und als Rundruf ans Hausnetz, weil eine PS5 im
+  Ruhemodus nach ein paar Stunden oft nicht einmal mehr ihre Adresse
+  bestätigt und ein gezieltes Paket den Hub dann gar nicht verlässt.
+  Danach wartet der Hub acht Sekunden auf ein Lebenszeichen; bleibt es
+  aus, nennt die Absage die zwei Schalter an der Konsole, ohne die sie
+  im Ruhemodus nicht aufs Netz hört. Auch die Statusfrage geht im
+  zweiten Anlauf als Rundruf hinaus, und nach einem Neustart des Hubs
+  kennt er den Weckschlüssel der einzigen registrierten Konsole, bevor
+  sie das erste Mal geantwortet hat.
+- **Die Kachel:** «aus oder im Ruhezustand» statt «nicht erreichbar»
+  bei Fernseher, Beamer und Konsole (`offlineSatz` in
+  `lib/funkstille.ts`) - der alte Satz hielt davon ab, es zu versuchen.
+- **Nicht am Gerät bestätigt:** dass die PS5 im Haus auf den Rundruf
+  antwortet. Zeigt die Kachel nach dem Update weiter «aus oder im
+  Ruhezustand» und kommt beim Einschalten «Weckpaket gesendet, aber die
+  PlayStation antwortet nicht», fehlen an der Konsole die beiden
+  Schalter unter Energie sparen → «Im Ruhemodus verfügbare Funktionen».
+
+Stellen: `hub/homepilot/integrations/playstation.py`, `hub/homepilot/integrations/androidtv.py`, `hub/homepilot/core/beamerdienst.py`, `hub/homepilot/core/beamer.py`, `hub/tests/test_playstation.py`, `hub/tests/test_beamerdienst.py`, `app/src/lib/funkstille.ts`
+
+### 769. Drei Abläufe fürs Büro: «PS zocken», «Switch zocken», «Kino Büro» ✓ erledigt
+
+Der Wunsch: je ein Knopf im Büro, der den Beamer und die Konsole
+einschaltet, das Lichtspiel der Hue Sync Box startet (Eingang
+Playstation oder Nintendo-Switch, Modus Game oder Video), alle Lichter
+ausschaltet, die nicht über die Sync Box laufen, und die Google-Box
+ausschaltet - «PS zocken» mit dem PlayStation-Zeichen, «Switch zocken»
+mit dem von Nintendo.
+
+- **Gebaut:** Der Hub legt die drei Szenen beim Start einmal selbst an
+  (`core/spielszenen.py`), weil er genauer weiss als eine Geräteliste,
+  welche Lampen «über die Sync laufen»: Das steht im
+  Entertainment-Bereich der Hue Bridge (`bereich_lampen` in
+  `integrations/hue.py`). Danach sind es gewöhnliche Szenen - in der
+  App zu ändern und zu löschen, und gelöscht bleiben sie gelöscht.
+- **Die Schritte:** übriges Licht aus, Google-Box aus, Beamer ein (über
+  den Wecker, Punkt 768), PlayStation ein, zuletzt die Sync Box mit
+  Eingang und Modus in einem Befehl. Der Eingang wird am Namen
+  gefunden, den er in der Hue-Sync-App trägt.
+- **Das Nintendo-Zeichen:** Die Ionicons haben keines. Ein Szenensymbol
+  mit «mdi:» davor kommt aus den MaterialCommunityIcons
+  (`lib/szenensymbol.ts`, `components/SzenenSymbol.tsx`); im
+  Szenen-Editor stehen Controller, PlayStation und Nintendo jetzt zur
+  Wahl.
+- **Was nicht geht:** die Nintendo Switch einschalten. Sie hat kein
+  Netz, an das man klopfen könnte; «Switch zocken» stellt alles um sie
+  herum, die Konsole weckt der Controller.
+- **Nicht am Gerät bestätigt:** ob die Sync Box das Lichtspiel
+  annimmt, bevor die Konsole ein Bild liefert, und ob die Bridge die
+  Lampenliste des Bereichs so herausgibt wie erwartet. Antwortet sie
+  nicht, schaltet der Ablauf nur die Lampen ohne Farbe aus (die Spots) -
+  im Log steht dann eine Warnung, und die Szene lässt sich in der App
+  nachbessern.
+
+Stellen: `hub/homepilot/core/spielszenen.py`, `hub/homepilot/integrations/hue.py`, `hub/homepilot/core/hub.py`, `hub/tests/test_spielszenen.py`, `app/src/lib/szenensymbol.ts`, `app/src/components/SzenenSymbol.tsx`, `app/src/screens/automations/szenen-editor.tsx`

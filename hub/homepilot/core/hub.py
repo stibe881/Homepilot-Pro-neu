@@ -52,6 +52,7 @@ from . import (
     pushruhe,
     pushverlauf,
     raumbilder,
+    spielszenen,
     stromrueckkehr,
     watchrules,
 )
@@ -253,6 +254,13 @@ class Hub:
         if not any(entry.get("integration") == "brand" for entry in integrations):
             integrations.append({"integration": "brand"})
         await self.integrations.setup_all(integrations)
+        # Die drei Abläufe fürs Büro - einmal, und erst hier, weil sie
+        # die Geräte kennen müssen (Punkt 769). Ein Fehler dabei darf den
+        # Start nicht aufhalten.
+        try:
+            await spielszenen.einrichten(self)
+        except Exception:
+            log.exception("Die Abläufe fürs Büro liessen sich nicht anlegen")
         self.scenes.load(self.config.scenes, self.data.get("scenes"))
         await self.automations.start(
             self.config.automations, self.data.get("automations")
