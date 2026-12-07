@@ -196,6 +196,34 @@ class EntityRegistry:
             },
         )
 
+    async def set_name(self, entity_id: str, name: str) -> None:
+        """Das Gerät heisst bei seiner Integration jetzt anders - und die App muss es erfahren.
+
+        Gemeldet aus dem Haus: In der Hue-App eine Szene von
+        «Konzentrieren» in «Arbeiten» umbenannt, «in HomePilot wird aber
+        immer noch Konzentrieren angezeigt». Der Name kam nur beim
+        Anlegen mit; danach blieb er, bis jemand das Gerät löschte. Den
+        selbst vergebenen Namen (`label`) berührt das nicht - wer in
+        HomePilot umbenannt hat, behält seinen.
+
+        Meldet über ``state_changed`` wie ``set_commands``.
+        """
+        entity = self._entities.get(entity_id)
+        name = str(name or "").strip()
+        if entity is None or not name or entity.name == name:
+            return
+        entity.name = name
+        await self.bus.publish(
+            "state_changed",
+            {
+                "entity_id": entity_id,
+                "old_state": dict(entity.state),
+                "new_state": dict(entity.state),
+                "entity": entity.as_dict(),
+                "source": current_source(),
+            },
+        )
+
     async def set_room(self, entity_id: str, rooms: list[str] | str | None) -> None:
         """Ändert die Raumzuordnung einer Entität und meldet es der App.
 

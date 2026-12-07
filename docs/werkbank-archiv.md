@@ -9649,3 +9649,16 @@ Stellen: `hub/homepilot/integrations/hue.py`, `hub/tests/test_hue_bruecken.py`, 
   die Adresse annimmt - der Satz in den Beamer-Einstellungen sagt es.
 
 Stellen: `hub/homepilot/core/beamerdienst.py` (`_aufwecken`, `_nach_wecken`), `hub/homepilot/core/beamer.py` (`nach_wecken_lesen`), `app/src/screens/beamer/einstellungen.tsx`
+
+### 773. In der Hue-App umbenannt, hier noch der alte Name
+
+- **Gemeldet:** An der neuen Bridge eine Szene «Konzentrieren»
+  angelegt und in «Arbeiten» umbenannt - «in HomePilot wird aber immer
+  noch Konzentrieren angezeigt».
+- **Warum:** Der Name einer Szene oder Lampe kam nur beim Anlegen mit.
+  Danach blieb er, bis das Gerät gelöscht wurde.
+- **Gebaut:** `set_name` in der Registry; die Hue-Anbindung gleicht den
+  Namen bei jedem Abgleich mit der Bridge ab (Szenen und Lampen). Der
+  in HomePilot selbst vergebene Name bleibt unberührt.
+
+Stellen: `hub/homepilot/core/registry.py` (`set_name`), `hub/homepilot/integrations/hue.py`, `hub/tests/test_hue_szenen.py`

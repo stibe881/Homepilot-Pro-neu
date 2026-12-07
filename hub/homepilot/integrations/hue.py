@@ -562,6 +562,8 @@ class HueIntegration(Integration):
                     room=matching_room(scene.room, bekannt),
                 )
             else:
+                # In der Hue-App umbenannt: Der Knopf heisst hier gleich.
+                await self.hub.registry.set_name(entity_id, scene.name)
                 await self.hub.registry.update_state(entity_id, zustand, available=True)
         # In der Hue-App gelöschte Szenen verschwinden auch hier: Ein
         # Knopf, hinter dem nichts mehr liegt, ist schlimmer als keiner.
@@ -703,8 +705,14 @@ class HueIntegration(Integration):
                 state=changes or {"state": "off"},
                 commands=commands,
             )
-        elif changes:
-            await self.hub.registry.update_state(entity_id, changes, available=True)
+        else:
+            # Auch eine Lampe kann in der Hue-App einen neuen Namen
+            # bekommen - er steht in jeder vollen Meldung der Bridge.
+            neuer_name = (light.get("metadata") or {}).get("name")
+            if neuer_name:
+                await self.hub.registry.set_name(entity_id, str(neuer_name))
+            if changes:
+                await self.hub.registry.update_state(entity_id, changes, available=True)
 
     async def _event_loop(self, bruecke: dict[str, Any]) -> None:
         """SSE-Eventstream der Bridge – liefert Änderungen praktisch sofort."""
