@@ -9649,3 +9649,36 @@ Stellen: `hub/homepilot/integrations/hue.py`, `hub/tests/test_hue_bruecken.py`, 
   die Adresse annimmt - der Satz in den Beamer-Einstellungen sagt es.
 
 Stellen: `hub/homepilot/core/beamerdienst.py` (`_aufwecken`, `_nach_wecken`), `hub/homepilot/core/beamer.py` (`nach_wecken_lesen`), `app/src/screens/beamer/einstellungen.tsx`
+
+### 773. Der Name sagt, was es ist – «K2 Plus» ist ein Drucker, «Monitore» sind keine Lampe ✓ erledigt
+
+Gemeldet mit Bild: zwei Kacheln mit Glühbirne, «K2 Plus – Licht» und
+«Monitore – Licht». «Bei der Karte K2 Plus soll man besser erkennen,
+dass der Drucker gemeint ist (Creality K2 Plus) und nicht, dass es ein
+Licht ist. Bei Monitore soll man besser erkennen, dass Monitore gemeint
+sind.»
+
+Die Wahl «Was ist das?» gab es dafür schon (Punkt 757) - für genau
+diesen Drucker gebaut. Nur muss sie jemand finden und für jedes Gerät
+einzeln treffen, und «Bildschirm» stand nicht einmal zur Wahl.
+
+- **Der Hub schliesst aus dem Namen**, solange niemand etwas gewählt
+  hat (`art_aus_name`, `art_bestimmen` in `core/geraeteart.py`): «K2
+  Plus», «Drucker», «Bambu» … wird zum Drucker, «Monitor(e)» und
+  «Bildschirm» zum Bildschirm, dazu Ventilator und Ladegerät. Wie bei
+  der Wahl ändert sich die Art selbst: kein Licht mehr, also weder
+  Glühbirne noch Lichtschein, und bei «alle Lichter aus» geht es nicht
+  mit aus. Es zählt der Name, den das Gerät in der App trägt;
+  umbenennen wirkt sofort.
+- **Eine kurze Liste, mit Absicht.** Lampen heissen oft wie ihr Zimmer.
+  Steht im Namen «Licht», «Lampe», «Raum», «Keller» …, wird nicht
+  geraten - ein falsch geratener Schalter bliebe bei «alle Lichter aus»
+  an.
+- **Neu zur Wahl: «Bildschirm»**, mit eigenem Symbol.
+- **Eine Wahl gilt immer.** «Licht» für eine Lampe, die jemand
+  «Monitore» genannt hat, und auch «Wie gemeldet»: Das ist jetzt ein
+  eigener Wert (`gemeldet`), sonst käme das Geratene zurück. Im Blatt
+  steht bei einer geratenen Art «Aus dem Namen geschlossen. Stimmt es
+  nicht, wähl hier das Richtige.» (`device_art_guessed`).
+
+Stellen: `hub/homepilot/core/geraeteart.py`, `hub/homepilot/core/registry.py`, `hub/homepilot/core/entity.py`, `hub/homepilot/core/hub.py`, `hub/tests/test_registry.py`, `app/src/lib/geraeteart.ts`, `app/src/components/entity/anpassen.tsx`
