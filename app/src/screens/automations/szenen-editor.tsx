@@ -699,6 +699,30 @@ export function SceneDevices({
               </Unterfrage>
             ) : null}
 
+            {/* Tastenfolge der PlayStation (Punkt 776): Der Hub wartet,
+                bis die Konsole läuft, und drückt dann diese Tasten -
+                der einzige Weg zu einer App, weil die Konsole keinen
+                Befehl «öffne Plex» kennt. */}
+            {action.command === 'key_sequence' ? (
+              <Unterfrage label="Welche Tasten, der Reihe nach?">
+                <TextInput
+                  style={styles.input}
+                  value={action.keys ?? ''}
+                  onChangeText={(keys) => setField(entity.id, { keys })}
+                  placeholder="z.B. ps warten:2 r1 rechts rechts kreuz"
+                  placeholderTextColor={colors.inkFaint}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  maxLength={300}
+                />
+                <Text style={styles.unterfrageHinweis}>
+                  Tasten: hoch, runter, links, rechts, kreuz, kreis, dreieck, quadrat, ps,
+                  options, l1, r1 · Pause: warten:2 (Sekunden). Die Konsole wird vorher
+                  von selbst abgewartet.
+                </Text>
+              </Unterfrage>
+            ) : null}
+
             {action.command === 'set_position' ? (
               <Unterfrage label="Wie weit?">
                 <Choice

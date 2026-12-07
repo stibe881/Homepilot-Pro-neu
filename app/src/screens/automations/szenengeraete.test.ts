@@ -229,6 +229,14 @@ describe('Lautsprecher in einer Szene', () => {
     // Ohne play_url (z.B. ein Fernseher ohne Cast) gibt es den Chip nicht.
     expect(schluessel(box(['turn_on', 'turn_off', 'play', 'pause']))).not.toContain('announce');
   });
+
+  it('bietet die Tastenfolge nur an, wo der Hub sie kennt', () => {
+    // Punkt 776: Die PlayStation startet keine App auf Zuruf - der Weg
+    // zu Plex ist eine Folge von Tasten. Ein Fernseher ohne den Befehl
+    // bekäme sonst ein Textfeld, das nichts tut.
+    expect(schluessel(box(['turn_on', 'turn_off', 'key_sequence']))).toContain('key_sequence');
+    expect(schluessel(box(['turn_on', 'turn_off']))).not.toContain('key_sequence');
+  });
 });
 
 describe('playlistsVon und appsVon', () => {

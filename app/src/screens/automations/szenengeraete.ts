@@ -147,6 +147,13 @@ export function baseCommandOptions(entity: Entity): { key: string; label: string
     if (kann('play_url')) {
       options.push({ key: 'announce', label: 'Durchsage' });
     }
+    // Die PlayStation startet keine App auf Zuruf - es gibt dafür keinen
+    // Befehl. Was bleibt, ist der Weg der Hand: eine Folge von Tasten,
+    // die der Hub nach dem Aufwachen drückt (Punkt 776, «Kino Büro soll
+    // Plex öffnen»).
+    if (kann('key_sequence')) {
+      options.push({ key: 'key_sequence', label: 'Tastenfolge' });
+    }
     return options;
   }
   if (entity.kind === 'scene') {

@@ -165,6 +165,9 @@ export interface SceneActionDraft {
   shuffle?: boolean;
   /** Der gesprochene Text, wenn das Kommando 'announce' ist. */
   text?: string;
+  /** Die Tasten, wenn das Kommando 'key_sequence' ist - Wörter mit
+   *  Leerschlag dazwischen, etwa «ps warten:2 r1 rechts kreuz». */
+  keys?: string;
   /** Die Wartezeit in Sekunden, wenn das Kommando 'wait' ist. */
   seconds?: number;
   /** Hue Sync Box: der Eingang (`input1` … `input4`). Bei «ein» eine
@@ -276,6 +279,8 @@ export function sceneActionsToDraft(
       device?: string;
       shuffle?: boolean;
       text?: string;
+      /** Tastenfolge der PlayStation (key_sequence). */
+      keys?: string;
       seconds?: number;
       input?: string;
       mode?: string;
@@ -325,6 +330,7 @@ export function sceneActionsToDraft(
       transition: action.data?.transition,
       color: action.command === 'set_color' ? String(action.data?.color ?? '') : undefined,
       text: action.data?.text,
+      keys: action.data?.keys,
       syncInput: action.data?.input,
       syncMode: action.data?.mode,
     });

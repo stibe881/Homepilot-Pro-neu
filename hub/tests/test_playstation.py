@@ -131,7 +131,7 @@ def test_tasten_und_aliasse():
 
 def test_jedes_kommando_des_vertrags_ist_eine_taste_oder_ein_schalter():
     for command in COMMANDS:
-        if command in ("turn_on", "turn_off", "toggle"):
+        if command in ("turn_on", "turn_off", "toggle", "key_sequence"):
             continue
         assert taste(command), command
 
@@ -492,3 +492,52 @@ def test_die_leerlaufdauer_kommt_aus_der_konfiguration():
     assert leerlauf_dauer("45") == 45.0
     assert leerlauf_dauer(-5) == 0.0
 
+
+
+# ── Tastenfolge: «Kino Büro» soll Plex öffnen ────────────────────────────
+
+
+def test_eine_tastenfolge_wird_aus_text_gelesen():
+    from homepilot.integrations.playstation import tastenfolge
+
+    assert tastenfolge("ps warten:2 r1 rechts, RECHTS kreuz") == [
+        ("taste", "PS"), ("pause", 2.0), ("taste", "R1"),
+        ("taste", "RIGHT"), ("taste", "RIGHT"), ("taste", "CROSS"),
+    ]
+    # Die Befehlsnamen der Kachel gehen genauso, und eine Pause hat einen Deckel.
+    assert tastenfolge("dpad_down ok wait:999") == [("taste", "DOWN"), ("taste", "CROSS"), ("pause", 30.0)]
+
+
+def test_ein_tippfehler_in_der_tastenfolge_drueckt_nichts():
+    from homepilot.integrations.playstation import tastenfolge
+
+    for unsinn in ("", "ps rechtz kreuz", "warten:bald", " ".join(["ok"] * 41)):
+        with pytest.raises(ValueError):
+            tastenfolge(unsinn)
+
+
+async def test_die_tastenfolge_wartet_bis_die_konsole_laeuft(hub, tmp_path, monkeypatch):
+    """In einem Ablauf steht sie gleich hinter «einschalten» - die Konsole
+    fährt dann erst hoch, und Tasten in den Ruhemodus gingen ins Leere."""
+    integration, _ = await aufbau(hub, tmp_path, monkeypatch)
+    integration._folge_tempo = 0.002
+    gedrueckt: list[str] = []
+
+    async def taste_merken(entity, name):
+        gedrueckt.append(name)
+
+    integration._taste = taste_merken
+    kachel = hub.registry.get("playstation.10_0_0_60")
+    await integration.handle_command(kachel, "key_sequence", {"keys": "r1 rechts kreuz"})
+    await asyncio.sleep(0.01)
+    assert gedrueckt == []
+    await hub.registry.update_state("playstation.10_0_0_60", {"state": "on"}, available=True)
+    for _ in range(50):
+        await asyncio.sleep(0.01)
+        if len(gedrueckt) == 3:
+            break
+    assert gedrueckt == ["R1", "RIGHT", "CROSS"]
+    # Ein Tippfehler fällt sofort auf, nicht erst im Hintergrund.
+    with pytest.raises(ValueError):
+        await integration.handle_command(kachel, "key_sequence", {"keys": "rechtz"})
+    await integration.teardown()
