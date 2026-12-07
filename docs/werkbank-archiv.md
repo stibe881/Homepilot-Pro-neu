@@ -9682,3 +9682,39 @@ einzeln treffen, und «Bildschirm» stand nicht einmal zur Wahl.
   nicht, wähl hier das Richtige.» (`device_art_guessed`).
 
 Stellen: `hub/homepilot/core/geraeteart.py`, `hub/homepilot/core/registry.py`, `hub/homepilot/core/entity.py`, `hub/homepilot/core/hub.py`, `hub/tests/test_registry.py`, `app/src/lib/geraeteart.ts`, `app/src/components/entity/anpassen.tsx`
+
+### 774. Im Hintergrund ruht die Live-Verbindung – das Telefon rechnet nicht mehr in der Hosentasche ✓ erledigt
+
+Gemeldet: «Weshalb braucht HomePilot seit dem letzten oder vorletzten
+Update auf iOS so viel Akku?»
+
+- **Gefunden, im Code:** Die Takte der App schweigen im Hintergrund
+  seit langem (`hooks/useTakt.ts`), die Live-Verbindung zum Hub aber
+  nicht - `useHub` verband beim Zurückkommen neu, schloss beim Weggehen
+  jedoch nie. Für sich wäre das harmlos, weil iOS eine App im
+  Hintergrund einfriert. Diese hier meldet aber den Standort («ich bin
+  zuhause»), und solange das läuft, friert iOS sie **nicht** ein. In der
+  Hosentasche nahm sie also jede Meldung jedes Geräts entgegen, rechnete
+  einen Bildschirm neu, den niemand sah, und klopfte nach jedem Neustart
+  des Hubs alle paar Sekunden wieder an, bis er zurück war. Startete iOS
+  die App nur für eine Standortmeldung, verband sie sich dabei ebenfalls.
+- **Warum gerade jetzt:** nicht gemessen, aber es passt. In den Tagen
+  davor kamen Geräte dazu, die viel melden (Sync Box, PlayStation,
+  Beamer), die Kacheln wurden aufwendiger zu zeichnen (Punkt 761), und
+  der Hub startete an einem Abend ein Dutzend Mal neu. Der Fehler
+  selbst ist älter; teurer geworden ist, was er kostet.
+- **Gebaut:** Liegt die App im Hintergrund, schliesst sie die
+  Verbindung und öffnet sie nicht von selbst wieder (`verbindungRuht` in
+  `lib/verbindungsstand.ts`, ausgeführt in `hooks/useHub.ts`). Beim
+  Öffnen verbindet sie neu; die erste Antwort des Hubs ist der ganze
+  Stand. Nur «background», nicht «inactive» - wer die Mitteilungen
+  herunterzieht, ist gleich wieder da. Und nicht im Browser.
+- **Was dadurch nicht fehlt:** Push-Nachrichten und die Karten auf dem
+  Sperrbildschirm schickt der Hub über Apple, der Standort geht über
+  eine eigene Anfrage. Nichts davon lief über diese Verbindung.
+- **Nicht am Telefon gemessen.** Ob das der ganze Mehrverbrauch war,
+  zeigt die Akku-Übersicht von iOS ein, zwei Tage nach dem Update:
+  «Hintergrundaktivität» bei HomePilot sollte deutlich sinken. Bleibt
+  sie hoch, ist der Standort selbst der nächste Verdächtige.
+
+Stellen: `app/src/hooks/useHub.ts`, `app/src/lib/verbindungsstand.ts`, `app/src/hooks/useHubHintergrund.test.tsx`
