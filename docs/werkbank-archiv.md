@@ -9640,7 +9640,12 @@ Stellen: `hub/homepilot/integrations/hue.py`, `hub/tests/test_hue_bruecken.py`, 
   Vorgabe ist die Taste «HDMI 1» (`input keyevent 243`); eine leere
   Liste stellt es ab. Nur nach dem Wecken über Kachel oder Gerät, nicht
   beim Start einer Beamer-Szene - die zeigt die eigene Anzeige.
-- **Nicht im Haus geprüft:** Ob der Halo+ die Taste annimmt. Wenn
-  nicht, gehört der passende Befehl ins Feld.
+- **Die Taste nahm der Halo+ nicht** («es wechselt immer noch nicht
+  auf die PlayStation»). Seither fragt der Hub den Beamer selbst nach
+  seinem HDMI-Eingang (`dumpsys tv_input`, Vorgabe `hdmi`) und lässt
+  dessen Adresse öffnen; die Taste bleibt als Notbehelf. Was geschah,
+  steht hinter dem Satz vom letzten Wecken.
+- **Nicht im Haus geprüft:** Ob der Halo+ seinen Eingang so nennt und
+  die Adresse annimmt - der Satz in den Beamer-Einstellungen sagt es.
 
 Stellen: `hub/homepilot/core/beamerdienst.py` (`_aufwecken`, `_nach_wecken`), `hub/homepilot/core/beamer.py` (`nach_wecken_lesen`), `app/src/screens/beamer/einstellungen.tsx`

@@ -39,6 +39,8 @@ class Pappbeamer:
         self.global_: dict[str, str] = {}
         #: Was `dumpsys hdmi_control` antwortet.
         self.cec_dump = ""
+        #: Was `dumpsys tv_input` antwortet.
+        self.eingaenge = ""
 
     async def shell(self, befehl: str) -> str:
         if self.aus:
@@ -53,6 +55,8 @@ class Pappbeamer:
             )
         if befehl.startswith("dumpsys hdmi_control"):
             return self.cec_dump
+        if befehl == "dumpsys tv_input":
+            return self.eingaenge
         return self.fokus if befehl.startswith("dumpsys") else ""
 
     async def schliessen(self) -> None:
@@ -220,7 +224,7 @@ async def test_the_playstation_switching_on_wakes_the_projector_through_the_blue
     assert dienst.gerufen and set(dienst.gerufen) == {WECKER}
     dienst.pappe.aus = False
     await dienst._weck_task
-    assert dienst.sicht()["weck_zuletzt"]["text"] == "PlayStation ging an - der Beamer ist geweckt."
+    assert dienst.sicht()["weck_zuletzt"]["text"].startswith("PlayStation ging an - der Beamer ist geweckt.")
     # Keine Szene gestartet: Wer spielen will, will kein Kaminfeuer.
     assert dienst.sicht()["zustand"]["aktiv"] is False
 
@@ -989,10 +993,30 @@ async def test_switching_the_projector_tile_on_calls_the_bluetooth_waker(mit_kon
     assert dienst.gerufen and set(dienst.gerufen) == {WECKER}
     dienst.pappe.aus = False
     await dienst._weck_task
-    assert dienst.sicht()["weck_zuletzt"]["text"] == "«Beamer Büro» sollte angehen - der Beamer ist geweckt."
-    # Gemeldet: «Ich muss noch manuell auf HDMI wechseln.» Der geweckte
-    # Beamer bekommt die Taste «HDMI 1», solange nichts anderes eingetragen ist.
+    assert dienst.sicht()["weck_zuletzt"]["text"].startswith("«Beamer Büro» sollte angehen - der Beamer ist geweckt.")
+    # Nennt der Beamer keinen HDMI-Eingang, bleibt die Taste «HDMI 1» -
+    # und der Satz sagt, dass es nur ein Versuch war.
     assert dienst.pappe.befehle[-1] == "input keyevent 243"
+    assert dienst.sicht()["weck_zuletzt"]["text"].endswith("versucht ist die Taste «HDMI 1».")
+
+
+async def test_after_waking_the_hub_asks_the_projector_for_its_hdmi_input(mit_konsole, hub):
+    """Gemeldet: «Es wechselt immer noch nicht auf die PlayStation.» Die
+    Taste «HDMI 1» nahm der Halo+ nicht; welcher Eingang es ist, weiss
+    nur er selbst."""
+    dienst = mit_konsole
+    dienst.pappe.eingaenge = (
+        "  com.google.android.videos/.tv.TvInputService: {info: TvInputInfo{id=x}, state: 0}\n"
+        "  com.mediatek.tvinput/.hdmi.HDMIInputService/HW5: {info: TvInputInfo{"
+        "id=com.mediatek.tvinput/.hdmi.HDMIInputService/HW5}, state: 0}\n"
+    )
+    assert dienst.wecken_fuer("192.168.1.80", "«Beamer» sollte angehen") is True
+    await dienst._weck_task
+    assert dienst.pappe.befehle[-1] == (
+        "am start -a android.intent.action.VIEW -d content://android.media.tv/passthrough/"
+        "com.mediatek.tvinput%2F.hdmi.HDMIInputService%2FHW5 -f 0x10000000"
+    )
+    assert dienst.sicht()["weck_zuletzt"]["text"].endswith("Auf HDMI gestellt (HW5).")
 
 
 async def test_the_tile_sends_the_wake_signal_before_it_looks_for_the_projector(mit_konsole, hub):
@@ -1024,6 +1048,7 @@ async def test_an_empty_list_switches_the_input_change_off(mit_konsole, hub):
     assert dienst.wecken_fuer("192.168.1.80", "«Beamer» sollte angehen") is True
     await dienst._weck_task
     assert "input keyevent 243" not in dienst.pappe.befehle
+    assert "dumpsys tv_input" not in dienst.pappe.befehle
 
 
 async def test_without_a_waker_the_projector_tile_says_what_is_missing(dienst, hub):

@@ -358,11 +358,30 @@ def test_the_waker_address_is_a_plain_http_address_or_nothing():
 def test_after_waking_the_projector_goes_to_hdmi_unless_someone_says_otherwise():
     lesen = beamer.nach_wecken_lesen
     # Nie eingestellt: die Vorgabe. Leer: ausdrücklich nichts.
-    assert lesen(None) == ["input keyevent 243"]
+    assert lesen(None) == ["hdmi"]
     assert lesen([]) == []
     assert lesen("# nichts\nam start -n x/.y") == ["am start -n x/.y"]
-    assert beamer.einstellungen_lesen({})["nach_wecken"] == ["input keyevent 243"]
+    # Die erste Vorgabe (die blosse Taste) hat niemand gewählt - sie wandert mit.
+    assert lesen(["input keyevent 243"]) == ["hdmi"]
+    assert beamer.einstellungen_lesen({})["nach_wecken"] == ["hdmi"]
     assert beamer.einstellungen_lesen({"nach_wecken": []})["nach_wecken"] == []
+
+
+def test_the_hdmi_inputs_come_from_the_projector_connected_ones_first():
+    auskunft = (
+        "  com.mediatek.tvinput/.hdmi.HDMIInputService/HW4: {info: TvInputInfo{"
+        "id=com.mediatek.tvinput/.hdmi.HDMIInputService/HW4}, state: 2}\n"
+        "  com.mediatek.tvinput/.hdmi.HDMIInputService/HW5: {info: TvInputInfo{"
+        "id=com.mediatek.tvinput/.hdmi.HDMIInputService/HW5}, state: 0}\n"
+        "  com.netflix.ninja/.TvInput: {info: x, state: 0}\n"
+    )
+    assert beamer.hdmi_eingaenge(auskunft) == [
+        "com.mediatek.tvinput/.hdmi.HDMIInputService/HW5",
+        "com.mediatek.tvinput/.hdmi.HDMIInputService/HW4",
+    ]
+    assert beamer.hdmi_eingaenge("") == []
+    assert beamer.hdmi_befehl("a.b/.hdmi.X/HW5").endswith("passthrough/a.b%2F.hdmi.X%2FHW5 -f 0x10000000")
+    assert "nicht stellen (Error: nix)" in beamer.hdmi_satz("", "Error: nix")
 
 
 def test_a_bare_waker_address_gets_its_scheme_and_the_button_of_the_template():
