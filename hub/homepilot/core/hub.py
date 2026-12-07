@@ -655,7 +655,9 @@ class Hub:
         if device_art is not UNSET:
             # Punkt 757: nur eine bekannte Art - alles andere heisst
             # «wie gemeldet» und fällt unten als leeres Feld heraus.
-            current["device_art"] = geraeteart.art_pruefen(device_art)
+            # «gemeldet» ist auch eine Wahl: so, wie die Integration es
+            # sagt, und ohne dass der Hub aus dem Namen schliesst.
+            current["device_art"] = geraeteart.wahl_pruefen(device_art)
         # Leere Felder entfernen, damit der Eintrag nicht anwächst.
         #
         # `scene_toggles` geht andersherum: Der Normalfall ist «ja»,

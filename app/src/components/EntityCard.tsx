@@ -1410,6 +1410,7 @@ export function EntityCard({
         <GeraeteartWahl
           visible={artWahl}
           current={entity.device_art}
+          geraten={entity.device_art_guessed}
           onClose={() => setArtWahl(false)}
           onSelect={(art) => {
             setArtWahl(false);
