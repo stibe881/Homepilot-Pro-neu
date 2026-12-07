@@ -166,7 +166,7 @@ gerade erst hinzugefügte Bibliothek im Container fehlt.
 
 Für diesen Fall liegt [`deploy/rebuild-hub.sh`](rebuild-hub.sh) bereit – es
 erledigt den kompletten Dreisatz (alten Container/Abbild entfernen, frisch
-klonen, ohne Cache neu bauen) in einem Aufruf, statt die Einzelbefehle jedes
+klonen, neu bauen) in einem Aufruf, statt die Einzelbefehle jedes
 Mal von Hand zu tippen.
 
 **Einmalige Einrichtung** auf dem Docker-Host:

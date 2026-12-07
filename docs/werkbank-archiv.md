@@ -9551,3 +9551,42 @@ mit dem von Nintendo.
   nachbessern.
 
 Stellen: `hub/homepilot/core/spielszenen.py`, `hub/homepilot/integrations/hue.py`, `hub/homepilot/core/hub.py`, `hub/tests/test_spielszenen.py`, `app/src/lib/szenensymbol.ts`, `app/src/components/SzenenSymbol.tsx`, `app/src/screens/automations/szenen-editor.tsx`
+
+### 770. Ein Update baut nur noch neu, was sich geändert hat ✓ erledigt
+
+Gemeldet: «Es dauert sehr lange, wenn ich auf den Update-Knopf klicke,
+bis es fertig ist.»
+
+- **Die Ursache:** Jeder Lauf installierte alles neu. Das Hub-Abbild
+  entstand mit `--no-cache` (ffmpeg, tesseract, ein Compiler und
+  sämtliche Python-Pakete), und in beiden Bau-Rezepten stand der Code
+  vor der Installation - jede geänderte Zeile machte die teure Schicht
+  ungültig. Bei der App kam dazu, dass das Skript in jedem Lauf
+  Build-Nummer und Commit in die `app.json` schreibt: `npm ci` lief
+  also ausnahmslos immer.
+- **Gebaut:** Im `hub/Dockerfile` kommen zuerst die Pakete (gegen ein
+  leeres Platzhalter-Paket aufgelöst), zuletzt der Code. Das Rezept für
+  die App-Abhängigkeiten kopiert erst `package.json` und
+  `package-lock.json`, installiert, und holt dann den Rest. Das
+  `--no-cache` ist weg; `HOMEPILOT_NO_CACHE=1` in der Zugangsdatei
+  bringt es für einen Lauf zurück.
+- **Damit nichts veraltet:** Systempakete und Python-Pakete entstehen
+  einmal im Monat frisch (`PAKETE_STAND`), yt-dlp einmal am Tag
+  (`YTDLP_STAND`) - «ein Update holt die neuste Fassung» bleibt wahr.
+- **Der Platz:** Der Bau-Zwischenspeicher wird jetzt gebraucht statt
+  nur weggeräumt; sein Deckel steht bei 4 GB statt 2
+  (`HOMEPILOT_BAU_CACHE`).
+- **Gemessen wird ab jetzt:** Am Ende des Laufs steht «Dauer der
+  Schritte» - Code holen, App-Abhängigkeiten, OTA, Web-Fassung,
+  Hub-Abbild, App-Builds.
+- **Geprüft, aber nicht im Haus:** Das Hub-Abbild auf einem
+  Prüfrechner dreimal gebaut - frisch 84 s, unverändert 0 s, mit einer
+  geänderten Codezeile 8 s, und der neue Code steckte darin. Das Rezept
+  der App ist nicht probegebaut. Wie viel es auf `docker01` ausmacht,
+  sagt die Liste der Zeiten nach dem zweiten Lauf (das Skript frischt
+  sich erst selbst auf, und der erste Bau legt die Schichten an).
+- **Offen:** Web-Fassung und OTA bündeln die App je einmal, und ein
+  Update, das nur den Hub berührt, baut die App trotzdem. Ob sich das
+  lohnt, zeigen die Zeiten.
+
+Stellen: `hub/Dockerfile`, `deploy/rebuild-hub.sh`, `hub/tests/test_abbild_schichten.py`

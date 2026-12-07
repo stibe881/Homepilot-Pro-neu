@@ -235,6 +235,15 @@ Integrationen (`*-token.json`), `hub/config.yaml`, `hub/secrets.env` und
 `deploy/rebuild-hub.sh` auf, das frisch klont, den Hub baut, die
 Web-Fassung erzeugt und auf Wunsch den iOS-Build bei EAS anstösst.
 
+Der Bau verwendet Schichten wieder (Punkt 770): Im `hub/Dockerfile`
+und im Rezept für die App-Abhängigkeiten (`app_abbild` in
+`rebuild-hub.sh`) stehen die Pakete **vor** dem Code. Wer dort eine
+COPY-Zeile nach oben schiebt, macht jedes Update wieder minutenlang -
+`hub/tests/test_abbild_schichten.py` hält die Reihenfolge fest. Am Ende
+jedes Laufs steht «Dauer der Schritte»; wer etwas beschleunigen will,
+liest zuerst dort. `HOMEPILOT_NO_CACHE=1` in der Zugangsdatei baut
+einmal alles von Grund auf.
+
 Zwei Dinge, die dabei überraschen:
 
 - Das Skript **frischt sich selbst auf** – Änderungen daran greifen erst
