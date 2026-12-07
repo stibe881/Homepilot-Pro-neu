@@ -30,7 +30,7 @@ from __future__ import annotations
 import re
 import shlex
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from .verbindungen import gueltiger_host
 
@@ -236,16 +236,28 @@ def geht_an(alt: Any, neu: Any) -> bool:
     return nachher in _LAEUFT and vorher not in _LAEUFT
 
 
-#: Die Fernbedienungstaste «HDMI 1» (KEYCODE_TV_INPUT_HDMI_1) - was der
-#: Hub nach dem Wecken schickt, solange niemand etwas anderes eingetragen
-#: hat. Am Halo+ im Haus noch nicht ausprobiert; nimmt er die Taste nicht,
-#: gehört der passende Befehl ins Feld «Nach dem Einschalten».
-NACH_WECKEN_VORGABE = ["input keyevent 243"]
+#: Das Wort im Feld «Nach dem Einschalten», das kein ADB-Befehl ist,
+#: sondern ein Auftrag an den Hub: den HDMI-Eingang beim Beamer erfragen
+#: und dorthin schalten (`hdmi_eingaenge`, `hdmi_befehl`).
+HDMI_MARKE = "hdmi"
+
+#: Die Fernbedienungstaste «HDMI 1» (KEYCODE_TV_INPUT_HDMI_1) - der
+#: Notbehelf, wenn der Beamer keinen HDMI-Eingang nennt.
+HDMI_TASTE = "input keyevent 243"
+
+#: Was der Hub nach dem Wecken schickt, solange niemand etwas anderes
+#: eingetragen hat.
+NACH_WECKEN_VORGABE = [HDMI_MARKE]
 
 #: So lange nach der ersten Antwort wartet der Hub damit: Der Beamer
-#: antwortet über ADB, bevor seine Oberfläche steht, und eine Taste in
+#: antwortet über ADB, bevor seine Oberfläche steht, und ein Wechsel in
 #: den Startbildschirm hinein geht verloren.
 NACH_WECKEN_PAUSE = 6.0
+
+#: Womit der Hub die Eingänge erfragt.
+HDMI_FRAGE = "dumpsys tv_input"
+
+_HDMI_EINGANG = re.compile(r"[\w.]+/[\w.$]*hdmi[\w.$]*/HW\d+", re.IGNORECASE)
 
 
 def nach_wecken_lesen(roh: Any) -> list[str]:
@@ -257,10 +269,58 @@ def nach_wecken_lesen(roh: Any) -> list[str]:
     will das Bild der Konsole. ``None`` (nie eingestellt) ergibt die
     Vorgabe, eine **leere** Liste heisst «nichts schicken» - sonst liesse
     es sich nicht abstellen.
+
+    Die erste Vorgabe war die blosse Taste «HDMI 1»; der Halo+ im Haus
+    nahm sie nicht. Wer genau sie gespeichert hat, hat sie nie gewählt -
+    sie wird zur heutigen Vorgabe.
     """
     if roh is None:
         return list(NACH_WECKEN_VORGABE)
-    return befehle_lesen(roh)
+    befehle = befehle_lesen(roh)
+    return list(NACH_WECKEN_VORGABE) if befehle == [HDMI_TASTE] else befehle
+
+
+def hdmi_eingaenge(auskunft: str) -> list[str]:
+    """Die HDMI-Eingänge aus ``dumpsys tv_input``, angeschlossene zuerst (rein, testbar).
+
+    Die Taste «HDMI 1» zu raten ging am Halo+ nicht. Android TV führt
+    seine Eingänge aber selbst, mit Kennungen wie
+    ``com.mediatek.tvinput/.hdmi.HDMIInputService/HW5`` - welche Nummer
+    es ist, weiss nur das Gerät. ``state: 0`` hinter einer Kennung
+    heisst: Dort hängt etwas dran.
+    """
+    funde: list[str] = []
+    verbunden: list[str] = []
+    for zeile in str(auskunft or "").splitlines():
+        for kennung in _HDMI_EINGANG.findall(zeile):
+            if kennung not in funde:
+                funde.append(kennung)
+            if re.search(r"state:\s*0\b", zeile) and kennung not in verbunden:
+                verbunden.append(kennung)
+    return [*verbunden, *(k for k in funde if k not in verbunden)]
+
+
+def hdmi_befehl(eingang: str) -> str:
+    """Der ADB-Befehl, der auf diesen Eingang schaltet (rein, testbar).
+
+    Der übliche Weg auf Android TV: die Adresse des Eingangs ansehen
+    lassen - die Fernseh-App des Geräts nimmt sie und zeigt sein Bild.
+    """
+    adresse = "content://android.media.tv/passthrough/" + quote(eingang, safe="")
+    return f"am start -a android.intent.action.VIEW -d {adresse} -f 0x10000000"
+
+
+def hdmi_satz(eingang: str, fehler: str = "") -> str:
+    """Was nach dem Wechsel in den Beamer-Einstellungen steht (rein, testbar).
+
+    Ohne diesen Satz wüsste niemand, ob der Hub es versucht hat: Der
+    Beamer bleibt in seiner Oberfläche, und es gibt drei Gründe dafür.
+    """
+    if fehler:
+        return f"Auf HDMI liess er sich nicht stellen ({fehler[:160]})."
+    if not eingang:
+        return "Er nennt keinen HDMI-Eingang - versucht ist die Taste «HDMI 1»."
+    return f"Auf HDMI gestellt ({eingang.rsplit('/', 1)[-1]})."
 
 
 def weck_geraet_satz(name: str, ergebnis: str, wecker_fehler: str = "", anlass: str = "") -> str:

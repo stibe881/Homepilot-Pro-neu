@@ -905,17 +905,38 @@ class Beamerdienst:
 
         Nur hier, nicht beim Start einer Szene: Dort öffnet der Hub seine
         eigene Anzeige, und ein Wechsel auf HDMI nähme sie gleich wieder
-        weg. Ein Fehlschlag steht im Log und ändert nichts daran, dass
-        der Beamer läuft.
+        weg. Wie es ausging, kommt hinter den Satz vom Wecken - ein
+        Fehlschlag ändert nichts daran, dass der Beamer läuft.
         """
         if not einst["nach_wecken"]:
             return
         await asyncio.sleep(self._nach_wecken_pause)
+        notiz = ""
         try:
-            await self._befehle(einst["nach_wecken"])
+            for befehl in einst["nach_wecken"]:
+                if befehl.strip().lower() == beamer.HDMI_MARKE:
+                    notiz = await self._auf_hdmi()
+                else:
+                    await self._shell(befehl)
             log.info("Beamer: nach dem Wecken gesendet: %s", "; ".join(einst["nach_wecken"]))
         except HomePilotError as err:
             log.warning("Beamer: Befehle nach dem Wecken gingen nicht durch: %s", err)
+            notiz = beamer.hdmi_satz("", str(err) or type(err).__name__)
+        if notiz and self._weck_zuletzt:
+            self._weck_merken(f"{self._weck_zuletzt['text']} {notiz}")
+
+    async def _auf_hdmi(self) -> str:
+        """Den HDMI-Eingang erfragen und dorthin schalten. Antwort: der Satz dazu."""
+        eingaenge = beamer.hdmi_eingaenge(await self._shell(beamer.HDMI_FRAGE))
+        if not eingaenge:
+            await self._shell(beamer.HDMI_TASTE)
+            return beamer.hdmi_satz("")
+        antwort = await self._shell(beamer.hdmi_befehl(eingaenge[0]))
+        # `am start` meldet ein Scheitern im Text, nicht im Rückgabewert.
+        if "error" in antwort.lower():
+            await self._shell(beamer.HDMI_TASTE)
+            return beamer.hdmi_satz("", antwort.strip().splitlines()[-1])
+        return beamer.hdmi_satz(eingaenge[0])
 
     async def wecker_testen(self) -> dict[str, Any]:
         """Den Bluetooth-Wecker einmal anstossen - beim Einrichten.
