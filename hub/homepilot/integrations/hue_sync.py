@@ -307,11 +307,15 @@ def hinweis(zustand: dict[str, Any]) -> str:
                 "aufs Mal. Im Blatt dieser Box steht «Dort beenden, hier spielen»."
             )
         if isinstance(halter, list):
-            # Der Hub hat nachgesehen: Keine seiner Boxen ist es.
+            # Der Hub hat nachgesehen: Keine seiner Boxen ist es. Im Haus
+            # war es die Box im Wohnzimmer, die nie gekoppelt worden war -
+            # darum steht sie als erster Verdacht da, nicht die Hue-App.
             return (
                 "Die Hue Bridge ist belegt, aber keine der Sync Boxen im Hub spielt gerade - eine "
-                "Bridge führt nur eines aufs Mal. Dann hält etwas anderes sie besetzt: ein "
-                "Entertainment-Bereich in der Hue-App, ein Fernseher oder Hue Sync am Computer. Dort beenden."
+                "Bridge führt nur eines aufs Mal. Dann hält etwas anderes sie besetzt: am ehesten eine "
+                "zweite Sync Box, die hier noch nicht gekoppelt ist (Einstellungen → Verbindungen → "
+                "«Hue Sync Box» - danach kann der Hub sie nennen und dort beenden), sonst ein "
+                "Entertainment-Bereich in der Hue-App, ein Fernseher oder Hue Sync am Computer."
             )
         return (
             "Die Hue Bridge ist belegt - auf ihr läuft schon ein Lichtspiel (etwa das der anderen "

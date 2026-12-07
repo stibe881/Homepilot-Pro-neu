@@ -245,7 +245,9 @@ export function syncBelegt(
     return {
       text:
         'Die Hue Bridge ist belegt, aber keine der Sync Boxen hier spielt gerade. Etwas anderes hält sie ' +
-        'besetzt - ein Entertainment-Bereich in der Hue-App, ein Fernseher oder Hue Sync am Computer.',
+        'besetzt - am ehesten eine zweite Sync Box, die hier noch nicht gekoppelt ist (Einstellungen → ' +
+        'Verbindungen → «Hue Sync Box»), sonst ein Entertainment-Bereich in der Hue-App, ein Fernseher ' +
+        'oder Hue Sync am Computer.',
       uebernehmen: false,
     };
   }
