@@ -6,7 +6,7 @@ import { AppState } from 'react-native';
 import { onHubFehler } from '../api/client';
 import { Activity, CommandData, Entity, EntityState, Scene, ServerMessage, User } from '../api/types';
 import { failed, tapped, triggered } from '../lib/haptics';
-import { absageSatz, zurueckgesetzt } from '../lib/kachelstand';
+import { absageSatz, szenenAbsageSatz, zurueckgesetzt } from '../lib/kachelstand';
 import { UndoOffer, undoCommand, undoLabel } from '../lib/rueckgaengig';
 import { beruehrtSzene, szenenEntitaetenMenge } from '../lib/szenenabgleich';
 import {
@@ -789,10 +789,7 @@ export function useHub(url: string | null, token: string | null) {
         setTimeout(() => reloadScenes(), 1200);
         if (result.failed?.length) {
           failed();
-          setError(
-            `${result.failed.length} Gerät(e) haben nicht reagiert: ` +
-              result.failed.map((item: { entity_id: string }) => item.entity_id).join(', ')
-          );
+          setError(szenenAbsageSatz(result.failed, (id) => entitiesRef.current[id]?.name));
         }
       } catch (err) {
         failed();

@@ -108,3 +108,26 @@ export function absageSatz(name: string | null | undefined, grund: string | null
   const warum = grund?.trim();
   return warum ? `${wer}: ${warum}` : `${wer} antwortet nicht`;
 }
+
+/**
+ * Was nach einer Szene dasteht, bei der Geräte nicht mitgemacht haben
+ * (rein, testbar).
+ *
+ * Gemeldet nach «PS zocken»: «Weder Beamer noch PlayStation schalten
+ * sich ein.» Die App zeigte dazu nur «3 Gerät(e) haben nicht reagiert:
+ * androidtv.10_10_1_70, …» - Kennungen statt Namen, und den Grund, den
+ * der Hub je Gerät mitschickt, warf sie weg. Genau der Grund ist aber
+ * die Antwort: «Weckpaket gesendet, aber die PlayStation antwortet
+ * nicht …» sagt, was zu tun ist; eine Kennung sagt nichts.
+ */
+export function szenenAbsageSatz(
+  fehlschlaege: { entity_id?: string | null; error?: string | null }[],
+  nameVon: (entityId: string) => string | null | undefined,
+): string {
+  return fehlschlaege
+    .map((eintrag) => {
+      const kennung = eintrag.entity_id ?? '';
+      return absageSatz(nameVon(kennung) || kennung, eintrag.error);
+    })
+    .join(' · ');
+}
