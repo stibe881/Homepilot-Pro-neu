@@ -135,12 +135,34 @@ def befehle_lesen(roh: Any) -> list[str]:
 WECK_GEDULD = 10.0
 
 
+#: Der Knopf, den die Vorlage `deploy/esphome/xgimi-wecker.yaml` anlegt.
+WECK_PFAD = "/button/wecken/press"
+
+
 def weck_adresse_lesen(roh: Any) -> str:
-    """Die Adresse des Weckers - nur ``http(s)://…`` ohne Leerraum (rein, testbar)."""
+    """Die Adresse des Weckers, ergänzt um das, was fehlt (rein, testbar).
+
+    Gemeldet aus dem Haus: Der Wecker war gebaut und eingetragen, sein
+    Taster schaltete den Beamer ein - der Hub tat es nicht. Wer nur
+    «192.168.1.90» eintrug, hatte danach ein leeres Feld (die Adresse fiel
+    still durch), und wer «http://192.168.1.90» eintrug, liess den Hub die
+    Startseite des Weckers aufrufen statt seines Knopfs. Beides sieht für
+    den, der es eintippt, richtig aus. Darum ergänzt der Hub: ohne
+    ``http://`` kommt es davor, ohne Pfad der Knopf der Vorlage dahinter.
+    Ein eigener Pfad bleibt, wie er ist.
+    """
     text = str(roh or "").strip()
-    if not re.fullmatch(r"https?://[^\s]{3,300}", text):
+    if not text or re.search(r"\s", text):
         return ""
-    return text
+    if "://" not in text:
+        text = f"http://{text}"
+    treffer = re.fullmatch(r"(https?://[A-Za-z0-9.\-]{1,253}(?::\d{1,5})?)(/[^\s]*)?", text)
+    if treffer is None:
+        return ""
+    stamm, pfad = treffer.group(1), treffer.group(2) or ""
+    if pfad in ("", "/"):
+        pfad = WECK_PFAD
+    return (stamm + pfad)[:300]
 
 
 def weck_hinweis(hat_wecker: bool, wecker_fehler: str = "") -> str:
