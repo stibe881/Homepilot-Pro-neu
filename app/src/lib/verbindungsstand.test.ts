@@ -10,6 +10,7 @@ import {
   verbindungsAnsage,
   verbindungsZusatz,
   wartezeit,
+  verbindungRuht,
 } from './verbindungsstand';
 
 describe('pongAusgeblieben', () => {
@@ -135,5 +136,25 @@ describe('verbindungsAnsage', () => {
 
   it('nimmt die Wartezahl mit', () => {
     expect(verbindungsAnsage('disconnected', 2)).toBe('getrennt · 2 wartet');
+  });
+});
+
+describe('die Live-Verbindung im Hintergrund', () => {
+  it('ruht auf dem Telefon, sobald die App im Hintergrund liegt', () => {
+    // Gemeldet: «Weshalb braucht HomePilot seit dem letzten Update so viel Akku?»
+    expect(verbindungRuht('background', 'ios')).toBe(true);
+    expect(verbindungRuht('background', 'android')).toBe(true);
+  });
+
+  it('bleibt, solange jemand hinsieht oder gleich wieder da ist', () => {
+    expect(verbindungRuht('active', 'ios')).toBe(false);
+    // Mitteilungen heruntergezogen, App-Umschalter offen: kein Hintergrund.
+    expect(verbindungRuht('inactive', 'ios')).toBe(false);
+    expect(verbindungRuht(null, 'ios')).toBe(false);
+  });
+
+  it('bleibt im Browser auch in einem Reiter im Hintergrund', () => {
+    // Dort soll die Klingel weiter gemeldet werden, und am Strom kostet es nichts.
+    expect(verbindungRuht('background', 'web')).toBe(false);
   });
 });

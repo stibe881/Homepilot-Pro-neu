@@ -9653,7 +9653,76 @@ Stellen: `hub/homepilot/integrations/hue.py`, `hub/tests/test_hue_bruecken.py`, 
 
 Stellen: `hub/homepilot/core/beamerdienst.py` (`_aufwecken`, `_nach_wecken`), `hub/homepilot/core/beamer.py` (`nach_wecken_lesen`), `app/src/screens/beamer/einstellungen.tsx`
 
-### 773. In der Hue-App umbenannt, hier noch der alte Name
+### 773. Der Name sagt, was es ist – «K2 Plus» ist ein Drucker, «Monitore» sind keine Lampe ✓ erledigt
+
+Gemeldet mit Bild: zwei Kacheln mit Glühbirne, «K2 Plus – Licht» und
+«Monitore – Licht». «Bei der Karte K2 Plus soll man besser erkennen,
+dass der Drucker gemeint ist (Creality K2 Plus) und nicht, dass es ein
+Licht ist. Bei Monitore soll man besser erkennen, dass Monitore gemeint
+sind.»
+
+Die Wahl «Was ist das?» gab es dafür schon (Punkt 757) - für genau
+diesen Drucker gebaut. Nur muss sie jemand finden und für jedes Gerät
+einzeln treffen, und «Bildschirm» stand nicht einmal zur Wahl.
+
+- **Der Hub schliesst aus dem Namen**, solange niemand etwas gewählt
+  hat (`art_aus_name`, `art_bestimmen` in `core/geraeteart.py`): «K2
+  Plus», «Drucker», «Bambu» … wird zum Drucker, «Monitor(e)» und
+  «Bildschirm» zum Bildschirm, dazu Ventilator und Ladegerät. Wie bei
+  der Wahl ändert sich die Art selbst: kein Licht mehr, also weder
+  Glühbirne noch Lichtschein, und bei «alle Lichter aus» geht es nicht
+  mit aus. Es zählt der Name, den das Gerät in der App trägt;
+  umbenennen wirkt sofort.
+- **Eine kurze Liste, mit Absicht.** Lampen heissen oft wie ihr Zimmer.
+  Steht im Namen «Licht», «Lampe», «Raum», «Keller» …, wird nicht
+  geraten - ein falsch geratener Schalter bliebe bei «alle Lichter aus»
+  an.
+- **Neu zur Wahl: «Bildschirm»**, mit eigenem Symbol.
+- **Eine Wahl gilt immer.** «Licht» für eine Lampe, die jemand
+  «Monitore» genannt hat, und auch «Wie gemeldet»: Das ist jetzt ein
+  eigener Wert (`gemeldet`), sonst käme das Geratene zurück. Im Blatt
+  steht bei einer geratenen Art «Aus dem Namen geschlossen. Stimmt es
+  nicht, wähl hier das Richtige.» (`device_art_guessed`).
+
+Stellen: `hub/homepilot/core/geraeteart.py`, `hub/homepilot/core/registry.py`, `hub/homepilot/core/entity.py`, `hub/homepilot/core/hub.py`, `hub/tests/test_registry.py`, `app/src/lib/geraeteart.ts`, `app/src/components/entity/anpassen.tsx`
+
+### 774. Im Hintergrund ruht die Live-Verbindung – das Telefon rechnet nicht mehr in der Hosentasche ✓ erledigt
+
+Gemeldet: «Weshalb braucht HomePilot seit dem letzten oder vorletzten
+Update auf iOS so viel Akku?»
+
+- **Gefunden, im Code:** Die Takte der App schweigen im Hintergrund
+  seit langem (`hooks/useTakt.ts`), die Live-Verbindung zum Hub aber
+  nicht - `useHub` verband beim Zurückkommen neu, schloss beim Weggehen
+  jedoch nie. Für sich wäre das harmlos, weil iOS eine App im
+  Hintergrund einfriert. Diese hier meldet aber den Standort («ich bin
+  zuhause»), und solange das läuft, friert iOS sie **nicht** ein. In der
+  Hosentasche nahm sie also jede Meldung jedes Geräts entgegen, rechnete
+  einen Bildschirm neu, den niemand sah, und klopfte nach jedem Neustart
+  des Hubs alle paar Sekunden wieder an, bis er zurück war. Startete iOS
+  die App nur für eine Standortmeldung, verband sie sich dabei ebenfalls.
+- **Warum gerade jetzt:** nicht gemessen, aber es passt. In den Tagen
+  davor kamen Geräte dazu, die viel melden (Sync Box, PlayStation,
+  Beamer), die Kacheln wurden aufwendiger zu zeichnen (Punkt 761), und
+  der Hub startete an einem Abend ein Dutzend Mal neu. Der Fehler
+  selbst ist älter; teurer geworden ist, was er kostet.
+- **Gebaut:** Liegt die App im Hintergrund, schliesst sie die
+  Verbindung und öffnet sie nicht von selbst wieder (`verbindungRuht` in
+  `lib/verbindungsstand.ts`, ausgeführt in `hooks/useHub.ts`). Beim
+  Öffnen verbindet sie neu; die erste Antwort des Hubs ist der ganze
+  Stand. Nur «background», nicht «inactive» - wer die Mitteilungen
+  herunterzieht, ist gleich wieder da. Und nicht im Browser.
+- **Was dadurch nicht fehlt:** Push-Nachrichten und die Karten auf dem
+  Sperrbildschirm schickt der Hub über Apple, der Standort geht über
+  eine eigene Anfrage. Nichts davon lief über diese Verbindung.
+- **Nicht am Telefon gemessen.** Ob das der ganze Mehrverbrauch war,
+  zeigt die Akku-Übersicht von iOS ein, zwei Tage nach dem Update:
+  «Hintergrundaktivität» bei HomePilot sollte deutlich sinken. Bleibt
+  sie hoch, ist der Standort selbst der nächste Verdächtige.
+
+Stellen: `app/src/hooks/useHub.ts`, `app/src/lib/verbindungsstand.ts`, `app/src/hooks/useHubHintergrund.test.tsx`
+
+### 775. In der Hue-App umbenannt, hier noch der alte Name
 
 - **Gemeldet:** An der neuen Bridge eine Szene «Konzentrieren»
   angelegt und in «Arbeiten» umbenannt - «in HomePilot wird aber immer

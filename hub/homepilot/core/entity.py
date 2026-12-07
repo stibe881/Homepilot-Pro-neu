@@ -184,6 +184,9 @@ class Entity:
     # gemeldet hat, bleibt in ``native_kind`` stehen - sonst gäbe es
     # keinen Weg zurück.
     device_art: str | None = None
+    #: Die Art stammt aus dem Namen, nicht aus einer Wahl - die App sagt
+    #: das im Blatt «Was ist das?», damit man es dort berichtigen kann.
+    device_art_guessed: bool = False
     native_kind: str | None = None
     # Kennung der Lampe, in der diese Entität aufgeht – gesetzt, wenn sie
     # Mitglied einer zusammengefassten Leuchte ist. Eine Deckenlampe mit
@@ -249,6 +252,7 @@ class Entity:
             "contact_kind": self.contact_kind,
             "battery_type": self.battery_type,
             "device_art": self.device_art,
+            "device_art_guessed": self.device_art_guessed,
             "native_kind": self.native_kind or self.kind,
             "combined_into": self.combined_into,
             "remote_scenes": list(self.remote_scenes),

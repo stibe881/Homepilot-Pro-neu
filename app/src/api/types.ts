@@ -98,6 +98,8 @@ export interface Entity {
    *  `native_kind` das, was die Integration gemeldet hat
    *  (lib/geraeteart.ts, GERAETEARTEN). */
   device_art?: string | null;
+  /** Die Art stammt aus dem Namen, nicht aus einer Wahl. */
+  device_art_guessed?: boolean;
   native_kind?: string;
   /** Kennung der Leuchte, in der dieses Licht aufgeht.
    *

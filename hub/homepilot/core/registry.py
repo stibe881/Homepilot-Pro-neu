@@ -47,6 +47,8 @@ class EntityRegistry:
         if self.combined_provider is not None:
             entity.combined_into = self.combined_provider(entity.id)
         if self.meta_provider is None:
+            # Auch ohne Angaben aus der App gilt, was der Name sagt.
+            self._art_anwenden(entity, {})
             return
         meta = self.meta_provider(entity.id) or {}
         entity.display_name = meta.get("name") or None
@@ -71,10 +73,13 @@ class EntityRegistry:
         """
         if entity.native_kind is None:
             entity.native_kind = entity.kind
-        art = geraeteart.art_pruefen(meta.get("device_art"))
-        if entity.native_kind not in geraeteart.WAEHLBAR:
-            art = None
+        # Ohne Wahl schliesst der Hub aus dem Namen («Monitore» ist kein
+        # Licht) - mit dem Namen, den das Gerät in der App trägt.
+        art, geraten = geraeteart.art_bestimmen(
+            entity.native_kind, meta.get("device_art"), entity.display_name or entity.name
+        )
         entity.device_art = art
+        entity.device_art_guessed = geraten
         entity.kind = geraeteart.wirksame_art(entity.native_kind, art)
 
     def _aus_protokoll(self, entity: Entity, state: dict[str, Any]) -> bool:

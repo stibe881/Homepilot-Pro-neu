@@ -321,3 +321,75 @@ async def test_device_art_is_ignored_for_unknown_words_and_other_kinds():
     # dieselben zwei Befehle.
     assert registry.get("demo.store").kind == EntityKind.COVER
     assert registry.get("demo.store").device_art is None
+
+
+# ── Aus dem Namen schliessen ───────────────────────────────────────────
+#
+# Gemeldet mit Bild: «K2 Plus – Licht» und «Monitore – Licht», beide mit
+# Glühbirne. Die Wahl «Was ist das?» gab es schon; nur traf sie niemand.
+
+
+def _geraet(kennung: str, name: str, kind: str = EntityKind.LIGHT) -> Entity:
+    return Entity(id=kennung, kind=kind, name=name, integration="demo", commands=["turn_on", "turn_off"])
+
+
+def test_the_name_says_what_a_device_is_where_it_is_unmistakable():
+    from homepilot.core import geraeteart
+
+    aus_name = geraeteart.art_aus_name
+    assert aus_name("K2 Plus") == "drucker"
+    assert aus_name("Creality K2 Plus") == "drucker"
+    assert aus_name("3D-Drucker Keller") is None  # «Keller»: könnte auch das Licht dort sein
+    assert aus_name("Drucker") == "drucker"
+    assert aus_name("Monitore") == "bildschirm"
+    assert aus_name("Bildschirm links") == "bildschirm"
+    assert aus_name("Ventilator") == "ventilator"
+    # Wer von Licht spricht, meint Licht - auch neben einem Monitor.
+    assert aus_name("Monitorlicht") is None
+    assert aus_name("Lampe Drucker") is None
+    # Und was nichts sagt, bleibt, wie es gemeldet ist.
+    for name in ("Büro", "Stehlampe", "Decke", "Heizungsraum", "", None):
+        assert aus_name(name) is None
+
+
+async def test_a_printer_and_the_monitors_reported_as_lights_stop_being_lights_by_their_names():
+    registry = EntityRegistry(EventBus())
+    await registry.add(_geraet("demo.k2", "K2 Plus"))
+    await registry.add(_geraet("demo.monitore", "Monitore"))
+    await registry.add(_geraet("demo.decke", "Decke"))
+
+    drucker, monitore, decke = (registry.get(k) for k in ("demo.k2", "demo.monitore", "demo.decke"))
+    assert (drucker.kind, drucker.device_art, drucker.device_art_guessed) == (EntityKind.SWITCH, "drucker", True)
+    assert (monitore.kind, monitore.device_art) == (EntityKind.SWITCH, "bildschirm")
+    assert monitore.as_dict()["device_art_guessed"] is True
+    # Was die Integration gemeldet hat, bleibt stehen.
+    assert drucker.native_kind == EntityKind.LIGHT
+    # Ein gewöhnliches Licht bleibt eines.
+    assert (decke.kind, decke.device_art, decke.device_art_guessed) == (EntityKind.LIGHT, None, False)
+
+
+async def test_a_choice_beats_the_name_also_the_choice_to_leave_it_as_reported():
+    registry = EntityRegistry(EventBus())
+    registry.meta_provider = {
+        # Eine Lampe hinter dem Monitor, die jemand «Monitore» genannt hat.
+        "demo.monitore": {"device_art": "licht"},
+        # «Wie gemeldet», ausdrücklich: kein Raten mehr.
+        "demo.k2": {"device_art": "gemeldet"},
+    }.get
+    await registry.add(_geraet("demo.monitore", "Monitore"))
+    await registry.add(_geraet("demo.k2", "K2 Plus"))
+
+    monitore, k2 = registry.get("demo.monitore"), registry.get("demo.k2")
+    assert (monitore.kind, monitore.device_art, monitore.device_art_guessed) == (EntityKind.LIGHT, "licht", False)
+    assert (k2.kind, k2.device_art, k2.device_art_guessed) == (EntityKind.LIGHT, None, False)
+
+
+async def test_the_name_given_in_the_app_counts_and_renaming_takes_effect_at_once():
+    registry = EntityRegistry(EventBus())
+    await registry.add(_geraet("demo.dose", "Steckdose 3", EntityKind.SWITCH))
+    assert registry.get("demo.dose").device_art is None
+
+    await registry.set_meta("demo.dose", {"name": "Monitore"})
+    dose = registry.get("demo.dose")
+    # Eine Steckdose bleibt ein Schalter - aber sie heisst jetzt, was daran hängt.
+    assert (dose.kind, dose.device_art, dose.device_art_guessed) == (EntityKind.SWITCH, "bildschirm", True)

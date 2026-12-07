@@ -182,3 +182,31 @@ export const PONG_FRIST_MS = 10000;
 export function pongAusgeblieben(pingAt: number, pongAt: number | null): boolean {
   return pongAt === null || pongAt < pingAt;
 }
+
+/**
+ * Soll die Live-Verbindung ruhen, weil niemand hinsieht? (rein, testbar)
+ *
+ * Gemeldet: «Weshalb braucht HomePilot seit dem letzten oder vorletzten
+ * Update auf iOS so viel Akku?» Die Takte der App schweigen im
+ * Hintergrund schon lange (hooks/useTakt.ts) - die Live-Verbindung
+ * nicht. Und weil die App für «ich bin zuhause» den Standort meldet,
+ * friert iOS sie im Hintergrund nicht ein: In der Hosentasche nahm sie
+ * weiter jede Meldung jedes Geräts entgegen, rechnete den Bildschirm
+ * neu, den niemand sah, und klopfte nach jedem Neustart des Hubs alle
+ * paar Sekunden wieder an. Je mehr Geräte der Hub führt und je öfter er
+ * neu startet, desto teurer wurde das.
+ *
+ * Im Hintergrund braucht die App die Verbindung nicht: Nachrichten und
+ * die Karten auf dem Sperrbildschirm schickt der Hub über Apple, der
+ * Standort geht über eine eigene Anfrage. Beim Zurückkommen verbindet
+ * sie neu, und die erste Antwort ist der ganze Stand.
+ *
+ * Nur «background», nicht «inactive»: Wer die Mitteilungen herunterzieht
+ * oder den App-Umschalter öffnet, ist gleich wieder da. Und nicht im
+ * Browser: Ein Reiter im Hintergrund soll die Klingel weiter melden,
+ * und am Strom kostet es nichts.
+ */
+export function verbindungRuht(appZustand: string | null | undefined, plattform: string): boolean {
+  return plattform !== 'web' && appZustand === 'background';
+}
+
