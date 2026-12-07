@@ -30,6 +30,7 @@ import { Abschnitt } from '../components/Abschnitt';
 import { Card } from '../components/Card';
 import { FernbedienungsSzenen } from '../components/FernbedienungsSzenen';
 import { GeraetAnlernen } from '../components/GeraetAnlernen';
+import { GoogleHomeKopplung } from '../components/GoogleHomeKopplung';
 import { PsKopplung } from '../components/PsKopplung';
 import { SyncBoxKopplung } from '../components/SyncBoxKopplung';
 import { TvKopplung } from '../components/TvKopplung';
@@ -336,6 +337,11 @@ export function VerbindungenScreen({
           statt mit curl und einem Neustart. Wie das Anlernen nur für
           die, die Konfiguration ändern dürfen. */}
       {darfDienste ? <SyncBoxKopplung settings={settings} /> : null}
+
+      {/* Google Home (Punkt 767): Der Lautsprecher versteht freie Sätze
+          und schaltet über HomePilot. Hier gibt es den Code, nach dem
+          die Google-Home-App beim Verknüpfen fragt. */}
+      {darfDienste ? <GoogleHomeKopplung settings={settings} /> : null}
 
       {darfDienste && dienste ? (
         <Abschnitt

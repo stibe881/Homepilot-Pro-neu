@@ -10,7 +10,7 @@ sucht.
 **Die Nummern bleiben, wo sie sind.** Nie umnummerieren, auch nicht bei
 Erledigtem oder Gestrichenem: Ein späterer «Punkt 273» zeigte sonst auf
 etwas anderes als gemeint. Neues bekommt die nächste freie Nummer -
-zurzeit **771** (766 und 767 liegen auf einem anderen Zweig). Ist ein Punkt gebaut, wandert er samt Begründung ins
+zurzeit **771**. Ist ein Punkt gebaut, wandert er samt Begründung ins
 Archiv; er wird nicht hier abgehakt. Dass jede Nummer genau einmal
 vorkommt, prüft `scripts/werkbank.py` (und mit ihr der Prüflauf).
 
@@ -845,3 +845,44 @@ HDMI-Kanäle wechseln usw.» Aufwand: mittel · Hub+App.
 - **Offen, weil nur an der Box zu klären:** ob die Übernahme an den
   echten Boxen so abläuft (wie schnell die Bridge wieder frei meldet),
   und ob «ohne Bild» dort so gemeldet wird, wie die Nachbildung annimmt.
+
+**766. Jarvis - ein Satz statt einer Befehlsliste.** Der Wunsch: «Hey
+Google, ich arbeite heute im Homeoffice» - das Arbeitslicht im Büro geht
+an, und das Haus fragt, ob es die Termine vorlesen soll. Ohne
+vordefinierte Sätze: «Die KI muss wissen, was ich will.»
+- **Gebaut - der Kopf im Hub:** Ein Sprachmodell (Anthropic) bekommt das
+  Haus als Werkzeug: Geräte, Szenen, Termine, Durchsage. Es handelt mit
+  den Rechten dessen, der spricht (jeder Aufruf geht durch dieselbe
+  Routen-Funktion wie ein Tipp auf die Kachel), schaltet Schlösser und
+  Alarmanlage nie, und eine Rückfrage hält das Gespräch drei Minuten
+  offen. Der Zugangsschlüssel liegt in `jarvis-token.json` neben der
+  Datendatei. Stellen: `hub/homepilot/core/jarvis.py`,
+  `core/jarvisdienst.py`, `api/routes/jarvis.py`.
+- **Offen - das Ohr:** Die Google-Lautsprecher geben ihr Mikrofon
+  niemandem heraus; ein fremder Dienst erfährt höchstens «Routine X
+  ausgelöst», nie den Satz. Freie Sätze brauchen deshalb ein eigenes
+  Mikrofon (ESP32 mit Weckwort, oder die App); die Google-Box bleibt die
+  Stimme. Welcher Weg, entscheidet der Besitzer - bis dahin hat Jarvis
+  keinen Eingang ausser der Route.
+- **Offen - die App:** Schlüssel und Gewohnheiten eintragen, ein Blatt
+  zum Sprechen. Und am echten Haus: Kein Satz ist je gegen das echte
+  Modell gelaufen - die Tests ersetzen es.
+
+**767. Google Home - der Lautsprecher schaltet über HomePilot.** «Es
+muss über die Google-Home-Speaker funktionieren», ohne vordefinierte
+Sätze. Den Satz gibt Google nicht heraus; aber seit Gemini auf den
+Lautsprechern läuft, versteht der Lautsprecher freie Sätze selbst und
+steuert, was in Google Home eingebunden ist. Also hängt sich der Hub dort
+ein wie ein Hersteller (Cloud-to-cloud).
+- **Gebaut:** `/oauth/authorize` (Zustimmung mit einem Kopplungscode aus
+  der App statt Passwort - die Seite steht offen im Internet),
+  `/oauth/token`, `/smarthome` mit SYNC, QUERY, EXECUTE, DISCONNECT.
+  Lichter, Steckdosen, Storen, Temperaturfühler und Szenen gehen an
+  Google, Schlösser und Alarmanlage nie. Google handelt als der
+  Benutzer, der verknüpft hat. Übersicht: `docs/google-home.md`.
+  Stellen: `hub/homepilot/core/googlehome.py`, `core/googlehomedienst.py`,
+  `api/routes/googlehome.py`, `api/googleseite.py`,
+  `app/src/components/GoogleHomeKopplung.tsx`, `app/src/lib/googlehome.ts`.
+- **Offen, weil nur mit Google zu klären:** die Verknüpfung in der
+  Google-Home-App, ob die Konsole die Felder so nennt wie in der
+  Anleitung, und was Gemini aus «ich bin heute im Homeoffice» macht.

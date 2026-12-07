@@ -22,6 +22,10 @@ Ohne Anmeldung erreichbar sind am Hub genau zwei Stellen:
 | `/api/health` | Ein Lebenszeichen, sonst nichts |
 | `/api/push/image/{token}` | Ein einzelnes Standbild bzw. der Alarm-Mitschnitt, unter einer zufälligen Adresse aus 32 Bytes, zehn Minuten gültig |
 
+Dazu kommen, **nur wenn Google Home eingerichtet ist** (`google-home.md`),
+drei Pfade für Google: `/oauth/authorize`, `/oauth/token` und `/smarthome`.
+Ohne die drei Angaben in der `secrets.env` antworten sie mit 404.
+
 Alles andere – Geräte schalten, Kameras live, Konfiguration, Benutzer –
 verlangt ein Token. Trotzdem: **Gib nur `/api/push/image/` frei.** Ein
 Türöffner hinter einem Passwort im offenen Internet ist etwas anderes als
