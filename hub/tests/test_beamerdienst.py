@@ -1046,6 +1046,45 @@ async def test_the_tile_sends_the_wake_signal_before_it_looks_for_the_projector(
     assert reihenfolge[:2] == ["signal", "nachsehen"]
 
 
+async def test_a_projector_that_dropped_off_the_network_is_woken_despite_an_open_line(mit_konsole, hub):
+    """Gemeldet: «Wenn der Beamer eine Zeit lang auf Standby ist, schaltet
+    er sich nicht mehr ein, wenn ich die Szene drücke.» Die Kachel hielt
+    ihre Leitung für offen und drückte nur die Power-Taste ins Leere."""
+    dienst = mit_konsole
+    signale: list[str] = []
+
+    async def wecker(adresse: str) -> None:
+        signale.append(adresse)
+
+    async def weg(einst) -> bool:
+        return False
+
+    dienst._wecker_rufen = wecker
+    dienst._im_netz = weg
+    assert dienst.wecken_fuer("192.168.1.80", "«Beamer» sollte angehen", sicher=False) is True
+    await dienst._weck_task
+    assert len(signale) >= 1
+
+
+async def test_a_running_projector_never_gets_the_wake_signal_on_a_mere_suspicion(mit_konsole, hub):
+    """Das Wecksignal ist der Ein-Knopf der Fernbedienung: An einem
+    laufenden Beamer schaltete es ihn aus."""
+    dienst = mit_konsole
+    signale: list[str] = []
+
+    async def wecker(adresse: str) -> None:
+        signale.append(adresse)
+
+    async def da(einst) -> bool:
+        return True
+
+    dienst._wecker_rufen = wecker
+    dienst._im_netz = da
+    assert dienst.wecken_fuer("192.168.1.80", "«Beamer» sollte angehen", sicher=False) is True
+    await dienst._weck_task
+    assert signale == []
+
+
 async def test_an_empty_list_switches_the_input_change_off(mit_konsole, hub):
     dienst = mit_konsole
     dienst.einstellungen_setzen({**dienst.einstellungen(), "nach_wecken": []})
@@ -1076,6 +1115,38 @@ async def test_without_a_waker_the_projector_tile_says_what_is_missing(dienst, h
     with pytest.raises(ConnectionError) as fernseher:
         await tv.handle_command(kachel("192.168.1.81"), "turn_on", {})
     assert str(fernseher.value) == NICHT_ERREICHBAR
+
+
+async def test_the_tile_has_the_service_knock_even_when_its_own_line_looks_open(hub, monkeypatch):
+    """Fällt der Beamer im Standby vom WLAN, schliesst niemand die
+    Leitung der Fernbedienung - sie sieht offen aus, und die Power-Taste
+    verschwindet. Die Kachel fragt darum bei jedem «ein» den Dienst."""
+    from homepilot.integrations.androidtv import AndroidTvIntegration
+
+    gefragt: list[tuple[str, bool]] = []
+
+    def wecken_fuer(host: str, anlass: str, sicher: bool = True) -> bool:
+        gefragt.append((host, sicher))
+        return True
+
+    class Remote:
+        is_on = False
+
+    monkeypatch.setattr(hub.beamer, "wecken_fuer", wecken_fuer)
+    tv = AndroidTvIntegration(hub, {})
+    tv._geraete["androidtv.192_168_1_80"] = {"host": "192.168.1.80"}
+    tv._remotes["androidtv.192_168_1_80"] = Remote()
+    tasten: list[str] = []
+    tv._taste = lambda entity_id, remote, name: tasten.append(name)
+    kachel = Entity(
+        id="androidtv.192_168_1_80", kind=EntityKind.MEDIA_PLAYER, name="Beamer",
+        integration="androidtv", state={"state": "off"}, commands=["turn_on"],
+    )
+    await tv.handle_command(kachel, "turn_on", {})
+    assert gefragt == [("192.168.1.80", False)]
+    # Die Taste geht trotzdem hinaus: Ein Beamer, der nur döst und noch
+    # im Netz ist, hört auf sie.
+    assert tasten == ["KEYCODE_POWER"]
 
 
 async def test_an_xgimi_without_a_tv_app_gets_its_own_hdmi_player_called_by_name(mit_konsole, hub):

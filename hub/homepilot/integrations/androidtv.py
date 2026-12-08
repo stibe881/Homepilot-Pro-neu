@@ -1019,6 +1019,12 @@ class AndroidTvIntegration(Integration):
             # Die Fernbedienung gibt es noch, ihre Leitung nicht mehr -
             # der Beamer ist seit dem letzten Abend aus.
             return
+        if command == "turn_on":
+            # Die Leitung sieht offen aus - das heisst beim Beamer wenig:
+            # Fällt er im Standby vom WLAN, schliesst niemand sie, und
+            # die Power-Taste unten verschwindet lautlos. Der Dienst
+            # klopft darum selbst an und weckt, wenn keiner aufmacht.
+            self._wecker(entity, sicher=False)
         if command in ("turn_on", "turn_off"):
             # Es gibt nur eine Power-Taste; nichts tun, wenn der Zustand schon stimmt.
             if (command == "turn_on") != bool(remote.is_on):
@@ -1040,7 +1046,7 @@ class AndroidTvIntegration(Integration):
             return
         self._taste(entity.id, remote, KEYMAP[command])
 
-    def _wecker(self, entity: Entity) -> bool:
+    def _wecker(self, entity: Entity, sicher: bool = True) -> bool:
         """Ein Gerät einschalten, das der Hub über das Netz nicht erreicht.
 
         Ein Fernseher im Standby bleibt im Netz und hört auf die
@@ -1055,7 +1061,13 @@ class AndroidTvIntegration(Integration):
         fragen = getattr(dienst, "wecken_fuer", None)
         if not callable(fragen):
             return False
-        antwort = fragen(str(geraet.get("host") or ""), f"«{entity.label}» sollte angehen")
+        anlass = f"«{entity.label}» sollte angehen"
+        host = str(geraet.get("host") or "")
+        if not sicher:
+            # Nur ein Verdacht: Ohne Wecker bleibt es bei der Taste, und
+            # eine Absage wäre hier falsch - vielleicht läuft er ja.
+            return bool(fragen(host, anlass, sicher=False))
+        antwort = fragen(host, anlass)
         if antwort is None:
             return False
         if antwort is False:

@@ -9817,3 +9817,21 @@ weitere.» Zur Wahl standen 24 Zeichen, keines davon zum Spielen.
   MaterialCommunityIcons - gezeichnet über `SzenenSymbol`).
 
 Stellen: `app/src/lib/widgetstil.ts`, `app/src/lib/widgetstil.test.ts`, `app/src/components/Widgets.tsx`
+
+### 779. Nach längerem Standby geht der Beamer mit der Szene nicht mehr an
+
+- **Gemeldet:** «Wenn der Beamer auf Standby ist eine Zeit lang,
+  schaltet er sich nicht mehr ein, wenn ich die Szene drücke.»
+- **Warum (aus dem Code geschlossen, nicht am Gerät gemessen):** Der
+  Bluetooth-Wecker ging nur hinaus, wenn die Kachel ihre Leitung zum
+  Beamer als geschlossen sah. Fällt der Beamer im Standby vom WLAN,
+  schliesst niemand diese Leitung - sie sieht offen aus, die
+  Power-Taste verschwindet lautlos, und der Wecker bleibt stumm. Kurz
+  nach dem Ausschalten ist der Beamer noch im Netz und hört auf die
+  Taste; darum ging es dann.
+- **Gebaut:** Bei jedem «ein» fragt die Kachel den Beamerdienst
+  (`wecken_fuer(..., sicher=False)`). Der klopft am Port des Beamers an
+  (zwei Sekunden, `_im_netz`) und weckt nur, wenn keiner aufmacht - an
+  einem laufenden Beamer schaltete das Wecksignal ihn aus.
+
+Stellen: `hub/homepilot/core/beamerdienst.py` (`_im_netz`, `_wecken_falls_weg`), `hub/homepilot/integrations/androidtv.py` (`_wecker`), `hub/tests/test_beamerdienst.py`

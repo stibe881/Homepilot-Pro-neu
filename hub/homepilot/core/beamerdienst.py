@@ -66,6 +66,8 @@ WACH_STUMM = 6
 WECK_FRIST = 300.0
 #: So oft geht das Wecksignal während des Wartens noch einmal hinaus.
 WECK_NOCHMAL = 20.0
+#: So lange darf das Anklopfen am Port des Beamers dauern.
+NETZ_FRIST = 2.0
 #: So lange nach dem Start des Hubs weckt kein Gerät den Beamer: Dann
 #: melden sich alle neu, auch die, die längst laufen.
 WECK_SCHONFRIST = 90.0
@@ -824,7 +826,39 @@ class Beamerdienst:
         except HomePilotError:
             return False
 
-    def wecken_fuer(self, host: str, anlass: str) -> bool | None:
+    async def _im_netz(self, einst: dict[str, Any]) -> bool:
+        """Nimmt der Beamer gerade eine Verbindung an? Schnell, ohne ADB.
+
+        `_erreichbar` läuft an einem ausgeschalteten Beamer bis zu einer
+        halben Minute ins Leere; ein blosses Anklopfen an seinem Port
+        sagt dasselbe in zwei Sekunden.
+        """
+        try:
+            _, writer = await asyncio.wait_for(
+                asyncio.open_connection(einst["host"], einst["port"]), NETZ_FRIST
+            )
+        except (OSError, TimeoutError):
+            return False
+        writer.close()
+        return True
+
+    async def _wecken_falls_weg(self, anlass: str) -> None:
+        """Den Beamer nur wecken, wenn er wirklich vom Netz ist.
+
+        Das Wecksignal ist der Ein-Knopf der Fernbedienung - an einem
+        laufenden Beamer schaltete es ihn aus. Darum erst anklopfen.
+        """
+        try:
+            if await self._im_netz(self.einstellungen()):
+                return
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("Beamer: Anklopfen vor dem Wecken fehlgeschlagen")
+            return
+        await self._aufwecken("", anlass, gleich=True)
+
+    def wecken_fuer(self, host: str, anlass: str, sicher: bool = True) -> bool | None:
         """Jemand will das Gerät unter ``host`` einschalten - ist es der Beamer?
 
         Gemeldet (Punkt 768): «Beamer Büro: Fernseher nicht erreichbar –
@@ -834,6 +868,10 @@ class Beamerdienst:
         nicht im Netz ist. Der Wecker, der ihn wirklich einschaltet, hing
         nur am Start einer Szene und an «ein Gerät ging an». Jetzt fragt
         die Kachel hier nach.
+
+        ``sicher=False``: Die Kachel hat noch eine Leitung, traut ihr
+        aber nicht - dann klopft der Dienst zuerst an und weckt nur
+        einen Beamer, der nicht antwortet.
 
         ``None``: nicht der Beamer. ``False``: der Beamer, aber ohne
         Wecker. ``True``: Das Wecken läuft (im Hintergrund, wie bei
@@ -847,6 +885,14 @@ class Beamerdienst:
         for task in (self._hochfahren_task, self._weck_task):
             if task is not None and not task.done():
                 return True
+        if not sicher:
+            # Gemeldet: «Wenn der Beamer eine Zeit lang auf Standby ist,
+            # schaltet er sich nicht mehr ein.» Die Kachel hielt ihre
+            # Leitung noch für offen - ein Beamer, der vom WLAN fällt,
+            # verabschiedet sich nicht -, und die Power-Taste ging ins
+            # Leere. Wer nicht sicher ist, lässt hier nachsehen.
+            self._weck_task = asyncio.create_task(self._wecken_falls_weg(anlass))
+            return True
         # `gleich`: Wer hier fragt, hat den Beamer schon vergeblich
         # gesucht - die Kachel ruft nur, wenn seine Leitung fehlt.
         self._weck_task = asyncio.create_task(self._aufwecken("", anlass, gleich=True))
