@@ -9786,7 +9786,10 @@ Kino?»
 
 Stellen: `app/src/hooks/useHub.ts`, `app/src/lib/widgetButtons.ts`, `app/src/screens/DashboardScreen.tsx`, `app/src/hooks/useHubHintergrund.test.tsx`
 
-### 777. Mehr Symbole für die Widget-Knöpfe – PlayStation, Nintendo Switch, Beamer und weitere ✓ erledigt
+### 778. Mehr Symbole für die Widget-Knöpfe – PlayStation, Nintendo Switch, Beamer und weitere ✓ erledigt
+
+(Im Commit noch als 777 geführt: Die Nummer ging im selben Augenblick
+an den Punkt darüber, als eine zweite Sitzung ihn von 776 dorthin schob.)
 
 Gewünscht, mit Bild der Symbolwahl unter «PS zocken»: «Füge hier noch
 Icons für PlayStation und Nintendo Switch hinzu und zusätzlich noch
