@@ -9785,3 +9785,35 @@ Kino?»
   wählen.
 
 Stellen: `app/src/hooks/useHub.ts`, `app/src/lib/widgetButtons.ts`, `app/src/screens/DashboardScreen.tsx`, `app/src/hooks/useHubHintergrund.test.tsx`
+
+### 778. Mehr Symbole für die Widget-Knöpfe – PlayStation, Nintendo Switch, Beamer und weitere ✓ erledigt
+
+(Im Commit noch als 777 geführt: Die Nummer ging im selben Augenblick
+an den Punkt darüber, als eine zweite Sitzung ihn von 776 dorthin schob.)
+
+Gewünscht, mit Bild der Symbolwahl unter «PS zocken»: «Füge hier noch
+Icons für PlayStation und Nintendo Switch hinzu und zusätzlich noch
+weitere.» Zur Wahl standen 24 Zeichen, keines davon zum Spielen.
+
+- **Zwanzig neue**, 44 insgesamt (`SYMBOLWAHL` in `lib/widgetstil.ts`):
+  PlayStation, Nintendo Switch, Spielen · Beamer, Computer, Drucker,
+  Kamera, Klingel, Waschen, Laden, Kühlen · Wohnen, Kaffee, Lesen,
+  Sport, Party, Gäste, Weggehen, Ferien, Herz.
+- **PlayStation:** Apple führt das echte Zeichen (`playstation.logo`).
+- **Nintendo Switch:** Ein Zeichen von Nintendo führt Apple nicht. Im
+  Widget steht die Konsole zum In-die-Hand-Nehmen
+  (`formfitting.gamecontroller.fill`), in der Wahl in der App das
+  Nintendo-Zeichen, damit man es erkennt. Das echte Zeichen im Widget
+  bräuchte ein eigenes Bild in der Hülle - also einen TestFlight-Build.
+- **Kein leerer Knopf:** Ein Zeichen, das das iOS des Telefons nicht
+  kennt, zeichnet im Widget nichts. Was jünger ist als iOS 16.1 (das
+  Älteste, was das Widget verlangt), trägt seine Fassung (`ab`) und
+  steht auf älteren Telefonen nicht zur Wahl (`symbolwahlFuer`). Das
+  Zeichen für die Switch gibt es erst ab iOS 18.
+- **Geprüft statt geraten:** Ein Test liest Apples Symbolliste
+  (`sf-symbols-typescript`, liegt über `expo-quick-actions` bei) und
+  prüft jeden Namen und jede Fassung; ein zweiter, dass es jedes
+  Zeichen der App wirklich gibt (Ionicons oder, mit «mdi:» davor,
+  MaterialCommunityIcons - gezeichnet über `SzenenSymbol`).
+
+Stellen: `app/src/lib/widgetstil.ts`, `app/src/lib/widgetstil.test.ts`, `app/src/components/Widgets.tsx`
