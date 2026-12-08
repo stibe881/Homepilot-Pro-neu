@@ -7,6 +7,7 @@ from homepilot.core.livekarten import (
     GRILL_UPDATE_ABSTAND,
     NACHHALL_SEKUNDEN,
     UPDATE_ABSTAND,
+    WIEDERKEHR_SEKUNDEN,
     abgleich,
     ende_payload,
     fernbedienung_ziel,
@@ -27,7 +28,6 @@ from homepilot.core.livekarten import (
     start_payload,
     token_merken,
     verwaist_merken,
-    WIEDERKEHR_SEKUNDEN,
 )
 
 
