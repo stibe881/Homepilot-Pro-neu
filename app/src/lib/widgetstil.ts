@@ -34,15 +34,39 @@ export type Knopfstile = Record<string, Knopfstil>;
 /**
  * Die Symbole zur Wahl - SF-Symbol fürs Widget, Ionicon für die App.
  *
- * Bewusst eine kurze, handverlesene Liste und kein Suchfeld über alle
+ * Bewusst eine handverlesene Liste und kein Suchfeld über alle
  * fünftausend SF-Symbole: Ein Symbol, das die iOS-Fassung auf dem
  * Telefon nicht kennt, zeichnet im Widget **nichts** - der Knopf wäre
- * leer, und man sähe es erst auf dem Homescreen. Alle hier gibt es seit
- * iOS 14 - lange vor der ältesten Fassung, die HomePilot verlangt -, und
- * zu jedem steht das Ionicon daneben, mit dem die App denselben Knopf
- * zeigt. Zwei Listen wären zwei Stellen zum Vergessen.
+ * leer, und man sähe es erst auf dem Homescreen. Was hier ohne `ab`
+ * steht, gibt es seit iOS 16 oder früher - das Widget verlangt 16.1
+ * (targets/widget/expo-target.config.js). Was jünger ist, trägt die
+ * Fassung, ab der es das Zeichen gibt, und steht auf einem älteren
+ * Telefon gar nicht erst zur Wahl (`symbolwahlFuer`). Geraten wird
+ * dabei nicht: Ein Test liest Apples eigene Liste (sie liegt als
+ * `sf-symbols-typescript` bei) und prüft jeden Namen und jede Fassung.
+ * Beim Zeichen für die Switch hätte das Gedächtnis iOS 17 gesagt; es
+ * ist 18.
+ *
+ * Zu jedem steht das Zeichen daneben, mit dem die App denselben Knopf
+ * zeigt: ein Ionicon oder, mit «mdi:» davor, eines aus den
+ * MaterialCommunityIcons (wie bei den Szenen, lib/szenensymbol.ts).
+ * Zwei Listen wären zwei Stellen zum Vergessen.
+ *
+ * Gewünscht: «Füge hier noch Icons für PlayStation und Nintendo Switch
+ * hinzu und zusätzlich noch weitere.» Für die PlayStation führt Apple
+ * das echte Zeichen. Eines von Nintendo führt Apple nicht - im Widget
+ * steht dafür die Konsole zum In-die-Hand-Nehmen; in der App das
+ * Nintendo-Zeichen, damit man es in der Wahl erkennt.
  */
-export const SYMBOLWAHL: { sf: string; ionicon: string; wort: string }[] = [
+export interface Symbolwahl {
+  sf: string;
+  ionicon: string;
+  wort: string;
+  /** Erst ab dieser iOS-Fassung gibt es das Zeichen. */
+  ab?: number;
+}
+
+export const SYMBOLWAHL: Symbolwahl[] = [
   { sf: 'lightbulb.fill', ionicon: 'bulb', wort: 'Licht' },
   { sf: 'power', ionicon: 'power', wort: 'Strom' },
   { sf: 'key.fill', ionicon: 'key', wort: 'Schlüssel' },
@@ -67,7 +91,50 @@ export const SYMBOLWAHL: { sf: string; ionicon: string; wort: string }[] = [
   { sf: 'fork.knife', ionicon: 'restaurant', wort: 'Küche' },
   { sf: 'wand.and.stars', ionicon: 'color-wand', wort: 'Sauger' },
   { sf: 'star.fill', ionicon: 'star', wort: 'Stern' },
+  // Spielen
+  { sf: 'playstation.logo', ionicon: 'logo-playstation', wort: 'PlayStation' },
+  { sf: 'formfitting.gamecontroller.fill', ionicon: 'mdi:nintendo-switch', wort: 'Nintendo Switch', ab: 18 },
+  { sf: 'gamecontroller.fill', ionicon: 'game-controller', wort: 'Spielen' },
+  // Geräte
+  { sf: 'videoprojector.fill', ionicon: 'mdi:projector', wort: 'Beamer' },
+  { sf: 'desktopcomputer', ionicon: 'desktop', wort: 'Computer' },
+  { sf: 'printer.fill', ionicon: 'print', wort: 'Drucker' },
+  { sf: 'camera.fill', ionicon: 'camera', wort: 'Kamera' },
+  { sf: 'bell.fill', ionicon: 'notifications', wort: 'Klingel' },
+  { sf: 'washer.fill', ionicon: 'mdi:washing-machine', wort: 'Waschen' },
+  { sf: 'bolt.fill', ionicon: 'flash', wort: 'Laden' },
+  { sf: 'snowflake', ionicon: 'snow', wort: 'Kühlen' },
+  // Anlässe
+  { sf: 'sofa.fill', ionicon: 'mdi:sofa', wort: 'Wohnen' },
+  { sf: 'cup.and.saucer.fill', ionicon: 'cafe', wort: 'Kaffee' },
+  { sf: 'book.fill', ionicon: 'book', wort: 'Lesen' },
+  { sf: 'dumbbell.fill', ionicon: 'barbell', wort: 'Sport' },
+  { sf: 'party.popper.fill', ionicon: 'mdi:party-popper', wort: 'Party' },
+  { sf: 'person.2.fill', ionicon: 'people', wort: 'Gäste' },
+  { sf: 'figure.walk', ionicon: 'walk', wort: 'Weggehen' },
+  { sf: 'airplane', ionicon: 'airplane', wort: 'Ferien' },
+  { sf: 'heart.fill', ionicon: 'heart', wort: 'Herz' },
 ];
+
+/**
+ * Die Symbole, die auf diesem Gerät zur Wahl stehen (rein, testbar).
+ *
+ * `iosFassung` ist die Hauptnummer von iOS oder null, wo es kein iOS
+ * gibt (Browser, Android) - dort zeichnet ohnehin die App selbst, und
+ * alle stehen zur Wahl. Auf einem iPhone fällt weg, was dessen iOS noch
+ * nicht kennt: Im Widget stünde sonst ein leerer Knopf.
+ */
+export function symbolwahlFuer(iosFassung: number | null): Symbolwahl[] {
+  if (iosFassung === null) return SYMBOLWAHL;
+  return SYMBOLWAHL.filter((eintrag) => (eintrag.ab ?? 0) <= iosFassung);
+}
+
+/** Die Hauptnummer aus dem, was `Platform.Version` auf iOS liefert (rein, testbar). */
+export function iosHauptfassung(plattform: string, fassung: string | number | undefined): number | null {
+  if (plattform !== 'ios') return null;
+  const zahl = parseInt(String(fassung ?? ''), 10);
+  return Number.isFinite(zahl) ? zahl : null;
+}
 
 /** Wie die App ein SF-Symbol zeichnet (rein, testbar).
  *
@@ -89,6 +156,7 @@ export function ionicon(sf: string): string {
   if (sf.startsWith('wind')) return 'cloudy';
   if (sf.startsWith('wand')) return 'color-wand';
   if (sf.startsWith('sparkles')) return 'sparkles';
+  if (sf.includes('gamecontroller')) return 'game-controller';
   if (sf === 'power') return 'power';
   return 'ellipse-outline';
 }
