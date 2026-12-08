@@ -1003,6 +1003,12 @@ class PlaystationIntegration(Integration):
             # Hintergrund drücken: In einem Ablauf folgen danach noch
             # Schritte, und die Konsole fährt vielleicht erst hoch.
             schritte = tastenfolge(data.get("keys"))
+            # Die Folge weckt selbst: Im Szenen-Editor wählt man je Gerät
+            # genau eine Handlung, «ein» und «Tastenfolge» zugleich gibt
+            # es dort nicht - ohne das Wecken wartete sie auf eine
+            # Konsole, die niemand einschaltet.
+            if not an:
+                await self._wecken(entity)
             self.start_task(self._folge(entity.id, schritte))
             return
 

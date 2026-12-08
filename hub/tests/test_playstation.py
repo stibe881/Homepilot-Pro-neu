@@ -526,11 +526,20 @@ async def test_die_tastenfolge_wartet_bis_die_konsole_laeuft(hub, tmp_path, monk
     async def taste_merken(entity, name):
         gedrueckt.append(name)
 
+    geweckt: list[str] = []
+
+    async def wecken_merken(entity):
+        geweckt.append(entity.id)
+
     integration._taste = taste_merken
+    integration._wecken = wecken_merken
     kachel = hub.registry.get("playstation.10_0_0_60")
     await integration.handle_command(kachel, "key_sequence", {"keys": "r1 rechts kreuz"})
     await asyncio.sleep(0.01)
     assert gedrueckt == []
+    # Sie weckt selbst - in der Szene lässt sich je Gerät nur eine
+    # Handlung wählen, «ein» steht also nicht davor.
+    assert geweckt == ["playstation.10_0_0_60"]
     await hub.registry.update_state("playstation.10_0_0_60", {"state": "on"}, available=True)
     for _ in range(50):
         await asyncio.sleep(0.01)
