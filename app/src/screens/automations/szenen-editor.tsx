@@ -718,7 +718,7 @@ export function SceneDevices({
                 <Text style={styles.unterfrageHinweis}>
                   Tasten: hoch, runter, links, rechts, kreuz, kreis, dreieck, quadrat, ps,
                   options, l1, r1 · Pause: warten:2 (Sekunden). Die Konsole wird vorher
-                  von selbst abgewartet.
+                  von selbst eingeschaltet.
                 </Text>
               </Unterfrage>
             ) : null}

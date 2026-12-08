@@ -98,8 +98,9 @@ anderes Konto her soll.
   Plex» - weder DDP noch Remote Play starten eine App. Was bleibt, ist
   der Weg der Hand: In einer Szene oder einem Ablauf steht an der
   PlayStation der Schritt «Tastenfolge», mit den Tasten als Wörter,
-  etwa `ps warten:2 r1 rechts rechts kreuz`. Der Hub wartet, bis die
-  Konsole läuft (höchstens 90 Sekunden, danach noch 8 für den
+  etwa `ps warten:2 r1 rechts rechts kreuz`. Der Hub weckt die Konsole, falls sie ruht («ein» braucht es
+  daneben nicht), wartet, bis sie
+  läuft (höchstens 90 Sekunden, danach noch 8 für den
   Startbildschirm), und drückt sie dann der Reihe nach, 0,6 Sekunden
   auseinander. Wörter: `hoch`, `runter`, `links`, `rechts`, `kreuz`,
   `kreis`, `dreieck`, `quadrat`, `ps`, `options`, `share`, `l1`, `r1`,
