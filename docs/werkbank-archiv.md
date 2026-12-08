@@ -9869,3 +9869,34 @@ Zwei Dinge griffen ineinander, beide im Hub:
   Ursache zu finden; es braucht die Ausgabe vom Haus.
 
 Stellen: `hub/homepilot/integrations/playstation.py`, `hub/homepilot/core/livekarten.py`, `hub/tests/test_playstation.py`, `hub/tests/test_livekarten.py`
+
+### 781. «Neon» – das Aussehen von NeonPlan 3D als wählbares Design ✓ erledigt
+
+Gewünscht mit einem Verweis auf die Vorschau von NeonPlan 3D (ein
+3D-Grundriss für Home Assistant): «Kannst du dies so umsetzen als
+zusätzliches Design zum Auswählen?»
+
+- **Gemessen, nicht geschätzt.** Die Farben stammen aus der laufenden
+  Oberfläche der Vorlage (`getComputedStyle` durch ihre Shadow-DOMs):
+  Grund `#070B14`, Flächen `#0F1729`, Cyan `#37E0FF` mit fast schwarzer
+  Schrift darauf, Text `#E6EEFC` und `#8A9BB8`, Gefahr `#FF6B8B`.
+- **Ein Design kann jetzt leuchten** (`schein` in `Form`, gelesen in
+  `Card`): statt des grauen Schlagschattens ein Schein rundum in der
+  Farbe der Kante. Neonpink hat nur die farbige Linie; hier kommt das
+  Licht dazu.
+- **Neon**: Nachtblau statt Schwarz oder Grau, deckende Flächen, Kante
+  und Schein in Cyan, Kacheln mit 18 Punkt Rundung, Knöpfe mit 12,
+  alles Gewählte als Pille.
+- **Wo es von der Vorlage abweicht:** Dort heisst Bernstein «brennt».
+  Hier bleibt «an» grün wie in jedem Bild, weil Bernstein in dieser App
+  die Warnung ist. Die Kante ist kräftiger als dort (Cyan statt
+  bläuliches Grau), weil hier viele kleine Kacheln stehen statt weniger
+  grosser Tafeln.
+- **Bekannte Grenzen:** Die Schriften der Vorlage (Figtree, Bricolage
+  Grotesque) sind nicht dabei - die App hat kein Schriftsystem je
+  Design. Der Schein ist ein Schatten: Auf Android zeichnet ihn das
+  System nicht, und auf iOS kann eine Kachel mit Verlauf oder Kamerabild
+  (`overflow: hidden`) ihn beschneiden - am Gerät nicht nachgemessen,
+  nur im Browser angesehen. Das 3D-Haus selbst ist ein eigener Punkt.
+
+Stellen: `app/src/theme.tsx` (`neonColors`, `FORM_NEON`, `Schein`), `app/src/components/Card.tsx`, `app/src/lib/themenprobe.ts`, `app/src/screens/SettingsScreen.tsx`, `app/src/api/types.ts`, `app/src/lib/kontrast.test.ts`, `app/src/lib/themenprobe.test.ts`

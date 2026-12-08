@@ -45,6 +45,9 @@ const MODES: { key: ThemeMode; label: string }[] = [
   // Kein weiteres Farbbild, sondern ein eigenes Design (Punkt 763):
   // kantig, flach, deckende Flächen - siehe graphitColors in theme.tsx.
   { key: 'graphit', label: 'Graphit' },
+  // Nachtblau, Cyan und ein Schein um jede Kachel (Punkt 781) - nach
+  // dem Aussehen von NeonPlan 3D, siehe neonColors in theme.tsx.
+  { key: 'neon', label: 'Neon' },
 ];
 
 interface Props {

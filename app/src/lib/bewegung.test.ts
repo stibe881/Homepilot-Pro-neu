@@ -4,8 +4,10 @@ import path from 'path';
 import type { Entity, EntityState } from '../api/types';
 import {
   darkColors,
+  graphitColors,
   lightColors,
   mitternachtColors,
+  neonColors,
   pinkColors,
   sandColors,
 } from '../theme';
@@ -147,6 +149,8 @@ describe('bewegungsSignal', () => {
     ['pink', pinkColors],
     ['mitternacht', mitternachtColors],
     ['sand', sandColors],
+    ['graphit', graphitColors],
+    ['neon', neonColors],
   ])('nimmt in der Palette %s die Farbe von «an», nie Rot', (_name, colors) => {
     const signal = bewegungsSignal(colors);
     expect(signal.farbe).toBe(colors.on);

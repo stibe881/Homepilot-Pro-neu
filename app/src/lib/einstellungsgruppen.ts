@@ -81,7 +81,7 @@ const SAMMELGRUPPE = { key: 'weitere', titel: 'Weitere' };
  * Eine Farbe je Punkt.
  *
  * Feste Töne und keine aus dem Farbschema: Das Plättchen liegt auf einer
- * Kartenfläche, und der Ton soll in allen fünf Erscheinungsbildern
+ * Kartenfläche, und der Ton soll in allen Erscheinungsbildern
  * derselbe sein – sonst ist «das Grüne» nachts ein anderes als tagsüber,
  * und genau das Zielen wäre wieder dahin.
  */

@@ -216,8 +216,17 @@ export interface HubSettings {
   token: string;
   /** Optionaler Name für die Begrüssung. */
   name?: string;
-  /** Erscheinungsbild: system, auto (nach Uhrzeit), light oder dark. */
-  theme?: 'system' | 'auto' | 'light' | 'dark' | 'pink' | 'mitternacht' | 'sand' | 'graphit';
+  /** Erscheinungsbild - dieselben Namen wie `ThemeMode` in theme.tsx. */
+  theme?:
+    | 'system'
+    | 'auto'
+    | 'light'
+    | 'dark'
+    | 'pink'
+    | 'mitternacht'
+    | 'sand'
+    | 'graphit'
+    | 'neon';
   /** Welches App-Symbol auf dem Startbildschirm steht. `null` oder
    *  fehlend: das blaue. Am Gerät gespeichert und nicht an der Person -
    *  ein App-Symbol ist eine Eigenschaft der Installation. Wer sich am

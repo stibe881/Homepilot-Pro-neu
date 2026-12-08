@@ -53,13 +53,30 @@ export function Card({
   onLongPress?: () => void;
 }) {
   const colors = useColors();
-  const { flach } = useTheme();
+  const { flach, schein } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  // Der Schein eines Designs (Neon, Punkt 781) tritt an die Stelle des
+  // grauen Schlagschattens: gleichmässig rundum statt nach unten, und in
+  // der Farbe der Kante. Hier und nicht in jedem Bauteil, weil fast
+  // jede Fläche der App eine `Card` ist.
+  const leuchten = useMemo(
+    () =>
+      schein
+        ? {
+            shadowColor: schein.farbe,
+            shadowOpacity: schein.staerke,
+            shadowRadius: schein.weite,
+            shadowOffset: { width: 0, height: 0 },
+          }
+        : null,
+    [schein]
+  );
   const content = [
     styles.card,
     // Ein flaches Design (Graphit) kennt keinen Schatten: Die Kachel
     // hebt sich durch ihre Fläche und eine feine Kante ab.
     flach ? styles.flach : null,
+    leuchten,
     tint ? { backgroundColor: tint } : null,
     // Der Verlauf liegt als eigene Fläche darin und braucht die
     // Beschneidung - sonst stünde er über die Rundung hinaus.
