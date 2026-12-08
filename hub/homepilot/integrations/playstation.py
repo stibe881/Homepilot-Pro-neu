@@ -75,6 +75,21 @@ DDP_VERSION = "00030010"
 #: So lange wartet der Hub auf eine Antwort. Lokal, ein Paket hin, eines
 #: zurück - zwei Sekunden sind grosszügig.
 DDP_TIMEOUT = 2.0
+#: So viele Anfragen in Folge darf eine Konsole, die eben noch
+#: antwortete, unbeantwortet lassen, bevor sie als «aus» gilt.
+#:
+#: Gemeldet mit Bild: dreimal dieselbe Karte «PlayStation 5 -
+#: eingeschaltet» auf dem Sperrbildschirm, «es kommt immer wieder».
+#: Gefragt wird alle zehn Sekunden mit einem einzelnen UDP-Paket, und ein
+#: verlorenes hiess sofort «aus, nicht erreichbar» - zehn Sekunden
+#: später war sie wieder «an». Für den Hub ging die Konsole damit
+#: mehrmals am Abend aus und an, und alles, was am Einschalten hängt,
+#: lief jedes Mal neu: die Karte auf dem Sperrbildschirm, der Wecker des
+#: Beamers, Abläufe. Eine Konsole, die wirklich in den Ruhemodus geht,
+#: **sagt** das (sie antwortet weiter) - nur eine, die vom Strom
+#: genommen wird, schweigt, und die gilt jetzt eine halbe Minute später
+#: als aus.
+AUSFALL_GEDULD = 3
 
 #: So lange bleibt eine Remote-Play-Sitzung ohne weitere Taste offen.
 #: Wer durch ein Menü tippt, drückt alle paar Sekunden; wer aufhört,
@@ -661,6 +676,8 @@ class PlaystationIntegration(Integration):
         # Die letzte gelesene DDP-Antwort je Konsole.
         self._status: dict[str, dict[str, Any]] = {}
         self._erreichbar: dict[str, bool] = {}
+        #: Wie viele Anfragen in Folge unbeantwortet blieben (AUSFALL_GEDULD).
+        self._verpasst: dict[str, int] = {}
         self._ddp: DdpKanal | None = None
         # Wer den Kanal öffnet - im Test eine Attrappe (Fehler aus dem
         # Haus, siehe _port_frei).
@@ -946,6 +963,12 @@ class PlaystationIntegration(Integration):
         geraet = self._geraete[entity_id]
         antwort = await self._ddp_status(entity_id)
         if antwort is None:
+            verpasst = self._verpasst.get(entity_id, 0) + 1
+            self._verpasst[entity_id] = verpasst
+            if self._erreichbar.get(entity_id, False) and verpasst < AUSFALL_GEDULD:
+                # Eben war sie noch da: Ein verlorenes Paket ist kein
+                # Ausschalten. Der Zustand bleibt, wie er war.
+                return
             if self._erreichbar.get(entity_id, True):
                 self.log.info("PlayStation %s antwortet nicht", geraet["host"])
             self._erreichbar[entity_id] = False
@@ -956,6 +979,7 @@ class PlaystationIntegration(Integration):
                 available=False,
             )
             return
+        self._verpasst[entity_id] = 0
         if not self._erreichbar.get(entity_id, False):
             self.log.info("PlayStation %s erreichbar", geraet["host"])
         self._erreichbar[entity_id] = True

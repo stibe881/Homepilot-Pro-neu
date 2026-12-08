@@ -316,11 +316,45 @@ async def test_die_geraeteschleife_fuehrt_zustand_und_spiel_nach(hub, tmp_path, 
     assert entity.state["state"] == "off" and entity.state["standby"] is True
     assert entity.state["app"] is None
 
-    # Schweigt sie, ist sie nicht erreichbar - und nicht bloss aus.
+    # Schweigt sie, ist sie nicht erreichbar - und nicht bloss aus. Aber
+    # erst, wenn sie mehrmals in Folge schweigt (AUSFALL_GEDULD).
     kanal.antwort = None
-    await integration._refresh(entity.id)
+    for _ in range(playstation.AUSFALL_GEDULD):
+        await integration._refresh(entity.id)
     assert entity.available is False
     assert entity.state["state"] == "off" and entity.state["standby"] is False
+    await integration.teardown()
+
+
+async def test_ein_verlorenes_paket_schaltet_die_laufende_konsole_nicht_aus(hub, tmp_path, monkeypatch):
+    """Gemeldet mit Bild: dreimal die Karte «PlayStation 5 - eingeschaltet»
+    auf dem Sperrbildschirm, «es kommt immer wieder». Gefragt wird mit
+    einem einzelnen UDP-Paket; ging eines verloren, galt die Konsole zehn
+    Sekunden lang als aus - und beim nächsten als frisch eingeschaltet."""
+    integration, kanal = await aufbau(hub, tmp_path, monkeypatch)
+    entity = hub.registry.get("playstation.10_0_0_60")
+    kanal.antwort = ANTWORT_AN
+    await integration._refresh(entity.id)
+    assert entity.state["state"] == "on" and entity.available is True
+
+    wechsel: list[str] = []
+    hub.bus.subscribe("state_changed", lambda _typ, daten: wechsel.append(str(daten["new_state"].get("state"))))
+
+    # Zwei Anfragen bleiben ohne Antwort, die dritte kommt wieder durch.
+    kanal.antwort = None
+    await integration._refresh(entity.id)
+    await integration._refresh(entity.id)
+    assert entity.state["state"] == "on" and entity.available is True
+    kanal.antwort = ANTWORT_AN
+    await integration._refresh(entity.id)
+    # Für den Hub ist nichts geschehen: kein Aus, kein neues Ein.
+    assert wechsel == []
+
+    # Wer sie vom Strom nimmt, sieht sie eine halbe Minute später als aus.
+    kanal.antwort = None
+    for _ in range(playstation.AUSFALL_GEDULD):
+        await integration._refresh(entity.id)
+    assert entity.state["state"] == "off" and entity.available is False
     await integration.teardown()
 
 
