@@ -398,6 +398,10 @@ TASTEN: dict[str, str] = {
     "options": "OPTIONS",
     "share": "SHARE",
     "ps": "PS",
+    # Die Schultertasten: Auf dem Startbildschirm der PS5 wechselt R1 von
+    # «Spiele» zu «Medien» - ohne sie kommt eine Tastenfolge nie zu Plex.
+    "l1": "L1",
+    "r1": "R1",
     "ok": "CROSS",
     "back": "CIRCLE",
     "home": "PS",
@@ -409,7 +413,60 @@ COMMANDS: list[str] = [
     "dpad_up", "dpad_down", "dpad_left", "dpad_right",
     "ok", "back", "home", "ps",
     "cross", "circle", "triangle", "square", "options", "share",
+    "l1", "r1", "key_sequence",
 ]
+
+#: So lange wartet eine Tastenfolge darauf, dass die Konsole läuft - sie
+#: steht in einem Ablauf gleich hinter «einschalten», und die PS5 braucht
+#: aus dem Ruhemodus eine Weile.
+FOLGE_WARTEN = 90.0
+#: Und so lange danach noch, bis der Startbildschirm Tasten annimmt.
+FOLGE_VORLAUF = 8.0
+#: Die Pause zwischen zwei Tasten, wenn die Folge keine nennt.
+FOLGE_TAKT = 0.6
+#: Wie oft die Folge nachsieht, ob die Konsole schon läuft.
+FOLGE_NACHSEHEN = 1.0
+#: Mehr ist kein Weg zu einer App mehr, sondern ein Versehen.
+FOLGE_HOECHSTENS = 40
+FOLGE_PAUSE_HOECHSTENS = 30.0
+
+
+def tastenfolge(text: Any) -> list[tuple[str, Any]]:
+    """Eine Tastenfolge lesen: «ps warten:2 r1 rechts rechts kreuz» (rein, testbar).
+
+    Gemeldet aus dem Haus: «Kino Büro» soll die PlayStation einschalten
+    «und das Plex öffnen». Einen Befehl «App starten» kennt die Konsole
+    nicht; bleibt, die Tasten zu drücken, die man selbst drücken würde.
+    Die Folge ist Text, damit man sie am Gerät ausprobieren und ändern
+    kann: Tasten mit ihrem Befehlsnamen (oder deutsch: hoch, runter,
+    links, rechts, kreuz, kreis), dazwischen ``warten:Sekunden``.
+    Antwort: ``("taste", "R1")`` und ``("pause", 2.0)`` der Reihe nach.
+    Ein unbekanntes Wort ist ein Fehler - lieber gar nichts drücken als
+    das Falsche.
+    """
+    deutsch = {
+        "hoch": "dpad_up", "runter": "dpad_down", "links": "dpad_left", "rechts": "dpad_right",
+        "kreuz": "cross", "kreis": "circle", "dreieck": "triangle", "quadrat": "square",
+    }
+    schritte: list[tuple[str, Any]] = []
+    for wort in str(text or "").replace(",", " ").split():
+        klein = wort.strip().lower()
+        if klein.startswith(("warten:", "wait:")):
+            try:
+                sekunden = float(klein.split(":", 1)[1])
+            except ValueError as err:
+                raise ValueError(f"«{wort}» ist keine Pause - etwa warten:2.") from err
+            schritte.append(("pause", max(0.0, min(FOLGE_PAUSE_HOECHSTENS, sekunden))))
+            continue
+        name = TASTEN.get(deutsch.get(klein, klein))
+        if name is None:
+            raise ValueError(f"Die Taste «{wort}» kennt die PlayStation nicht.")
+        schritte.append(("taste", name))
+    if not schritte:
+        raise ValueError("Die Tastenfolge ist leer - etwa: ps warten:2 r1 rechts kreuz.")
+    if len(schritte) > FOLGE_HOECHSTENS:
+        raise ValueError(f"Höchstens {FOLGE_HOECHSTENS} Schritte in einer Tastenfolge.")
+    return schritte
 
 
 def taste(command: str) -> str | None:
@@ -590,6 +647,8 @@ class Sitzung:
 
 class PlaystationIntegration(Integration):
     name = "playstation"
+    #: Womit die Wartezeiten einer Tastenfolge malgenommen werden - im Test null.
+    _folge_tempo = 1.0
 
     def __init__(self, hub: Any, config: dict[str, Any]) -> None:
         """Die Tabellen entstehen hier und nicht in ``setup`` - aus
@@ -939,10 +998,51 @@ class PlaystationIntegration(Integration):
             await self._standby(entity)
             return
 
+        if command == "key_sequence":
+            # Erst lesen (ein Tippfehler soll sofort auffallen), dann im
+            # Hintergrund drücken: In einem Ablauf folgen danach noch
+            # Schritte, und die Konsole fährt vielleicht erst hoch.
+            schritte = tastenfolge(data.get("keys"))
+            self.start_task(self._folge(entity.id, schritte))
+            return
+
         name = taste(command)
         if name is None:
             raise ValueError(f"Unbekanntes Kommando für die PlayStation: {command}")
         await self._taste(entity, name)
+
+    async def _folge(self, entity_id: str, schritte: list[tuple[str, Any]]) -> None:
+        """Eine Tastenfolge drücken, sobald die Konsole läuft."""
+
+        def laeuft() -> bool:
+            entity = self.hub.registry.get(entity_id)
+            return entity is not None and entity.state.get("state") == "on"
+
+        try:
+            lief_schon = laeuft()
+            runden = 0
+            while not laeuft():
+                if runden * FOLGE_NACHSEHEN >= FOLGE_WARTEN:
+                    self.log.warning("Tastenfolge an %s verworfen: Die Konsole kam nicht hoch", entity_id)
+                    return
+                runden += 1
+                await asyncio.sleep(FOLGE_NACHSEHEN * self._folge_tempo)
+            if not lief_schon:
+                await asyncio.sleep(FOLGE_VORLAUF * self._folge_tempo)
+            for art, wert in schritte:
+                if art == "pause":
+                    await asyncio.sleep(float(wert) * self._folge_tempo)
+                    continue
+                entity = self.hub.registry.get(entity_id)
+                if entity is None:
+                    return
+                await self._taste(entity, str(wert))
+                await asyncio.sleep(FOLGE_TAKT * self._folge_tempo)
+            self.log.info("Tastenfolge an %s gedrückt (%d Schritte)", entity_id, len(schritte))
+        except asyncio.CancelledError:
+            raise
+        except Exception as err:
+            self.log.warning("Tastenfolge an %s abgebrochen: %s", entity_id, err)
 
     async def _wecken(self, entity: Entity) -> None:
         """Aufwecken über DDP - geht auch ohne Bibliothek.

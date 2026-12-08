@@ -94,6 +94,22 @@ anderes Konto her soll.
 - Tasten: Steuerkreuz, Kreuz, Kreis, Dreieck, Quadrat, Options, Share,
   PS. Die bestehende Fernbedienung der App funktioniert ohne Änderung:
   `ok` ist Kreuz, `back` Kreis, `home` die PS-Taste.
+- Tastenfolge (Punkt 776): Die Konsole kennt keinen Befehl «öffne
+  Plex» - weder DDP noch Remote Play starten eine App. Was bleibt, ist
+  der Weg der Hand: In einer Szene oder einem Ablauf steht an der
+  PlayStation der Schritt «Tastenfolge», mit den Tasten als Wörter,
+  etwa `ps warten:2 r1 rechts rechts kreuz`. Der Hub wartet, bis die
+  Konsole läuft (höchstens 90 Sekunden, danach noch 8 für den
+  Startbildschirm), und drückt sie dann der Reihe nach, 0,6 Sekunden
+  auseinander. Wörter: `hoch`, `runter`, `links`, `rechts`, `kreuz`,
+  `kreis`, `dreieck`, `quadrat`, `ps`, `options`, `share`, `l1`, `r1`,
+  und `warten:3` für eine Pause in Sekunden. Ein Tippfehler wird beim
+  Auslösen abgelehnt und beim Namen genannt, nicht still übersprungen.
+  **Die Folge ist blind:** Der Hub sieht nicht, was auf dem Bildschirm
+  steht. Die PS5 reiht ihre Medien-Apps nach der letzten Benutzung -
+  wer zwischendurch Netflix öffnet, verschiebt Plex um einen Platz.
+  Verlässlich ist die Folge darum nur, wenn die gewünschte App die
+  zuletzt benutzte Medien-App ist oder fest an ihrem Platz steht.
 - Zustand: `state` on/off, `standby`, `app` (Spielname), `title_id`,
   `konsole` (PS5/PS4), `paired`, `remote_play`.
 

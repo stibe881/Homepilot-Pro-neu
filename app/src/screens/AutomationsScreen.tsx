@@ -789,6 +789,7 @@ export function AutomationsScreen({
             device,
             shuffle,
             text,
+            keys,
             seconds,
             syncInput,
             syncMode,
@@ -819,6 +820,11 @@ export function AutomationsScreen({
                 },
               },
             ];
+          }
+          // Die Tastenfolge der PlayStation geht als Text zum Hub; lesen
+          // und prüfen tut er (`tastenfolge` in playstation.py).
+          if (command === 'key_sequence') {
+            return [{ entity_id, command, data: { keys: (keys ?? '').trim() } }];
           }
           if (command === 'set_volume') {
             return [{ entity_id, command, data: { volume: volume ?? 30 } }];

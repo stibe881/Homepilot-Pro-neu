@@ -9735,7 +9735,28 @@ Stellen: `app/src/hooks/useHub.ts`, `app/src/lib/verbindungsstand.ts`, `app/src/
 
 Stellen: `hub/homepilot/core/registry.py` (`set_name`), `hub/homepilot/integrations/hue.py`, `hub/tests/test_hue_szenen.py`
 
-### 776. Das Widget verliert seinen Szenenknopf nicht mehr, wenn die App im Hintergrund startet ✓ erledigt
+### 776. «Kino Büro» soll auf der PlayStation Plex öffnen
+
+- **Gewünscht:** «Kann man es auch so machen, dass wenn man auf die
+  Szene Kino Büro drückt, sich die PlayStation einschaltet und das Plex
+  öffnet?» Plex auf dem Beamer selbst fällt weg: Dessen Bild läuft
+  nicht durch die Hue Sync Box, das Licht spielte nicht mit.
+- **Warum es keinen Befehl dafür gibt:** Die PlayStation startet keine
+  App auf Zuruf - DDP weckt, Remote Play drückt Tasten, mehr gibt die
+  Konsole nicht her.
+- **Gebaut:** Der Befehl `key_sequence` an der PlayStation: eine Folge
+  von Tasten und Pausen als Text (`tastenfolge`, rein). Der Hub wartet,
+  bis die Konsole läuft, und drückt sie dann (`_folge`). Dazu die
+  Schultertasten L1/R1 - ohne R1 kommt man vom Reiter «Spiele» nicht zu
+  «Medien». In der App steht der Schritt «Tastenfolge» im Szenen- und
+  Ablauf-Editor, mit einem Textfeld.
+- **Nicht am Gerät geprüft:** Welche Folge im Büro wirklich bei Plex
+  landet, und ob die 8 Sekunden Vorlauf nach dem Aufwachen reichen. Die
+  Folge ist blind; die PS5 reiht Medien-Apps nach der letzten Benutzung.
+
+Stellen: `hub/homepilot/integrations/playstation.py` (`tastenfolge`, `_folge`), `hub/tests/test_playstation.py`, `app/src/screens/automations/szenen-editor.tsx`, `app/src/screens/automations/szenengeraete.ts`, `docs/playstation.md`
+
+### 777. Das Widget verliert seinen Szenenknopf nicht mehr, wenn die App im Hintergrund startet ✓ erledigt
 
 Gemeldet mit Bild, einen Tag nach Punkt 774: Im Widget standen nur noch
 Haustüre, Alles aus und Alarm. «Weshalb fehlt hier plötzlich die Szene
