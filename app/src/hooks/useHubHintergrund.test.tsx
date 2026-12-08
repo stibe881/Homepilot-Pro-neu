@@ -49,8 +49,10 @@ class Pappsocket {
   }
 }
 
+let stand: ReturnType<typeof useHub> | null = null;
+
 function Probe() {
-  useHub('http://hub.test', 't');
+  stand = useHub('http://hub.test', 't');
   return null;
 }
 
@@ -123,6 +125,50 @@ describe('useHub im Hintergrund', () => {
     // Öffnet jemand die App, verbindet sie.
     melde('active');
     expect(Pappsocket.alle).toHaveLength(1);
+  });
+
+  it('hält «Szenen noch nicht geladen» und «keine Szenen» auseinander', async () => {
+    // Daran verlor das Widget seinen Kino-Knopf: Im Hintergrund gestartet,
+    // kannte die App die Szenen nicht - und hielt sie für gelöscht.
+    const echtesFetch = globalThis.fetch;
+    const antworten: Array<() => Promise<unknown>> = [];
+    (globalThis as unknown as { fetch: unknown }).fetch = jest.fn((adresse: string) =>
+      adresse.endsWith('/api/scenes')
+        ? antworten.shift()!()
+        : Promise.resolve({ ok: false, json: async () => null })
+    );
+    try {
+      AppState.currentState = 'background';
+      await act(async () => {
+        renderer.create(<Probe />);
+      });
+      expect(stand!.scenesGeladen).toBe(false);
+      expect(stand!.scenes).toEqual([]);
+
+      // Jemand öffnet die App: verbinden, erster Pong, Szenen kommen.
+      antworten.push(() => Promise.resolve({ ok: true, json: async () => [{ id: 'kino', name: 'Kino' }] }));
+      await act(async () => {
+        horcher.forEach((h) => h('active'));
+      });
+      const socket = Pappsocket.alle[0];
+      await act(async () => {
+        socket.onopen?.();
+        socket.onmessage?.({ data: JSON.stringify({ type: 'pong' }) });
+      });
+      await act(async () => {});
+      expect(stand!.scenesGeladen).toBe(true);
+      expect(stand!.scenes.map((s) => s.id)).toEqual(['kino']);
+
+      // Ein Abruf ohne Netz leert die Liste nicht.
+      antworten.push(() => Promise.reject(new Error('kein Netz')));
+      await act(async () => {
+        stand!.reloadScenes();
+      });
+      expect(stand!.scenes.map((s) => s.id)).toEqual(['kino']);
+      expect(stand!.scenesGeladen).toBe(true);
+    } finally {
+      (globalThis as unknown as { fetch: unknown }).fetch = echtesFetch;
+    }
   });
 
   it('bleibt im Browser auch in einem Reiter im Hintergrund verbunden', () => {

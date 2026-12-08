@@ -212,6 +212,7 @@ import { fernbedienungsSzenen } from '../lib/fernbedienungsszenen';
 import { altesUebernehmen } from '../lib/hausprefs';
 import {
   mitDirekt,
+  knoepfeVollstaendig,
   resolveButtons,
   standardDirekt,
   widgetCommand,
@@ -333,6 +334,7 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
     entities,
     activity,
     scenes,
+    scenesGeladen,
     energy,
     roomOrder,
     status,
@@ -1106,10 +1108,14 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
   // Die Kurzbefehle am App-Symbol tragen dieselben Knöpfe wie das
   // Widget - eine zweite Liste für dieselbe Frage wäre eine zweite
   // Stelle, an der man sucht (lib/schnellaktionen.ts).
+  // Die Knopfliste ist erst vollständig, wenn der Hub die Szenen
+  // genannt hat - sonst fiele ein Szenenknopf heraus, den es sehr wohl
+  // gibt (`knoepfeVollstaendig`).
+  const knoepfeBereit = knoepfeVollstaendig(prefs.widgetButtons, scenesGeladen);
   useEffect(() => {
-    if (widgetButtons.length === 0) return;
+    if (widgetButtons.length === 0 || !knoepfeBereit) return;
     setzeSchnellaktionen(widgetButtons);
-  }, [widgetButtons]);
+  }, [widgetButtons, knoepfeBereit]);
   useEffect(() => hoereAufSchnellaktionen((url) => adresseAusfuehren.current(url)), []);
 
   // Welcher Raum ein Foto hat. Einmal beim Verbinden und nicht im Takt:
@@ -1167,6 +1173,7 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
     // fiele aus der Knopfliste heraus - das Widget stünde kurz mit
     // weniger Knöpfen da, als jemand eingestellt hat.
     if (entities.length === 0 && scenes.length === 0) return;
+    if (!knoepfeBereit) return;
     setWidgetAblage(syncWidget(settings, !!prefs.widgetData, widgetButtons));
     // Und dasselbe fürs Auto. Getrennt vom Widget, weil es ein anderer
     // Topf ist (SharedPreferences statt App-Gruppe) und weil der
@@ -1183,6 +1190,7 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
     widgetButtons,
     entities.length,
     scenes.length,
+    knoepfeBereit,
   ]);
 
   // Antippen einer Alarm-Nachricht führt direkt zur Kamera des betroffenen

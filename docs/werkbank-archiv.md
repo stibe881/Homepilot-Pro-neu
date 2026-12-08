@@ -9734,3 +9734,33 @@ Stellen: `app/src/hooks/useHub.ts`, `app/src/lib/verbindungsstand.ts`, `app/src/
   in HomePilot selbst vergebene Name bleibt unberührt.
 
 Stellen: `hub/homepilot/core/registry.py` (`set_name`), `hub/homepilot/integrations/hue.py`, `hub/tests/test_hue_szenen.py`
+
+### 776. Das Widget verliert seinen Szenenknopf nicht mehr, wenn die App im Hintergrund startet ✓ erledigt
+
+Gemeldet mit Bild, einen Tag nach Punkt 774: Im Widget standen nur noch
+Haustüre, Alles aus und Alarm. «Weshalb fehlt hier plötzlich die Szene
+Kino?»
+
+- **Die Ursache war Punkt 774.** Seit die App im Hintergrund nicht mehr
+  verbindet, lädt sie dort auch keine Szenen - die kommen erst nach dem
+  Verbinden vom Hub, während die Geräte beim Start aus dem
+  Zwischenspeicher da sind. Startet iOS die App für eine Standortmeldung,
+  hatte sie also Geräte, aber keine Szenen. `resolveButton` lässt eine
+  Szene, die es nicht gibt, still aus der Knopfliste fallen (so soll ein
+  gelöschter Knopf verschwinden), und die App schrieb das Widget ohne
+  den Kino-Knopf neu. Die Sperre davor fragte nur «ist überhaupt etwas
+  da?» - und Geräte waren da.
+- **Gebaut:** `useHub` sagt jetzt, ob der Hub die Szenen in diesem Lauf
+  schon genannt hat (`scenesGeladen`). Hängt die gewählte Knopfliste an
+  einer Szene, schreibt die App Widget, Kurzbefehle und Auto-Ablage
+  erst danach (`knoepfeVollstaendig` in `lib/widgetButtons.ts`); bis
+  dahin behält das Widget, was es hat. Eine wirklich gelöschte Szene
+  fällt weiterhin heraus.
+- **Dazu:** Ein Abruf der Szenen ohne Netz leerte die Liste
+  (`.catch(() => setScenes([]))`). Jetzt bleibt stehen, was vorher da war.
+- **Für das Widget im Haus:** Der Knopf steht in den Einstellungen noch;
+  einmal die App öffnen schreibt ihn zurück. Fehlt er danach weiter, gibt
+  es die Szene unter dieser Kennung nicht mehr - dann im Widget-Blatt neu
+  wählen.
+
+Stellen: `app/src/hooks/useHub.ts`, `app/src/lib/widgetButtons.ts`, `app/src/screens/DashboardScreen.tsx`, `app/src/hooks/useHubHintergrund.test.tsx`

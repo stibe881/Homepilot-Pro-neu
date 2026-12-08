@@ -116,6 +116,10 @@ export function useHub(url: string | null, token: string | null) {
   /** Raum-Reihenfolge aus der config.yaml des Hubs. */
   const [roomOrder, setRoomOrder] = useState<string[]>([]);
   const [scenes, setScenes] = useState<Scene[]>([]);
+  // Hat der Hub die Szenen in diesem Lauf schon einmal genannt? «Noch
+  // nicht gefragt» und «es gibt keine» sehen sonst gleich aus - und das
+  // Widget verlor daran seinen Kino-Knopf (siehe `knoepfeVollstaendig`).
+  const [scenesGeladen, setScenesGeladen] = useState(false);
   const [energy, setEnergy] = useState<{
     price_per_kwh?: number;
     currency?: string;
@@ -607,8 +611,19 @@ export function useHub(url: string | null, token: string | null) {
       : {};
     fetch(`${url}/api/scenes`, { headers })
       .then((response) => (response.ok ? response.json() : []))
-      .then(setScenes)
-      .catch(() => setScenes([]));
+      .then((liste) => {
+        setScenes(liste);
+        setScenesGeladen(true);
+      })
+      // Kein Netz heisst nicht «keine Szenen»: Was vorher dastand,
+      // bleibt stehen. Vorher leerte ein einziger verlorener Abruf die
+      // Liste - und alles, was daran hängt, hielt die Szenen für gelöscht.
+      .catch(() => {});
+  }, [url, token]);
+  // Ein anderer Hub, ein anderes Konto: Dessen Szenen sind noch nicht da.
+  useEffect(() => {
+    setScenes([]);
+    setScenesGeladen(false);
   }, [url, token]);
   useEffect(() => {
     reloadScenesRef.current = reloadScenes;
@@ -920,6 +935,7 @@ export function useHub(url: string | null, token: string | null) {
     entities,
     activity,
     scenes,
+    scenesGeladen,
     energy,
     roomOrder,
     status,
