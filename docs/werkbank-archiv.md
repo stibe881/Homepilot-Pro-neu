@@ -9818,7 +9818,7 @@ weitere.» Zur Wahl standen 24 Zeichen, keines davon zum Spielen.
 
 Stellen: `app/src/lib/widgetstil.ts`, `app/src/lib/widgetstil.test.ts`, `app/src/components/Widgets.tsx`
 
-### 779. Nach längerem Standby geht der Beamer mit der Szene nicht mehr an
+### 780. Nach längerem Standby geht der Beamer mit der Szene nicht mehr an
 
 - **Gemeldet:** «Wenn der Beamer auf Standby ist eine Zeit lang,
   schaltet er sich nicht mehr ein, wenn ich die Szene drücke.»
@@ -9835,3 +9835,37 @@ Stellen: `app/src/lib/widgetstil.ts`, `app/src/lib/widgetstil.test.ts`, `app/src
   einem laufenden Beamer schaltete das Wecksignal ihn aus.
 
 Stellen: `hub/homepilot/core/beamerdienst.py` (`_im_netz`, `_wecken_falls_weg`), `hub/homepilot/integrations/androidtv.py` (`_wecker`), `hub/tests/test_beamerdienst.py`
+
+### 779. Die Karte der PlayStation liegt nur einmal auf dem Sperrbildschirm ✓ erledigt
+
+Gemeldet mit Bild: dreimal dieselbe Karte «PlayStation 5 -
+eingeschaltet» untereinander. «Es kommt immer wieder dies. Dies sollte
+doch nur einmal da sein und, wenn die PlayStation z. B. ausgeschaltet
+oder im Standby ist, wieder verschwinden?»
+
+Zwei Dinge griffen ineinander, beide im Hub:
+
+- **Die Konsole ging für den Hub mehrmals aus und an.** Gefragt wird
+  alle zehn Sekunden mit einem einzelnen UDP-Paket, und ein verlorenes
+  hiess sofort «aus, nicht erreichbar» - zehn Sekunden später «an».
+  Jetzt braucht es drei unbeantwortete Anfragen in Folge
+  (`AUSFALL_GEDULD` in `integrations/playstation.py`). Der Ruhemodus ist
+  davon nicht betroffen: Den **sagt** die Konsole, sie antwortet weiter.
+  Nur eine, die vom Strom genommen wird, gilt eine halbe Minute später
+  als aus.
+- **Jedes neue «an» legte eine neue Karte dazu.** Konnte der Hub das
+  Ende der alten nicht senden (ihm fehlt das Token der Karte, solange
+  das Telefon gesperrt bleibt), lag sie noch - und er startete eine
+  zweite. «Lieber eine Karte zu viel» war die Lehre aus «es kommt keine
+  Karte mehr»; sie gilt weiter, wenn zwischen Aus und An Zeit liegt.
+  Kommt die Art aber innert zehn Minuten wieder, ist die liegen
+  gebliebene Karte sicher noch da, und dieselbe gilt weiter
+  (`WIEDERKEHR_SEKUNDEN`, `ende_seit` in `core/livekarten.py`).
+- **Offen - das Verschwinden.** Beenden kann der Hub eine Karte nur mit
+  ihrem Token, und das meldet die App, wenn iOS sie beim Start der Karte
+  kurz weckt oder wenn jemand sie öffnet. Ob das auf dem Telefon
+  ankommt, zeigt `tvcheck` (in der App unter Prüfwerkzeuge): Steht dort
+  bei der Karte kein Token, liegt es daran. Im Code war dafür keine
+  Ursache zu finden; es braucht die Ausgabe vom Haus.
+
+Stellen: `hub/homepilot/integrations/playstation.py`, `hub/homepilot/core/livekarten.py`, `hub/tests/test_playstation.py`, `hub/tests/test_livekarten.py`

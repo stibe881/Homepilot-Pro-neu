@@ -7,6 +7,7 @@ from homepilot.core.livekarten import (
     GRILL_UPDATE_ABSTAND,
     NACHHALL_SEKUNDEN,
     UPDATE_ABSTAND,
+    WIEDERKEHR_SEKUNDEN,
     abgleich,
     ende_payload,
     fernbedienung_ziel,
@@ -929,9 +930,54 @@ def test_kehrt_der_fernseher_zurueck_wird_neu_gestartet():
     rows, _, _, _ = abgleich(rows, [], ["Stibe"], 1100.0)
     assert rows[0]["ende_offen"] is True
 
-    rows, starten, _, _ = abgleich(rows, wunsch, ["Stibe"], 1200.0)
+    # Zwischen Aus und An liegt wirklich Zeit - mehr als die Frist, in
+    # der die liegen gebliebene Karte noch sicher da ist.
+    rows, starten, _, _ = abgleich(rows, wunsch, ["Stibe"], 1100.0 + WIEDERKEHR_SEKUNDEN + 1)
     assert [s["art"] for s in starten] == ["tv:cast.wz"]
     assert "ende_offen" not in rows[0]
+
+
+def test_eine_konsole_die_kurz_weg_war_bekommt_keine_zweite_karte():
+    """Gemeldet mit Bild: dreimal «PlayStation 5 - eingeschaltet»
+    untereinander. «Es kommt immer wieder dies. Dies sollte doch nur
+    einmal da sein.»
+
+    Die Konsole galt dem Hub kurz als aus und gleich wieder als an. Das
+    Ende der Karte ging mangels Token nicht hinaus - sie lag also noch -,
+    und der Hub startete eine zweite daneben, beim nächsten Mal eine
+    dritte. Kommt die Art wieder, solange die liegen gebliebene Karte
+    sicher noch da ist, gilt dieselbe Karte weiter."""
+    wunsch = [{"art": "tv:playstation.ps5", "user": None, "state": {"titel": "PlayStation 5", "text": "eingeschaltet"}}]
+    rows, starten, _, _ = abgleich([], wunsch, ["Stibe"], 1000.0)
+    assert len(starten) == 1
+
+    # Dreimal kurz weg und wieder da - wie an dem Nachmittag.
+    jetzt = 1000.0
+    for _ in range(3):
+        jetzt += 20
+        rows, _, _, beenden = abgleich(rows, [], ["Stibe"], jetzt)
+        assert rows[0]["ende_offen"] is True and len(beenden) == 1
+        jetzt += 20
+        rows, starten, _, _ = abgleich(rows, wunsch, ["Stibe"], jetzt)
+        assert starten == []
+        assert "ende_offen" not in rows[0] and "ende_seit" not in rows[0]
+    assert len(rows) == 1
+    # Der Anfang der Karte bleibt der erste Start - sonst liefe die
+    # Zwölf-Stunden-Frist bei jedem Wackler von vorn.
+    assert rows[0]["gestartet"] == 1000.0
+
+
+def test_die_frist_zaehlt_ab_dem_ersten_liegenbleiben_nicht_ab_jeder_runde():
+    wunsch = [{"art": "tv:cast.wz", "user": None, "state": {"titel": "TV", "text": "an"}}]
+    rows, _, _, _ = abgleich([], wunsch, ["Stibe"], 1000.0)
+    rows, _, _, _ = abgleich(rows, [], ["Stibe"], 1100.0)
+    # Viele Runden später ist sie immer noch vorgemerkt - seit 1100.
+    for jetzt in (1120.0, 1400.0, 1680.0):
+        rows, _, _, _ = abgleich(rows, [], ["Stibe"], jetzt)
+    assert rows[0]["ende_seit"] == 1100.0
+    # Nach der Frist wird neu gestartet, auch wenn die letzte Runde eben erst war.
+    _, starten, _, _ = abgleich(rows, wunsch, ["Stibe"], 1100.0 + WIEDERKEHR_SEKUNDEN + 5)
+    assert len(starten) == 1
 
 
 def test_eine_uralte_zeile_sperrt_die_naechste_karte_nicht():
