@@ -184,6 +184,28 @@ export function resolveButtons(
 }
 
 /**
+ * Darf die Knopfliste jetzt ins Widget geschrieben werden? (rein, testbar)
+ *
+ * Gemeldet mit Bild: Im Widget standen nur noch Haustüre, Alles aus und
+ * Alarm - «Weshalb fehlt hier plötzlich die Szene Kino?» `resolveButton`
+ * lässt eine Szene, die es nicht gibt, still herausfallen; so soll ein
+ * gelöschter Knopf verschwinden. Nur sah «die Szenen sind noch nicht
+ * geladen» genauso aus wie «die Szene ist gelöscht»: Die Geräte kommen
+ * beim Start aus dem Zwischenspeicher, die Szenen erst vom Hub. Startet
+ * iOS die App im Hintergrund (für eine Standortmeldung) und verbindet
+ * sie sich dort nicht mehr (Punkt 774), blieben die Szenen leer - und
+ * die App schrieb das Widget ohne den Kino-Knopf neu.
+ *
+ * Darum: Hängt die gewählte Liste an einer Szene, wird erst geschrieben,
+ * wenn der Hub die Szenen genannt hat. Bis dahin behält das Widget, was
+ * es hat.
+ */
+export function knoepfeVollstaendig(keys: string[] | undefined, szenenGeladen: boolean): boolean {
+  if (szenenGeladen) return true;
+  return !(keys ?? STANDARD).some((key) => key.startsWith('scene:'));
+}
+
+/**
  * Was sich noch hinzufügen lässt.
  *
  * Nur Schaltbares: Ein Temperaturfühler als Widget-Knopf wäre ein Knopf,
