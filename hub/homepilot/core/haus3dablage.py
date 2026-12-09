@@ -276,10 +276,10 @@ def _dateien(ordner_: Path, name_passt: Callable[[str], bool] | None = None) -> 
     Auch die Frage «ist das eine Datei?» kann scheitern: Ein Ordner, der
     sich auflisten, aber nicht durchsuchen lässt (Modus 0444, von root
     angelegt), zeigt seine Namen, und jedes ``stat`` darauf endet in
-    ``EACCES``. ``is_file()`` reicht das unter Python 3.12 (das Abbild) als
-    ``PermissionError`` weiter - ab 3.13 sagt es still «nein». Ohne diesen
-    Schutz bräche der Start ab, bevor er die vorgemerkte Raumumbenennung
-    vollzieht, und bei jedem Start von neuem.
+    ``EACCES``. ``is_file()`` reicht das als ``PermissionError`` weiter -
+    gemessen unter Python 3.12.3 (das Abbild) und unter 3.13.18; still «nein»
+    sagt es dort nicht. Ohne diesen Schutz bräche der Start ab, bevor er die
+    vorgemerkte Raumumbenennung vollzieht, und bei jedem Start von neuem.
 
     Was sich nicht prüfen lässt, bleibt liegen. Gemeldet wird einmal je
     Ordner: Der Fehler trifft meist alle Einträge, und hundert Zeilen im Log

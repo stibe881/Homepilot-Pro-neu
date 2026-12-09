@@ -360,30 +360,80 @@ function fokusSetzen(element) {
   if (document.hasFocus()) element.focus();
 }
 
+// Wohin der Fokus zurückgeht, wenn das Letzte, was über dem Haus lag (Tafel
+// oder Rückfrage), wieder weg ist: dorthin, wo er war, BEVOR das Erste
+// aufging. Beide teilen sich diesen einen Merker, wie sie sich `sperren`
+// teilen - sonst fände der Fokus nach einer Tafel unter einer Rückfrage (oder
+// umgekehrt) nie mehr ins Haus.
+let fokusVorher = null;
+
+/**
+ * Merkt sich, wo der Fokus liegt - aber nur für das Erste, was über das Haus
+ * kommt. Liegt schon etwas darüber, steht der Fokus längst woanders (auf dem
+ * Knopf der Tafel, in der Rückfrage), und das Haus hat ihn beim Sperren
+ * verloren. Also VOR `sperrenSetzen` aufrufen.
+ */
+function fokusMerken() {
+  if (sperren.size === 0) fokusVorher = fokusElement();
+}
+
+/**
+ * Alles, was über dem Haus lag, ist weg: der Fokus geht dorthin zurück, wo er
+ * vorher war. Sonst fiele er auf <body>, und die nächste Tab-Taste finge im
+ * Editor wieder ganz oben an - der Browser nimmt dem Haus den Fokus, sobald es
+ * gesperrt wird. Erst nach dem Freigeben aufrufen: Ein gesperrtes Element
+ * nimmt keinen. Hat ein neuer Stand das Element inzwischen ersetzt, hängt es
+ * nicht mehr am Dokument - dann fängt die Tab-Taste eben oben an.
+ */
+function fokusZurueck() {
+  const zurueck = fokusVorher;
+  fokusVorher = null;
+  if (zurueck && zurueck.isConnected && zurueck !== document.body) fokusSetzen(zurueck);
+}
+
+/**
+ * Der Fokus auf die Tafel: auf ihren ersten Knopf, und hat sie keinen, auf
+ * sich selbst. Der erste Knopf wird im Dokument gelesen und nicht
+ * mitgegeben, weil auch das Schliessen einer Rückfrage ihn braucht, und dann
+ * hat niemand die Knöpfe zur Hand.
+ */
+function tafelFokus() {
+  const tafel = document.getElementById('tafel');
+  const erster = document.getElementById('tafel-knoepfe').firstElementChild;
+  // Ohne diese Angabe nähme ein <div> keinen Fokus.
+  if (!erster) tafel.setAttribute('tabindex', '-1');
+  fokusSetzen(erster ?? tafel);
+}
+
 /**
  * Die Tafel verdeckt das Haus ganz: Laden, abgemeldet, kein Zutritt.
  *
  * Steht das Haus schon, sperrt sie es (`sperrenSetzen`) und nimmt den Fokus
- * - auf ihren ersten Knopf, und hat sie keinen, auf sich selbst. Ersetzt ein
- * neuer Versuch den Knopf («Jetzt versuchen»), liegt der Fokus danach auf dem
- * neuen und nicht auf <body>. Über einer Rückfrage bleibt er bei dieser.
+ * (`tafelFokus`). Ersetzt ein neuer Versuch den Knopf («Jetzt versuchen»),
+ * liegt der Fokus danach auf dem neuen und nicht auf <body>. Über einer
+ * Rückfrage bleibt er bei dieser - und geht an die Tafel, sobald sie zugeht.
  */
 function tafelZeigen(titel, text, knoepfe = []) {
   const tafel = document.getElementById('tafel');
+  // Zuerst: Das Sperren nimmt dem Haus den Fokus.
+  fokusMerken();
   document.getElementById('tafel-titel').textContent = titel;
   document.getElementById('tafel-text').textContent = text;
   document.getElementById('tafel-knoepfe').replaceChildren(...knoepfe);
   tafel.hidden = false;
   sperrenSetzen('tafel', true);
   if (sperren.has('frage')) return;
-  // Ohne diese Angabe nähme ein <div> keinen Fokus.
-  if (!knoepfe.length) tafel.setAttribute('tabindex', '-1');
-  fokusSetzen(knoepfe[0] ?? tafel);
+  tafelFokus();
 }
 
 function tafelWeg() {
   document.getElementById('tafel').hidden = true;
   sperrenSetzen('tafel', false);
+  // Liegt noch eine Rückfrage darüber, hat sie den Fokus; er geht beim
+  // Schliessen zurück. Und jeder neue Stand ruft das hier auch auf, wenn gar
+  // keine Tafel stand: Dann ist der Merker leer (`fokusZurueck` leert ihn),
+  // und der Fokus bleibt, wo er ist.
+  if (sperren.size === 0) fokusZurueck();
 }
 
 /** Der Knopf zurück zur App - im Rahmen gibt es ihn nicht, dort führt die App. */
@@ -1670,9 +1720,7 @@ function fremdesZiel(adresse, herkunft) {
   return ziel.origin === new URL(herkunft).origin ? null : ziel;
 }
 
-// Wohin der Fokus zurückgeht, wenn die Rückfrage zugeht, und die beiden
-// Knöpfe, zwischen denen die Tab-Taste kreist.
-let frageVorher = null;
+// Die beiden Knöpfe der Rückfrage, zwischen denen die Tab-Taste kreist.
 let frageKnoepfe = [];
 
 /** Die Rückfrage abräumen, ohne etwas freizugeben - für den Fall, dass gleich eine neue kommt. */
@@ -1686,15 +1734,18 @@ function frageWeg() {
  * darüber, bleibt es gesperrt), und der Fokus geht dorthin zurück, wo er vor
  * der Rückfrage war. Sonst fiele er auf <body>, und die nächste Tab-Taste
  * finge im Editor wieder ganz oben an.
+ *
+ * Steht die Tafel noch, gehört der Fokus ihr: Das Element im Haus ist unter
+ * ihr gesperrt und nähme ihn nicht - er läge auf <body>, und wer mit der
+ * Tastatur arbeitet, hörte den Titel der Tafel nie.
  */
 function frageZu() {
   const war = document.getElementById('frage');
   frageWeg();
   sperrenSetzen('frage', false);
-  const zurueck = frageVorher;
-  frageVorher = null;
-  // Erst jetzt, nach dem Freigeben: Ein gesperrtes Element nimmt keinen Fokus.
-  if (war && zurueck && zurueck.isConnected && zurueck !== document.body) fokusSetzen(zurueck);
+  if (!war) return;
+  if (sperren.size === 0) fokusZurueck();
+  else if (sperren.has('tafel')) tafelFokus();
 }
 
 function frageTaste(ereignis) {
@@ -1726,7 +1777,15 @@ function frageTaste(ereignis) {
 // Unterdomänen: Unter print.mastershort.de lädt man eine Datei hoch, unter
 // neonplan3d.mastershort.de wandelt man einen fremden Plan um - das geht hier
 // durchaus, und der Satz stimmte dort nicht.
+//
+// Und auch auf dem Host nicht jede Seite: Die Datenschutzerklärung liegt auf
+// demselben Host (sie hängt in der Oberfläche unter «Hilf mit»), und dort
+// wird nichts verkauft. Eine Warnung, die nicht stimmt, stumpft die ab, die
+// stimmt. Also nur die Wurzeln, auf denen gekauft wird: der Shop (dazu die
+// Seite zum Supporter-Pass, sie liegt darunter), die englische Fassung davon
+// und das Konto.
 const SHOP_HOST = 'mastershort.de';
+const SHOP_PFAD = /^\/(en\/)?(neonplan3d|my-account)(\/|$)/;
 const SATZ_SHOP = 'Achtung: Was man dort kauft oder gratis holt, lässt sich in HomePilot nicht einspielen.';
 
 /**
@@ -1739,7 +1798,12 @@ const SATZ_SHOP = 'Achtung: Was man dort kauft oder gratis holt, lässt sich in 
  */
 function shopZusatz(ziel) {
   const host = String((ziel && ziel.hostname) ?? '').toLowerCase();
-  return host === SHOP_HOST || host === `www.${SHOP_HOST}` ? SATZ_SHOP : null;
+  if (host !== SHOP_HOST && host !== `www.${SHOP_HOST}`) return null;
+  // Schreibweise und doppelte Schrägstriche sollen die Warnung nicht
+  // umgehen: Eine Adresse, die bloss anders geschrieben ist, bleibt der Shop.
+  // Im Zweifel wird gewarnt - das kostet weniger als ein Kauf, der hier nie läuft.
+  const pfad = String((ziel && ziel.pathname) ?? '').toLowerCase().replace(/\/{2,}/g, '/');
+  return SHOP_PFAD.test(pfad) ? SATZ_SHOP : null;
 }
 
 /**
@@ -1759,9 +1823,9 @@ function nachFragen(ziel) {
     return;
   }
   // Wohin der Fokus zurückgeht: dorthin, wo er war, BEVOR die erste Rückfrage
-  // aufging. Steht schon eine, hat sie sich das gemerkt - jetzt hätte ihr
-  // Knopf den Fokus.
-  if (!document.getElementById('frage')) frageVorher = fokusElement();
+  // (oder die Tafel) aufging. Liegt schon eine darüber, hat sie sich das
+  // gemerkt - jetzt hätte ihr Knopf den Fokus.
+  fokusMerken();
   frageWeg();
   const frage = document.createElement('div');
   frage.id = 'frage';

@@ -1496,7 +1496,7 @@ const BASIS = HIER + '/haus3d/';
 // Anders als die erste Probe weiss sie, wo der Fokus steht, was gesperrt ist
 // (inert), welche Wecker gestellt sind und was ein Fragment-Wechsel auslöst.
 function seite({ imRahmen = false, hash = '' } = {}) {
-  const gewesen = { fokus: [], neuGeladen: 0, getilgt: [] };
+  const gewesen = { fokus: [], versucht: 0, neuGeladen: 0, getilgt: [] };
   const zustand = { hatFokus: true };
   const wecker = [];
   const hoerer = {};
@@ -1540,8 +1540,10 @@ function seite({ imRahmen = false, hash = '' } = {}) {
     addEventListener(art, tun) { (this.hoerer[art] ||= []).push(tun); }
     removeEventListener() {}
     contains(k) { return enthaelt(this, k); }
+    get firstElementChild() { return this.kinder[0] ?? null; }
     // Ein gesperrtes oder abgehängtes Element nimmt keinen Fokus - wie im Browser.
     focus() {
+      gewesen.versucht += 1;
       if (gesperrt(this) || this.entfernt) return;
       gewesen.fokus.push(this);
       dok.activeElement = this;
@@ -1709,6 +1711,15 @@ const leerStand = { states: {}, entities: {}, devices: {}, areas: {}, config: {}
       github: 'https://github.com/Mastershort/neonplan3d/issues/new/choose',
       aehnlich: 'https://mastershort.de.example.org/',
       angehaengt: 'https://notmastershort.de/',
+      // Dieselbe Herkunft, aber nicht jede Seite dort ist der Shop.
+      shop_en: 'https://mastershort.de/en/neonplan3d/?lang=en',
+      supporter: 'https://mastershort.de/neonplan3d/unterstuetzer/?lang=de',
+      supporter_en: 'https://mastershort.de/en/neonplan3d/supporters/?lang=en',
+      konto_unter: 'https://mastershort.de/my-account/orders/',
+      datenschutz: 'https://mastershort.de/datenschutz/',
+      datenschutz_www: 'https://www.mastershort.de/datenschutz/',
+      aehnlicher_pfad: 'https://mastershort.de/neonplan3d-spiel/',
+      gross: 'https://MASTERSHORT.de//Neonplan3D/',
     };
     aus.zusatz = {};
     aus.rueckfrage_texte = {};
@@ -1774,6 +1785,94 @@ const leerStand = { states: {}, entities: {}, devices: {}, areas: {}, config: {}
     aus.frage_ueber_tafel_weg = { haus_gesperrt: s.orte.haus.inert, meldungen_gesperrt: s.orte.meldungen.inert };
   }
 
+  // ── Wohin der Fokus geht, wenn die Rückfrage oder die Tafel zugeht (Nachlese zu 13 und 14) ──
+  {
+    const taste = (s, b, key) => b.frageTaste({ key, shiftKey: false, preventDefault() {}, stopPropagation() {} });
+    const ziel = (b) => b.fremdesZiel('https://github.com/Mastershort/neonplan3d/issues/new/choose', BASIS);
+    // Die Rückfrage steht, dann kommt die Pause darüber: Escape gibt die Rückfrage frei,
+    // die Tafel steht noch - der Fokus gehört ihr, nicht dem gesperrten Haus.
+    {
+      const s = seite();
+      const b = laden(s.welt);
+      const { imHaus } = hausStellen(s, b);
+      b.nachFragen(ziel(b));
+      const zurueck = b.knopf('Zurück zu HomePilot', () => {}, true);
+      b.tafelZeigen('Pause', 'Dein Zugang gilt ab 07:00 wieder.', [zurueck]);
+      const waehrend = { in_frage: s.finde('frage').contains(s.dok.activeElement) };
+      taste(s, b, 'Escape');
+      aus.fokus_frage_ueber_tafel = {
+        waehrend_offen: waehrend,
+        nach_escape_auf_tafelknopf: s.dok.activeElement === zurueck,
+        haus_gesperrt: s.orte.haus.inert,
+        tafel_gesperrt: s.orte.tafel.inert,
+      };
+      // Und erst wenn die Tafel geht, kehrt er dorthin zurück, wo er vor allem war.
+      b.tafelWeg();
+      aus.fokus_frage_ueber_tafel.nach_tafel_wieder_im_haus = s.dok.activeElement === imHaus;
+    }
+    // Dieselbe Rückfrage über einer Tafel ohne Knopf: der Fokus geht auf die Tafel selbst.
+    {
+      const s = seite();
+      const b = laden(s.welt);
+      hausStellen(s, b);
+      b.nachFragen(ziel(b));
+      b.tafelZeigen('Kein Zutritt', 'Gäste sehen das 3D-Haus nicht.', []);
+      taste(s, b, 'Escape');
+      aus.fokus_frage_ueber_tafel_ohne_knopf = {
+        auf_tafel: s.dok.activeElement === s.orte.tafel,
+        tabindex: s.orte.tafel.getAttribute('tabindex'),
+      };
+    }
+    // Die Tafel geht, während die Rückfrage noch offen ist: Der Fokus bleibt in der Rückfrage
+    // und kehrt erst mit ihr ins Haus zurück.
+    {
+      const s = seite();
+      const b = laden(s.welt);
+      const { imHaus } = hausStellen(s, b);
+      b.nachFragen(ziel(b));
+      b.tafelZeigen('Pause', 'Dein Zugang gilt ab 07:00 wieder.', [b.knopf('Zurück zu HomePilot', () => {}, true)]);
+      b.tafelWeg();
+      const waehrend = { in_frage: s.finde('frage').contains(s.dok.activeElement), haus_gesperrt: s.orte.haus.inert };
+      taste(s, b, 'Escape');
+      aus.fokus_tafel_geht_unter_frage = { waehrend_offen: waehrend, danach_im_haus: s.dok.activeElement === imHaus };
+    }
+    // Die Tafel kommt und geht: Der Fokus ist danach wieder im Haus, auch nach mehreren Tafeln hintereinander.
+    {
+      const s = seite();
+      const b = laden(s.welt);
+      const { imHaus } = hausStellen(s, b);
+      b.tafelZeigen('Hub nicht erreichbar', 'Der nächste Versuch läuft von selbst.', [b.knopf('Jetzt versuchen', () => {})]);
+      b.tafelZeigen('Hub nicht erreichbar', 'Der nächste Versuch läuft von selbst.', [b.knopf('Jetzt versuchen', () => {})]);
+      b.pause('2099-01-01T07:00:00', '');
+      const auf_tafel = s.orte.tafel.contains(s.dok.activeElement);
+      b.standGekommen(leerStand, false);
+      aus.fokus_nach_tafel = {
+        auf_tafel_gewesen: auf_tafel,
+        wieder_im_haus: s.dok.activeElement === imHaus,
+        haus_gesperrt: s.orte.haus.inert,
+      };
+      // Jeder weitere Stand ruft tafelWeg() auf - ohne Tafel nimmt das niemandem den Fokus.
+      const anderer = new s.Ding('button');
+      s.orte.haus.append(anderer);
+      anderer.focus();
+      const vorher = s.gewesen.versucht;
+      b.tafelWeg();
+      b.standGekommen(leerStand, false);
+      aus.fokus_ohne_tafel = { aufrufe: s.gewesen.versucht - vorher, bei_anderem: s.dok.activeElement === anderer };
+    }
+    // Hat der Stand das Element inzwischen ersetzt, bleibt es beim Fokus-Ziel ohne Fehler: kein Aufruf ins Leere.
+    {
+      const s = seite();
+      const b = laden(s.welt);
+      const { imHaus } = hausStellen(s, b);
+      b.pause('2099-01-01T07:00:00', '');
+      imHaus.remove();
+      const vorher = s.gewesen.versucht;
+      b.standGekommen(leerStand, false);
+      aus.fokus_nach_tafel_element_weg = { aufrufe: s.gewesen.versucht - vorher, haus_gesperrt: s.orte.haus.inert };
+    }
+  }
+
   // ── Die Tafel über einem stehenden Haus (Befund 14) ──
   {
     const s = seite();
@@ -1815,6 +1914,9 @@ const leerStand = { states: {}, entities: {}, devices: {}, areas: {}, config: {}
         haus_gesperrt: s.orte.haus.inert,
         fokus_auf_knopf: s.dok.activeElement.textContent === 'Jetzt versuchen',
       };
+      // Auch der Weg zurück zieht den Fokus nicht aus der App.
+      b.tafelWeg();
+      bild[hatFokus ? 'mit_fokus' : 'ohne_fokus'].fokus_aufrufe_nach_weg = s.gewesen.fokus.length;
     }
     aus.tafel_im_rahmen = bild;
   }
@@ -1986,7 +2088,9 @@ def test_vor_dem_shop_steht_dass_sich_gekauftes_hier_nicht_einspielen_laesst(bed
     Lizenzauskunft ehrlich). Das erfährt er besser vorher als nach dem
     Bezahlen: ein Satz zwischen der Frage und der Adresse."""
     zusatz = bedienung["zusatz"]
-    for wer in ("shop", "konto", "www"):
+    # Auch die englischen Seiten, die Konto-Unterseiten und die Seite zum
+    # Supporter-Pass: Dort wird gekauft (der Pass gibt eine Beta-Erweiterung).
+    for wer in ("shop", "konto", "www", "shop_en", "supporter", "supporter_en", "konto_unter", "gross"):
         assert zusatz[wer]["gut"], wer
         assert zusatz[wer]["wert"] == (
             "Achtung: Was man dort kauft oder gratis holt, lässt sich in HomePilot nicht einspielen."
@@ -2008,6 +2112,21 @@ def test_die_warnung_vor_dem_shop_trifft_nur_den_shop_und_nichts_das_ihm_gleicht
         assert zusatz[wer]["gut"], wer
         assert zusatz[wer]["wert"] is None, wer
         assert len(bedienung["rueckfrage_texte"][wer]) == 2, wer
+
+
+def test_die_datenschutzerklaerung_auf_dem_host_des_shops_bekommt_keine_warnung(bedienung):
+    """Der Fall: Unter «Hilf mit» führt die «Datenschutzerklärung» der
+    Oberfläche nach ``mastershort.de/datenschutz/``. Die Warnung hing am
+    ganzen Host und stand auch dort - wo nichts verkauft wird. Eine Warnung,
+    die nicht stimmt, stumpft die ab, die stimmt. Sie gilt den Seiten, auf
+    denen man kauft (Shop, Konto, Supporter-Pass), und nur dort."""
+    zusatz = bedienung["zusatz"]
+    for wer in ("datenschutz", "datenschutz_www", "aehnlicher_pfad"):
+        assert zusatz[wer]["gut"], wer
+        assert zusatz[wer]["wert"] is None, wer
+        # Frage und Adresse, sonst nichts dazwischen.
+        assert len(bedienung["rueckfrage_texte"][wer]) == 2, wer
+    assert bedienung["rueckfrage_texte"]["datenschutz"][1] == "https://mastershort.de/datenschutz/"
 
 
 def test_der_hinweis_zum_grundriss_nennt_die_stelle_wie_sie_im_editor_heisst(bedienung):
@@ -2186,6 +2305,62 @@ def test_die_rueckfrage_ueber_der_tafel_gibt_die_tafel_und_das_haus_in_der_richt
     assert bedienung["frage_ueber_tafel_weg"] == {"haus_gesperrt": False, "meldungen_gesperrt": False}
 
 
+def test_schliesst_man_die_rueckfrage_ueber_einer_stehenden_tafel_bekommt_die_tafel_den_fokus(
+    bedienung,
+):
+    """Der Fall: Die Rückfrage steht, darunter geht die Pause auf. Escape gab
+    den Fokus an das Element im Haus zurück - und das ist unter der Tafel
+    gesperrt, ``focus()`` bleibt wirkungslos: Der Fokus lag auf ``<body>``,
+    ein Tastaturnutzer hörte den Titel der Tafel nicht, und erst die
+    nächste Tab-Taste fand ihren Knopf. Jetzt gehört der Fokus der Tafel
+    (ihrem Knopf, ohne Knopf ihr selbst); ins Haus kehrt er erst zurück, wenn
+    auch sie geht."""
+    fall = bedienung["fokus_frage_ueber_tafel"]
+    assert fall["waehrend_offen"] == {"in_frage": True}
+    assert fall["nach_escape_auf_tafelknopf"] is True
+    assert fall["haus_gesperrt"] is True
+    assert fall["tafel_gesperrt"] is False
+    assert fall["nach_tafel_wieder_im_haus"] is True
+    ohne = bedienung["fokus_frage_ueber_tafel_ohne_knopf"]
+    assert ohne == {"auf_tafel": True, "tabindex": "-1"}
+
+
+def test_nach_dem_wegfall_der_tafel_steht_der_fokus_wieder_im_haus(bedienung):
+    """Der Fall: Die Tafel sperrt das Haus (``inert``), und der Browser nimmt
+    dem Element darin den Fokus. Ging die Tafel (ein Wackler der Leitung,
+    «Zu viele Fehlversuche»), blieb er auf ``<body>``: Wer im Editor an einem
+    Knopf stand, fing mit der nächsten Tab-Taste wieder ganz oben an. Jetzt
+    merkt sich die erste Tafel, wo er war, und gibt ihn zurück - nach
+    mehreren Tafeln hintereinander auch, denn nur die erste merkt sich etwas
+    (die zweite fände ihren eigenen Knopf)."""
+    fall = bedienung["fokus_nach_tafel"]
+    assert fall["auf_tafel_gewesen"] is True
+    assert fall["wieder_im_haus"] is True
+    assert fall["haus_gesperrt"] is False
+
+
+def test_geht_die_tafel_unter_einer_offenen_rueckfrage_kehrt_der_fokus_erst_mit_dieser_ins_haus_zurueck(
+    bedienung,
+):
+    """Gegenstück zum Vorletzten: Verschwindet die Tafel hinter der offenen
+    Rückfrage, hat die Rückfrage den Fokus und behält ihn - das Haus ist
+    unter ihr noch gesperrt. Gäbe die Tafel ihn jetzt zurück, wäre der Merker
+    verbraucht, und nach dem Schliessen der Rückfrage läge er auf ``<body>``."""
+    fall = bedienung["fokus_tafel_geht_unter_frage"]
+    assert fall["waehrend_offen"] == {"in_frage": True, "haus_gesperrt": True}
+    assert fall["danach_im_haus"] is True
+
+
+def test_tafelweg_ohne_tafel_nimmt_dem_fokus_nichts_und_zielt_nie_ins_leere(bedienung):
+    """Gegenprobe zum Vorigen: Jeder Stand ruft ``tafelWeg`` auf, auch wenn
+    gar keine Tafel stand - da darf der Fokus nirgends hingezogen werden. Und
+    ein Element, das der neue Stand inzwischen ersetzt hat, bekommt gar keinen
+    Aufruf."""
+    assert bedienung["fokus_ohne_tafel"] == {"aufrufe": 0, "bei_anderem": True}
+    weg = bedienung["fokus_nach_tafel_element_weg"]
+    assert weg == {"aufrufe": 0, "haus_gesperrt": False}
+
+
 def test_die_tafel_sperrt_das_verdeckte_haus_und_nimmt_den_fokus(bedienung):
     """Der Fall: Die Tafel («Pause», «Hub nicht erreichbar») liegt nur
     optisch über dem Haus. Mit der Tastatur kam man weiter in das verdeckte
@@ -2224,7 +2399,10 @@ def test_im_rahmen_der_app_zieht_die_tafel_den_fokus_nicht_aus_der_app(bedienung
     assert rahmen["ohne_fokus"]["fokus_aufrufe"] == 0
     assert rahmen["ohne_fokus"]["haus_gesperrt"] is True
     assert rahmen["ohne_fokus"]["fokus_auf_knopf"] is False
+    # Auch der Weg zurück ins Haus zieht ihn nicht aus der App heraus.
+    assert rahmen["ohne_fokus"]["fokus_aufrufe_nach_weg"] == 0
     assert rahmen["mit_fokus"]["fokus_aufrufe"] == 1
+    assert rahmen["mit_fokus"]["fokus_aufrufe_nach_weg"] == 2
     assert rahmen["mit_fokus"]["haus_gesperrt"] is True
     assert rahmen["mit_fokus"]["fokus_auf_knopf"] is True
 

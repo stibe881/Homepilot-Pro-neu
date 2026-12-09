@@ -99,8 +99,8 @@ def nicht_durchsuchbar(monkeypatch, *ordner_):
     """Diese Ordner lassen sich auflisten, aber nicht durchsuchen (Modus 0444, EACCES).
 
     ``iterdir`` zeigt die Namen, jedes ``stat`` auf einen Eintrag scheitert -
-    und mit ihm ``is_file()``: Unter Python 3.12 (das Abbild) wirft es dann
-    ``PermissionError``, ab 3.13 sagt es still «nein». Beides wird nachgeahmt
+    und mit ihm ``is_file()``: Es wirft dann ``PermissionError`` (gemessen
+    unter Python 3.12.3, dem Abbild, und unter 3.13.18). Das wird nachgeahmt
     (``is_file`` wirft, ``stat`` wirft, ``unlink`` wirft), damit der Test
     unter jeder Fassung dasselbe prüft - und weil root an jedem Modus
     vorbeiliest, wie bei ``nicht_auflistbar``.
