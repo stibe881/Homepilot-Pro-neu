@@ -169,10 +169,10 @@ import { Haus3dScreen } from './Haus3dScreen';
 import { reiterOrdnungMerken } from '../lib/reiterordnung';
 import {
   hausAusweg,
+  hausBesucht,
   hausGibtEs,
   hausHeimat,
   hausImRahmen,
-  hausBesucht,
   hausOrt,
   hausStartAngebot,
   rahmenBleibt,

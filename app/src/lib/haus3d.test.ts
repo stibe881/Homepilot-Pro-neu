@@ -16,9 +16,13 @@ import {
   hausGibtEs,
   hausHeimat,
   hausImRahmen,
+  hausBesucht,
   hausOrt,
+  hausRahmenAdresse,
   hausStartAngebot,
+  innersterFokus,
   panelHeimkehrWort,
+  rahmenBleibt,
   rahmenFrei,
   rahmenHoehe,
   rahmenWarteSatz,
@@ -466,6 +470,153 @@ describe('die Adresse des 3D-Hauses', () => {
     });
     expect(decodeURIComponent(adresse)).not.toContain('Stefan');
     expect(decodeURIComponent(adresse)).not.toContain('panel');
+  });
+});
+
+describe('die Adresse des Rahmens', () => {
+  it('lädt das Haus unter dem Pfad der Hub-Adresse und nicht an der Wurzel', () => {
+    // Der Hub hinter einem Umlenker unter /hub, dieselbe Herkunft wie die
+    // Web-Fassung: Das Haus liegt unter /hub/haus3d/. Der Rahmen lud
+    // /haus3d/ - eine Adresse, hinter der der Hub gar nicht steht.
+    expect(hausRahmenAdresse('http://192.168.1.10:8123/hub')).toBe('/hub/haus3d/');
+    expect(hausRahmenAdresse('http://192.168.1.10:8123/hub/')).toBe('/hub/haus3d/');
+    expect(hausRahmenAdresse('http://192.168.1.10:8123/a/b//')).toBe('/a/b/haus3d/');
+  });
+
+  it('ist ohne Pfad in der Hub-Adresse die Wurzel, wie bisher', () => {
+    expect(hausRahmenAdresse('http://192.168.1.10:8123')).toBe(HAUS_PFAD);
+    expect(hausRahmenAdresse('http://192.168.1.10:8123/')).toBe(HAUS_PFAD);
+    expect(hausRahmenAdresse('  https://haus.example.ch  ')).toBe(HAUS_PFAD);
+  });
+
+  it('trägt weder Zugang noch Fragment noch Abfrage - bei gleicher Herkunft braucht die Seite keine', () => {
+    const adresse = hausRahmenAdresse('http://hub.local:8123/hub?x=1#y');
+    expect(adresse).toBe('/hub/haus3d/');
+    expect(adresse).not.toMatch(/[?#]/);
+  });
+
+  it('hat für Unlesbares eine Antwort - der Rahmen kommt dort ohnehin nicht zum Zug', () => {
+    expect(hausRahmenAdresse('')).toBe(HAUS_PFAD);
+    expect(hausRahmenAdresse(null)).toBe(HAUS_PFAD);
+    expect(hausRahmenAdresse('kein-url')).toBe(HAUS_PFAD);
+  });
+
+  it('führt zum selben Haus wie die Adresse des Knopfes - die zwei laufen nicht auseinander', () => {
+    // Zwei Wege zum selben Haus: Laufen sie auseinander, öffnet die Karte
+    // ein anderes als der Rahmen zeigt.
+    for (const url of ['http://h:8123', 'http://h:8123/', 'http://h:8123/hub', 'https://haus.example.ch/a/b/']) {
+      const knopf = hausAdresse({ url, token: 't' }).split('#')[0];
+      expect(new URL(hausRahmenAdresse(url), url).href).toBe(knopf);
+    }
+  });
+
+  it('bleibt blind für den Pfad, wenn es um die Herkunft geht - nur die Adresse liest ihn', () => {
+    expect(gleicheHerkunft('http://192.168.1.10:8123/hub', 'http://192.168.1.10:8123')).toBe(true);
+  });
+});
+
+describe('der Rahmen bleibt, wenn man den Reiter verlässt (Punkt 782)', () => {
+  const lage = {
+    imRahmen: true,
+    ort: 'reiter' as const,
+    aktiv: false,
+    token: 't-stefan',
+  };
+
+  it('wird beim ersten Besuch vermerkt - mit dem Zugang, der dort war', () => {
+    expect(hausBesucht(null, { ...lage, aktiv: true })).toBe('t-stefan');
+  });
+
+  it('steht beim ersten Besuch, bevor etwas vermerkt ist', () => {
+    // Der Vermerk kommt als Wirkung nach dem Zeichnen - der Rahmen darf
+    // nicht erst im Bild danach stehen.
+    expect(rahmenBleibt(null, { ...lage, aktiv: true })).toBe(true);
+  });
+
+  it('bleibt nach dem Verlassen stehen, solange der Zugang derselbe ist', () => {
+    const besucht = hausBesucht(null, { ...lage, aktiv: true });
+    expect(rahmenBleibt(besucht, lage)).toBe(true);
+    expect(hausBesucht(besucht, lage)).toBe('t-stefan');
+  });
+
+  it('kommt nicht von allein: Wer das Haus nie ansieht, trägt keine Seite im Hintergrund', () => {
+    expect(rahmenBleibt(null, lage)).toBe(false);
+    expect(hausBesucht(null, lage)).toBeNull();
+  });
+
+  it('ist weg, sobald der Zugang wechselt - der Besuch der Person davor zählt nicht', () => {
+    // Benutzerwechsel am Wandtablet, neue Anmeldung: Der Rahmen mit dem
+    // alten Zugang darf nicht verborgen stehen bleiben.
+    const besucht = 't-stefan';
+    expect(rahmenBleibt(besucht, { ...lage, token: 't-livia' })).toBe(false);
+    expect(hausBesucht(besucht, { ...lage, token: 't-livia' })).toBeNull();
+    // Auch das Abmelden (leeres Token) gehört dazu - und das Wiederkommen
+    // derselben Person fängt wieder von vorn an.
+    expect(rahmenBleibt(besucht, { ...lage, token: '' })).toBe(false);
+    expect(hausBesucht(hausBesucht(besucht, { ...lage, token: '' }), lage)).toBeNull();
+  });
+
+  it('ist weg, wo es das Haus für diese Person nicht gibt - ausgeblendet, Gast, Kindermodus', () => {
+    // Ein ausgeblendetes Haus darf keinen Rahmen laden, auch keinen
+    // verborgenen.
+    // (`ort` ist `null`, wo `hausOrt` das Haus nicht gibt.)
+    const besucht = 't-stefan';
+    expect(rahmenBleibt(besucht, { ...lage, ort: null })).toBe(false);
+    expect(rahmenBleibt(besucht, { ...lage, ort: null, aktiv: true })).toBe(false);
+    expect(hausBesucht(besucht, { ...lage, ort: null })).toBeNull();
+    expect(hausBesucht(besucht, { ...lage, ort: null, aktiv: true })).toBeNull();
+  });
+
+  it('vergisst den Besuch beim Ausblenden - nach dem Einblenden lädt nichts von selbst', () => {
+    let vermerkt = hausBesucht(null, { ...lage, aktiv: true });
+    expect(rahmenBleibt(vermerkt, lage)).toBe(true);
+    vermerkt = hausBesucht(vermerkt, { ...lage, ort: null });
+    expect(vermerkt).toBeNull();
+    expect(rahmenBleibt(vermerkt, lage)).toBe(false);
+  });
+
+  it('gibt es nur im Rahmen: Auf der Karte (iPhone, iPad, fremde Herkunft) bleibt nichts stehen', () => {
+    expect(rahmenBleibt('t-stefan', { ...lage, imRahmen: false })).toBe(false);
+    expect(rahmenBleibt(null, { ...lage, imRahmen: false, aktiv: true })).toBe(false);
+    expect(hausBesucht('t-stefan', { ...lage, imRahmen: false, aktiv: true })).toBeNull();
+  });
+
+  it('kennt auch einen Hub ohne Benutzer - das leere Token ist ein Zugang wie jeder', () => {
+    const besucht = hausBesucht(null, { ...lage, token: '', aktiv: true });
+    expect(besucht).toBe('');
+    expect(rahmenBleibt(besucht, { ...lage, token: '' })).toBe(true);
+    expect(rahmenBleibt(null, { ...lage, token: '' })).toBe(false);
+  });
+});
+
+describe('wo der Fokus im Rahmen liegt (Punkt 782)', () => {
+  it('geht durch die Schattenbäume bis zum Feld', () => {
+    // Die Oberfläche besteht aus Webkomponenten: `activeElement` des
+    // Dokuments nennt nur das äusserste Panel, nie das Feld darin.
+    const feld = { blur: jest.fn() };
+    const editor = { shadowRoot: { activeElement: feld } };
+    const panel = { shadowRoot: { activeElement: editor } };
+    expect(innersterFokus({ activeElement: panel })).toBe(feld);
+  });
+
+  it('bleibt beim äussersten Element, wenn der Fokus nicht tiefer liegt', () => {
+    const knopf = { blur: jest.fn() };
+    expect(innersterFokus({ activeElement: knopf })).toBe(knopf);
+    // Ein Schattenbaum ohne Fokus darin: Der Fokus liegt auf der Hülle.
+    const huelle = { shadowRoot: { activeElement: null } };
+    expect(innersterFokus({ activeElement: huelle })).toBe(huelle);
+  });
+
+  it('hat für nichts eine Antwort - kein Dokument, kein Fokus', () => {
+    expect(innersterFokus(null)).toBeNull();
+    expect(innersterFokus(undefined)).toBeNull();
+    expect(innersterFokus({ activeElement: null })).toBeNull();
+  });
+
+  it('dreht sich nicht im Kreis, wenn sich ein Schattenbaum selbst enthält', () => {
+    const kreis: { shadowRoot: { activeElement: unknown } } = { shadowRoot: { activeElement: null } };
+    kreis.shadowRoot.activeElement = kreis;
+    expect(innersterFokus({ activeElement: kreis as never })).toBe(kreis);
   });
 });
 

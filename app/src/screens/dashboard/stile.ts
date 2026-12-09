@@ -114,8 +114,8 @@ export const makeStyles = (colors: Colors, typ: Typmass = type) =>
     frame: { flex: 1, flexDirection: 'row' },
     scroll: { flex: 1, minWidth: 0 },
     // Ein Abschnitt, der geladen bleibt, ohne zu stehen (das 3D-Haus im
-    // Rahmen): kein Platz, keine Lücke im Abstand, und der Browser hält
-    // seine Bilder an.
+    // Rahmen): kein Platz und keine Lücke im Abstand zwischen den
+    // Abschnitten.
     verborgen: { display: 'none' },
     content: {
       paddingHorizontal: space.page,

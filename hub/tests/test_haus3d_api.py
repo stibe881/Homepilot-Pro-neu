@@ -551,11 +551,25 @@ def test_der_stand_zeigt_nur_was_der_benutzer_sehen_darf(haus):
     assert "Kino" not in json.dumps(haus_, ensure_ascii=False)
 
 
+class _FesteUhr(datetime):
+    """Eine Uhr, die um 12 Uhr UTC stehen bleibt: Mittags in Zell, mitten in
+    der Nacht in Wellington - die Sonne steht dort um gut 45 Grad anders."""
+
+    @classmethod
+    def now(cls, tz=None):
+        return datetime(2026, 12, 9, 12, 0, tzinfo=tz or UTC)
+
+
 def test_der_stand_verraet_nicht_wo_das_haus_steht(tmp_path, monkeypatch):
     """Stünden die Koordinaten in hass.config, schickte «Umgebung laden»
     sie an einen fremden Kartendienst. Die Sonne rechnet der Hub selbst -
     mit dem Standort aus der config.yaml, wie die Beschattung."""
     monkeypatch.setenv("TZ", "Europe/Zurich")
+    # Mit der echten Uhr stand der Test zweimal am Tag (gegen 07:25 und
+    # 16:10 UTC) rot da: Beide Orte haben dann zufällig dieselbe Sonnenhöhe,
+    # und «sie unterscheiden sich» liess sich nicht mehr belegen - obwohl
+    # der Hub richtig rechnete.
+    monkeypatch.setattr(routen, "datetime", _FesteUhr)
     ort = {"latitude": -41.28664, "longitude": 174.77557}
     with laufend(tmp_path, location=ort) as (_, client):
         haus_ = stand(client)

@@ -76,6 +76,16 @@ describe('seitenhilfe', () => {
     expect(`${hilfe?.wofuer} ${text}`).not.toContain('ß');
   });
 
+  it('behauptet nicht, mit «Home Assistant» sei immer HomePilot gemeint (Punkt 782)', () => {
+    // Die Oberfläche verweist an einigen Stellen auf Einstellungen von Home
+    // Assistant (Standort, Energie-Dashboard, Sprachassistent), die es in
+    // HomePilot nicht gibt. «Immer» schickte jemanden dorthin suchen.
+    const text = (hilfeFuer('haus3d')?.punkte ?? []).map((punkt) => punkt.text).join(' ');
+    expect(text).not.toMatch(/\bimmer\b/i);
+    expect(text).toContain('Gemeint ist dein HomePilot');
+    expect(text).toMatch(/Einstellungen von Home Assistant .* gibt es hier nicht/);
+  });
+
   it('beschriftet den Knopf mit dem Namen des Ziels', () => {
     expect(knopfWort({ text: 'x', ziel: 'devices' })).toBe('Zu Geräte');
     expect(knopfWort({ text: 'x', ziel: 'users', knopf: 'Zu den Benutzern' })).toBe(
