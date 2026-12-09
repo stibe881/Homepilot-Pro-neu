@@ -166,16 +166,15 @@ import { AutomationsScreen } from './AutomationsScreen';
 import { BereichRiegel } from '../components/BereichRiegel';
 import { BeamerScreen } from './BeamerScreen';
 import { Haus3dScreen } from './Haus3dScreen';
+import { Haus3dBleibt } from './dashboard/Haus3dBleibt';
 import { reiterOrdnungMerken } from '../lib/reiterordnung';
 import {
   hausAusweg,
-  hausBesucht,
   hausGibtEs,
   hausHeimat,
   hausImRahmen,
   hausOrt,
   hausStartAngebot,
-  rahmenBleibt,
 } from '../lib/haus3d';
 import { FamilyScreen } from './FamilyScreen';
 import { OverviewScreen } from './OverviewScreen';
@@ -1413,26 +1412,6 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
     ort: hausPlatz,
     kindPanel: hausLage.kindPanel,
   });
-
-  // Der Rahmen des 3D-Hauses bleibt nach dem ersten Besuch stehen, auch
-  // wenn man den Reiter verlässt (lib/haus3d.ts, `rahmenBleibt`): Die
-  // Oberfläche darin speichert erst 700 ms nach einer Änderung, und mit
-  // dem Aushängen wäre die letzte verloren. Gemerkt wird, mit welchem
-  // Zugang der Reiter zuletzt offen war - wechselt der Zugang (Abmelden,
-  // anderer Benutzer am Wandtablet), gilt der Besuch der Person davor
-  // nicht, und der Rahmen ist im selben Bild weg.
-  const [hausBesuchtMit, setHausBesuchtMit] = useState<string | null>(null);
-  const hausLageRahmen = {
-    imRahmen: hausRahmen,
-    ort: hausPlatz,
-    aktiv: section === 'haus3d',
-    token: settings.token,
-  };
-  const hausRahmenHalten = rahmenBleibt(hausBesuchtMit, hausLageRahmen);
-  const hausBesuchtNun = hausBesucht(hausBesuchtMit, hausLageRahmen);
-  useEffect(() => {
-    setHausBesuchtMit(hausBesuchtNun);
-  }, [hausBesuchtNun]);
 
   // Zurück nach Hause, wenn drei Minuten niemand tippt. Am
   // Gemeinschaftsgerät genauso wie am Wandpanel - und dabei fällt der
@@ -3163,7 +3142,7 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
       // Der klopfte sonst noch beim Hub an und holte sich die Absage.
       if (hausAus) return null;
       // Im Rahmen steht das Haus nicht in diesem Abschnitt, sondern unter
-      // ihm (`hausRahmenHalten`): Es bleibt stehen, wenn man den Reiter
+      // ihm (`Haus3dBleibt`, unten): Es bleibt stehen, wenn man den Reiter
       // verlässt, und gehört deshalb nicht in das, was mit dem Abschnitt
       // wechselt.
       if (hausRahmen) return null;
@@ -5038,22 +5017,18 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
                 oben, sondern hier: Der Abschnitt wechselt mit dem Reiter
                 und hängt aus, was darin steht - der Rahmen aber soll
                 stehen bleiben, damit die Oberfläche darin fertig speichert
-                (`rahmenBleibt`, lib/haus3d.ts). Verlassen liegt er
-                verborgen. Ein eigenes Netz, weil das des Abschnitts mit
-                ihm wechselt und ihn mitnähme. */}
-            {hausRahmenHalten ? (
-              <View style={section === 'haus3d' ? undefined : styles.verborgen}>
-                <Auffangnetz bereich="3D-Haus" onFehler={merkeAbsturz}>
-                  <Haus3dScreen
-                    settings={settings}
-                    onBeruehrt={beruehrt}
-                    verbindung={status}
-                    bekannt={eigenGeladen}
-                    aktiv={section === 'haus3d'}
-                  />
-                </Auffangnetz>
-              </View>
-            ) : null}
+                (`rahmenBleibt`, lib/haus3d.ts). Wann er steht und wann er
+                verborgen liegt, entscheidet der Baustein selbst. */}
+            <Haus3dBleibt
+              imRahmen={hausRahmen}
+              ort={hausPlatz}
+              aktiv={section === 'haus3d'}
+              settings={settings}
+              verbindung={status}
+              bekannt={eigenGeladen}
+              onBeruehrt={beruehrt}
+              onFehler={merkeAbsturz}
+            />
           </ScrollView>
           </Auftritt>
         </View>

@@ -1,3 +1,6 @@
+import fs from 'fs';
+import path from 'path';
+
 import { reiterOrdnungMerken } from './reiterordnung';
 import { sichtbareBereiche } from '../components/Rail';
 
@@ -118,5 +121,22 @@ describe('die Reihenfolge der Reiter beim Speichern (Punkt 782)', () => {
       'beamer',
       'settings',
     ]);
+  });
+});
+
+describe('wo die Startseite die gezogene Reihenfolge speichert (Quelltext-Prüfung)', () => {
+  it('führt sie mit dem zusammen, was auf diesem Gerät nicht zu sehen ist, statt sie einfach abzulegen', () => {
+    // Die reine Funktion oben hilft nur, wenn die Startseite sie auch
+    // aufruft: Ohne sie speicherte das Blatt «Reiter ordnen» am Telefon
+    // wieder nur, was es zeigte, und das 3D-Haus am iPad verlöre seine
+    // Stelle. Die Startseite zu zeichnen verlangt den halben Hub, deshalb
+    // wird die Stelle im Quelltext gelesen (wie bei TvRemote.test.tsx).
+    const quelle = fs.readFileSync(
+      path.join(__dirname, '..', 'screens', 'DashboardScreen.tsx'),
+      'utf8'
+    );
+    expect(quelle).toMatch(
+      /onReiterOrder=\{\(keys\) =>\s*setReiterOrder\(reiterOrdnungMerken\(eigenePrefs\.reiterOrder, keys\)\)\s*\}/
+    );
   });
 });
