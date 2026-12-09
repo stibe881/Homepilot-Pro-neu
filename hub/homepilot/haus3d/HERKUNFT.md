@@ -11,6 +11,7 @@ diese Datei:
 | `neonplan/` | fremd: NeonPlan 3D, gebaut | **nein**, keine einzige Stelle – nur als Ganzes auffrischen (unten) |
 | `pruefsummen.json` | schreibt `scripts/neonplan_holen.py` | nicht von Hand |
 | `SYMBOLE-LIZENZ.txt` | fremd: Lizenztext zu den Symbolen in `bruecke.js` | nein |
+| `DRITTE-LIZENZEN.txt` | fremd: Lizenztexte von three.js (MIT) und Lit (BSD-3-Clause), die im Bündel stecken | nein |
 
 In `neonplan/` laufen drei Megabyte fremder Code auf der Herkunft der
 Web-App, mit den Rechten des angemeldeten Benutzers. Dass man das
@@ -39,6 +40,17 @@ Was an der Oberfläche stört, wird in der Brücke gelöst, nicht im Bündel.
 Die beiden Schriften in `neonplan/fonts/` (Bricolage Grotesque und Figtree)
 gehören zur Oberfläche und stehen unter der SIL Open Font License; ihre
 Lizenztexte liegen im selben Ordner daneben und reisen mit.
+
+In den Bündeln stecken ausserdem zwei Bibliotheken, die NeonPlan beim Bauen
+hineinpackt: three.js (r186, MIT) und Lit (3.3.3, BSD-3-Clause). Sein Bau
+lässt deren Urheberrechtsvermerke weg (`legalComments: "none"`), beide
+Lizenzen verlangen sie aber bei jeder Weitergabe. Die Texte liegen deshalb
+als `DRITTE-LIZENZEN.txt` neben `neonplan/` - nicht darin, damit dort nichts
+dazukommt und die Prüfsummen stimmen. Wörtlich aus der Datei `LICENSE` der npm-Pakete
+(`npm pack three@0.186.1`, `npm pack lit@3.3.3`); `hub/tests/test_dritte_lizenzen.py`
+sieht nach, dass die Fassungen im Text die im Bündel sind. Steckt nach einem
+Auffrischen eine andere Fassung darin, die Texte aus den Paketen der neuen
+Fassung holen.
 
 ## Auffrischen
 
@@ -101,6 +113,19 @@ Test auf, sondern erst am laufenden Bild – nach dem Auffrischen also einmal
 **Die eigenen Elemente.** `ha-menu-button` und `ha-icon` stellt in Home
 Assistant das Frontend; hier stellt sie die Brücke. Benutzt eine neue
 Fassung weitere `ha-…`-Elemente, bleiben die leer.
+
+**Neues im `frontend/`-Ordner.** Das Original liefert den ganzen Ordner aus;
+das Skript kopiert nur die Bündel (`neonplan3d*.js`), `fonts/` und `images/`,
+und `lang/` lässt es mit Absicht draussen (`AUSGENOMMEN` im Skript). Bringt
+eine neue Fassung etwas anderes mit - einen Ordner wie `models/`, eine
+`.css`-Datei, einen Worker -, bricht der Lauf mit 1 ab und nennt die Namen,
+bevor er das Paket anfasst. Sonst bliebe es still draussen, die Tests wären
+grün, und im Haus gäbe es erst dort ein 404, wo die Oberfläche es lädt.
+Dann nachlesen, wofür es dient: Gehört es zur Oberfläche, nimmt man es in
+`ORDNER` auf (oder erweitert das Muster) - sonst trägt man es mit
+Begründung in `AUSGENOMMEN` ein. Dasselbe gilt für einen Verweis (Symlink)
+im Klon: Das Skript folgt keinem und bricht ab, statt Dateien von ausserhalb
+des Klons ins Paket zu holen.
 
 ## Symbole in `bruecke.js` (Material Design Icons)
 

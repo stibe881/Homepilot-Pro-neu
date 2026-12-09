@@ -6,7 +6,9 @@ senkrecht wischen dimmt oder fährt die Store.
 
 Die Oberfläche ist **NeonPlan 3D** von Mastershort
 (<https://github.com/mastershort/neonplan3d>, MIT-Lizenz), Fassung 4.1.2 -
-unverändert, vom Hub selbst ausgeliefert. Gebaut wurde sie für Home
+unverändert, vom Hub selbst ausgeliefert. Im Bündel stecken three.js (MIT)
+und Lit (BSD-3-Clause); ihre Lizenztexte liegen in
+`hub/homepilot/haus3d/DRITTE-LIZENZEN.txt`. Gebaut wurde sie für Home
 Assistant; der Hub gibt sich ihr gegenüber als einer aus. Deshalb steht
 auf ihren Knöpfen «Home Assistant» und «Bereich»: gemeint sind **dein Hub**
 und **deine Zimmer**. Geschrieben ist dort mit «ß».

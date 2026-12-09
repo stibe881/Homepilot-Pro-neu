@@ -1,0 +1,90 @@
+Lizenztexte fremder Bibliotheken im Bündel von NeonPlan 3D
+==========================================================
+
+In den Bündeln unter neonplan/ stecken zwei Bibliotheken, die NeonPlan 3D
+beim Bauen hineingepackt hat: three.js (3D-Darstellung) und Lit
+(Weboberfläche). Der Bau von NeonPlan (frontend/build.mjs, «legalComments:
+none») lässt ihre Urheberrechtsvermerke weg. Beide Lizenzen verlangen aber,
+dass der Vermerk bei jeder Weitergabe mitreist - deshalb stehen die Texte
+hier, ausserhalb von neonplan/, damit die Prüfsummen und das «unverändert»
+dort unberührt bleiben.
+
+Die Texte unten sind Wort für Wort die Datei LICENSE aus dem jeweiligen
+npm-Paket in der angegebenen Fassung (npm pack, nicht aus dem Gedächtnis).
+Welche Fassung im Bündel steckt, trägt das Bündel selbst als Zeichenkette:
+
+  three 0.186.1                  neonplan3d-3d.js:  __THREE__="186"
+  lit 3.3.3                      baut auf den drei folgenden auf
+  lit-html 3.3.3                 neonplan3d.js u. a.:  litHtmlVersions … "3.3.3"
+  lit-element 4.2.2              ebenso:  litElementVersions … "4.2.2"
+  @lit/reactive-element 2.1.2    ebenso:  reactiveElementVersions … "2.1.2"
+
+Die vier Lit-Pakete tragen denselben Text von Google LLC; er steht unten
+einmal. Wer NeonPlan 3D auffrischt (scripts/neonplan_holen.py) und im neuen
+Bündel andere Fassungen findet, holt die Texte dieser Fassungen neu aus
+denselben Paketen - hub/tests/test_dritte_lizenzen.py wird sonst rot.
+
+==============================================================================
+three.js - Paket «three» 0.186.1 - MIT-Lizenz
+Datei LICENSE des Pakets, unverändert:
+==============================================================================
+
+The MIT License
+
+Copyright © 2010-2026 three.js authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+
+==============================================================================
+Lit - Pakete «lit» 3.3.3, «lit-html» 3.3.3, «lit-element» 4.2.2 und
+«@lit/reactive-element» 2.1.2 - BSD-3-Clause
+Datei LICENSE des Pakets «lit», unverändert (in «lit-element» und
+«@lit/reactive-element» byte-gleich, in «lit-html» bis auf den Zeilenumbruch
+am Ende):
+==============================================================================
+
+BSD 3-Clause License
+
+Copyright (c) 2017 Google LLC. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

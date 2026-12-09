@@ -17,6 +17,46 @@ hub/secrets.env
 # homepilot-data.example.json daneben.
 hub/homepilot-data.json
 
+# Was der Hub sonst noch neben die Datendatei legt (core/persistence.py,
+# core/confighistory.py). Dasselbe Argument, und es trifft genau dieselbe
+# Fahrt: Läuft der Hub aus dem Checkout (docker-compose.yml: `./hub:/config`),
+# steht das alles neben dem Quelltext, und ein `git add -A` nähme es mit.
+#   - backups/: jedes Archiv trägt die Datendatei samt Tokens, die
+#     config.yaml, die secrets.env, alle *-token.json und den Ordner haus3d/.
+#     Wer die Datendatei ignoriert, die Sicherung daneben aber nicht, hat
+#     nichts geschützt.
+#   - config-history/: die alten Fassungen der config.yaml, mit denselben
+#     Zugangsdaten wie die heutige.
+#   - die persönlichen Ordner und Dateien der Beilagen (BEILAGEN_ORDNER und
+#     BEILAGEN_DATEIEN): Gutscheine, Rezept- und Personenbilder, der
+#     Grundriss, der Verlauf der Geräte.
+#   - was die Sicherung bewusst NICHT einpackt, aber ebenso neben der
+#     Datendatei liegt: cliparchiv/ und bildarchiv/ (Mitschnitte und
+#     Standbilder der Alarmanlage), say-cache/ (gesprochene Durchsagen),
+#     beamer/ (hochgeladene Medien), der Log-Ring des letzten Laufs - und
+#     die Schlüsselpaare der gekoppelten Fernseher (androidtv-<Adresse>.pem
+#     und .key): ein privater TLS-Schlüssel gehört am wenigsten in einen
+#     Commit.
+# Mit «hub/» davor, damit nichts Gleichnamiges tiefer im Baum verschwindet;
+# hub/homepilot/ bleibt davon unberührt. Ein Test
+# (test_gitignore_neben_den_daten.py) leitet die Namen aus dem Code ab.
+hub/backups/
+hub/config-history/
+hub/grundriss/
+hub/gutscheindateien/
+hub/gutscheinbilder/
+hub/rezeptbilder/
+hub/personenbilder/
+hub/geraete-verlauf.json
+hub/log-uebergabe.json
+hub/heimgruss.ton
+hub/cliparchiv/
+hub/bildarchiv/
+hub/say-cache/
+hub/beamer/
+hub/androidtv-*.pem
+hub/androidtv-*.key
+
 # Die Anmeldungen, die sich Integrationen selbst neben den Speicher legen:
 # Ring, Google-Kalender, Overkiz, Roborock. Dasselbe Argument.
 hub/*-token.json

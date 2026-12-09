@@ -9,8 +9,9 @@ gelöscht. Hier landet er als Datei und bleibt, bis die Frist abläuft.
 Raumbildern (core/raumbilder.py): Die Datendatei wird bei jeder Änderung
 ganz geschrieben; ein paar Megabyte Video darin machten aus jedem
 ``set()`` einen Kraftakt. Die Clips liegen deshalb daneben, im Ordner
-``cliparchiv`` - und damit auch ausserhalb des Repos (.gitignore deckt
-das Datenverzeichnis).
+``cliparchiv`` - und damit auch ausserhalb des Repos, aber nur, weil die
+.gitignore den Ordner beim Namen nennt (``hub/cliparchiv/``); ein Test
+(test_gitignore_neben_den_daten.py) hält das fest.
 
 **Warum eine Frist statt einer Grösse.** Die Frage an ein Alarmarchiv
 ist «was war letzte Woche?», nicht «wie voll ist die Platte?». 14 Tage

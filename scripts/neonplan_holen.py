@@ -20,6 +20,11 @@ dieses Skript fest:
     Änderung, und «unverändert» ist prüfbar statt behauptet.
   - Es schreibt den festen Teil von ``HERKUNFT.md`` (Quelle, Commit,
     Fassung). Was dort von Hand steht, bleibt stehen.
+  - Es bricht ab, statt still etwas wegzulassen oder von draussen zu
+    holen: Liegt im ``frontend/``-Ordner etwas, das es nicht kennt (ein
+    neuer Ordner, eine ``.css``-Datei, ein Worker), oder ist ein Stück des
+    Weges zu einer Datei ein Verweis (Symlink), endet es mit 1, bevor es
+    das Paket anfasst.
 
     python3 -I scripts/neonplan_holen.py /pfad/zum/klon
 
@@ -55,9 +60,16 @@ QUELLE = "https://github.com/mastershort/neonplan3d"
 FRONTEND = Path("custom_components") / "neonplan3d" / "frontend"
 MANIFEST = Path("custom_components") / "neonplan3d" / "manifest.json"
 
-#: Was aus dem Frontend-Ordner mitkommt. ``lang/`` fehlt mit Absicht.
+#: Was aus dem Frontend-Ordner mitkommt.
 BUENDEL = "neonplan3d*.js"
 ORDNER = ("fonts", "images")
+#: Was oben im Frontend-Ordner liegt und bewusst nicht mitkommt. ``lang/``:
+#: Deutsch und Englisch stecken im Bündel, die Brücke gibt ``language: "de"``.
+#: Alles, was weder hier noch oben (``BUENDEL``, ``ORDNER``) steht, hält das
+#: Auffrischen an (``uebersehen``) - das Original liefert den ganzen Ordner
+#: aus, und eine neue Datei wäre dort sofort in Gebrauch, im Hub dagegen
+#: ein 404.
+AUSGENOMMEN = ("lang",)
 
 #: So beginnt eine Datei, die Git LFS nur als Zeiger ausgecheckt hat. Der
 #: Fall dahinter: Ein Klon ohne ``git lfs`` liefert statt eines Bündels
@@ -80,13 +92,72 @@ def auswahl(frontend: Path) -> list[Path]:
     Über Muster und nicht als feste Liste von neun Namen: Kommt mit einer
     neuen Fassung ein zehntes Bündel dazu, lädt das Hauptbündel es nach,
     und eine feste Liste liesse es still weg.
+
+    Verweise (Symlinks) stehen mit in der Liste, auch auf Ordner und ins
+    Leere: ``main`` lehnt sie ab. Ohne das liefe ein Verweis auf einen
+    Ordner (``images/mehr``) als «keine Datei» durch und fehlte dann still.
     """
-    dateien = [p.relative_to(frontend) for p in frontend.glob(BUENDEL) if p.is_file()]
+    def gehoert_dazu(p: Path) -> bool:
+        return p.is_file() or p.is_symlink()
+
+    dateien = [p.relative_to(frontend) for p in frontend.glob(BUENDEL) if gehoert_dazu(p)]
     for name in ORDNER:
         dateien += [
-            p.relative_to(frontend) for p in (frontend / name).rglob("*") if p.is_file()
+            p.relative_to(frontend) for p in (frontend / name).rglob("*") if gehoert_dazu(p)
         ]
     return sorted(dateien)
+
+
+def uebersehen(frontend: Path) -> list[str]:
+    """Was oben im Frontend-Ordner liegt und weder mitkommt noch ausgenommen ist.
+
+    Liest nur, ändert nichts - mit einem Ordner aus ``tmp_path`` testbar.
+    Der Fall dahinter: Eine neue Fassung bringt ``models/``, eine
+    ``.css``-Datei oder einen Worker mit. Das Skript kopiert nur Bündel,
+    ``fonts/`` und ``images/``; alles andere bliebe still draussen, die
+    Prüfsummen stimmten, die Tests wären grün, und erst im Haus gäbe die
+    Stelle der Oberfläche, die es lädt, ein 404.
+
+    ``lang/`` (siehe ``AUSGENOMMEN``) steht nie in der Liste. Ein Eintrag,
+    der wie ein Bündel heisst, aber keine Datei ist, schon.
+    """
+    gewaehlt = {p.name for p in frontend.glob(BUENDEL) if p.is_file() or p.is_symlink()}
+    return sorted(
+        p.name
+        for p in frontend.iterdir()
+        if p.name not in gewaehlt
+        and p.name not in AUSGENOMMEN
+        and not (p.name in ORDNER and p.is_dir())
+    )
+
+
+def verweis_im_weg(klon: Path, quelle: Path) -> Path | None:
+    """Das erste Stück des Weges von ``klon`` bis ``quelle``, das ein Verweis ist.
+
+    Liest nur, ändert nichts - mit einem Klon aus ``tmp_path`` testbar.
+    ``klon`` muss bereits aufgelöst sein (``Path.resolve``): Ein Klon, den
+    man über einen Verweis angibt (``/tmp`` unter macOS), ist in Ordnung -
+    es zählt nur, was **unterhalb** liegt.
+
+    Der Fall dahinter: ``quelle.is_symlink()`` sieht nur das letzte Stück.
+    Ist ``images/`` selbst ein Verweis auf einen Ordner ausserhalb, sind die
+    Dateien darin gewöhnliche Dateien - und kämen ins Paket, samt
+    Prüfsumme, und von dort ohne Anmeldung unter ``/haus3d/neonplan/``
+    zurück ins Netz. Wer ``klon`` nicht aufgelöst übergibt, bekommt ``quelle``
+    zurück: lieber einmal zu viel abgelehnt als aus dem Klon hinausgefolgt.
+    """
+    try:
+        rest = quelle.relative_to(klon)
+    except ValueError:
+        return quelle
+    ort = klon
+    for teil in rest.parts:
+        ort = ort / teil
+        if ort.is_symlink():
+            return ort
+    if not ort.resolve().is_relative_to(klon):
+        return quelle
+    return None
 
 
 def commit_lesen(klon: Path) -> str:
@@ -174,6 +245,25 @@ def main() -> int:
         print(f"{klon} sieht nicht aus wie ein Klon von NeonPlan 3D ({FRONTEND}/neonplan3d.js fehlt).")
         return 1
 
+    # Vor allem anderen: Ein Verweis als ``frontend`` oder als einer der
+    # Ordner (auch einer ins Leere) und alles, was das Skript nicht kennt.
+    for ort in (frontend, *(frontend / name for name in ORDNER)):
+        verweis = verweis_im_weg(klon, ort)
+        if verweis is not None:
+            print(f"{verweis} ist ein Verweis - das kopiere ich nicht.")
+            return 1
+    unbekannt = uebersehen(frontend)
+    if unbekannt:
+        print(f"Im Ordner {FRONTEND}/ liegt, was dieses Skript nicht kennt:")
+        for name in unbekannt:
+            print(f"  {name}")
+        print(
+            "Das Original liefert den ganzen Ordner aus - hier gäbe es dafür ein 404.\n"
+            "Entweder in ORDNER aufnehmen (dann kommt es mit) oder in AUSGENOMMEN\n"
+            "eintragen, mit Begründung. Bis dahin hole ich nichts."
+        )
+        return 1
+
     commit = commit_lesen(klon)
     fassung = fassung_lesen(klon)
     dateien = [(frontend / rel, rel) for rel in auswahl(frontend)]
@@ -183,8 +273,9 @@ def main() -> int:
     # halb kopierter Stand mit alten Prüfsummen wäre schlimmer als gar keiner.
     inhalte: dict[str, bytes] = {}
     for quelle, rel in dateien:
-        if quelle.is_symlink():
-            print(f"{quelle} ist ein Verweis - das kopiere ich nicht.")
+        verweis = verweis_im_weg(klon, quelle)
+        if verweis is not None:
+            print(f"{verweis} ist ein Verweis - das kopiere ich nicht.")
             return 1
         inhalt = quelle.read_bytes()
         if ist_lfs_zeiger(inhalt):
