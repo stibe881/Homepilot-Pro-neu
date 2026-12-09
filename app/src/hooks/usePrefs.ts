@@ -138,6 +138,15 @@ export interface UserPrefs {
    *  öffnet, will sie nicht an dritter Stelle sehen, nur weil ein
    *  anderes Familienmitglied das so mag. */
   reiterOrder?: string[];
+  /** Das 3D-Haus ausblenden (Punkt 782): kein Reiter mit dem Würfel und
+   *  kein Punkt in den Einstellungen (`hausOrt` in lib/haus3d.ts).
+   *  Persönlich wie die Reihenfolge der Reiter darüber - wer das Haus
+   *  nie öffnet, will es nicht in der Leiste, und nimmt es damit den
+   *  anderen nicht weg. Als «aus» gespeichert und nicht als «an»: Fehlt
+   *  der Wert, ist das Haus da - so sieht es jeder, der den Schalter nie
+   *  angefasst hat, und ein neues Familienmitglied auch. Der Hub sperrt
+   *  dabei nichts; es ist eine Frage der Anzeige, kein Recht. */
+  haus3dAus?: boolean;
   /** Bereiche, deren Seitenhilfe schon einmal automatisch aufgegangen
    *  ist (lib/seitenhilfe.ts, Punkt 672) - danach nur noch auf Antippen
    *  des Fragezeichens. Persönlich wie die Einführung: Was Stefan
@@ -407,6 +416,11 @@ export function usePrefs(settings: HubSettings, connected: boolean) {
     [setzeEigen]
   );
 
+  const setHaus3dAus = useCallback(
+    (aus: boolean) => setzeEigen({ haus3dAus: aus }),
+    [setzeEigen]
+  );
+
   const setSeitenhilfeGezeigt = useCallback(
     (bereiche: string[]) => setzeEigen({ seitenhilfeGezeigt: bereiche }),
     [setzeEigen]
@@ -452,6 +466,7 @@ export function usePrefs(settings: HubSettings, connected: boolean) {
     setFavoriteOrder,
     setSchnellOrder,
     setReiterOrder,
+    setHaus3dAus,
     setSeitenhilfeGezeigt,
     setDurchsage,
   };

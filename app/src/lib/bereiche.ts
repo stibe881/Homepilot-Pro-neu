@@ -19,6 +19,10 @@ export type Section =
   | 'covers'
   | 'cameras'
   | 'family'
+  // Das Haus als Modell zum Drehen und Schalten (Punkt 782) - eine fremde
+  // Oberfläche, die der Hub ausliefert. In der Leiste nur, wo sie
+  // senkrecht steht; sonst ein Punkt in den Einstellungen (lib/haus3d.ts).
+  | 'haus3d'
   // Szenen für die Wand: Kaminfeuer, Schlossfenster, Aquarium (Punkt 749).
   | 'beamer'
   | 'settings'
@@ -63,6 +67,8 @@ const BEREICH_TON: Partial<Record<Section, number>> = {
   covers: 265,
   cameras: 190,
   family: 330,
+  // Gelbgrün: die grösste Lücke im Kreis, zwischen Licht und Räumen.
+  haus3d: 95,
   beamer: 20,
   settings: 0,
 };
@@ -111,6 +117,7 @@ export const SECTION_LABEL: Record<Section, string> = {
   covers: 'Storen',
   cameras: 'Kameras',
   family: 'Familie',
+  haus3d: '3D-Haus',
   beamer: 'Beamer',
   settings: 'Einstellungen',
   devices: 'Geräte',

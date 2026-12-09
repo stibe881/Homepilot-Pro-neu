@@ -22,6 +22,7 @@ import { LoginScreen } from './src/screens/LoginScreen';
 import { gueltig } from './src/lib/appsymbol';
 import { persoenlichSetzen, persoenlichWert } from './src/lib/persoenlich';
 import { startfehlerMerken, startmarke } from './src/lib/startfehler';
+import { zugangUebernehmen } from './src/lib/geraetestand';
 import { zugangAusFragment } from './src/lib/zugangslink';
 import { symbolWechseln } from './src/lib/symbolwechsel';
 import { SettingsScreen } from './src/screens/SettingsScreen';
@@ -170,7 +171,10 @@ function HauptApp() {
     // auf der Einladungsseite des Hubs), stehen die Zugangsdaten im
     // Fragment - siehe lib/zugangslink.ts. Sie gelten wie eine
     // Anmeldung von Hand und stechen darum, was hier noch gespeichert
-    // ist: Wer den Link öffnet, will als diese Person hinein.
+    // ist: Wer den Link öffnet, will als diese Person hinein. Die Person
+    // wechselt, das Gerät nicht - was am Gerät steht (Wandpanel, Grundriss,
+    // Kachelgrösse, Kindermodus, «Mit dem 3D-Haus öffnen»), bleibt
+    // (`zugangUebernehmen` in lib/geraetestand.ts).
     if (Platform.OS === 'web') {
       try {
         const ausLink = zugangAusFragment(window.location.hash);
@@ -179,10 +183,18 @@ function HauptApp() {
           // passiert: Der Link soll aus der Chronik des Browsers den
           // Zugang nicht ein zweites Mal hergeben.
           window.history.replaceState(null, '', window.location.pathname);
-          const next: HubSettings = ausLink;
-          AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next)).catch(() => {});
-          startmarke('Zugang aus Einladungslink übernommen');
-          setSettings(next);
+          // Erst nachsehen, was am Gerät steht - ein kaputter oder
+          // fehlender Eintrag ist ein Gerät ohne Besonderheiten, kein
+          // Grund, den Zugang liegen zu lassen.
+          AsyncStorage.getItem(STORAGE_KEY)
+            .then((raw) => (raw ? JSON.parse(raw) : null))
+            .catch(() => null)
+            .then((bisher) => {
+              const next = zugangUebernehmen(bisher, ausLink);
+              AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next)).catch(() => {});
+              startmarke('Zugang aus Einladungslink übernommen');
+              setSettings(next);
+            });
           return;
         }
       } catch (fehler) {

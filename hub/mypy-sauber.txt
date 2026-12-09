@@ -30,6 +30,7 @@ homepilot/api/routes/huesync.py
 homepilot/api/routes/dashboard.py
 homepilot/api/routes/funk.py
 homepilot/api/routes/grundriss.py
+homepilot/api/routes/haus3d.py
 homepilot/api/routes/konsolenzeit.py
 homepilot/api/routes/medien.py
 homepilot/api/routes/nintendo.py
@@ -84,6 +85,10 @@ homepilot/core/goodnight.py
 homepilot/core/guestpass.py
 homepilot/core/gutscheine.py
 homepilot/core/gutscheinort.py
+homepilot/core/haus3d.py
+homepilot/core/haus3dablage.py
+homepilot/core/haus3ddienst.py
+homepilot/core/haus3dplan.py
 homepilot/core/hausblatt.py
 homepilot/core/heimgruss.py
 homepilot/core/hub.py

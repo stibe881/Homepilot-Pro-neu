@@ -43,6 +43,11 @@ export const STICHWORTE: Partial<Record<Section, string[]>> = {
     'thema',
     'passwort',
     'abmelden',
+    // Punkt 782: Das 3D-Haus selbst steht nicht in dieser Suche - aber
+    // seine zwei Schalter stehen im Konto, und wer es ausgeblendet hat,
+    // tippt «3D», um es wiederzufinden.
+    '3d-haus anzeigen',
+    'reiter',
   ],
   connection: ['hub', 'adresse', 'token', 'verbindung', 'anmeldung', 'server'],
   devices: [

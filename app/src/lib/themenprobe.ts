@@ -4,6 +4,7 @@ import {
   graphitColors,
   lightColors,
   mitternachtColors,
+  neonColors,
   pinkColors,
   sandColors,
 } from '../theme';
@@ -41,6 +42,10 @@ export function themenprobe(mode: ThemeMode): [string, string] {
       // wie keinen Verlauf, und zwei fast schwarze Hälften sähen aus
       // wie «Dunkel». Die Limette ist, woran man es erkennt.
       return [graphitColors.gradient[0], graphitColors.accent];
+    case 'neon':
+      // Wie bei Graphit: Der Grund allein wäre ein weiterer dunkler
+      // Fleck. Das Cyan ist, woran man es erkennt.
+      return [neonColors.gradient[2], neonColors.accent];
     default:
       // System und Sonnenstand: hell über dunkel.
       return [lightColors.gradient[0], darkColors.gradient[2]];

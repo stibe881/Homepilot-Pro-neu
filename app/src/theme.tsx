@@ -1,9 +1,11 @@
 /**
- * Zwei Paletten, ein Kontext.
+ * Die Paletten, ein Kontext.
  *
  * Tagsüber helle Glaskacheln auf kühlem Verlauf, nachts dieselbe Form in
  * dunkel – eine App, die man morgens und abends im Bett öffnet, darf um
- * 23 Uhr keine Taschenlampe sein.
+ * 23 Uhr keine Taschenlampe sein. Dazu die gewählten Bilder (Neonpink,
+ * Mitternacht, Sand) und die Designs mit eigener Form (Graphit, Neon -
+ * siehe `formFuer`).
  *
  * Die Farben kommen über `useColors()` in die Komponenten, damit ein
  * Wechsel sofort greift; feste Werte (Abstände, Rundungen) bleiben
@@ -386,6 +388,68 @@ export const graphitColors: Colors = {
 };
 
 /**
+ * Neon - Nachtblau, ein Cyan und ein Schein um jede Kachel (Punkt 781).
+ *
+ * Gewünscht mit einem Verweis auf NeonPlan 3D: «Kannst du dies so
+ * umsetzen als zusätzliches Design zum Auswählen?» Die Werte sind dort
+ * an der laufenden Oberfläche gemessen, nicht geschätzt:
+ *
+ * - **Nachtblau, nie Schwarz.** Der Grund ist `#070B14`, die Flächen
+ *   liegen eine Stufe darüber und sind deckend. Graphit ist grau und
+ *   neutral; hier trägt jede Fläche einen Blauton, und erst dadurch
+ *   wirkt das Cyan wie Licht und nicht wie Farbe auf Grau.
+ * - **Ein einziger greller Akzent.** Cyan, flächig gefüllt und mit fast
+ *   schwarzer Schrift darauf, für alles Gewählte.
+ * - **Die Kante leuchtet.** Rahmen in der Akzentfamilie, und die Kachel
+ *   wirft einen Schein in derselben Farbe (siehe `schein` in `Form`) -
+ *   das ist, was eine Neonröhre von einer farbigen Linie unterscheidet.
+ *   Neonpink hat nur die Linie.
+ *
+ * In der Vorlage heisst Bernstein «brennt» und Cyan «gewählt». «An»
+ * bleibt hier trotzdem grün, wie in jedem anderen Bild: Bernstein ist
+ * in dieser App die Farbe der Warnung, und ein Schalter, der aussieht
+ * wie eine Warnung, wäre der teurere Fehler. Das Grün ist dafür das der
+ * Vorlage - und eine brennende Lampe zeigt ohnehin ihr eigenes Licht
+ * (`lichtschein`).
+ */
+export const neonColors: Colors = {
+  gradient: ['#101C33', '#0A111F', '#070B14'],
+
+  surface: '#0F1729',
+  surfaceStrong: '#18243F',
+  surfaceSoft: '#0D1424',
+  // Cyan mit wenig Deckkraft statt des bläulichen Graus der Vorlage
+  // (rgba(120,170,255,0.16)): Dort stehen wenige grosse Tafeln, hier
+  // Dutzende Kacheln - und an ihnen soll man das Design erkennen.
+  surfaceBorder: 'rgba(55, 224, 255, 0.30)',
+  panel: '#0F1729',
+
+  ink: '#E6EEFC',
+  inkSoft: '#8A9BB8',
+  inkFaint: '#7385A3',
+
+  onGradient: '#F2F7FF',
+  onGradientSoft: 'rgba(230, 238, 252, 0.68)',
+
+  on: '#59FF8C',
+  onSoft: 'rgba(89, 255, 140, 0.16)',
+  onInk: '#59FF8C',
+  off: 'rgba(120, 170, 255, 0.18)',
+  accent: '#37E0FF',
+  accentSoft: 'rgba(55, 224, 255, 0.14)',
+  // Cyan ist hell - Weiss darauf wäre unlesbar.
+  onAccent: '#041018',
+  onSignal: '#041018',
+  warn: '#FFB547',
+  warnInk: '#FFB547',
+  danger: '#FF6B8B',
+  dangerSoft: 'rgba(255, 107, 139, 0.18)',
+
+  track: 'rgba(120, 170, 255, 0.16)',
+  warmCool: ['#E09A3E', '#F2EDE4', '#7FB2F0'],
+};
+
+/**
  * Die Rundungen - für alle Designs dieselben Namen, je Design eigene
  * Werte.
  *
@@ -399,19 +463,46 @@ export const graphitColors: Colors = {
  */
 export const radius = { card: 26, control: 18, pill: 999 };
 
+/** Ein farbiger Schein um die Kachel - das Leuchten einer Neonröhre. */
+export interface Schein {
+  farbe: string;
+  /** Deckkraft des Scheins, 0 bis 1. */
+  staerke: number;
+  /** Wie weit er reicht, in Punkt. */
+  weite: number;
+}
+
 /** Was ein Design ausser Farben festlegt. */
 export interface Form {
   rundung: { card: number; control: number; pill: number };
   /** Keine Schatten: Tiefe kommt aus Fläche und Kante. */
   flach: boolean;
+  /** Statt des grauen Schlagschattens ein Schein in der Farbe des
+   *  Designs (Punkt 781) - oder `null`, wenn es keinen hat. */
+  schein: Schein | null;
 }
 
-const FORM_GLAS: Form = { rundung: { card: 26, control: 18, pill: 999 }, flach: false };
-const FORM_GRAPHIT: Form = { rundung: { card: 14, control: 10, pill: 10 }, flach: true };
+const FORM_GLAS: Form = { rundung: { card: 26, control: 18, pill: 999 }, flach: false, schein: null };
+const FORM_GRAPHIT: Form = {
+  rundung: { card: 14, control: 10, pill: 10 },
+  flach: true,
+  schein: null,
+};
+// Die Rundungen der Vorlage: Tafeln 16 bis 18, Knöpfe 10 bis 13, und
+// alles, was man wählt, als Pille. Der Schein ist leiser als dort an
+// der einzelnen Tafel (0,25 auf 18 Punkt): Hier liegen viele Kacheln
+// 14 Punkt nebeneinander, und ihre Scheine addieren sich im Spalt.
+const FORM_NEON: Form = {
+  rundung: { card: 18, control: 12, pill: 999 },
+  flach: false,
+  schein: { farbe: '#37E0FF', staerke: 0.22, weite: 12 },
+};
 
 /** Die Form zum Erscheinungsbild (rein, testbar). */
 export function formFuer(mode: ThemeMode): Form {
-  return mode === 'graphit' ? FORM_GRAPHIT : FORM_GLAS;
+  if (mode === 'graphit') return FORM_GRAPHIT;
+  if (mode === 'neon') return FORM_NEON;
+  return FORM_GLAS;
 }
 export const space = { gap: 14, page: 22 };
 export const type = {
@@ -548,7 +639,8 @@ export type ThemeMode =
   | 'pink'
   | 'mitternacht'
   | 'sand'
-  | 'graphit';
+  | 'graphit'
+  | 'neon';
 
 // Standardstandort (Zell LU) – wie beim Hub. Nur für die Sonnenstand-Automatik.
 const DEFAULT_LAT = 47.13844;
@@ -594,6 +686,8 @@ interface ThemeValue {
   typ: Typmass;
   /** Zeichnet dieses Design ohne Schatten? (siehe `formFuer`) */
   flach: boolean;
+  /** Der Schein um die Kacheln - oder `null` (siehe `Form`). */
+  schein: Schein | null;
 }
 
 const ThemeContext = createContext<ThemeValue>({
@@ -602,6 +696,7 @@ const ThemeContext = createContext<ThemeValue>({
   mode: 'system',
   typ: type,
   flach: false,
+  schein: null,
 });
 
 export function ThemeProvider({
@@ -642,7 +737,11 @@ export function ThemeProvider({
     // helles – alles, was sich nach `dark` richtet (Statusleiste,
     // Bilder, Kontraste), soll das auch wissen.
     const dark =
-      mode === 'dark' || mode === 'pink' || mode === 'mitternacht' || mode === 'graphit'
+      mode === 'dark' ||
+      mode === 'pink' ||
+      mode === 'mitternacht' ||
+      mode === 'graphit' ||
+      mode === 'neon'
         ? true
         : mode === 'light' || mode === 'sand'
           ? false
@@ -658,9 +757,11 @@ export function ThemeProvider({
             ? sandColors
             : mode === 'graphit'
               ? graphitColors
-              : dark
-              ? darkColors
-              : lightColors;
+              : mode === 'neon'
+                ? neonColors
+                : dark
+                  ? darkColors
+                  : lightColors;
     // Der Verlauf folgt dem Tag: warm um Sonnenauf- und -untergang,
     // kühler tief in der Nacht. Nur für die beiden Grundpaletten - Pink,
     // Mitternacht und Sand sind bewusst gewählte Bilder, an denen die
@@ -671,7 +772,14 @@ export function ThemeProvider({
     // Die Form gilt, bevor ein Kind seine Stile baut - siehe `radius`.
     const form = formFuer(mode);
     Object.assign(radius, form.rundung);
-    return { colors: getoent, dark, mode, typ: typFuer(panel), flach: form.flach };
+    return {
+      colors: getoent,
+      dark,
+      mode,
+      typ: typFuer(panel),
+      flach: form.flach,
+      schein: form.schein,
+    };
   }, [mode, scheme, now, wandernderVerlauf, panel]);
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;

@@ -177,6 +177,19 @@ export const SEITENHILFE: Partial<Record<Section, Seitenhilfe>> = {
       { text: 'Ein abgehaktes Ämtli lässt sich zurücknehmen, solange die Meldung unten noch steht.' },
     ],
   },
+  // Punkt 782: Die Oberfläche dahinter ist nicht von hier und bleibt
+  // unverändert - sie spricht von «Home Assistant» und «Bereichen», an
+  // Stellen, die man früh sieht. Erklären lässt sich das nur davor, also
+  // hier; dieselben drei Sätze stehen auf der Karte, die auf iPhone und
+  // iPad an der Stelle des Hauses liegt (screens/Haus3dScreen.tsx).
+  haus3d: {
+    wofuer: 'Das Haus als Modell: ansehen, drehen und im Bild schalten.',
+    punkte: [
+      { text: 'Das 3D-Haus ist eine fremde Oberfläche (NeonPlan 3D), die der Hub mitliefert - sie sieht anders aus als der Rest der App.' },
+      { text: 'Der Hub heisst dort «Home Assistant» und ein Raum «Bereich». Gemeint ist immer dein HomePilot.' },
+      { text: 'Gezeichnet wird am PC oder Tablet; auf dem Telefon sieht man das Haus an und schaltet darin.' },
+    ],
+  },
 };
 
 /** Die Hilfe zu einem Bereich - oder nichts, wenn es keine gibt. */
@@ -204,6 +217,33 @@ export function knopfWort(punkt: Hilfepunkt): string {
  */
 export function nochNieGezeigt(gezeigt: readonly string[] | undefined, section: Section): boolean {
   return !(gezeigt ?? []).includes(section);
+}
+
+/**
+ * Geht die Hilfe zu diesem Bereich jetzt von selbst auf? (rein, testbar)
+ *
+ * Wenn es eine gibt, und sie noch nie von selbst aufgegangen ist
+ * (`nochNieGezeigt`) - **und nicht, wenn die App den Bereich im selben
+ * Augenblick verlässt** (`wirdVerlassen`). Der Fall (Punkt 782): Ein
+ * Gerät mit «Mit dem 3D-Haus öffnen» fängt im Haus an, bevor die
+ * persönlichen Einstellungen da sind. Hat die Person das Haus für sich
+ * ausgeblendet, weicht die App im nächsten Schritt auf die Startseite
+ * aus - aber die Hilfe fragte vorher schon und fand das Haus «nie
+ * gezeigt»: Sie vermerkte die Hilfe zum Haus als gesehen, die der Person
+ * nie vor Augen kam, und das Blatt stand dann offen über der Startseite,
+ * mit deren Hilfe. Gleiches gilt für alles, was die App beim Start
+ * wieder verlässt (Gast, Kindermodus).
+ *
+ * Wer weicht und wohin, entscheidet `hausAusweg` (lib/haus3d.ts); hier
+ * kommt nur an, *ob*.
+ */
+export function hilfeGehtVonSelbstAuf(
+  section: Section,
+  gezeigt: readonly string[] | undefined,
+  wirdVerlassen: boolean
+): boolean {
+  if (wirdVerlassen) return false;
+  return hilfeFuer(section) !== null && nochNieGezeigt(gezeigt, section);
 }
 
 /** Einen Bereich als automatisch gezeigt vermerken (rein, testbar). */

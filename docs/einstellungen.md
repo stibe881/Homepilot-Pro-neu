@@ -41,7 +41,7 @@ Ansichten nach Tageszeit und meistbenutzte Räume zuerst (beide Schalter
 stehen unter Einstellungen → Konto → «Kacheln»; sie standen bis Punkt 507
 auf der Räume-Seite selbst) · Live-Karten auf dem Sperrbildschirm und welche
 Arten davon · Durchsage-Box und die eigenen Sätze · **der gewählte
-Anblick** (hell, dunkel, Pink, Mitternacht, Sand …) · **Reihenfolge und
+Anblick** (hell, dunkel, Pink, Mitternacht, Sand, Graphit, Neon …) · **Reihenfolge und
 Ausgeblendetes der Playlists je Musikkarte** · **welche Box ein Rezept
 vorliest** · **für wie viele Portionen ein Rezept gekocht wird** ·
 Lesemarke der «Was ist neu»-Karte.

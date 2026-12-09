@@ -102,3 +102,25 @@ export function zurueckZu(
   if (jetzt - stand.at > FRIST_MINUTEN * 60_000) return null;
   return stand.section;
 }
+
+/**
+ * In welchem Abschnitt die App aufmacht (rein, testbar).
+ *
+ * Wer vor wenigen Minuten woanders war, kommt dorthin zurück - das ist
+ * die Regel von oben, und sie gewinnt. Sonst dorthin, wo dieses Gerät
+ * daheim ist: Das war immer die Startseite, und mit «Mit dem 3D-Haus
+ * öffnen» (Punkt 782, `hausHeimat` in lib/haus3d.ts) ist es das 3D-Haus.
+ *
+ * In dieser Reihenfolge, weil die Frage dieselbe geblieben ist: Wer
+ * mitten in einem Ablauf angerufen wurde, will nach dem Gespräch den
+ * Ablauf wiedersehen und nicht das Haus - ob die Heimat nun Startseite
+ * heisst oder anders. Am Wandtablet gibt es kein «woanders war ich
+ * gerade» (`tablet`), dort ist es immer die Heimat.
+ */
+export function aufmachen(
+  roh: unknown,
+  jetzt: number,
+  { tablet = false, heimat = 'start' }: { tablet?: boolean; heimat?: Section } = {}
+): Section {
+  return zurueckZu(roh, jetzt, { tablet }) ?? heimat;
+}
