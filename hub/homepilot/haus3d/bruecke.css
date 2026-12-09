@@ -1,0 +1,229 @@
+/*
+ * 3D-Haus (Punkt 782): das Wenige, was die Seite selbst zeichnet - der
+ * dunkle Grund, die Tafel (Laden, abgemeldet, kein Zutritt), die Meldungen
+ * am unteren Rand und die Rückfrage vor einem Verweis nach aussen.
+ *
+ * Die Oberfläche bringt ihre eigenen Stile mit (im Schatten-DOM); hier
+ * steht nichts, was hineinreicht. Die Farben sind die ihres Grundtons
+ * «Neon» (#070b14), damit zwischen Tafel und Haus nichts springt.
+ */
+
+:root {
+  color-scheme: dark;
+  --grund: #070b14;
+  --flaeche: #111a2e;
+  --linie: rgba(255, 255, 255, 0.14);
+  --text: #e8eefc;
+  --leise: #9aa7c2;
+  --akzent: #38e1ff;
+  --warnung: #ffb547;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--grund);
+  color: var(--text);
+  font-family:
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+  /* Die Oberfläche nimmt genau die Höhe des Fensters. Ohne das hier zöge
+     ein Gummiband-Rollen am iPad das ganze Haus mit dem Finger mit. */
+  overscroll-behavior: none;
+}
+
+#haus {
+  display: block;
+}
+
+/* ── Die Tafel ──────────────────────────────────────────────────────────
+   Überlagerung, nicht im Fluss: Die Oberfläche misst ihre Höhe am
+   Dokument. Ein Kasten darüber oder darunter schöbe sie aus dem Fenster. */
+#tafel {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--grund);
+}
+
+#tafel[hidden] {
+  display: none;
+}
+
+.tafel-kasten {
+  max-width: 440px;
+  text-align: center;
+}
+
+.tafel-kasten h1 {
+  margin: 0 0 10px;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.tafel-kasten p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--leise);
+}
+
+.knoepfe {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+.knoepfe:empty {
+  display: none;
+}
+
+.knopf {
+  appearance: none;
+  border: 1px solid var(--linie);
+  border-radius: 10px;
+  background: var(--flaeche);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  padding: 10px 16px;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.knopf:hover {
+  border-color: var(--akzent);
+}
+
+.knopf:focus-visible {
+  outline: 2px solid var(--akzent);
+  outline-offset: 2px;
+}
+
+.knopf.haupt {
+  background: var(--akzent);
+  border-color: var(--akzent);
+  color: #04121a;
+}
+
+/* ── Meldungen am unteren Rand ──────────────────────────────────────────
+   Der Behälter selbst fängt keine Tipps ab - nur die Zeilen darin. Sonst
+   läge ein unsichtbarer Streifen über den Knöpfen der Oberfläche. */
+#meldungen {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: max(14px, env(safe-area-inset-bottom, 0px));
+  z-index: 900;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 0 14px;
+  pointer-events: none;
+}
+
+.zeile {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(560px, 100%);
+  box-sizing: border-box;
+  padding: 10px 14px;
+  border: 1px solid var(--linie);
+  border-radius: 12px;
+  background: rgba(13, 20, 36, 0.94);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.5);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.zeile.fehler {
+  border-color: var(--warnung);
+}
+
+.zeile span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.zeile .knopf {
+  padding: 7px 12px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.zeile .zu {
+  appearance: none;
+  border: 0;
+  background: none;
+  color: var(--leise);
+  font: inherit;
+  font-size: 18px;
+  line-height: 1;
+  padding: 4px 6px;
+  cursor: pointer;
+}
+
+/* ── Die Rückfrage vor einem Verweis nach aussen ────────────────────── */
+#frage {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(3, 6, 12, 0.72);
+}
+
+.frage-kasten {
+  max-width: 420px;
+  padding: 22px;
+  border: 1px solid var(--linie);
+  border-radius: 16px;
+  background: var(--flaeche);
+  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.6);
+}
+
+.frage-kasten p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.frage-kasten .ziel {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--leise);
+  overflow-wrap: anywhere;
+}
+
+.frage-kasten .knoepfe {
+  justify-content: flex-end;
+}
+
+.ohne-skript {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--grund);
+  font-size: 15px;
+}
