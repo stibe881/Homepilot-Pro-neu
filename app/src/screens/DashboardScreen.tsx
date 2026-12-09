@@ -3054,7 +3054,11 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
       // Tipps darin erreichen die Wurzel der App nicht - der Bildschirm
       // meldet sie selbst weiter, sonst hielte das Wandpanel den, der
       // gerade zeichnet, für abwesend (Punkt 782).
-      return <Haus3dScreen settings={settings} onBeruehrt={beruehrt} />;
+      // `verbindung`: Der Rahmen steht erst, wenn die Leitung steht -
+      // bis dahin ist `user` die Person aus dem Zwischenspeicher, und
+      // der Rahmen klopfte für sie schon beim Hub an (`rahmenFrei` in
+      // lib/haus3d.ts).
+      return <Haus3dScreen settings={settings} onBeruehrt={beruehrt} verbindung={status} />;
     }
     if (section === 'family') {
       return (

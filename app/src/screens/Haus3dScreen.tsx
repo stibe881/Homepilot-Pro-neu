@@ -4,6 +4,7 @@ import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from 'r
 
 import { HubSettings } from '../api/types';
 import { Card } from '../components/Card';
+import type { ConnectionStatus } from '../hooks/useHub';
 import { HausBereitschaft, hausAdresse, hausFragen } from '../lib/haus3d';
 import { hilfeFuer } from '../lib/seitenhilfe';
 import { Colors, Typmass, icon, radius, treffer, useColors, useTyp } from '../theme';
@@ -32,6 +33,10 @@ export function Haus3dScreen({
    *  das Wandpanel wach halten. Hier kommt jede Berührung ohnehin an der
    *  Wurzel der App an. */
   onBeruehrt?: () => void;
+  /** Nur im Browser gebraucht: Dort steht der Rahmen erst, wenn die
+   *  Leitung der App steht (Haus3dScreen.web.tsx, `Eingerahmt`). Die
+   *  Karte hier fragt den Hub selbst und sagt, was er antwortet. */
+  verbindung?: ConnectionStatus;
 }) {
   const colors = useColors();
   const typ = useTyp();

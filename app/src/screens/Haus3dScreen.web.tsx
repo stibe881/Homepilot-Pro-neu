@@ -4,6 +4,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-nati
 
 import { HubSettings } from '../api/types';
 import { Card } from '../components/Card';
+import type { ConnectionStatus } from '../hooks/useHub';
 import {
   HAUS_PFAD,
   HausBereitschaft,
@@ -12,7 +13,9 @@ import {
   gleicheHerkunft,
   hausAdresse,
   hausFragen,
+  rahmenFrei,
   rahmenHoehe,
+  rahmenWarteSatz,
 } from '../lib/haus3d';
 import { hilfeFuer } from '../lib/seitenhilfe';
 import { Colors, Typmass, icon, radius, treffer, useColors, useTyp } from '../theme';
@@ -37,16 +40,86 @@ import { Colors, Typmass, icon, radius, treffer, useColors, useTyp } from '../th
 export function Haus3dScreen({
   settings,
   onBeruehrt,
+  verbindung,
 }: {
   settings: HubSettings;
   /** Dem Wandpanel sagen, dass jemand da ist - siehe `Rahmen`. */
   onBeruehrt?: () => void;
+  /** Wie die Leitung der App zum Hub steht - davon hängt ab, ob der
+   *  Rahmen schon stehen darf (siehe `Eingerahmt`). */
+  verbindung: ConnectionStatus;
 }) {
   const herkunft = typeof window === 'undefined' ? null : window.location.origin;
   if (gleicheHerkunft(settings.url, herkunft)) {
-    return <Rahmen token={settings.token} onBeruehrt={onBeruehrt} />;
+    return (
+      <Eingerahmt
+        // Je Anmeldung von vorn: Wer sich neu anmeldet, wartet wieder
+        // auf die Antwort des Hubs, bevor der Rahmen steht - das «stand
+        // schon» der vorigen Person gilt für ihn nicht.
+        key={settings.token}
+        token={settings.token}
+        verbindung={verbindung}
+        onBeruehrt={onBeruehrt}
+      />
+    );
   }
   return <Karte settings={settings} />;
+}
+
+/**
+ * Der Rahmen - aber erst, wenn der Hub gesagt hat, wer da ist.
+ *
+ * Die App zeigt beim Start die Person von vorhin aus dem
+ * Zwischenspeicher, und sie öffnet dort, wo man zuletzt war. Beides
+ * zusammen stellte den Rahmen für einen Augenblick auch dem hin, der das
+ * Haus gar nicht hat: Nach dem Besitzer meldet sich ein Gast an, oder ein
+ * Kind mit eigener Ansicht - an der Probe im Browser kam beim Hub jedes
+ * Mal eine Anfrage an `/haus3d/` an, bevor die App wusste, wer da ist.
+ * Ebenso stand er unter dem Balken «Dieses Gerät wurde abgemeldet» und
+ * holte sich mit dem abgewiesenen Token die Absage der Seite.
+ *
+ * Die Regel steht in lib/haus3d.ts (`rahmenFrei`): erst mit stehender
+ * Leitung, dann bleibend (ein Wackler im WLAN lädt nicht neu, was jemand
+ * gerade zeichnet), abgemeldet weg.
+ */
+function Eingerahmt({
+  token,
+  verbindung,
+  onBeruehrt,
+}: {
+  token: string;
+  verbindung: ConnectionStatus;
+  onBeruehrt?: () => void;
+}) {
+  // Gemerkt wird nur, was eben galt. Entschieden wird beim Zeichnen:
+  // So steht der Rahmen im selben Bild, in dem die Leitung steht, und
+  // ist im selben Bild weg, in dem das Gerät abgemeldet wird - nicht
+  // erst eine Wirkung später.
+  const [bisher, setBisher] = useState(false);
+  const frei = rahmenFrei(bisher, verbindung);
+  useEffect(() => {
+    setBisher(frei);
+  }, [frei]);
+  if (!frei) return <Warten verbindung={verbindung} />;
+  return <Rahmen token={token} onBeruehrt={onBeruehrt} />;
+}
+
+/** Der Platz des Rahmens, solange er nicht stehen darf: ein Satz, worauf
+ *  gewartet wird. Ein leerer Abschnitt sähe nach einem Fehler aus. */
+function Warten({ verbindung }: { verbindung: ConnectionStatus }) {
+  const colors = useColors();
+  const typ = useTyp();
+  const styles = useMemo(() => makeStyles(colors, typ), [colors, typ]);
+  return (
+    <View style={styles.warten} accessibilityLiveRegion="polite">
+      {verbindung === 'connecting' ? (
+        <ActivityIndicator size="small" color={colors.inkSoft} />
+      ) : (
+        <Ionicons name="cube-outline" size={icon.mittel} color={colors.inkSoft} />
+      )}
+      <Text style={[styles.leise, styles.wartenText]}>{rahmenWarteSatz(verbindung)}</Text>
+    </View>
+  );
 }
 
 /** Was im Fenster des Rahmens als «jemand ist da» zählt: Tipp und Klick,
@@ -365,6 +438,14 @@ const makeStyles = (colors: Colors, typ: Typmass) =>
     knopfAus: { opacity: 0.45 },
     knopfText: { color: colors.onAccent, fontSize: typ.label, fontWeight: '700' },
     absage: { gap: 4 },
+    warten: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      minHeight: treffer.mindest,
+      paddingVertical: 12,
+    },
+    wartenText: { flex: 1 },
     warnung: { color: colors.warn, fontSize: typ.cardSub, fontWeight: '600', lineHeight: 18 },
     nochmal: { minHeight: treffer.mindest, justifyContent: 'center', alignSelf: 'flex-start' },
     nochmalText: { color: colors.accent, fontSize: typ.label, fontWeight: '700' },

@@ -19,6 +19,7 @@
  * und so ist auch sie ohne Netz prüfbar.
  */
 import type { HubSettings } from '../api/types';
+import type { ConnectionStatus } from '../hooks/useHub';
 
 import type { Section } from './bereiche';
 import { zugangFragment } from './zugangslink';
@@ -87,6 +88,63 @@ export function hausAusweg(
 ): Section | null {
   if (section !== 'haus3d' || ort !== null) return null;
   return kindPanel ? 'family' : 'start';
+}
+
+/**
+ * Darf der Rahmen um das 3D-Haus stehen? (rein, testbar)
+ *
+ * Eine Sperrklinke: `bisher` ist die Antwort von eben, `verbindung` das,
+ * was die App gerade über ihre eigene Leitung zum Hub weiss
+ * (hooks/useHub.ts).
+ *
+ * - **Erst wenn die Leitung steht.** Bis dahin zeigt die App die Person
+ *   aus dem Zwischenspeicher - also die von vorhin. Meldet sich nach dem
+ *   Besitzer ein Gast oder ein Kind mit eigener Ansicht an, hing der
+ *   Rahmen sonst für den Augenblick bis zur Antwort des Hubs im Fenster
+ *   und rief dort schon die Seite ab: an der Probe im Browser gezählt,
+ *   eine Anfrage an `/haus3d/` für jemanden, der das Haus gar nicht
+ *   hat. Wer da ist, sagt erst der Hub - und der Rahmen ist anders als
+ *   eine Kachel aus dem Zwischenspeicher kein Bild von gestern, sondern
+ *   eine Seite, die sofort anklopft.
+ * - **Steht er, bleibt er - auch wenn die Leitung abreisst.** Die Seite
+ *   im Rahmen hat ihre eigene Leitung und sagt selbst, wenn der Hub weg
+ *   ist. Hinge der Rahmen an der Leitung der App, lüde er bei jedem
+ *   Wackler im WLAN neu, und weg wäre, was jemand gerade gezeichnet und
+ *   noch nicht gespeichert hat. Das gilt auch für die Pause (Punkt 624):
+ *   Die zeigt die Seite selbst.
+ * - **Abgemeldet: weg.** Der Hub hat das Token abgewiesen (Punkt 579).
+ *   Im Rahmen stünde dann nur noch die Absage der Seite, unter dem
+ *   Balken «Dieses Gerät wurde abgemeldet», der dasselbe schon sagt -
+ *   und jeder Besuch des Reiters klopfte mit dem toten Token neu an.
+ * - **Ohne Leitung kommt er gar nicht erst.** Ist der Hub nicht zu
+ *   erreichen, lädt auch seine Seite nicht, und im Rahmen stünde die
+ *   Fehlerseite des Browsers.
+ */
+export function rahmenFrei(bisher: boolean, verbindung: ConnectionStatus): boolean {
+  if (verbindung === 'signed_out') return false;
+  if (verbindung === 'connected') return true;
+  return bisher;
+}
+
+/**
+ * Was im Reiter steht, solange der Rahmen nicht stehen darf (rein,
+ * testbar) - siehe `rahmenFrei`.
+ *
+ * Ein leerer Abschnitt sähe nach einem Fehler der App aus. Der Satz
+ * sagt, worauf gewartet wird; was zu tun ist, steht schon im Balken
+ * darüber («Neu anmelden», «Keine Verbindung»).
+ */
+export function rahmenWarteSatz(verbindung: ConnectionStatus): string {
+  if (verbindung === 'signed_out') {
+    return 'Dieses Gerät ist abgemeldet. Nach der Anmeldung steht das 3D-Haus wieder hier.';
+  }
+  if (verbindung === 'paused') {
+    return 'Dein Zugang ist gerade geschlossen. Das 3D-Haus steht wieder hier, sobald er aufgeht.';
+  }
+  if (verbindung === 'disconnected') {
+    return 'Keine Verbindung zum Hub. Das 3D-Haus kommt von dort - es erscheint, sobald sie wieder steht.';
+  }
+  return 'Verbinde mit dem Hub …';
 }
 
 /** Die Hub-Adresse ohne Schrägstriche am Ende - die Einstellungen führen

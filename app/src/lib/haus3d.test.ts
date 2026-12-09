@@ -13,7 +13,9 @@ import {
   hausBereit,
   hausFragen,
   hausOrt,
+  rahmenFrei,
   rahmenHoehe,
+  rahmenWarteSatz,
 } from './haus3d';
 import { zugangAusFragment } from './zugangslink';
 
@@ -91,6 +93,59 @@ describe('wer im 3D-Haus steht, das es für ihn nicht gibt (Punkt 782)', () => {
     expect(hausAusweg('start', null, false)).toBeNull();
     expect(hausAusweg('settings', null, false)).toBeNull();
     expect(hausAusweg('family', null, true)).toBeNull();
+  });
+});
+
+describe('ab wann der Rahmen um das 3D-Haus steht (Punkt 782)', () => {
+  it('steht nicht, solange die Leitung der App noch aufgebaut wird - bis dahin gilt die Person von vorhin', () => {
+    // Der Fall aus der Probe: Der Besitzer war im 3D-Haus, danach meldet
+    // sich ein Gast an. Beim Start zeigt die App den Besitzer aus dem
+    // Zwischenspeicher - und der Rahmen rief die Seite schon ab.
+    expect(rahmenFrei(false, 'connecting')).toBe(false);
+  });
+
+  it('steht, sobald die Leitung steht', () => {
+    expect(rahmenFrei(false, 'connected')).toBe(true);
+  });
+
+  it('bleibt stehen, wenn die Leitung abreisst - sonst wäre weg, was jemand gerade zeichnet', () => {
+    let frei = rahmenFrei(false, 'connected');
+    for (const verbindung of ['disconnected', 'connecting', 'connected'] as const) {
+      frei = rahmenFrei(frei, verbindung);
+      expect(frei).toBe(true);
+    }
+  });
+
+  it('bleibt auch in der Pause stehen - die zeigt die Seite im Rahmen selbst', () => {
+    expect(rahmenFrei(true, 'paused')).toBe(true);
+  });
+
+  it('geht weg, sobald das Gerät abgemeldet ist', () => {
+    expect(rahmenFrei(true, 'signed_out')).toBe(false);
+  });
+
+  it('kommt nach dem Abmelden erst mit der nächsten stehenden Leitung wieder', () => {
+    let frei = rahmenFrei(true, 'signed_out');
+    frei = rahmenFrei(frei, 'connecting');
+    expect(frei).toBe(false);
+    frei = rahmenFrei(frei, 'connected');
+    expect(frei).toBe(true);
+  });
+
+  it('kommt ohne Leitung gar nicht erst - im Rahmen stünde die Fehlerseite des Browsers', () => {
+    expect(rahmenFrei(false, 'disconnected')).toBe(false);
+    expect(rahmenFrei(false, 'paused')).toBe(false);
+  });
+
+  it('sagt an seiner Stelle, worauf gewartet wird - je Lage ein eigener Satz', () => {
+    const lagen = ['connecting', 'disconnected', 'signed_out', 'paused'] as const;
+    const saetze = lagen.map((lage) => rahmenWarteSatz(lage));
+    expect(new Set(saetze).size).toBe(lagen.length);
+    expect(rahmenWarteSatz('signed_out')).toContain('abgemeldet');
+    expect(rahmenWarteSatz('disconnected')).toContain('Keine Verbindung');
+    expect(rahmenWarteSatz('paused')).toContain('geschlossen');
+    // Schweizer Schreibung, auch hier.
+    for (const satz of saetze) expect(satz).not.toContain('ß');
   });
 });
 
