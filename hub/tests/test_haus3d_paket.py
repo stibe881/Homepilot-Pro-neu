@@ -440,6 +440,7 @@ const welt = {
         if (antwort.koerper === undefined) throw new SyntaxError('kein JSON');
         return antwort.koerper;
       },
+      blob: async () => antwort.bild ?? { size: 0, type: '' },
     };
   },
 };
@@ -447,13 +448,31 @@ const heraus =
   'zugangAusFragment, gleicheHerkunft, zugangFinden, absageLesen, fensterSatz, abgleichen, ' +
   'zustandFertig, einstellungenFertig, spracheFertig, symbolPfad, zustandWort, fremdesZiel, ' +
   'planIstLeer, standEinarbeiten, vormerken, zuweisen, callWS, callService, callApi, ' +
-  'subscribeMessage, SYMBOLE, ERSATZ_SYMBOL, ' +
+  'subscribeMessage, SYMBOLE, ERSATZ_SYMBOL, grundrissHolen, grundrissJetzt: () => grundriss, ' +
   'gleich, hassJetzt: () => hass, alsZugang: (neu) => { zugang = neu; }, ' +
   // Ein Stand auf dem Weg, den er auch im Browser nimmt: vormerken, dann zuweisen.
   'standKommt: (stand) => { offen.stand = stand; zuweisen(); }';
-const b = new Function(...Object.keys(welt), `${quelle.slice(0, schnitt)}\nreturn { ${heraus} };`)(
-  ...Object.values(welt),
-);
+const laden = (umgebung) =>
+  new Function(...Object.keys(umgebung), `${quelle.slice(0, schnitt)}\nreturn { ${heraus} };`)(
+    ...Object.values(umgebung),
+  );
+const b = laden(welt);
+// Dieselbe Brücke noch einmal - diesmal in einem Rahmen: Über ihrem Fenster
+// liegt ein anderes (das der App). Ob sie eingerahmt ist, liest sie beim
+// Laden, also braucht es dafür eine zweite Seite mit eigenem Speicher.
+const rahmen = { open: () => null, addEventListener() {}, removeEventListener() {} };
+rahmen.self = rahmen;
+rahmen.top = fenster;
+const getilgtImRahmen = [];
+const weltImRahmen = {
+  ...welt,
+  window: rahmen,
+  location: { ...welt.location },
+  history: { replaceState: (_z, _t, adresse) => void getilgtImRahmen.push(adresse) },
+  sessionStorage: speicher(),
+  localStorage: speicher(),
+};
+const r = laden(weltImRahmen);
 
 const marke = (zugang) => '#zugang=' + encodeURIComponent(JSON.stringify(zugang));
 const meldung = () => {
@@ -508,9 +527,34 @@ const versuch = async (tun) => {
     nichts: finden('', null),
     kaputter_link: finden('#zugang=%7Bhalb', null),
   };
+  // Im eigenen Fenster: Was der Reiter sich aus einem Link gemerkt hat, gilt
+  // vor der Anmeldung der App (Entwurf 6.3 Nr. 1, Reihenfolge b vor c).
   welt.location.hash = '';
+  welt.sessionStorage.setItem('homepilot.haus3d.zugang', JSON.stringify({ token: 'gemerkt-aus-dem-link' }));
+  welt.localStorage.setItem('homepilot.settings', JSON.stringify({ url: HIER, token: 'aus-der-app' }));
+  aus.zugang.gemerkt_vor_app = b.zugangFinden();
   welt.localStorage.removeItem('homepilot.settings');
   welt.sessionStorage.removeItem('homepilot.haus3d.zugang');
+
+  // Dasselbe im Rahmen der App: Dort gilt nur ihre Anmeldung.
+  const imRahmen = (hash, gemerkt, einstellungen) => {
+    weltImRahmen.location.hash = hash;
+    if (gemerkt) weltImRahmen.sessionStorage.setItem('homepilot.haus3d.zugang', JSON.stringify({ token: gemerkt }));
+    else weltImRahmen.sessionStorage.removeItem('homepilot.haus3d.zugang');
+    if (einstellungen) weltImRahmen.localStorage.setItem('homepilot.settings', JSON.stringify(einstellungen));
+    else weltImRahmen.localStorage.removeItem('homepilot.settings');
+    getilgtImRahmen.length = 0;
+    const zugang = r.zugangFinden();
+    return { zugang, getilgt: [...getilgtImRahmen], sitzung: weltImRahmen.sessionStorage.alles() };
+  };
+  aus.im_rahmen = {
+    // Die vorige Person war über einen Link hier, jetzt ist in der App jemand anderes angemeldet.
+    gemerkter_link: imRahmen('', 'von-der-vorigen-person', { url: HIER, token: 'aus-der-app', panel: true }),
+    fragment: imRahmen(marke({ url: HIER, token: 'aus-dem-link' }), null, { url: HIER, token: 'aus-der-app' }),
+    ohne_app: imRahmen('', 'von-der-vorigen-person', null),
+    app_fuer_anderen_hub: imRahmen('', 'von-der-vorigen-person', { url: 'http://192.168.1.50:8080', token: 'fremd' }),
+    app_offen: imRahmen('', null, { url: HIER, token: '' }),
+  };
 
   aus.absage = {
     satz: b.absageLesen({ detail: 'Gäste sehen das 3D-Haus nicht.' }, null),
@@ -749,6 +793,27 @@ const versuch = async (tun) => {
   // Erst wenn auch der Stand absagt, ist der Zutritt wirklich weg.
   aus.dienst_zutritt_weg = await dienst({ dienst: { status: 403, koerper: { detail: 'Gäste sehen das 3D-Haus nicht.' } }, stand: { status: 403, koerper: { detail: 'Gäste sehen das 3D-Haus nicht.' } } }, 'light', 'turn_on', {});
 
+  // ── der 2D-Grundriss als Vorlage ──
+  // Erst die Auskunft, dann das Bild - und das Bild nur, wenn eines hinterlegt ist.
+  const grundriss = async (antworten) => {
+    const ab = anfragen.length;
+    hub = (frage) => antworten[frage.adresse.split('/api/')[1]] ?? { status: 404, koerper: { detail: 'Not Found' } };
+    await b.grundrissHolen();
+    return {
+      gefragt: anfragen.slice(ab).map((frage) => `${frage.methode} ${frage.adresse}`),
+      ab_400: anfragen.slice(ab).filter((frage) => hub(frage).status >= 400).length,
+      bild: b.grundrissJetzt() ? b.grundrissJetzt().type : b.grundrissJetzt(),
+    };
+  };
+  const png = { status: 200, bild: { size: 2048, type: 'image/png' } };
+  aus.grundriss = {
+    keiner: await grundriss({ grundriss: { status: 200, koerper: { bild: null, punkte: [] } } }),
+    einer: await grundriss({ grundriss: { status: 200, koerper: { bild: '/api/grundriss/bild?v=abc123', punkte: [] } }, 'grundriss/bild': png }),
+    auskunft_scheitert: await grundriss({ grundriss: { status: 500 }, 'grundriss/bild': png }),
+    auskunft_unlesbar: await grundriss({ grundriss: { status: 200, koerper: [] }, 'grundriss/bild': png }),
+    kein_bild_dahinter: await grundriss({ grundriss: { status: 200, koerper: { bild: '/api/grundriss/bild?v=abc123' } }, 'grundriss/bild': { status: 200, bild: { size: 12, type: 'text/html' } } }),
+  };
+
   // ── was über die Leitung ging ──
   aus.anfragen = {
     anzahl: anfragen.length,
@@ -819,6 +884,44 @@ def test_der_zugang_aus_dem_link_liegt_nur_im_speicher_des_reiters(bruecke):
     assert kaputt["getilgt"] == ["/haus3d/"]
     assert kaputt["zugang"] == {"token": "", "quelle": "offen", "panel": False}
     assert kaputt["sitzung"] == {}
+
+
+def test_im_eigenen_fenster_gilt_der_gemerkte_link_vor_der_anmeldung_der_app(bruecke):
+    """Entwurf 6.3 Nr. 1, Reihenfolge (b) vor (c): Wer das 3D-Haus aus der
+    App am Telefon geöffnet hat und die Seite neu lädt, bleibt die Person
+    aus dem Link - auch wenn im selben Browser die Web-Fassung als jemand
+    anderes angemeldet ist."""
+    assert bruecke["zugang"]["gemerkt_vor_app"] == {
+        "token": "gemerkt-aus-dem-link",
+        "quelle": "link",
+        "panel": False,
+    }
+
+
+def test_im_rahmen_der_app_gilt_nur_ihre_anmeldung(bruecke):
+    """Der Fall: Jemand war im selben Reiter über einen Link mit
+    ``#zugang=`` im 3D-Haus, danach öffnet dort die App - angemeldet als
+    jemand anderes. Rahmen und App teilen sich den Speicher des Reiters; mit
+    der Reihenfolge des eigenen Fensters liefe das Haus im Rahmen als die
+    vorige Person weiter, mit deren Rechten. Eingerahmt zählt deshalb weder
+    der gemerkte Link noch ein Fragment."""
+    rahmen = bruecke["im_rahmen"]
+    assert rahmen["gemerkter_link"]["zugang"] == {
+        "token": "aus-der-app",
+        "quelle": "app",
+        "panel": True,
+    }
+    # Ein Fragment gibt die App dem Rahmen nicht mit. Steht doch eines da,
+    # verschwindet es aus der Adresse - gilt aber nicht und wird nicht gemerkt.
+    fragment = rahmen["fragment"]
+    assert fragment["zugang"] == {"token": "aus-der-app", "quelle": "app", "panel": False}
+    assert fragment["getilgt"] == ["/haus3d/"]
+    assert fragment["sitzung"] == {}
+    # Ohne Anmeldung der App für DIESEN Hub: nicht der alte Zugang, sondern keiner.
+    offen = {"token": "", "quelle": "offen", "panel": False}
+    assert rahmen["ohne_app"]["zugang"] == offen
+    assert rahmen["app_fuer_anderen_hub"]["zugang"] == offen
+    assert rahmen["app_offen"]["zugang"] == {"token": "", "quelle": "app", "panel": False}
 
 
 def test_die_einstellungen_der_web_fassung_gelten_nur_fuer_diesen_hub(bruecke):
@@ -1144,6 +1247,33 @@ def test_ein_abgelehnter_befehl_sperrt_nicht_das_ganze_haus(bruecke):
     assert weg["tafel"] == "Kein Zutritt"
 
 
+def test_nach_dem_grundriss_wird_gefragt_bevor_das_bild_geholt_wird(bruecke):
+    """Der Fall: Beim leeren Haus holte die Brücke das Bild des
+    2D-Grundrisses direkt - ohne Grundriss (die meisten Häuser) antwortet
+    der Hub darauf mit 404, und der Browser schreibt jede Antwort ab 400
+    als Fehler in die Konsole. Die Auskunft ``/api/grundriss`` antwortet
+    immer mit 200 und sagt, ob es ein Bild gibt."""
+    grundriss = bruecke["grundriss"]
+    keiner = grundriss["keiner"]
+    assert keiner["gefragt"] == ["GET http://hub.test:8080/api/grundriss"]
+    assert keiner["ab_400"] == 0
+    assert keiner["bild"] is False
+    einer = grundriss["einer"]
+    # Das Bild unter seiner festen Adresse, ohne die Abfrage aus der Auskunft:
+    # Was der Hub als Adresse nennt, wird nicht angerufen.
+    assert einer["gefragt"] == [
+        "GET http://hub.test:8080/api/grundriss",
+        "GET http://hub.test:8080/api/grundriss/bild",
+    ]
+    assert einer["bild"] == "image/png"
+    # Ohne brauchbare Auskunft wird das Bild gar nicht erst versucht.
+    for fall in ("auskunft_scheitert", "auskunft_unlesbar"):
+        assert grundriss[fall]["gefragt"] == ["GET http://hub.test:8080/api/grundriss"], fall
+        assert grundriss[fall]["bild"] is False, fall
+    # Was kein Bild ist, wird keine Vorlage.
+    assert grundriss["kein_bild_dahinter"]["bild"] is False
+
+
 def test_jede_anfrage_geht_an_die_eigene_herkunft_und_traegt_das_token_im_kopf(bruecke):
     """Entscheid 8 am Werk: Die Brücke kennt keine Hub-Adresse, nur Pfade
     neben der Seite; das Token steht im Kopf und nie in der Adresse. Ohne
@@ -1152,6 +1282,8 @@ def test_jede_anfrage_geht_an_die_eigene_herkunft_und_traegt_das_token_im_kopf(b
     anfragen = bruecke["anfragen"]
     assert anfragen["anzahl"] > 15
     assert anfragen["adressen"] == [
+        "http://hub.test:8080/api/grundriss",
+        "http://hub.test:8080/api/grundriss/bild",
         "http://hub.test:8080/api/haus3d/dienst",
         "http://hub.test:8080/api/haus3d/ruf",
         "http://hub.test:8080/api/haus3d/stand",

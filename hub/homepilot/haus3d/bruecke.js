@@ -33,7 +33,12 @@
 // spräche ein 3D-Haus, das Hub A ausliefert, mit dem Token für Hub B.
 const SEITE = new URL('./', location.href);
 const API = new URL('../api/haus3d/', SEITE);
-const GRUNDRISS = new URL('../api/grundriss/bild', SEITE);
+// Der 2D-Grundriss der App (hub: api/routes/grundriss.py): zuerst die Auskunft,
+// OB einer hinterlegt ist, dann erst das Bild. Die Auskunft antwortet immer
+// mit 200; das Bild antwortet ohne Grundriss mit 404 - und jede Antwort ab
+// 400 schreibt der Browser als Fehler in die Konsole, auch eine erwartete.
+const GRUNDRISS = new URL('../api/grundriss', SEITE);
+const GRUNDRISS_BILD = new URL('../api/grundriss/bild', SEITE);
 const ZUR_APP_IM_BROWSER = new URL('../', SEITE).href;
 const ZUR_APP_AM_GERAET = 'homepilot://';
 const WS_ADRESSE = (() => {
@@ -197,6 +202,22 @@ function gleicheHerkunft(adresse, herkunft) {
   }
 }
 
+/**
+ * Die Anmeldung der Web-Fassung der App auf derselben Herkunft - aber nur,
+ * wenn sie auf DIESEN Hub zeigt. Zeigt sie auf einen anderen, wäre ihr Token
+ * hier fremd und zählte beim Hub als Fehlversuch. Leer darf es sein: Ein Hub
+ * ohne Benutzer lässt jeden herein. `null`: keine Anmeldung für diesen Hub.
+ */
+function zugangDerApp() {
+  const app = ausSpeicher(localStorage, APP_EINSTELLUNGEN);
+  if (!app || !gleicheHerkunft(app.url, location.origin)) return null;
+  return {
+    token: typeof app.token === 'string' ? app.token.trim() : '',
+    quelle: 'app',
+    panel: app.panel === true,
+  };
+}
+
 function zugangFinden() {
   // (a) Aus dem Fragment - so übergibt die App das Token. Das Fragment geht
   // nie an den Server; trotzdem wird es sofort aus der Adresszeile getilgt,
@@ -204,12 +225,23 @@ function zugangFinden() {
   // Zugang nicht ein zweites Mal hergeben. Getilgt wird auch ein kaputtes -
   // ein halbes Token ist immer noch eines.
   const fragment = location.hash;
-  if (fragment.includes(`${MARKE}=`)) {
+  const mitMarke = fragment.includes(`${MARKE}=`);
+  if (mitMarke) {
     try {
       history.replaceState(null, '', location.pathname + location.search);
     } catch {
       // In einem eingeschränkten Rahmen verboten - dann bleibt es stehen.
     }
+  }
+  // Im Rahmen führt die App, und nur ihre Anmeldung gilt - weder ein
+  // Fragment (die App gibt dem Rahmen keines mit) noch ein im Reiter
+  // gemerkter Zugang. Rahmen und App teilen sich bei gleicher Herkunft den
+  // Speicher des Reiters: Wer hier einmal über einen Link mit #zugang= im
+  // 3D-Haus war und danach die App öffnet, bekäme im Rahmen sonst den
+  // alten Zugang - auch nachdem sich in der App jemand anderes angemeldet
+  // hat. Das Haus liefe als die vorige Person weiter, mit ihren Rechten.
+  if (IM_RAHMEN) return zugangDerApp() ?? { token: '', quelle: 'offen', panel: false };
+  if (mitMarke) {
     const ausLink = zugangAusFragment(fragment);
     if (ausLink) {
       try {
@@ -225,20 +257,9 @@ function zugangFinden() {
   if (gemerkt && typeof gemerkt.token === 'string' && gemerkt.token) {
     return { token: gemerkt.token, quelle: 'link', panel: false };
   }
-  // (c) Die Web-Fassung der App auf derselben Herkunft ist angemeldet -
-  // aber nur, wenn sie auf DIESEN Hub zeigt. Zeigt sie auf einen anderen,
-  // wäre ihr Token hier fremd und zählte beim Hub als Fehlversuch. Leer darf
-  // es sein: Ein Hub ohne Benutzer lässt jeden herein.
-  const app = ausSpeicher(localStorage, APP_EINSTELLUNGEN);
-  if (app && gleicheHerkunft(app.url, location.origin)) {
-    return {
-      token: typeof app.token === 'string' ? app.token.trim() : '',
-      quelle: 'app',
-      panel: app.panel === true,
-    };
-  }
+  // (c) Die Web-Fassung der App auf derselben Herkunft ist angemeldet.
   // (d) Sonst ohne Token versuchen - der offene Zugang ohne Web-Fassung.
-  return { token: '', quelle: 'offen', panel: false };
+  return zugangDerApp() ?? { token: '', quelle: 'offen', panel: false };
 }
 
 function zugangVergessen() {
@@ -1592,11 +1613,24 @@ function grundrissSpeichern() {
   setTimeout(() => URL.revokeObjectURL(adresse), 60000);
 }
 
-/** Liegt in HomePilot schon ein 2D-Grundriss? Einmal nachsehen, nur für Admins. */
+/**
+ * Liegt in HomePilot schon ein 2D-Grundriss? Einmal nachsehen, nur für Admins.
+ *
+ * Erst die Auskunft, dann das Bild: In den meisten Häusern liegt keiner, und
+ * die Frage nach dem Bild selbst endete dort bei jedem Öffnen des leeren
+ * Hauses mit einem 404 in der Konsole - einer Fehlerzeile für etwas, das
+ * kein Fehler ist. Wer später einen echten sucht, soll sie nicht erst
+ * wegdenken müssen.
+ */
 async function grundrissHolen() {
   grundriss = false;
   try {
-    const antwort = await anfrage(GRUNDRISS, { frist: WARTEN_STAND });
+    const auskunft = await anfrage(GRUNDRISS, { frist: WARTEN_STAND });
+    if (auskunft.status !== 200) return;
+    const stand = karteAus(await auskunft.json());
+    // `bild` ist die Adresse des Bilds - oder null, wenn keines hinterlegt ist.
+    if (typeof stand.bild !== 'string' || !stand.bild) return;
+    const antwort = await anfrage(GRUNDRISS_BILD, { frist: WARTEN_STAND });
     if (antwort.status !== 200) return;
     const bild = await antwort.blob();
     if (bild.size > 0 && bild.type.startsWith('image/')) grundriss = bild;
