@@ -296,10 +296,113 @@ export function rahmenWarteSatz(verbindung: ConnectionStatus): string {
   return 'Verbinde mit dem Hub …';
 }
 
+/** Wer da war und wo: die Lage, nach der das Haus im Rahmen stehen
+ *  bleibt oder nicht (`hausBesucht`, `rahmenBleibt`). */
+export interface RahmenLage {
+  /** Steht das Haus an diesem Gerät als Rahmen in der App (`hausImRahmen`)? */
+  imRahmen: boolean;
+  /** Wo das Haus für diese Person steht (`hausOrt`) - `null`: gar nicht. */
+  ort: HausOrt;
+  /** Ist der Reiter «3D-Haus» gerade offen? */
+  aktiv: boolean;
+  /** Mit welchem Zugang ist das Gerät angemeldet? */
+  token: string;
+}
+
+/**
+ * Wer hat das 3D-Haus in diesem Rahmen schon besucht? (rein, testbar)
+ *
+ * `bisher` ist der Zugang, mit dem der Reiter zuletzt offen war (`null`:
+ * noch nie, oder seither nicht mehr gültig). Zurück kommt der Stand
+ * danach - die App merkt ihn sich als Zustand.
+ *
+ * - **Offen: dieser Zugang hat es besucht.**
+ * - **Der Zugang wechselt: niemand hat es besucht.** Ein Benutzerwechsel
+ *   am Wandtablet oder eine neue Anmeldung fängt von vorn an - auf den
+ *   Besuch der Person davor darf sich die nächste nicht berufen, sonst
+ *   lüde der Rahmen für sie im Hintergrund, ohne dass sie je im Haus war.
+ * - **Das Haus gibt es hier nicht mehr: vergessen.** Ausgeblendet, Gast,
+ *   Kindermodus - dann bleibt auch kein Rahmen stehen.
+ */
+export function hausBesucht(
+  bisher: string | null,
+  lage: RahmenLage
+): string | null {
+  if (!lage.imRahmen || lage.ort === null) return null;
+  if (lage.aktiv) return lage.token;
+  return bisher === lage.token ? bisher : null;
+}
+
+/**
+ * Bleibt der Rahmen um das 3D-Haus stehen, auch wenn man den Reiter
+ * verlässt? (rein, testbar) Ja - nach dem ersten Besuch, solange es das
+ * Haus für diese Person gibt.
+ *
+ * Der Fall (Punkt 782, Gegenprüfung): Die Oberfläche im Rahmen speichert
+ * nicht, was man tut, sondern erst 700 ms danach, und einen Namen erst,
+ * wenn man das Feld verlässt. Wer mitten darin den Reiter wechselte, hängte
+ * ihr den Rahmen unter den Händen aus - die Änderung ging weg, ohne Hinweis
+ * und ohne Entwurf im Browser. Ausgehängt wird er erst, wenn sich der
+ * Zugang ändert, das Haus für diese Person wegfällt oder das Gerät
+ * abgemeldet wird (`rahmenFrei`). Bis dahin liegt er verborgen unter dem
+ * Reiter und macht fertig, was er angefangen hat.
+ *
+ * Gewonnen ist dabei nebenbei, dass das Haus beim Zurückkommen steht, wie
+ * man es verlassen hat, statt neu zu laden.
+ *
+ * Erst nach dem ersten Besuch, nicht schon beim Öffnen der App: Wer das
+ * Haus nie ansieht, soll nicht eine ganze 3D-Seite im Hintergrund tragen.
+ * Und nie auf der Karte (iPhone, iPad, fremde Herkunft): Sie lädt nichts.
+ */
+export function rahmenBleibt(bisher: string | null, lage: RahmenLage): boolean {
+  if (!lage.imRahmen || lage.ort === null) return false;
+  return lage.aktiv || bisher === lage.token;
+}
+
+/** Das Wenige, was am Fokus gebraucht wird - ein Dokument oder ein
+ *  Schattenbaum (`document`, `shadowRoot`). */
+export interface FokusWurzel {
+  activeElement: FokusKnoten | null;
+}
+
+/** Ein Element, auf dem der Fokus liegen kann. */
+export interface FokusKnoten {
+  shadowRoot?: FokusWurzel | null;
+  blur?: () => void;
+}
+
+/**
+ * Wo liegt der Fokus tatsächlich - durch alle Schattenbäume hindurch?
+ * (rein, testbar)
+ *
+ * `document.activeElement` nennt bei einer Oberfläche aus Webkomponenten
+ * nur die äusserste Hülle (das Panel), nie das Feld darin: Es hat jeder
+ * Schattenbaum seinen eigenen. Wer ein Feld verlassen will, muss bis zu
+ * dem gehen, das den Fokus wirklich hält.
+ */
+export function innersterFokus(wurzel: FokusWurzel | null | undefined): FokusKnoten | null {
+  let knoten = wurzel?.activeElement ?? null;
+  // Die Grenze ist nur ein Gürtel: Schattenbäume sind nicht beliebig tief
+  // geschachtelt, und eine Schleife wäre hier ein eingefrorener Reiter.
+  for (let tiefe = 0; knoten && tiefe < 32; tiefe += 1) {
+    const innen: FokusKnoten | null = knoten.shadowRoot?.activeElement ?? null;
+    if (!innen) return knoten;
+    knoten = innen;
+  }
+  return knoten;
+}
+
 /** Die Hub-Adresse ohne Schrägstriche am Ende - die Einstellungen führen
  *  sie zwar so, aber wer sie von Hand eintippt, hängt gern einen an. */
 function ohneSchraegstrich(url: string | null | undefined): string {
   return String(url ?? '').trim().replace(/\/+$/, '');
+}
+
+/** Die Adresse der Seite des Hubs, ohne Fragment: die Hub-Adresse **samt
+ *  ihrem Pfad** plus `HAUS_PFAD`. Eine Stelle für beides, den Knopf und den
+ *  Rahmen - die zwei dürfen nicht auseinanderlaufen. */
+function hausSeite(url: string | null | undefined): string {
+  return `${ohneSchraegstrich(url)}${HAUS_PFAD}`;
 }
 
 /**
@@ -320,8 +423,36 @@ function ohneSchraegstrich(url: string | null | undefined): string {
 export function hausAdresse(settings: Pick<HubSettings, 'url' | 'token'>): string {
   const url = ohneSchraegstrich(settings.url);
   const token = String(settings.token ?? '').trim();
-  const seite = `${url}${HAUS_PFAD}`;
+  const seite = hausSeite(settings.url);
   return token ? seite + zugangFragment({ url, token }) : seite;
+}
+
+/**
+ * Die Adresse, die der Rahmen lädt - als Pfad auf der eigenen Herkunft
+ * (rein, testbar).
+ *
+ * Nicht fest `HAUS_PFAD`: Steht der Hub hinter einem Umlenker unter einem
+ * Unterpfad derselben Herkunft (`http://host:8123/hub`), liegt das Haus
+ * unter `/hub/haus3d/` - der Rahmen lud die Wurzel, hinter der der Hub gar
+ * nicht steht, und im Rahmen gibt es keinen Ausweg in ein eigenes Fenster.
+ * `gleicheHerkunft` bleibt dabei blind für den Pfad (die Herkunft ist, was
+ * der Browser darunter versteht); gelesen wird er erst hier.
+ *
+ * Ein Pfad und keine volle Adresse, damit der Rahmen auf der Herkunft der
+ * Seite bleibt, wie der Browser sie schreibt - und ohne Pfad in der
+ * Hub-Adresse ist es genau `HAUS_PFAD`, wie bisher. Ohne Fragment und ohne
+ * Token: Bei gleicher Herkunft braucht die Seite keine Übergabe.
+ */
+export function hausRahmenAdresse(url: string | null | undefined): string {
+  try {
+    // Nur der Pfad der Hub-Adresse: eine Abfrage oder ein Fragment darin
+    // gehört nicht in die Adresse der Seite.
+    const pfad = new URL(ohneSchraegstrich(url)).pathname.replace(/\/+$/, '');
+    return `${pfad}${HAUS_PFAD}`;
+  } catch {
+    // Unlesbar kommt der Rahmen ohnehin nicht zum Zug (`gleicheHerkunft`).
+    return HAUS_PFAD;
+  }
 }
 
 /**

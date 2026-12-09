@@ -47,11 +47,14 @@ const ITEMS: {
  *  hängt sich hinten an, statt zu verschwinden.
  *
  *  Mit einer Ausnahme (Punkt 782): Hinten heisst **vor den
- *  Einstellungen**, sofern die in der gezogenen Reihenfolge stehen. Wer
- *  seine Reiter je geordnet hat, hat damit alle gespeichert, die es
- *  damals gab - auch «Einstellungen» am Schluss. Ein Reiter, der später
- *  dazukommt (das 3D-Haus, oder Kameras nach der ersten Kamera), landete
- *  sonst dahinter, als einziger unter dem Zahnrad. */
+ *  Einstellungen**, sofern die in der gezogenen Reihenfolge stehen **und
+ *  dort zuletzt**. Wer seine Reiter je geordnet hat, hat damit alle
+ *  gespeichert, die es damals gab - auch «Einstellungen» am Schluss. Ein
+ *  Reiter, der später dazukommt (das 3D-Haus, oder Kameras nach der ersten
+ *  Kamera), landete sonst dahinter, als einziger unter dem Zahnrad.
+ *  Hat jemand die Einstellungen aber nach vorn oder in die Mitte gezogen,
+ *  war «vor den Einstellungen» für ihn nie «hinten»: Der Neue gehört dann
+ *  ans Ende wie überall sonst, nicht mitten in seine eigene Ordnung. */
 export function sichtbareBereiche(
   capabilities: string[] = [],
   hidden: Section[] = [],
@@ -72,8 +75,11 @@ export function sichtbareBereiche(
   const neu = geordnet.filter((key) => !gezogen.has(key));
   if (neu.length === 0) return geordnet;
   const alt = geordnet.filter((key) => gezogen.has(key));
-  const stelle = alt.indexOf('settings');
-  return [...alt.slice(0, stelle), ...neu, ...alt.slice(stelle)];
+  // Nur wenn die Einstellungen am Schluss stehen: Sonst hat die Person sie
+  // selbst verschoben, und `favoritenOrdnen` hat den Neuen schon hinten
+  // angehängt - dort bleibt er.
+  if (alt[alt.length - 1] !== 'settings') return geordnet;
+  return [...alt.slice(0, -1), ...neu, 'settings'];
 }
 
 /** Die Masse der senkrechten Leiste. An einer Stelle, weil

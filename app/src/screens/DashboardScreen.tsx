@@ -166,13 +166,16 @@ import { AutomationsScreen } from './AutomationsScreen';
 import { BereichRiegel } from '../components/BereichRiegel';
 import { BeamerScreen } from './BeamerScreen';
 import { Haus3dScreen } from './Haus3dScreen';
+import { reiterOrdnungMerken } from '../lib/reiterordnung';
 import {
   hausAusweg,
   hausGibtEs,
   hausHeimat,
   hausImRahmen,
+  hausBesucht,
   hausOrt,
   hausStartAngebot,
+  rahmenBleibt,
 } from '../lib/haus3d';
 import { FamilyScreen } from './FamilyScreen';
 import { OverviewScreen } from './OverviewScreen';
@@ -1410,6 +1413,26 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
     ort: hausPlatz,
     kindPanel: hausLage.kindPanel,
   });
+
+  // Der Rahmen des 3D-Hauses bleibt nach dem ersten Besuch stehen, auch
+  // wenn man den Reiter verlässt (lib/haus3d.ts, `rahmenBleibt`): Die
+  // Oberfläche darin speichert erst 700 ms nach einer Änderung, und mit
+  // dem Aushängen wäre die letzte verloren. Gemerkt wird, mit welchem
+  // Zugang der Reiter zuletzt offen war - wechselt der Zugang (Abmelden,
+  // anderer Benutzer am Wandtablet), gilt der Besuch der Person davor
+  // nicht, und der Rahmen ist im selben Bild weg.
+  const [hausBesuchtMit, setHausBesuchtMit] = useState<string | null>(null);
+  const hausLageRahmen = {
+    imRahmen: hausRahmen,
+    ort: hausPlatz,
+    aktiv: section === 'haus3d',
+    token: settings.token,
+  };
+  const hausRahmenHalten = rahmenBleibt(hausBesuchtMit, hausLageRahmen);
+  const hausBesuchtNun = hausBesucht(hausBesuchtMit, hausLageRahmen);
+  useEffect(() => {
+    setHausBesuchtMit(hausBesuchtNun);
+  }, [hausBesuchtNun]);
 
   // Zurück nach Hause, wenn drei Minuten niemand tippt. Am
   // Gemeinschaftsgerät genauso wie am Wandpanel - und dabei fällt der
@@ -3139,6 +3162,11 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
       // Augenblick bis zum Ausweichen (`hausAus`, oben) keinen Rahmen:
       // Der klopfte sonst noch beim Hub an und holte sich die Absage.
       if (hausAus) return null;
+      // Im Rahmen steht das Haus nicht in diesem Abschnitt, sondern unter
+      // ihm (`hausRahmenHalten`): Es bleibt stehen, wenn man den Reiter
+      // verlässt, und gehört deshalb nicht in das, was mit dem Abschnitt
+      // wechselt.
+      if (hausRahmen) return null;
       // `onBeruehrt`: Im Browser steht das Haus in einem Rahmen, und
       // Tipps darin erreichen die Wurzel der App nicht - der Bildschirm
       // meldet sie selbst weiter, sonst hielte das Wandpanel den, der
@@ -3330,7 +3358,12 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
               hiddenSections,
               eigenePrefs.reiterOrder
             ).map((key) => ({ id: key, name: SECTION_LABEL[key] }))}
-            onReiterOrder={setReiterOrder}
+            // Zusammen mit dem, was auf diesem Gerät nicht zu sehen ist:
+            // Wer am Telefon ordnet, soll dem 3D-Haus am iPad nicht die
+            // Stelle nehmen (lib/reiterordnung.ts).
+            onReiterOrder={(keys) =>
+              setReiterOrder(reiterOrdnungMerken(eigenePrefs.reiterOrder, keys))
+            }
             // «3D-Haus anzeigen» (Punkt 782). Der Rückruf hängt daran, ob
             // es das Haus für diese Person überhaupt gibt (Gast,
             // Kindermodus) - **nicht** an `hausPlatz`: Der ist auch dann
@@ -5000,6 +5033,27 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
                 content()
               )}
             </Auffangnetz>
+
+            {/* Das 3D-Haus im Rahmen (Punkt 782) steht nicht im Abschnitt
+                oben, sondern hier: Der Abschnitt wechselt mit dem Reiter
+                und hängt aus, was darin steht - der Rahmen aber soll
+                stehen bleiben, damit die Oberfläche darin fertig speichert
+                (`rahmenBleibt`, lib/haus3d.ts). Verlassen liegt er
+                verborgen. Ein eigenes Netz, weil das des Abschnitts mit
+                ihm wechselt und ihn mitnähme. */}
+            {hausRahmenHalten ? (
+              <View style={section === 'haus3d' ? undefined : styles.verborgen}>
+                <Auffangnetz bereich="3D-Haus" onFehler={merkeAbsturz}>
+                  <Haus3dScreen
+                    settings={settings}
+                    onBeruehrt={beruehrt}
+                    verbindung={status}
+                    bekannt={eigenGeladen}
+                    aktiv={section === 'haus3d'}
+                  />
+                </Auffangnetz>
+              </View>
+            ) : null}
           </ScrollView>
           </Auftritt>
         </View>

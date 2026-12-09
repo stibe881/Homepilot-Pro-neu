@@ -978,6 +978,29 @@ def test_die_schritte_eines_geraets_bleiben_in_ihrer_reihenfolge_auch_wenn_es_ha
     assert angekommen == [(STUBE, "turn_on"), (STUBE, "set_color")]
 
 
+def test_ist_die_gesamtfrist_um_gehen_die_uebrigen_geraete_der_reihe_nach_hinaus(haus, monkeypatch):
+    """Wer nicht mehr wartet, schickt trotzdem nicht alles auf einmal: Ein
+    grosses «Alles aus» mit lauter antwortenden Geräten, das die Frist
+    sprengt, liesse den Rest sonst gleichzeitig auf die Bridge treffen -
+    das tut kein anderer Weg im Hub."""
+    hub, client = haus
+    monkeypatch.setattr(routen, "GEDULD", 0.3)
+    monkeypatch.setattr(routen, "GESAMTFRIST", 0.05)
+    frei, angekommen = haengen_lassen(hub, monkeypatch, ZIMMER, STUBE)
+    antwort = dienst(
+        client, "homeassistant", "turn_on", {"entity_id": [ZIMMER_HA, STUBE_HA, KAFFEE_SCHALTER]}
+    )
+    assert antwort["ausgefuehrt"] == 0
+    assert [f["entity_id"] for f in antwort["fehler"]] == [ZIMMER_HA, STUBE_HA, KAFFEE_SCHALTER]
+    assert {f["message"] for f in antwort["fehler"]} == {routen.SATZ_NOCH_NICHT}
+    # Das zweite Gerät ist unterwegs und hängt - das dritte wartet auf es.
+    assert warten_bis(lambda: (STUBE, "turn_on") in angekommen)
+    assert (KAFFEE, "turn_on") not in angekommen
+    client.portal.call(frei.set)
+    assert warten_bis(lambda: zustand_im_hub(hub, KAFFEE)["state"] == "on")
+    assert [k for k, _ in angekommen] == [ZIMMER, STUBE, KAFFEE]
+
+
 def test_ein_geraet_das_nicht_antwortet_wird_nicht_abgebrochen_und_haelt_den_hub_nicht_auf(
     haus, monkeypatch
 ):

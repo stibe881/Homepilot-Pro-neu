@@ -731,10 +731,16 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         )
 
     async def ein_geraet(
-        schritte: list[haus3d.Schritt], user: User, request: Request
+        schritte: list[haus3d.Schritt],
+        user: User,
+        request: Request,
+        nach: asyncio.Task[str | None] | None = None,
     ) -> str | None:
         """Die Schritte **eines** Geräts, einer nach dem andern. Gibt den Satz zurück,
-        wenn einer nicht ging."""
+        wenn einer nicht ging. Mit ``nach`` beginnt es erst, wenn jene Aufgabe zu
+        Ende ist (egal wie)."""
+        if nach is not None:
+            await asyncio.wait({nach})
         for schritt in schritte:
             grund = await ausfuehren(schritt, user, request)
             if grund is not None:
@@ -812,6 +818,8 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         schluss = uhr() + GESAMTFRIST
         absagen: dict[int, str] = {}
         aufgaben: dict[int, asyncio.Task[str | None]] = {}
+        # Die zuletzt gestartete Aufgabe, nachdem die Gesamtfrist schon um war.
+        letzte_spaete: asyncio.Task[str | None] | None = None
 
         def einsammeln() -> None:
             for aufgabe in aufgaben.values():
@@ -830,7 +838,17 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
                     # Eine leere Liste heisst «für dieses Gerät nichts zu tun»
                     # (eine Store bei «alles aus») - weder Fehler noch Erfolg.
                     continue
-                aufgabe = asyncio.create_task(ein_geraet(schritte, user, request))
+                # Ist die Gesamtfrist um, wartet niemand mehr - aber die übrigen
+                # Geräte gehen trotzdem eins nach dem andern hinaus und nicht
+                # alle auf einmal: Ein grosses «Alles aus» mit lauter
+                # antwortenden Geräten bräuchte sonst nur lange genug, damit
+                # der Rest gleichzeitig auf eine Bridge träfe.
+                vorbei = schluss - uhr() <= 0
+                aufgabe = asyncio.create_task(
+                    ein_geraet(schritte, user, request, letzte_spaete if vorbei else None)
+                )
+                if vorbei:
+                    letzte_spaete = aufgabe
                 hintergrund.add(aufgabe)
                 aufgabe.add_done_callback(nachlauf)
                 aufgaben[nummer] = aufgabe

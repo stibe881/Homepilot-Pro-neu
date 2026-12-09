@@ -1647,20 +1647,19 @@ function hintergrundSatz(building, basis) {
  * Wirft nie, und fragt nichts an (kein zweiter 404 in der Konsole).
  */
 function hintergrundHinweis(building) {
-  let satz = null;
   try {
-    satz = hintergrundSatz(building, location.href);
+    const satz = hintergrundSatz(building, location.href);
+    if (!satz) {
+      hintergrundGemeldet = null;
+      return;
+    }
+    const adresse = String(building.settings.backdrop.image).trim();
+    if (adresse === hintergrundGemeldet) return;
+    hintergrundGemeldet = adresse;
+    melden(satz);
   } catch {
-    satz = null;
+    // Ein Hinweis darf kein gelungenes Speichern kosten.
   }
-  if (!satz) {
-    hintergrundGemeldet = null;
-    return;
-  }
-  const adresse = String(building.settings.backdrop.image).trim();
-  if (adresse === hintergrundGemeldet) return;
-  hintergrundGemeldet = adresse;
-  melden(satz);
 }
 
 function planGelesen(ergebnis) {

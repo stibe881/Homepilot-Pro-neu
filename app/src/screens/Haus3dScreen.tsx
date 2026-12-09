@@ -41,6 +41,10 @@ export function Haus3dScreen({
    *  persönlichen Einstellungen. Die Karte hier lädt nichts, bevor
    *  jemand den Knopf drückt. */
   bekannt?: boolean;
+  /** Nur im Browser gebraucht: Dort bleibt der Rahmen verborgen stehen,
+   *  wenn man den Reiter verlässt (lib/haus3d.ts, `rahmenBleibt`). Die
+   *  Karte hier gibt es nur, solange der Reiter offen ist. */
+  aktiv?: boolean;
 }) {
   const colors = useColors();
   const typ = useTyp();
