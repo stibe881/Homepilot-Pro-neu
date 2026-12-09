@@ -20,6 +20,7 @@
  */
 import type { HubSettings } from '../api/types';
 
+import type { Section } from './bereiche';
 import { zugangFragment } from './zugangslink';
 
 /** Unter diesem Pfad liefert der Hub die Seite aus (api/routes/haus3d.py).
@@ -59,6 +60,33 @@ export function hausOrt(lage: {
 }): HausOrt {
   if (lage.gast || lage.kindPanel) return null;
   return lage.leiste ? 'reiter' : 'punkt';
+}
+
+/**
+ * Wohin die App ausweicht, wenn sie im 3D-Haus steht, das es für diese
+ * Person an diesem Gerät gar nicht gibt (rein, testbar). `null` heisst:
+ * bleiben.
+ *
+ * Kein Reiter und kein Punkt heisst nicht, dass niemand hineinkommt:
+ * «Da weitermachen, wo man war» (lib/wiederaufnahme.ts) merkt sich den
+ * Abschnitt am Gerät, nicht an der Person. Meldet sich nach dem Besitzer
+ * ein Gast an, öffnete die App wieder im 3D-Haus - mit dem Rahmen, in dem
+ * nur die Absage des Hubs steht, und einer Leiste, in der nichts gewählt
+ * ist. An der Probe im Browser aufgefallen. Dazu kommt, dass die App
+ * beim Start die Person von gestern aus dem Zwischenspeicher zeigt, bis
+ * der Hub die heutige nennt: Entscheiden lässt sich das erst, wenn die
+ * Antwort da ist, also nicht beim Wiederaufnehmen selbst.
+ *
+ * Im Kindermodus zur Familie, sonst auf die Startseite - dieselben Ziele
+ * wie die Rückkehr des Wandpanels.
+ */
+export function hausAusweg(
+  section: Section,
+  ort: HausOrt,
+  kindPanel: boolean
+): Section | null {
+  if (section !== 'haus3d' || ort !== null) return null;
+  return kindPanel ? 'family' : 'start';
 }
 
 /** Die Hub-Adresse ohne Schrägstriche am Ende - die Einstellungen führen

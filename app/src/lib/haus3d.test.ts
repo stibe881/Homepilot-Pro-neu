@@ -9,6 +9,7 @@ import {
   drossel,
   gleicheHerkunft,
   hausAdresse,
+  hausAusweg,
   hausBereit,
   hausFragen,
   hausOrt,
@@ -59,6 +60,37 @@ describe('wo das 3D-Haus steht (Punkt 782)', () => {
     expect(passt(punkt, 'grundriss')).toBe(true);
     expect(passt(punkt, 'zeichnen')).toBe(true);
     expect(passt(punkt, 'neonplan')).toBe(true);
+  });
+});
+
+describe('wer im 3D-Haus steht, das es für ihn nicht gibt (Punkt 782)', () => {
+  it('schickt einen Gast auf die Startseite, statt ihn vor der Absage des Hubs stehen zu lassen', () => {
+    // Der Fall aus der Probe: Der Besitzer war im 3D-Haus, danach meldet
+    // sich am selben Gerät ein Gast an - und «da weitermachen, wo man
+    // war» öffnet wieder das 3D-Haus.
+    const ort = hausOrt({ gast: true, kindPanel: false, leiste: true });
+    expect(hausAusweg('haus3d', ort, false)).toBe('start');
+  });
+
+  it('schickt das Tablet im Kindermodus zur Familie - die Startseite gibt es dort nicht', () => {
+    const ort = hausOrt({ gast: false, kindPanel: true, leiste: true });
+    expect(hausAusweg('haus3d', ort, true)).toBe('family');
+  });
+
+  it('lässt stehen, wer das Haus als Reiter hat', () => {
+    expect(hausAusweg('haus3d', 'reiter', false)).toBeNull();
+  });
+
+  it('lässt auch auf dem Telefon stehen, wo das Haus ein Punkt in den Einstellungen ist', () => {
+    // Dort steht `haus3d` unter den ausgeblendeten Reitern - und ist
+    // trotzdem der Bildschirm, den der Punkt öffnet.
+    expect(hausAusweg('haus3d', 'punkt', false)).toBeNull();
+  });
+
+  it('rührt keinen anderen Abschnitt an, auch nicht für einen Gast', () => {
+    expect(hausAusweg('start', null, false)).toBeNull();
+    expect(hausAusweg('settings', null, false)).toBeNull();
+    expect(hausAusweg('family', null, true)).toBeNull();
   });
 });
 

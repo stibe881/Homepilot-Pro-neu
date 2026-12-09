@@ -165,7 +165,7 @@ import { AutomationsScreen } from './AutomationsScreen';
 import { BereichRiegel } from '../components/BereichRiegel';
 import { BeamerScreen } from './BeamerScreen';
 import { Haus3dScreen } from './Haus3dScreen';
-import { hausOrt } from '../lib/haus3d';
+import { hausAusweg, hausOrt } from '../lib/haus3d';
 import { FamilyScreen } from './FamilyScreen';
 import { OverviewScreen } from './OverviewScreen';
 import { SettingsScreen } from './SettingsScreen';
@@ -1762,6 +1762,20 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
     );
   }, [kindPanelName]);
 
+  // Niemand bleibt im 3D-Haus stehen, das es für ihn nicht gibt (Punkt
+  // 782). Hinein kommt man auch ohne Reiter: «Da weitermachen, wo man
+  // war» (oben) merkt sich den Abschnitt am Gerät, nicht an der Person.
+  // Meldet sich nach dem Besitzer ein Gast an, stünde er sonst im Rahmen
+  // vor der Absage des Hubs, und in der Leiste wäre nichts gewählt - an
+  // der Probe im Browser aufgefallen. Als Wirkung und nicht beim
+  // Wiederaufnehmen selbst entschieden: Wer hier steht, weiss die App
+  // erst, wenn der Hub es sagt (bis dahin gilt die Person aus dem
+  // Zwischenspeicher). Die Regel steht in lib/haus3d.ts.
+  const hausAus = hausAusweg(section, hausPlatz, !!kindPanelName);
+  useEffect(() => {
+    if (hausAus) setSection(hausAus);
+  }, [hausAus]);
+
   // Nicht «eine Kamera, die klingelt», sondern «was gerade klingelt».
   // Die Haustüre ist hier eine Ring-Gegensprechanlage, und die legt der
   // Hub als Türe an – die alte Suche nach kind === 'camera' ging genau
@@ -3032,6 +3046,10 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
       );
     }
     if (section === 'haus3d') {
+      // Für wen es das Haus nicht gibt, der bekommt auch für den einen
+      // Augenblick bis zum Ausweichen (`hausAus`, oben) keinen Rahmen:
+      // Der klopfte sonst noch beim Hub an und holte sich die Absage.
+      if (hausAus) return null;
       // `onBeruehrt`: Im Browser steht das Haus in einem Rahmen, und
       // Tipps darin erreichen die Wurzel der App nicht - der Bildschirm
       // meldet sie selbst weiter, sonst hielte das Wandpanel den, der
