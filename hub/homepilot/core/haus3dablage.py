@@ -14,18 +14,28 @@ Hintergrundbildern machte daraus einen Vorgang von Sekunden (dieselbe
   bilder/<id>.json     {"data": "data:image/…"}
   kennungen.json       {"geraete": {Hub-Kennung: HA-Kennung},
                         "raeume_offen": {alter Raumname: neuer}}
+  hoechststand-<n>     leer; die höchste Revision, die je vergeben wurde.
+                       Die Zahl steht im **Namen**, nicht im Inhalt (siehe
+                       ``stand_merken``).
 
 Alles hier ist **gewöhnliches, blockierendes** Lesen und Schreiben. Der
 Dienst (core/haus3ddienst.py) ruft es in einem Thread und hält dabei
 seine Sperre - diese Klasse weiss von beidem nichts.
 
-Zwei Regeln, die nicht aus den Funktionen hervorgehen:
+Drei Regeln, die nicht aus den Funktionen hervorgehen:
 
 - **Beim Laden gilt dasselbe wie beim Schreiben.** Nach «Sicherung
   zurückspielen» liegen hier Dateien, die nie eine Prüfung sahen - das
   Archiv kann hochgeladen sein. Ein Plan, der die Prüfung nicht besteht,
   wird als leeres Haus geführt (die Datei bleibt liegen); ein Bild mit
-  falschem Namen oder Inhalt gilt als nicht vorhanden.
+  falschem Namen oder Inhalt gilt als nicht vorhanden. Nur die Grösse
+  darf beim Laden das Doppelte sein (``pruefen_von_platte``): Der Umzug
+  einer Kennung macht einen Plan manchmal länger, als er angenommen
+  wurde.
+- **Eine Datei, die da ist und sich nicht lesen lässt, ist nicht leer.**
+  Für den Plan und das Kennbuch wirft das Laden dann (``_lesen_streng``),
+  und der Dienst meldet ``not_loaded``. Kaputter *Inhalt* bleibt beim
+  Weg «leer geführt, beim Überschreiben zur Seite gelegt».
 - **Ohne Datendatei lebt alles im Speicher.** Das kommt nur in Tests vor,
   die ihre Konfiguration von Hand bauen - ein Hub aus einer YAML-Datei
   hat immer eine. So legt kein Test Dateien neben sich ab.
@@ -36,6 +46,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import tempfile
 import time
 from dataclasses import dataclass, field
@@ -55,6 +66,7 @@ ORDNER = "haus3d"
 #: und wer zwischen beidem den Hub neu startet, soll sein Bild behalten.
 BILD_FRIST = 24 * 3600.0
 
+_STAND = re.compile(r"hoechststand-(\d{1,15})")
 _PLAN = f"plan-{haus3dplan.HAUPTPLAN}.json"
 _PLAN_BEISEITE = f"plan-{haus3dplan.HAUPTPLAN}.unlesbar.json"
 _KENNUNGEN = "kennungen.json"
@@ -71,6 +83,20 @@ def ordner(data_file: str | None) -> Path | None:
     if not data_file:
         return None
     return Path(data_file).parent / ORDNER
+
+
+def revision_nach_hoechststand(revision: int, hoechststand: int) -> int:
+    """Welche Revision gilt, wenn die Platte hinter dem Höchststand liegt (rein, testbar).
+
+    Steht im Plan eine kleinere Nummer, als der Hub je vergeben hat, wurde
+    ein älterer Plan zurückgelegt («Sicherung zurückspielen») oder der
+    Plan liess sich nicht lesen. Dann gilt die Nummer **nach** dem
+    Höchststand: Jede Nummer unterhalb gehört zu einem Inhalt, den es so
+    nicht mehr gibt, und eine Seite, die sie noch hält, soll ihren Stand
+    nicht für den neuen halten - Brücke und Oberfläche lesen eine gleiche
+    Nummer als «nichts geändert».
+    """
+    return hoechststand + 1 if hoechststand > revision else revision
 
 
 @dataclass(frozen=True)
@@ -224,7 +250,7 @@ def _punkt_aus(roh: Any, erwartet: str) -> tuple[Punkt, dict[str, Any]] | None:
     if isinstance(zeit, bool) or not isinstance(zeit, (int, float)):
         return None
     try:
-        plan = haus3dplan.pruefen(building)
+        plan = haus3dplan.pruefen_von_platte(building)
     except haus3dplan.PlanFehler:
         return None
     return punkt_fuer(erwartet, revision, float(zeit), plan), plan
@@ -268,6 +294,7 @@ class Ablage:
         self._bildgroessen: dict[str, int] = {}
         # Nur ohne Ordner benutzt:
         self._plan: dict[str, Any] | None = None
+        self._hoechststand = 0
         self._punkte: dict[str, dict[str, Any]] = {}
         self._bilder: dict[str, tuple[str, float]] = {}
         self._kennungen: dict[str, Any] = {}
@@ -282,6 +309,9 @@ class Ablage:
         """Alles lesen, was da ist - und nichts davon glauben."""
         geladen = Geladen()
         self._plan_laden(geladen)
+        geladen.revision = revision_nach_hoechststand(
+            geladen.revision, self._hoechststand_lesen()
+        )
         self._beiseite_laden(geladen)
         self._verlauf_laden(geladen)
         self._bilder_zaehlen()
@@ -310,7 +340,7 @@ class Ablage:
             # dass sich etwas geändert hat.
             geladen.revision = revision
         try:
-            geladen.building = haus3dplan.pruefen(building)
+            geladen.building = haus3dplan.pruefen_von_platte(building)
         except haus3dplan.PlanFehler as err:
             self._plan_unlesbar = True
             geladen.vollstaendig = False
@@ -392,6 +422,68 @@ class Ablage:
         return _lesen_streng(self.folder / _KENNUNGEN)
 
     # ── Plan ───────────────────────────────────────────────────────────
+
+    def _hoechststand_lesen(self) -> int:
+        """Die höchste Revision, die je vergeben wurde - 0, wo es keine Marke gibt.
+
+        Ein Lesefehler am Ordner geht hoch wie bei Plan und Kennbuch: Ein
+        Höchststand, den man nicht lesen konnte, ist nicht null.
+        """
+        if self.folder is None:
+            return self._hoechststand
+        try:
+            eintraege = list(self.folder.iterdir())
+        except FileNotFoundError:
+            return 0
+        hoechst = 0
+        for eintrag in eintraege:
+            treffer = _STAND.fullmatch(eintrag.name)
+            if treffer is not None:
+                hoechst = max(hoechst, int(treffer.group(1)))
+        return hoechst
+
+    def stand_merken(self, revision: int) -> None:
+        """Festhalten, dass diese Revision vergeben ist.
+
+        Die Revision stand nur in ``plan-main.json``. Spielt jemand eine
+        Sicherung zurück, läuft sie dort rückwärts und zählt danach durch
+        Nummern, die schon einmal für anderen Inhalt galten. Der Höchststand
+        steht deshalb **im Namen** einer leeren Datei neben dem Plan: Das
+        Zurückspielen ersetzt, was das Archiv kennt, und löscht nichts - die
+        Marke von damals trägt eine kleinere Zahl und liegt neben der
+        jüngeren, die das Archiv nicht kannte. Eine einzelne Datei mit der
+        Zahl im Inhalt würde dagegen mit zurückgedreht. Im Ordner ``haus3d``
+        und nirgends sonst, damit sie mit der Sicherung wandert und
+        ohne eigene Regeln dort bleibt.
+
+        Es bleibt nur die höchste Marke liegen. Ohne ``fsync``: Eine zu alte
+        Zahl nach einem Stromausfall kostet höchstens eine doppelte Nummer
+        in dem einen Fall, in dem auch eine Sicherung zurückgespielt wird.
+        """
+        if self.folder is None:
+            self._hoechststand = max(self._hoechststand, revision)
+            return
+        if revision <= self._hoechststand_lesen():
+            return
+        self.folder.mkdir(parents=True, exist_ok=True)
+        marke = self.folder / f"hoechststand-{revision}"
+        marke.touch(mode=0o600)
+        for eintrag in self.folder.iterdir():
+            if eintrag != marke and _STAND.fullmatch(eintrag.name) is not None:
+                _still_weg(eintrag)
+
+    def plan_ablegen(self, revision: int, building: dict[str, Any]) -> None:
+        """Den Plan so schreiben, wie der Dienst es tut: erst der Höchststand, dann der Plan.
+
+        In dieser Reihenfolge, weil die Marke dem Plan nie hinterherlaufen
+        darf: Stürbe der Hub dazwischen, ginge eine Nummer verloren (die
+        nächste Revision hüpft um eins); umgekehrt läge der Plan vor der
+        Marke, und eine zurückgespielte Sicherung könnte seine Nummer ein
+        zweites Mal vergeben. Scheitert die Marke, wird der Plan nicht
+        angefasst.
+        """
+        self.stand_merken(revision)
+        self.plan_schreiben(revision, building)
 
     def plan_schreiben(self, revision: int, building: dict[str, Any]) -> None:
         inhalt = {"revision": revision, "building": building}

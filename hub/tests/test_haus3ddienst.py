@@ -23,7 +23,12 @@ import pytest
 
 from homepilot.core import haus3d
 from homepilot.core import haus3dplan as p
-from homepilot.core.haus3ddienst import EREIGNIS, Haus3dDienst, darf_zeichnen
+from homepilot.core.haus3ddienst import (
+    EREIGNIS,
+    Haus3dDienst,
+    alte_kennungen,
+    darf_zeichnen,
+)
 from homepilot.core.haus3dplan import PlanFehler
 from homepilot.core.hub import Hub
 from homepilot.core.users import User
@@ -1160,10 +1165,53 @@ async def test_nach_sicherung_zurueckspielen_gilt_der_zurueckgelegte_plan(tmp_pa
         await ruf(hub, "image/set", image_id="img_ab12cd34", data=BILD + "AAAA")
         hub.data.restore_backup(gemacht["name"])
     async with laufend(tmp_path) as hub:
+        # Der Plan von damals, aber unter einer Nummer, die es noch nicht
+        # gab: Die Revision 2 gehörte dem Plan, der gerade verworfen wurde.
         assert await ruf(hub, "building/get") == {
-            "building": haus(raeume=1), "revision": 1, "plan": "main",
+            "building": haus(raeume=1), "revision": 3, "plan": "main",
         }
         assert await ruf(hub, "image/get", image_id="img_ab12cd34") == {"data": BILD}
+
+
+async def test_nach_dem_zurueckspielen_einer_sicherung_vergibt_der_hub_keine_revision_ein_zweites_mal(
+    tmp_path, ordner
+):
+    """Die Revision stand nur in ``plan-main.json`` und lief nach dem
+    Zurückspielen rückwärts. Ein Tablet, das schlief und seinen Stand unter
+    derselben Nummer hielt, sah dann «nichts geändert» (Brücke und
+    Oberfläche lesen eine gleiche Nummer so) - und durfte ihn speichern."""
+    async with laufend(tmp_path) as hub:
+        await speichern(hub, haus(raeume=1))
+        gemacht = hub.data.backup()
+        assert gemacht is not None
+        assert await speichern(hub, haus(raeume=2)) == {"revision": 2}
+        hub.data.restore_backup(gemacht["name"])
+    async with laufend(tmp_path) as hub:
+        stand = hub.haus3d.stand_plan()
+        assert stand["revision"] > 2
+        # Das Tablet mit Revision 2 hält den verworfenen Plan: abgewiesen.
+        fehler = await absage(hub, "building/save", building=haus(raeume=2), base_revision=2)
+        assert fehler.code == "stale_plan"
+        gespeichert = await speichern(hub, haus(raeume=3), base_revision=stand["revision"])
+        assert gespeichert["revision"] > stand["revision"]
+    # Und die Marke wanderte nicht mit zurück: ein weiterer Neustart bleibt dabei.
+    async with laufend(tmp_path) as hub:
+        assert hub.haus3d.stand_plan()["revision"] == gespeichert["revision"]
+
+
+async def test_der_hoechststand_der_revision_liegt_nur_im_ordner_des_hauses(tmp_path, ordner):
+    """Kein Zustand neben dem Ordner und keiner in der Datendatei: Beides
+    käme mit einer Sicherung nicht mit, oder mit ihr zurück."""
+    async with laufend(tmp_path) as hub:
+        await speichern(hub, haus(KAFFEE_SCHALTER))
+        await speichern(hub, haus(KAFFEE_SCHALTER, raeume=2))
+        await art_setzen(hub, KAFFEE, "licht")
+    assert sorted(d.name for d in ordner.iterdir() if d.name.startswith("hoechststand-")) == [
+        "hoechststand-3"
+    ]
+    draussen = [d for d in tmp_path.rglob("*hoechststand*") if ordner not in d.parents]
+    assert draussen == []
+    assert "hoechststand" not in (tmp_path / "homepilot-data.json").read_text("utf-8")
 
 
 async def test_nach_dem_halt_gilt_was_auf_der_platte_liegt(zuhause, ordner):
@@ -1513,6 +1561,129 @@ async def test_der_artwechsel_uebersteht_einen_neustart_ohne_zweiten_umzug(tmp_p
         assert buch(ordner)[KAFFEE] == KAFFEE_LICHT
 
 
+def test_alte_kennungen_nennt_je_geraet_die_kennung_in_jeder_anderen_domaene():
+    buch = {KAFFEE: KAFFEE_SCHALTER, "demo.light_livingroom": STUBE}
+    wechsel = alte_kennungen(buch)
+    assert wechsel[KAFFEE_LICHT] == KAFFEE_SCHALTER
+    assert wechsel["cover.demo_switch_coffee"] == KAFFEE_SCHALTER
+    assert wechsel["alarm_control_panel.demo_switch_coffee"] == KAFFEE_SCHALTER
+    assert wechsel["switch.demo_light_livingroom"] == STUBE
+    # Die heutige Kennung selbst ist kein Wechsel.
+    assert KAFFEE_SCHALTER not in wechsel and STUBE not in wechsel
+    assert alte_kennungen({}) == {}
+
+
+def test_alte_kennungen_ignoriert_was_nicht_aus_der_hub_kennung_entstand():
+    """Ein Eintrag im Buch, dessen Kennung nicht ``<Domäne>.<Objektteil der
+    Hub-Kennung>`` ist (von Hand, aus einer anderen Fassung), sagt nichts
+    darüber, wie das Gerät in einer anderen Domäne hiesse."""
+    assert alte_kennungen({KAFFEE: "switch.etwas_ganz_anderes", "demo.x": "ohne_punkt"}) == {}
+
+
+def test_alte_kennungen_laesst_aus_was_mehrdeutig_waere():
+    """Zwei Hub-Kennungen, die gesäubert dieselbe Kennung ergeben (der
+    Hash-Anhang hält sie auseinander - hier so gewählt, dass er selbst
+    zusammenfällt): Aus dem Plan liesse sich nicht sagen, welches Gerät
+    ein ``cover.…`` meint, und die Kennung des einen ist die Variante des
+    anderen."""
+    anhang = haus3d.objektteil("demo.Thing").rpartition("_")[2]
+    gross, klein = "demo.Thing", f"demo.thing_{anhang}"
+    assert haus3d.objektteil(gross) == haus3d.objektteil(klein)
+    buch = {gross: f"light.{haus3d.objektteil(gross)}", klein: f"switch.{haus3d.objektteil(klein)}"}
+    wechsel = alte_kennungen(buch)
+    for kennung in buch.values():
+        assert kennung not in wechsel
+    assert not any(alt.startswith("cover.") for alt in wechsel)
+
+
+async def test_ein_plan_von_aussen_mit_der_alten_kennung_wird_beim_ablegen_auf_die_heutige_gebracht(
+    zuhause, ordner
+):
+    """Nach dem Umzug steht im Kennbuch die neue Kennung - und jeder Plan,
+    der später von aussen kommt und noch die alte trägt, wurde so abgelegt,
+    wie er kam, ohne dass je wieder ein Vergleich einen Unterschied fand:
+    im 3D-Haus ein Gerät, das es nicht gibt, bis man es neu setzt."""
+    await speichern(zuhause, haus(KAFFEE_SCHALTER, STUBE))
+    await art_setzen(zuhause, KAFFEE, "licht")
+    assert geraete_im_plan((await ruf(zuhause, "building/get"))["building"]) == [KAFFEE_LICHT, STUBE]
+    # (a) Der offene Editor hatte noch Revision 1, bekommt ``stale_plan``,
+    # hebt seinen Stand als Entwurf auf - und «übernehmen» speichert ihn
+    # auf der neuen Revision.
+    entwurf = haus(KAFFEE_SCHALTER, STUBE, raeume=2)
+    fehler = await absage(zuhause, "building/save", building=entwurf, base_revision=1)
+    assert fehler.code == "stale_plan"
+    assert await speichern(zuhause, entwurf, base_revision=2) == {"revision": 3}
+    stand = await ruf(zuhause, "building/get")
+    assert geraete_im_plan(stand["building"]) == [KAFFEE_LICHT, STUBE]
+    # Nur die Kennung änderte sich, der Rest des Entwurfs ist, wie er kam.
+    assert len(stand["building"]["floors"][0]["rooms"]) == 2
+    assert lesen(ordner / "plan-main.json") == {"revision": 3, "building": stand["building"]}
+    # Die Eingabe selbst bleibt unberührt (ein Aufrufer, der sie weiterbenutzt).
+    assert geraete_im_plan(entwurf) == [KAFFEE_SCHALTER, STUBE]
+    # (b) Eine Sicherung der Oberfläche von vor dem Wechsel - und die
+    # Antwort zeigt der Oberfläche, was wirklich im Plan steht.
+    antwort = await ruf(
+        zuhause, "backup/import", format="neonplan3d-backup", version=2,
+        building=haus(KAFFEE_SCHALTER, raeume=3),
+    )
+    assert antwort["revision"] == 4
+    assert geraete_im_plan(antwort["building"]) == [KAFFEE_LICHT]
+    # Ohne ``base_revision``, wie zwei Speicherwege der 3D-Ansicht.
+    assert await speichern(zuhause, haus(KAFFEE_SCHALTER, raeume=4)) == {"revision": 5}
+    stand = await ruf(zuhause, "building/get")
+    assert geraete_im_plan(stand["building"]) == [KAFFEE_LICHT]
+    assert buch(ordner)[KAFFEE] == KAFFEE_LICHT
+
+
+async def test_ein_zurueckgeholter_punkt_aus_der_zeit_nach_dem_wechsel_traegt_die_heutige_kennung(
+    tmp_path, ordner
+):
+    """Nach «Sicherung zurückspielen» liegen jüngere Punkte noch im Ordner
+    (das Archiv löscht nichts): Ihr Plan trägt die Kennung von nach dem
+    Wechsel, das zurückgespielte Kennbuch die von davor."""
+    async with laufend(tmp_path) as hub:
+        await speichern(hub, haus(KAFFEE_SCHALTER))
+        gemacht = hub.data.backup()
+        assert gemacht is not None
+        await art_setzen(hub, KAFFEE, "licht")
+        await ruf(hub, "history/snapshot")
+        hub.data.restore_backup(gemacht["name"])
+    async with laufend(tmp_path) as hub:
+        assert geraete_im_plan((await ruf(hub, "building/get"))["building"]) == [KAFFEE_SCHALTER]
+        assert buch(ordner)[KAFFEE] == KAFFEE_SCHALTER
+        juengster = (await punkte(hub))[0]
+        datei = lesen(ordner / "verlauf" / f"{juengster['id']}.json")
+        assert geraete_im_plan(datei["building"]) == [KAFFEE_LICHT]
+        antwort = await ruf(hub, "history/restore", snapshot_id=juengster["id"])
+        stand = await ruf(hub, "building/get")
+        assert stand["revision"] == antwort["revision"]
+        assert geraete_im_plan(stand["building"]) == [KAFFEE_SCHALTER]
+
+
+async def test_eine_kennung_die_kein_geraet_des_hubs_ist_bleibt_beim_ablegen_wie_sie_ist(
+    zuhause, ordner
+):
+    """Gerichtet wird nur, was genau die alte Kennung eines Geräts im Buch
+    ist. Fremde Kennungen, Szenen, die Sonne, abgeleitete Fühler und ein
+    Text, der eine Kennung bloss enthält, bleiben - und ohne etwas zu
+    richten, ist es derselbe Plan, nicht eine Kopie."""
+    plan = haus(KAFFEE_SCHALTER, "light.fremdes_ding", "scene.szene_kino", "sun.sun", STUBE)
+    plan["floors"][0]["placements"].append({"id": "f", "entity_id": "sensor.demo_x_temp_ab12"})
+    plan["floors"][0]["rooms"][0]["name"] = f"{KAFFEE_LICHT} im Flur"
+    plan["settings"]["je_geraet"] = {"light.fremdes_ding": {"hoehe": 1.2}}
+    await speichern(zuhause, plan)
+    assert zuhause.haus3d._building is plan
+    assert await ruf(zuhause, "building/get") == {"building": plan, "revision": 1, "plan": "main"}
+    assert lesen(ordner / "plan-main.json")["building"] == plan
+    # Gerichtet wird genau eine Stelle - und nur sie ändert sich.
+    mit_alter = haus(KAFFEE_SCHALTER, KAFFEE_LICHT, STUBE)
+    mit_alter["floors"][0]["rooms"][0]["name"] = f"{KAFFEE_LICHT} im Flur"
+    assert await speichern(zuhause, mit_alter, base_revision=1) == {"revision": 2}
+    gericht = (await ruf(zuhause, "building/get"))["building"]
+    assert geraete_im_plan(gericht) == [KAFFEE_SCHALTER, KAFFEE_SCHALTER, STUBE]
+    assert gericht["floors"][0]["rooms"][0]["name"] == f"{KAFFEE_LICHT} im Flur"
+
+
 async def test_ein_plan_den_ein_umzug_ueber_die_grenze_hebt_ist_nach_dem_neustart_noch_da(
     tmp_path, ordner, monkeypatch
 ):
@@ -1703,6 +1874,132 @@ async def test_verglichen_wird_mit_dem_was_die_registry_dann_sagt(zuhause, ordne
     assert (stand["revision"], geraete_im_plan(stand["building"])) == (1, [KAFFEE_SCHALTER])
     assert gehoert == []
     assert buch(ordner)[KAFFEE] == KAFFEE_SCHALTER
+
+
+def anhalten_beim_plan(ablage, monkeypatch):
+    """Das Schreiben des Plans hält an, bis der Test es weitergehen lässt.
+
+    Gibt ``(drin, weiter)`` zurück: ``drin`` wird gesetzt, sobald ein Umzug
+    mitten im Schreiben steht; ``weiter.set()`` lässt ihn fertig werden.
+    """
+    echt = ablage.plan_schreiben
+    drin, weiter = threading.Event(), threading.Event()
+
+    def langsam(revision, building):
+        drin.set()
+        weiter.wait(5)
+        echt(revision, building)
+
+    monkeypatch.setattr(ablage, "plan_schreiben", langsam)
+    return drin, weiter
+
+
+async def test_ein_zweiter_artwechsel_waehrend_des_umzugs_wird_nicht_verschluckt(
+    zuhause, ordner, monkeypatch
+):
+    """Die Abkürzung beim Zuhören verglich mit der Art, die erst am Ende
+    eines Umzugs nachgeführt wird. Wer die Wahl zurücknahm, während der
+    Plan noch schrieb, bekam seine Meldung als «nichts geändert»
+    abgetan - und der laufende Umzug endete auf dem Stand von vorher."""
+    dienst = zuhause.haus3d
+    await speichern(zuhause, haus(KAFFEE_SCHALTER))
+    drin, weiter = anhalten_beim_plan(dienst._ablage, monkeypatch)
+    try:
+        await zuhause.set_entity_meta(KAFFEE, device_art="licht")
+        assert await asyncio.to_thread(drin.wait, 5)
+        # Der Plan wird gerade geschrieben: jetzt die Wahl zurücknehmen.
+        await art_melden(zuhause, KAFFEE, None)
+    finally:
+        weiter.set()
+    await dienst.abwarten()
+    assert zuhause.registry.get(KAFFEE).kind == "switch"
+    stand = await ruf(zuhause, "building/get")
+    assert geraete_im_plan(stand["building"]) == [KAFFEE_SCHALTER]
+    assert lesen(ordner / "plan-main.json")["building"] == stand["building"]
+    assert buch(ordner)[KAFFEE] == KAFFEE_SCHALTER
+    # Und es bleibt so: Ohne Wechsel stösst eine Meldung nichts mehr an.
+    revision = stand["revision"]
+    await zuhause.registry.update_state(KAFFEE, {"on": True})
+    await dienst.abwarten()
+    assert (await ruf(zuhause, "building/get"))["revision"] == revision
+
+
+async def test_wechselt_das_geraet_waehrend_der_dienst_beim_start_vergleicht_zieht_der_plan_nach(
+    zuhause, ordner, monkeypatch
+):
+    """Derselbe Fall beim Start: Der Vergleich dort nimmt alle Geräte auf
+    einmal mit und braucht länger als ein einzelner Umzug."""
+    dienst = zuhause.haus3d
+    await dienst.stop()
+    (ordner / "plan-main.json").write_text(
+        json.dumps({"revision": 3, "building": haus(KAFFEE_SCHALTER, STUBE)}), "utf-8"
+    )
+    (ordner / "kennungen.json").write_text(
+        json.dumps({"geraete": {KAFFEE: KAFFEE_SCHALTER}, "raeume_offen": {}}), "utf-8"
+    )
+    await zuhause.set_entity_meta(KAFFEE, device_art="licht")
+    drin, weiter = anhalten_beim_plan(dienst._ablage, monkeypatch)
+    start = asyncio.ensure_future(dienst.start())
+    try:
+        assert await asyncio.to_thread(drin.wait, 5)
+        await art_melden(zuhause, KAFFEE, None)
+    finally:
+        weiter.set()
+    await asyncio.wait_for(start, timeout=5)
+    await dienst.abwarten()
+    stand = await ruf(zuhause, "building/get")
+    assert geraete_im_plan(stand["building"]) == [KAFFEE_SCHALTER, STUBE]
+    assert buch(ordner)[KAFFEE] == KAFFEE_SCHALTER
+
+
+async def test_scheitert_das_schreiben_des_kennbuchs_zieht_der_wechsel_zurueck_den_plan_trotzdem_mit(
+    zuhause, ordner, caplog
+):
+    """Der Plan zog um, das Kennbuch liess sich nicht schreiben - im
+    Speicher stand es schon neu, die Art noch alt. Wechselte das Gerät
+    danach zurück, hielt die Abkürzung das für erledigt: Der Plan trug
+    für immer die andere Kennung, auch nach einem Neustart."""
+    ablage = zuhause.haus3d._ablage
+    echt = ablage.kennungen_schreiben
+    await speichern(zuhause, haus(KAFFEE_SCHALTER))
+
+    def voll(*_args):
+        raise OSError(28, "No space left on device")
+
+    ablage.kennungen_schreiben = voll
+    with caplog.at_level(logging.WARNING, logger=LOG):
+        await art_setzen(zuhause, KAFFEE, "licht")
+    assert any(z.startswith("haus3d ereignis=umzug_gescheitert ") for z in logzeilen(caplog))
+    stand = await ruf(zuhause, "building/get")
+    assert (stand["revision"], geraete_im_plan(stand["building"])) == (2, [KAFFEE_LICHT])
+    assert buch(ordner)[KAFFEE] == KAFFEE_SCHALTER
+    ablage.kennungen_schreiben = echt
+    await art_setzen(zuhause, KAFFEE, None)
+    stand = await ruf(zuhause, "building/get")
+    assert (stand["revision"], geraete_im_plan(stand["building"])) == (3, [KAFFEE_SCHALTER])
+    assert buch(ordner)[KAFFEE] == KAFFEE_SCHALTER
+
+
+async def test_nach_dem_halt_zieht_ein_umzug_nicht_noch_einmal_nach(zuhause, ordner, monkeypatch):
+    """Die zweite Runde gehört zum Umzug, der schon läuft - und nur, solange
+    der Dienst zuhört. ``stop()`` wartet auf den laufenden Umzug, danach
+    schreibt nichts mehr."""
+    dienst = zuhause.haus3d
+    await speichern(zuhause, haus(KAFFEE_SCHALTER))
+    drin, weiter = anhalten_beim_plan(dienst._ablage, monkeypatch)
+    try:
+        await zuhause.set_entity_meta(KAFFEE, device_art="licht")
+        assert await asyncio.to_thread(drin.wait, 5)
+        await art_melden(zuhause, KAFFEE, None)
+        halt = asyncio.ensure_future(dienst.stop())
+        await asyncio.sleep(0.05)
+        assert not halt.done()
+    finally:
+        weiter.set()
+    await halt
+    stand = lesen(ordner / "plan-main.json")
+    # Der Umzug, der schrieb, ist zu Ende geschrieben - einen zweiten gibt es nicht.
+    assert (stand["revision"], geraete_im_plan(stand["building"])) == (2, [KAFFEE_LICHT])
 
 
 async def test_scheitert_der_umzug_an_der_platte_steht_es_im_log_und_er_wird_nachgeholt(

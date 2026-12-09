@@ -41,6 +41,11 @@ HAUPTPLAN = "main"
 #: einen Plan, der keiner ist - er läge sonst zwanzigmal im Verlauf und
 #: in jeder täglichen Sicherung.
 MAX_PLAN_ZEICHEN = 4_000_000
+#: Beim **Laden** von der Platte gilt das Vielfache davon (``pruefen_von_platte``).
+#: Ein Umzug der Kennungen schreibt den Plan ohne Prüfung und kann ihn über
+#: die Grenze heben; die eigene Datei danach nicht mehr zu lesen, wäre das
+#: ganze Haus.
+LADE_FAKTOR = 2
 #: Wie im Original (``MAX_FLOORS``).
 MAX_STOCKWERKE = 20
 #: Tiefer verschachtelt ist kein Plan. Ein echter kommt auf ein gutes
@@ -130,7 +135,7 @@ def _zu_tief(wurzel: Any) -> bool:
     return False
 
 
-def pruefen(building: Any) -> dict[str, Any]:
+def pruefen(building: Any, *, max_zeichen: int | None = None) -> dict[str, Any]:
     """Darf das als Plan abgelegt werden? Wirft sonst ``PlanFehler`` (rein, testbar).
 
     Zurück kommt derselbe Plan, unverändert - nur weiss der Aufrufer
@@ -143,9 +148,13 @@ def pruefen(building: Any) -> dict[str, Any]:
     Oberfläche füllt selbst nach, und was sie an Feldern dazuerfindet,
     bleibt erhalten.
 
-    Dasselbe gilt beim Laden von der Platte: Nach «Sicherung
-    zurückspielen» liegt dort eine Datei, die nie hier durchging.
+    Dasselbe gilt beim Laden von der Platte (``pruefen_von_platte``):
+    Nach «Sicherung zurückspielen» liegt dort eine Datei, die nie hier
+    durchging. ``max_zeichen`` ist die Grössengrenze; ohne Angabe gilt
+    ``MAX_PLAN_ZEICHEN`` - zur Laufzeit gelesen, damit ein Test sie
+    verstellen kann.
     """
+    grenze = MAX_PLAN_ZEICHEN if max_zeichen is None else max_zeichen
     if not isinstance(building, dict):
         raise PlanFehler("invalid_format", "Der Plan muss ein Objekt sein.")
     floors = building.get("floors")
@@ -185,11 +194,10 @@ def pruefen(building: Any) -> dict[str, Any]:
             "invalid_format",
             "Im Plan steht etwas, das sich nicht ablegen lässt - etwa eine Zahl, die keine ist.",
         ) from err
-    if len(text) > MAX_PLAN_ZEICHEN:
+    if len(text) > grenze:
         raise PlanFehler(
             "too_large",
-            f"Der Plan ist zu gross ({len(text) // 1000} kB - "
-            f"erlaubt sind {MAX_PLAN_ZEICHEN // 1000} kB).",
+            f"Der Plan ist zu gross ({len(text) // 1000} kB - erlaubt sind {grenze // 1000} kB).",
         )
     try:
         # Als Text lässt sich ein einzelnes Surrogat noch ablegen, als
@@ -206,6 +214,23 @@ def pruefen(building: Any) -> dict[str, Any]:
             "Emoji in einem Namen.",
         ) from err
     return building
+
+
+def pruefen_von_platte(building: Any) -> dict[str, Any]:
+    """``pruefen`` für das, was der Hub selbst geschrieben hat (rein, testbar).
+
+    Gleich streng in allem ausser der Grösse: Dort gilt das Doppelte. Die
+    Grenze von ``MAX_PLAN_ZEICHEN`` schützt vor dem, was von aussen kommt;
+    der Hub selbst legt aber auch ab, was ein Umzug der Kennungen aus einem
+    angenommenen Plan gemacht hat (``light.x`` → ``switch.x``, ein Zeichen
+    je Stelle; ein umbenannter Raum, beliebig viele). Läge so ein Plan
+    über der Annahmegrenze, wäre er beim nächsten Start unlesbar - leeres
+    Haus. Eine Decke bleibt, denn nach «Sicherung zurückspielen» kann
+    auch eine hochgeladene Datei dort liegen; die nächste Speicherung aus
+    der Oberfläche läuft weiter durch ``pruefen`` und sagt ehrlich, dass
+    der Plan zu gross ist.
+    """
+    return pruefen(building, max_zeichen=LADE_FAKTOR * MAX_PLAN_ZEICHEN)
 
 
 def plan_brauchbar(building: Any) -> bool:

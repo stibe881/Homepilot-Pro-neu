@@ -1479,7 +1479,6 @@ def test_ohne_mitgeliefertes_paket_startet_der_hub_trotzdem(tmp_path, monkeypatc
         assert stand(client)["fassung"] == ""
 
 
-
 # ── Übersetzung und Sperren: was die Prüfung gefunden hat ───────────────
 
 
@@ -1623,3 +1622,41 @@ def test_bei_doppelter_kennung_laeuft_aus_dem_3d_haus_nie_die_szene_mit_dem_schl
         assert dienst(client, "scene", "turn_on", {"entity_id": abend}, KIND_ZIMMER)["ok"]
         assert befehle == [(ZIMMER, "turn_on")]
         assert zustand_im_hub(hub, TUER)["state"] == "locked"
+
+
+def test_die_anlage_in_einer_ausblendenden_leuchte_steht_im_3d_haus_und_bleibt_gesperrt(
+    tmp_path, monkeypatch
+):
+    """Der Rest nach der Sperre der Leuchte: Mit der Vorgabe
+    ``hide_members`` verschwand die Anlage aus dem 3D-Haus, obwohl die
+    Leuchte sie gar nicht mehr schaltet - und eine Absage lautete dann
+    «gibt es im 3D-Haus nicht» statt des Satzes, der sagt, wo es geht. Nun
+    steht sie da, und gesperrt ist sie wie jede Anlage; die Kaffeemaschine
+    geht in der Leuchte auf."""
+    with laufend(
+        tmp_path,
+        integrations=[
+            {"integration": "demo"},
+            {
+                "integration": "group",
+                "groups": [
+                    {
+                        "id": "gehen",
+                        "name": "Gehen",
+                        "kind": "switch",
+                        "members": [KAFFEE, "alarm.anlage"],
+                    }
+                ],
+            },
+        ],
+    ) as (hub, client):
+        befehle = mitschreiben(hub, monkeypatch)
+        zustaende = stand(client)["states"]
+        assert "switch.group_gehen" in zustaende
+        assert KAFFEE_SCHALTER not in zustaende
+        assert ANLAGE_HA in zustaende
+
+        antwort = dienst(client, "alarm_control_panel", "alarm_disarm", {"entity_id": ANLAGE_HA})
+        assert antwort["ok"] is False and antwort["ausgefuehrt"] == 0
+        assert antwort["fehler"] == [{"entity_id": ANLAGE_HA, "message": haus3d.SATZ_SCHLOSS}]
+        assert befehle == []

@@ -11,7 +11,7 @@ Wer etwas darf, entscheidet die Route und sagt es hier mit ``admin`` -
 der Dienst setzt es durch, er verlässt sich nicht darauf, dass die
 Oberfläche den Editor ausblendet.
 
-Sechs Dinge, die man der Datei nicht ansieht:
+Sieben Dinge, die man der Datei nicht ansieht:
 
 - **Eine Sperre um alles Schreibende.** Zwischen «stimmt die Revision
   noch?» und dem fertigen Schreiben liegt ein ``await`` (geschrieben wird
@@ -36,6 +36,13 @@ Sechs Dinge, die man der Datei nicht ansieht:
   nach der Änderung der config.yaml und einem Neustart. Zöge der Plan
   vorher um, zeigten seine Räume bis dahin ins Leere. Also wird
   vorgemerkt und beim Start nachgesehen.
+- **Was von aussen kommt, wird auf die heutigen Kennungen gerichtet.**
+  Nach einem Artwechsel steht im Kennbuch die neue Kennung, im Plan zieht
+  sie der Dienst nach - aber der Entwurf eines offenen Editors, eine
+  Sicherung von davor oder ein Punkt aus der Zeit nach einem
+  zurückgespielten Archiv trägt noch die alte, und kein Vergleich fände
+  das je wieder. Darum richtet ``_ablegen`` jeden Plan, bevor er liegt
+  (``alte_kennungen``).
 - **Der Bus wartet nie auf die Platte.** ``EventBus.publish`` wartet
   jeden Zuhörer ab. Zöge der Zuhörer hier selbst um, kehrte
   ``registry.add`` erst zurück, wenn das Kennbuch geschrieben ist - und
@@ -54,7 +61,7 @@ import copy
 import logging
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Coroutine, Iterable
+from collections.abc import Awaitable, Callable, Coroutine, Iterable, Mapping
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from . import haus3d, haus3dablage, haus3dplan
@@ -78,6 +85,11 @@ EREIGNIS = "haus3d_changed"
 # es niemand, bliebe sie für immer liegen.
 _MAX_RAEUME_OFFEN = 50
 
+# Wie oft ein Vergleich nachsieht, ob das Gerät währenddessen schon wieder
+# gewechselt hat. Wer so schnell hin und her tippt, dass es länger dauert,
+# bekommt den Rest bei der nächsten Zustandsmeldung.
+_MAX_RUNDEN = 5
+
 _N = "neonplan3d/"
 
 
@@ -94,6 +106,44 @@ def darf_zeichnen(user: User) -> bool:
     speichern darf.
     """
     return user.can(Capability.EDIT_DEVICES) and not user.sandbox
+
+
+def alte_kennungen(kennbuch: Mapping[str, str]) -> dict[str, str]:
+    """Welche Kennungen ein Plan von aussen noch tragen kann - und wie sie heute heissen (rein, testbar).
+
+    Die Kennung eines Geräts trägt vorn seine Art; der Teil hinter dem Punkt
+    bleibt für ein Gerät in jeder Art derselbe (``haus3d.objektteil``).
+    Zieht der Dienst einen Plan nach einem Artwechsel um, steht im Kennbuch
+    die neue Kennung - aber was später von aussen kommt, kann die alte noch
+    tragen: der Entwurf eines offenen Editors nach ``stale_plan``, die
+    Sicherung der Oberfläche von vor dem Wechsel, ein Punkt, der nach
+    «Sicherung zurückspielen» im Ordner liegen blieb. Kein Vergleich findet
+    danach je wieder einen Unterschied (Buch und Gerät stimmen überein), die
+    Platzierung zeigte für immer auf ein Gerät, das es nicht gibt.
+
+    Zu jedem Gerät im Kennbuch (Hub-Kennung → Kennung im Plan) werden hier
+    die Kennungen in jeder **anderen** Domäne gebildet und auf die heutige
+    abgebildet. Ausgelassen wird, was nicht eindeutig wäre: eine Variante,
+    die selbst die heutige Kennung eines Geräts ist, und eine, die zu zwei
+    Geräten gehörte (zwei Hub-Kennungen, die gesäubert zusammenfallen).
+    Einträge, deren Kennung nicht aus ihrer Hub-Kennung entstand, sagen
+    nichts darüber, wie das Gerät anderswo hiesse.
+    """
+    domaenen = set(haus3d.ARTEN.values())
+    heutige = set(kennbuch.values())
+    wechsel: dict[str, str] = {}
+    mehrdeutig: set[str] = set()
+    for hub_id, heute in kennbuch.items():
+        domaene, punkt, objekt = heute.partition(".")
+        if not punkt or objekt != haus3d.objektteil(hub_id):
+            continue
+        for andere in domaenen - {domaene}:
+            alt = f"{andere}.{objekt}"
+            if alt in heutige:
+                continue
+            if wechsel.setdefault(alt, heute) != heute:
+                mehrdeutig.add(alt)
+    return {alt: neu for alt, neu in wechsel.items() if alt not in mehrdeutig}
 
 
 def _abholen(aufgabe: asyncio.Future[Any]) -> None:
@@ -191,8 +241,8 @@ class Haus3dDienst:
             revision = await self._raeume_nachziehen()
             melden = revision if revision is not None else melden
             if self.hub.registry.meta_provider is not None:
-                revision = await self._abgleichen(
-                    [entity.as_dict() for entity in self.hub.registry.all()]
+                revision = await self._abgleichen_bis_ruhe(
+                    [entity.id for entity in self.hub.registry.all()]
                 )
                 melden = revision if revision is not None else melden
         if melden is not None:
@@ -407,6 +457,11 @@ class Haus3dDienst:
         hinterlässt eine lange Sitzung eine Spur, ohne jeden Strich zu
         sichern.
         """
+        # Was von aussen kommt, kann die Kennung von vor einem Artwechsel
+        # noch tragen (siehe ``alte_kennungen``). Hier, an der einen Stelle,
+        # durch die Speichern, Zurückholen und Einspielen gehen - und vor
+        # der Revision, damit auch die Prüfung der Basis davor bleibt.
+        building = self._auf_heutige_kennungen(building)
         # Hochgezählt wird gleich nach der Prüfung des Aufrufers, ohne ein
         # ``await`` dazwischen; gültig wird die neue Zahl aber erst
         # zusammen mit dem neuen Plan, wenn er auf der Platte liegt. Wer
@@ -421,9 +476,22 @@ class Haus3dDienst:
                 # Der Punkt ist die Zugabe, der Plan die Sache: Scheitert
                 # die Zugabe, wird trotzdem gespeichert.
                 log.warning("haus3d ereignis=punkt_fehlt grund=schreibfehler")
-        await self._auf_platte(self._ablage.plan_schreiben, revision, building)
+        await self._auf_platte(self._ablage.plan_ablegen, revision, building)
         self._building, self._revision = building, revision
         return revision
+
+    def _auf_heutige_kennungen(self, building: dict[str, Any]) -> dict[str, Any]:
+        """Jede Kennung im Plan, die bloss die alte eines Geräts im Kennbuch
+        ist, durch die heutige ersetzen. Gibt es nichts zu richten, kommt
+        derselbe Plan zurück - unveränderte Äste werden nie kopiert."""
+        wechsel = alte_kennungen(self._kennbuch)
+        if not wechsel:
+            return building
+        gerichtet: dict[str, Any]
+        gerichtet, stellen = haus3dplan.umziehen(building, wechsel, {})
+        if stellen:
+            log.info("haus3d ereignis=kennungen_gerichtet stellen=%d", stellen)
+        return gerichtet
 
     # ── Bilder ─────────────────────────────────────────────────────────
 
@@ -577,6 +645,7 @@ class Haus3dDienst:
             # eingespielte Sicherung ersetzt das ganze Haus auf einmal.
             await self._punkt_anlegen(self.uhr())
             revision = await self._ablegen(building)
+            abgelegt = self._building
             log.info(
                 "haus3d ereignis=sicherung_eingespielt benutzer=%s revision=%d uebergangen=%d",
                 benutzer,
@@ -584,8 +653,10 @@ class Haus3dDienst:
                 len(uebergangen),
             )
         await self._melden(revision)
+        # Der Plan, wie er jetzt liegt: Die Oberfläche übernimmt ihn aus der
+        # Antwort, und ein Plan mit alten Kennungen wäre dort noch der alte.
         # ``packs`` ist die Zahl der übernommenen Packs - immer null.
-        return {"revision": revision, "building": building, "packs": 0, "skipped": uebergangen}
+        return {"revision": revision, "building": abgelegt, "packs": 0, "skipped": uebergangen}
 
     async def _plaene(self, msg: dict[str, Any], benutzer: str) -> dict[str, Any]:
         return haus3dplan.planliste(self._revision, self._building)
@@ -659,14 +730,51 @@ class Haus3dDienst:
                     return
                 if self.hub.registry.meta_provider is None:
                     return
-                entity = self.hub.registry.get(hub_id)
-                if entity is None:
-                    return
-                revision = await self._abgleichen([entity.as_dict()])
+                revision = await self._abgleichen_bis_ruhe([hub_id])
         finally:
             self._anstehend.discard(hub_id)
         if revision is not None:
             await self._melden(revision)
+
+    def _weicht_ab(self, hub_id: str) -> bool:
+        """Heisst das Gerät **jetzt** anders, als das Kennbuch sagt?"""
+        entity = self.hub.registry.get(hub_id)
+        if entity is None:
+            return False
+        heute = haus3d.kennung(entity.as_dict())
+        return heute is not None and heute != self._kennbuch.get(hub_id)
+
+    async def _abgleichen_bis_ruhe(self, hub_ids: Iterable[str]) -> int | None:
+        """Vergleichen, und danach noch einmal nachsehen, ob sich unterdessen
+        etwas geändert hat. **Unter der Sperre.** Gibt die zuletzt
+        entstandene Revision zurück.
+
+        Ein Umzug dauert (Plan, Punkte, Kennbuch - auf einem Raspberry Pi
+        Sekunden). Nimmt jemand die Wahl währenddessen zurück, sagt die
+        Abkürzung in ``_auf_geraet`` «nichts geändert»: Buch und letzte Art
+        stehen ja noch auf dem Stand vor dem Umzug. Der laufende Umzug
+        endete dann auf einer Kennung, die das Gerät schon nicht mehr hat,
+        bis es seinen Zustand das nächste Mal meldet - oder für immer, wenn
+        es dabei nicht bleibt. Deshalb wird nach jeder Runde mit dem
+        verglichen, was die Registry jetzt sagt; höchstens ``_MAX_RUNDEN``
+        Mal, und nie mehr, wenn der Dienst unterdessen angehalten wurde.
+        """
+        revision: int | None = None
+        offen = list(hub_ids)
+        for runde in range(_MAX_RUNDEN):
+            if runde and (not self._abmelden or not self._geladen):
+                break
+            geraete = [
+                entity.as_dict()
+                for hub_id in offen
+                if (entity := self.hub.registry.get(hub_id)) is not None
+            ]
+            neu = await self._abgleichen(geraete)
+            revision = neu if neu is not None else revision
+            offen = [hub_id for hub_id in offen if self._weicht_ab(hub_id)]
+            if not offen:
+                break
+        return revision
 
     async def _abgleichen(self, geraete: Iterable[dict[str, Any]]) -> int | None:
         """Die Kennungen dieser Geräte mit dem Buch vergleichen und den
@@ -692,16 +800,22 @@ class Haus3dDienst:
                 wechsel[alt] = neu
             buch[hub_id] = neu
         revision: int | None = None
-        if buch != self._kennbuch:
-            if wechsel:
-                revision = await self._umziehen(wechsel, {}, "art")
-            # Das Buch erst nach dem Umzug: Scheitert er, steht der alte
-            # Eintrag noch da, und der nächste Vergleich versucht es wieder.
-            self._kennbuch = buch
+        geaendert = buch != self._kennbuch
+        if geaendert and wechsel:
+            revision = await self._umziehen(wechsel, {}, "art")
+        # Das Buch erst nach dem Umzug: Scheitert er, steht der alte
+        # Eintrag noch da, und der nächste Vergleich versucht es wieder.
+        # Buch und Art ziehen **zusammen** nach, noch vor dem Schreiben: Das
+        # Buch im Speicher sagt nach dem Umzug, was im Plan steht, und die
+        # Art muss dazu passen. Scheiterte erst das Schreiben und bliebe die
+        # Art alt, hielte die Abkürzung in ``_auf_geraet`` den Wechsel
+        # zurück für erledigt - und der Plan trüge die falsche Kennung.
+        self._kennbuch = buch
+        self._arten.update(arten)
+        if geaendert:
             await self._auf_platte(
                 self._ablage.kennungen_schreiben, self._kennbuch, self._raeume_offen
             )
-        self._arten.update(arten)
         return revision
 
     async def _umziehen(
@@ -721,7 +835,7 @@ class Haus3dDienst:
         revision: int | None = None
         if stellen:
             revision = self._revision + 1
-            await self._auf_platte(self._ablage.plan_schreiben, revision, plan)
+            await self._auf_platte(self._ablage.plan_ablegen, revision, plan)
             self._building, self._revision = plan, revision
         if stellen or punkte:
             log.info(

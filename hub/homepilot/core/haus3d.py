@@ -27,7 +27,10 @@ Drei Dinge, die man der Datei nicht ansieht:
 - Schlösser und die Alarmanlage stehen im Haus, aber kein Dienstaufruf
   schaltet sie: Ein versehentlicher Tipp in einer 3D-Ansicht soll keine
   Haustür öffnen. Dasselbe gilt für Szenen, die eines von beiden
-  enthalten.
+  enthalten - und für eine Leuchte, in der eines von beiden steckt: Die
+  Übersetzung sieht einer Leuchte ihre Mitglieder nicht an, deshalb
+  reicht die Leuchte Ein und Aus an sie gar nicht erst weiter
+  (``integrations/group.py``).
 """
 
 from __future__ import annotations

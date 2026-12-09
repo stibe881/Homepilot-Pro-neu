@@ -6,6 +6,9 @@ verschwinden – sonst steht bloss eine Kachel mehr da und die Zählung ist
 doppelt.
 """
 
+import asyncio
+
+import pytest
 from fastapi.testclient import TestClient
 
 from homepilot.api import create_app
@@ -479,7 +482,15 @@ def test_ein_schalter_bekommt_keine_farbe_angedichtet():
 # ── Schloss und Alarmanlage ─────────────────────────────────────────────
 
 
-def _hub_mit_anlage_in_der_leuchte():
+# Die Anlage meldet sich entweder vor der Leuchte (wer «alarm» selbst vor
+# «group» in die config.yaml schreibt) oder nach ihr (sonst hängt der Hub
+# sie von selbst hinten an) - beides kommt vor, und beides muss gelten.
+ANLAGE_VOR_UND_NACH_DER_LEUCHTE = pytest.mark.parametrize(
+    "vorher", [[], [{"integration": "alarm"}]], ids=["anlage_nach_der_leuchte", "anlage_vor_der_leuchte"]
+)
+
+
+def _hub_mit_anlage_in_der_leuchte(vorher=()):
     """Eine Leuchte, in der die Alarmanlage und ein Schloss stecken - so,
     wie sie nur aus der config.yaml kommt: Die App bietet beides gar
     nicht an, und die Route nimmt beides nicht."""
@@ -492,6 +503,7 @@ def _hub_mit_anlage_in_der_leuchte():
             ],
             integrations=[
                 {"integration": "demo"},
+                *vorher,
                 {
                     "integration": "group",
                     "groups": [
@@ -697,3 +709,96 @@ def test_eine_alte_leuchte_mit_der_anlage_laesst_sich_aendern_wenn_die_anlage_da
             "demo.switch_coffee",
             "demo.light_bedroom",
         ]
+
+
+@ANLAGE_VOR_UND_NACH_DER_LEUCHTE
+def test_eine_anlage_in_einer_leuchte_bleibt_sichtbar_weil_die_leuchte_sie_nicht_mitschaltet(
+    vorher,
+):
+    """Der Rest nach der Sperre: Eine Leuchte aus der config.yaml, in der
+    die Alarmanlage steckt, blendet ihre Mitglieder aus (Vorgabe
+    ``hide_members``) - auch die Anlage. Die schaltet die Leuchte aber
+    nicht mehr mit; sie stünde damit in keinem Zimmer, in keiner Suche und
+    nicht im 3D-Haus, ohne dass die Leuchte sie ersetzte. Ausgeblendet
+    wird nur, was die Leuchte auch wirklich führt."""
+    hub = Hub(
+        make_config(
+            token="geheim",
+            users=[{"name": "Stefan", "role": "besitzer", "token": "t-stefan"}],
+            integrations=[
+                {"integration": "demo"},
+                *vorher,
+                {
+                    "integration": "group",
+                    # Ohne ``hide_members``: Die Vorgabe ist das Ausblenden.
+                    "groups": [
+                        {
+                            "id": "gehen",
+                            "name": "Gehen",
+                            "kind": "switch",
+                            "members": ["demo.switch_coffee", "alarm.anlage"],
+                        }
+                    ],
+                },
+            ],
+        )
+    )
+    with TestClient(create_app(hub)) as client:
+        headers = {"Authorization": "Bearer t-stefan"}
+        entities = {e["id"]: e for e in client.get("/api/entities", headers=headers).json()}
+        assert "group.gehen" in entities
+        # Die Kaffeemaschine geht in der Leuchte auf, die Anlage nicht.
+        assert entities["demo.switch_coffee"]["combined_into"] == "group.gehen"
+        assert entities["alarm.anlage"]["combined_into"] is None
+
+
+async def test_ein_schloss_das_sich_spaeter_meldet_wird_nicht_in_die_leuchte_ausgeblendet(caplog):
+    """Dasselbe für ein Mitglied, das sich nach dem Aufbau meldet: Beim
+    Eintragen in die Registry weiss die Leuchte noch nicht, was es ist -
+    die Art steht erst danach da. Spätestens beim Aufnehmen (``entity_added``)
+    wird es richtiggestellt, sonst bliebe die Haustür für immer
+    ausgeblendet, die Leuchte schaltete sie aber nicht. Und auch der
+    Hinweis im Log kommt dann, nicht erst mit dem ersten Befehl."""
+    hub = _hub()
+    await hub.start()
+    try:
+        gruppe = hub.integrations.get("group")
+        await gruppe._build(
+            [{"id": "gehen", "name": "Gehen", "members": ["demo.switch_coffee", "nuki.tuer"]}]
+        )
+        assert hub.registry.get("demo.switch_coffee").combined_into == "group.gehen"
+
+        with caplog.at_level("WARNING", logger="homepilot.integrations.group"):
+            await hub.registry.add(_umgestelltes_schloss())
+            await asyncio.gather(*gruppe._tasks)
+        assert hub.registry.get("nuki.tuer").combined_into is None
+        # Die Kaffeemaschine bleibt, wo sie war.
+        assert hub.registry.get("demo.switch_coffee").combined_into == "group.gehen"
+        zeilen = [zeile.getMessage() for zeile in caplog.records]
+        assert len([z for z in zeilen if "group.gehen" in z and "nuki.tuer" in z]) == 1
+    finally:
+        await hub.stop()
+
+
+@ANLAGE_VOR_UND_NACH_DER_LEUCHTE
+def test_eine_leuchte_mit_der_anlage_sagt_beim_start_warum_sie_sie_nicht_mitschaltet(
+    caplog, vorher
+):
+    """Wer eine Leuchte «Gehen» mit der Anlage als Mitglied in der
+    config.yaml hat, bekommt sie seit der Sperre nicht mehr scharf. Der
+    Befehl an die Leuchte meldet weiter «ok» - die Zeile im Log, die es
+    erklärt, kam bisher erst mit dem ersten Befehl. Jetzt steht sie schon
+    beim Start da, einmal je Mitglied."""
+    hub = _hub_mit_anlage_in_der_leuchte(vorher)
+    with caplog.at_level("WARNING", logger="homepilot.integrations.group"):
+        with TestClient(create_app(hub)):
+            pass
+    zeilen = [
+        zeile.getMessage()
+        for zeile in caplog.records
+        if "group.gehen" in zeile.getMessage() and "alarm.anlage" in zeile.getMessage()
+    ]
+    assert len(zeilen) == 1
+    assert "nicht mitgeschaltet" in zeilen[0]
+    # Die Kaffeemaschine ist ein gewöhnliches Mitglied - kein Wort darüber.
+    assert not any("demo.switch_coffee" in zeile.getMessage() for zeile in caplog.records)

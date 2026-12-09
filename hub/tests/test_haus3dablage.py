@@ -8,6 +8,7 @@ Junges anfasst.
 import json
 import logging
 import os
+import shutil
 import stat
 import time
 from pathlib import Path
@@ -248,6 +249,125 @@ def test_ein_plan_und_ein_punkt_die_ueber_der_annahmegrenze_liegen_lassen_sich_l
     ablage.plan_schreiben(3, zu_gross)
     geladen = a.Ablage(ordner).laden()
     assert (geladen.building, geladen.vollstaendig) == (p.leerer_plan(), False)
+
+
+def stand_marken(ordner):
+    return sorted(d.name for d in ordner.iterdir() if d.name.startswith("hoechststand-"))
+
+
+def zurueckspielen(sicherung, ordner):
+    """Wie ``restore_backup``: Die Dateien des Archivs kommen zurück, und
+    was das Archiv nicht kennt, bleibt liegen - es löscht nichts."""
+    shutil.copytree(sicherung, ordner, dirs_exist_ok=True)
+
+
+def test_nach_dem_zurueckspielen_der_dateien_laeuft_die_revision_nicht_rueckwaerts(
+    ablage, ordner, tmp_path
+):
+    """Die Revision stand nur in ``plan-main.json``. Nach «Sicherung
+    zurückspielen» war sie dort wieder klein und zählte durch Nummern, die
+    schon für anderen Inhalt vergeben waren - und eine Seite, die ihren
+    Stand unter derselben Nummer hielt, sah «nichts geändert»."""
+    ablage.plan_ablegen(1, haus(raeume=1))
+    shutil.copytree(ordner, tmp_path / "sicherung")
+    ablage.plan_ablegen(2, haus(raeume=2))
+    zurueckspielen(tmp_path / "sicherung", ordner)
+    assert json.loads((ordner / "plan-main.json").read_text("utf-8"))["revision"] == 1
+    geladen = a.Ablage(ordner).laden()
+    # Der Plan ist der von damals, die Nummer eine, die es noch nicht gab.
+    assert (geladen.building, geladen.revision) == (haus(raeume=1), 3)
+    # Und sie bleibt es, solange niemand speichert.
+    assert a.Ablage(ordner).laden().revision == 3
+
+
+def test_der_hoechststand_liegt_im_ordner_des_hauses_und_nur_der_hoechste_bleibt(ablage, ordner):
+    """Nur im Ordner ``haus3d``: Er geht mit in die Sicherung und kommt mit
+    zurück - und das Zurückspielen ersetzt Dateien, die das Archiv kennt,
+    löscht aber keine. Deshalb steht der Stand im **Namen** einer leeren
+    Datei: Eine ältere Sicherung bringt eine Marke mit kleinerer Zahl
+    zurück, die höhere bleibt daneben liegen."""
+    for revision in (1, 2, 3, 7):
+        ablage.plan_ablegen(revision, haus(raeume=revision))
+    assert stand_marken(ordner) == ["hoechststand-7"]
+    assert (ordner / "hoechststand-7").read_bytes() == b""
+    assert stat.S_IMODE((ordner / "hoechststand-7").stat().st_mode) == 0o600
+    # Eine alte Marke aus einem Archiv stört nicht; die nächste Speicherung räumt sie weg.
+    (ordner / "hoechststand-2").write_bytes(b"")
+    assert a.Ablage(ordner).laden().revision == 7
+    ablage.plan_ablegen(8, haus())
+    assert stand_marken(ordner) == ["hoechststand-8"]
+
+
+def test_ein_plan_der_sich_nicht_lesen_laesst_faengt_nicht_wieder_bei_null_an(ordner):
+    """Die Revision gilt auch über einer Datei, die kein Plan ist - aber nur,
+    wenn sie eine nennt. Ohne sie zählte der Hub von vorn."""
+    ordner.mkdir()
+    (ordner / "plan-main.json").write_text('{"revision": 4, "building": ', "utf-8")
+    (ordner / "hoechststand-6").write_bytes(b"")
+    geladen = a.Ablage(ordner).laden()
+    assert (geladen.building, geladen.revision, geladen.vollstaendig) == (p.leerer_plan(), 7, False)
+    (ordner / "plan-main.json").write_text("[]", "utf-8")
+    assert a.Ablage(ordner).laden().revision == 7
+
+
+def test_ohne_marke_und_mit_marke_auf_gleicher_hoehe_bleibt_die_revision_wie_sie_ist(ablage, ordner):
+    assert a.Ablage(ordner).laden().revision == 0
+    ablage.plan_ablegen(5, haus())
+    assert a.Ablage(ordner).laden().revision == 5
+    # Ein Plan von früher, ohne dass es je eine Marke gab.
+    (ordner / "hoechststand-5").unlink()
+    assert a.Ablage(ordner).laden().revision == 5
+    # Und ein Plan, der höher zählt als jede Marke (etwa von Hand gesetzt).
+    ablage.plan_schreiben(9, haus())
+    assert a.Ablage(ordner).laden().revision == 9
+
+
+def test_der_hoechststand_wird_vor_dem_plan_geschrieben_und_scheitert_er_bleibt_der_plan_wie_er_war(
+    ablage, ordner, monkeypatch
+):
+    """Stürbe der Hub dazwischen, läge die Marke vor dem Plan - das kostet
+    eine übersprungene Nummer. Läge der Plan vor der Marke, könnte eine
+    zurückgespielte Sicherung die Nummer ein zweites Mal vergeben."""
+    ablage.plan_ablegen(1, haus(raeume=1))
+
+    def voll(*_args):
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as kaputt:
+        kaputt.setattr(ablage, "stand_merken", voll)
+        with pytest.raises(OSError):
+            ablage.plan_ablegen(2, haus(raeume=2))
+    geladen = a.Ablage(ordner).laden()
+    assert (geladen.revision, geladen.building) == (1, haus(raeume=1))
+
+    with monkeypatch.context() as kaputt:
+        kaputt.setattr(ablage, "plan_schreiben", voll)
+        with pytest.raises(OSError):
+            ablage.plan_ablegen(2, haus(raeume=2))
+    geladen = a.Ablage(ordner).laden()
+    assert (geladen.revision, geladen.building) == (3, haus(raeume=1))
+
+
+def test_ein_lesefehler_am_ordner_ist_kein_hoechststand_null(ablage, ordner, monkeypatch):
+    ablage.plan_ablegen(4, haus())
+
+    echt = Path.iterdir
+
+    def iterdir(self):
+        if self == ordner:
+            raise PermissionError(13, "Permission denied", str(self))
+        return echt(self)
+
+    monkeypatch.setattr(Path, "iterdir", iterdir)
+    with pytest.raises(PermissionError):
+        a.Ablage(ordner).laden()
+
+
+def test_ohne_ordner_merkt_sich_die_ablage_den_hoechststand_im_speicher():
+    ablage = a.Ablage(None)
+    ablage.plan_ablegen(3, haus())
+    ablage.plan_schreiben(1, haus(raeume=2))
+    assert ablage.laden().revision == 4
 
 
 def test_die_revision_gilt_auch_ueber_einem_plan_der_nicht_stimmt(ordner):
