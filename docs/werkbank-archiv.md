@@ -9900,3 +9900,53 @@ zusätzliches Design zum Auswählen?»
   nur im Browser angesehen. Das 3D-Haus selbst ist ein eigener Punkt.
 
 Stellen: `app/src/theme.tsx` (`neonColors`, `FORM_NEON`, `Schein`), `app/src/components/Card.tsx`, `app/src/lib/themenprobe.ts`, `app/src/screens/SettingsScreen.tsx`, `app/src/api/types.ts`, `app/src/lib/kontrast.test.ts`, `app/src/lib/themenprobe.test.ts`
+
+### 782. Das 3D-Haus – NeonPlan 3D läuft im Hub ✓ erledigt
+
+Gewünscht gleich nach dem Design «Neon»: «Baue das 3D-Haus. Nicht nur
+das Design.» Gemeint ist NeonPlan 3D - ein Haus zum Drehen, in dem die
+Geräte an ihrem Platz stehen und sich im Bild schalten lassen. Es ist
+für Home Assistant gebaut; hier gibt es keinen.
+
+- **Nicht nachgebaut, sondern mitgeliefert.** Die Oberfläche (MIT,
+  Fassung 4.1.2) liegt unverändert unter
+  `hub/homepilot/haus3d/neonplan/`, jede Datei mit Prüfsumme. Eine
+  Brücke (`bruecke.js`) gibt sich ihr gegenüber als Home Assistant aus,
+  und der Hub übersetzt: Geräte und Zimmer in dessen Form, Dienste
+  zurück in Befehle (`core/haus3d.py`, rein). Der Plan, seine Bilder und
+  Wiederherstellungspunkte liegen im Ordner `haus3d` neben der
+  Datendatei und reisen in der Sicherung mit.
+- **Der Hub entscheidet, nicht die Oberfläche.** Gäste bekommen das Haus
+  nicht, jeder sieht nur seine Geräte, zeichnen darf, wer Geräte
+  bearbeiten darf und kein Probierkonto ist. Geschaltet wird über
+  dieselbe Route wie beim Tipp auf die Kachel - mit Kindersperre,
+  Raumschranke und Protokoll. Schlösser und die Alarmanlage sind zu
+  sehen, aber das 3D-Haus schaltet sie nie; eine Szene, in der ein
+  Schloss steckt, steht nicht zur Wahl.
+- **Bezahltes bleibt gesperrt.** NeonPlan verkauft Erweiterungen. Der
+  Hub meldet keine Pakete und keine Lizenz und nimmt auch keine an -
+  technisch wäre das Freischalten eine Zeile gewesen.
+- **Nichts verlässt das Haus.** Die Seite trägt eine
+  Content-Security-Policy, die nur die eigene Adresse erlaubt; der Hub
+  nennt keine Koordinaten (die Funktion «Umgebung aus der Karte» hätte
+  den Standort an einen fremden Kartendienst geschickt) und rechnet den
+  Sonnenstand selbst. Verweise nach aussen fragen zuerst. Das Token
+  steht in keiner Adresse.
+- **Wo es steht:** als Reiter «3D-Haus», wo die senkrechte Leiste steht,
+  sonst als Punkt unter «Haus bedienen». Im Browser im Rahmen; ein Tipp
+  darin hält das Wandpanel wach.
+- **Was erst die Probe im Browser zeigte:** Im Rahmen galt ein im Reiter
+  gemerkter Link vor der Anmeldung der App - nach einem Benutzerwechsel
+  lief das Haus als die vorige Person weiter. «Da weitermachen, wo man
+  war» stellte einen Gast ins 3D-Haus, wenn vorher der Besitzer dort
+  war. Und der Rahmen stand, bevor der Hub gesagt hatte, wer da ist.
+- **Bekannte Grenzen:** Auf iPhone und iPad öffnet das Haus im Browser -
+  in der App bräuchte es ein natives WebView-Modul, also eine neue
+  Laufzeit und einen TestFlight-Build. Ein Plan, nicht mehrere. Was
+  Home Assistant voraussetzt, fehlt (Sprachsteuerung, Zeitreise, Ortung,
+  Energie-Übernahme). Kein Kamerabild, kein Wetter. Am Bild geprüft ist
+  es mit Demo-Geräten in Chromium - nicht auf einem iPad, nicht mit
+  Safari, nicht mit den Geräten im Haus. Zeichnen muss man das Haus
+  selbst.
+
+Stellen: `hub/homepilot/core/haus3d.py`, `core/haus3dplan.py`, `core/haus3dablage.py`, `core/haus3ddienst.py`, `hub/homepilot/api/routes/haus3d.py`, `hub/homepilot/haus3d/` (`bruecke.js`, `seite.html`, `neonplan/`, `HERKUNFT.md`), `scripts/neonplan_holen.py`, `app/src/screens/Haus3dScreen.tsx`, `app/src/screens/Haus3dScreen.web.tsx`, `app/src/lib/haus3d.ts`, `app/src/components/Rail.tsx`; Übersicht in `docs/haus3d.md`
