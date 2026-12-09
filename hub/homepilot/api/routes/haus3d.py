@@ -41,6 +41,7 @@ import json
 import logging
 import os
 import re
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -48,6 +49,7 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.requests import ClientDisconnect
 
 from ...core import haus3d, haus3ddienst
 from ...core import throttle as throttle_module
@@ -78,6 +80,14 @@ ANMELDEFRIST = 10.0
 WARTESCHLANGE = 2000
 # Der Takt für alles, wofür es kein Ereignis gibt: Sonne, Szenen (Sekunden).
 TAKT = 300.0
+# Ein Dienstaufruf wartet auf ein Gerät so lange, dann kommt das nächste
+# dran (Sekunden). Die Integrationen haben ihre eigene Frist je Befehl -
+# Tuya 15 s, Matter 30 s -, und ein stromloses Gerät kostet sie jedes Mal
+# ganz. Hintereinander ergäbe das die 30 s, nach denen die Brücke aufgibt.
+GEDULD = 2.0
+# So lange wartet der ganze Aufruf höchstens - unter den 30 s, die die
+# Brücke gibt (``WARTEN_DIENST`` in bruecke.js; ein Test hält es fest).
+GESAMTFRIST = 20.0
 
 # Zell LU - derselbe Ersatz wie überall, wo der Hub mit der Sonne rechnet
 # (integrations/shading.py).
@@ -89,6 +99,11 @@ SATZ_ADRESSE = "Das 3D-Haus nimmt den Zugang nur im Kopf der Anfrage an, nicht i
 SATZ_ZU_GROSS = "Das ist zu gross für den Hub - höchstens {mb} MB je Anfrage."
 SATZ_OHNE_LAENGE = "Der Anfrage fehlt die Angabe, wie lang sie ist."
 SATZ_VERSCHLUCKT = "Der Hub hat sich dabei verschluckt - Näheres steht in seinem Log."
+SATZ_ABGEBROCHEN = "Die Anfrage ist unterwegs abgebrochen."
+# Der Satz für ein Gerät, das nach der Gesamtfrist noch nicht geantwortet
+# hat - und das der Hub nicht abbricht: Ein Beamer oder eine PlayStation
+# braucht zum Aufwachen länger (Punkt 768).
+SATZ_NOCH_NICHT = "Antwortet noch nicht - der Hub versucht es weiter."
 
 # Codes, mit denen die Leitung schliesst. Die ersten drei wie bei ``/ws``;
 # 4404 gibt es nur hier, weil ein Gast dort hereindarf und hier nicht.
@@ -417,11 +432,20 @@ async def _koerper(request: Request, grenze: int) -> bytes:
         raise HTTPException(status_code=413, detail=zu_gross)
     stuecke: list[bytes] = []
     gelesen = 0
-    async for stueck in request.stream():
-        gelesen += len(stueck)
-        if gelesen > grenze:
-            raise HTTPException(status_code=413, detail=zu_gross)
-        stuecke.append(stueck)
+    try:
+        async for stueck in request.stream():
+            gelesen += len(stueck)
+            if gelesen > grenze:
+                raise HTTPException(status_code=413, detail=zu_gross)
+            stuecke.append(stueck)
+    except ClientDisconnect:
+        # Der Absender ist mitten im Hochladen gegangen (Reiter zu, WLAN
+        # weg). Die übrigen Routen des Hubs bleiben dabei still, weil
+        # FastAPI den Körper liest und daraus eine 400 macht, die niemand
+        # mehr liest - dasselbe hier, statt eines «Exception in ASGI
+        # application» mit ganzem Traceback, der im Log wie ein Absturz
+        # aussieht. Nur dieser eine Abbruch, nichts anderes.
+        raise HTTPException(status_code=400, detail=SATZ_ABGEBROCHEN) from None
     return b"".join(stuecke)
 
 
@@ -706,6 +730,143 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
             ziel[:120],
         )
 
+    async def ein_geraet(
+        schritte: list[haus3d.Schritt], user: User, request: Request
+    ) -> str | None:
+        """Die Schritte **eines** Geräts, einer nach dem andern. Gibt den Satz zurück,
+        wenn einer nicht ging."""
+        for schritt in schritte:
+            grund = await ausfuehren(schritt, user, request)
+            if grund is not None:
+                # Der Rest dieses Geräts entfällt: Nach einem
+                # gescheiterten «einschalten» noch die Farbe zu
+                # schicken, ergäbe die zweite Fehlermeldung zum
+                # selben Tipp.
+                return grund
+        return None
+
+    # Aufgaben, auf die niemand mehr wartet, aber noch laufen. Der Event-Loop
+    # hält Aufgaben nur schwach fest: Ohne diese Menge dürfte der Müllsammler
+    # eine davon mitten im Befehl einsammeln («Task was destroyed but it is
+    # pending»).
+    hintergrund: set[asyncio.Task[str | None]] = set()
+
+    def nachlauf(aufgabe: asyncio.Task[str | None]) -> None:
+        """Eine Aufgabe ist fertig: nicht mehr festhalten, ihren Ausgang abholen.
+
+        Sonst stünde ein Fehler, den keiner liest, als «Task exception was
+        never retrieved» im Log - ohne zu sagen, wessen.
+        """
+        hintergrund.discard(aufgabe)
+        if not aufgabe.cancelled():
+            aufgabe.exception()
+
+    def spaet_gemeldet(
+        ha_id: str, benutzer: str
+    ) -> Callable[[asyncio.Task[str | None]], None]:
+        """Was aus einem Gerät wurde, dessen Antwort der Aufruf nicht mehr abwartete.
+
+        Die Seite hat «antwortet noch nicht» gelesen; im Log steht, wie es
+        ausging - sonst bliebe offen, ob der Befehl doch noch ankam.
+        """
+
+        def melden_(aufgabe: asyncio.Task[str | None]) -> None:
+            if aufgabe.cancelled():
+                return
+            fehler = aufgabe.exception()
+            log.info(
+                "haus3d ereignis=%s benutzer=%s ziel=%r grund=%r",
+                "spaet_gescheitert" if fehler is not None else "spaet_fertig",
+                benutzer,
+                ha_id[:120],
+                repr(fehler) if fehler is not None else aufgabe.result(),
+            )
+
+        return melden_
+
+    async def fuehren(
+        user: User,
+        request: Request,
+        domain: str,
+        service: str,
+        je_geraet: list[tuple[str, list[haus3d.Schritt] | haus3d.Abgelehnt]],
+    ) -> tuple[int, list[dict[str, str]]]:
+        """Die Geräte eines Dienstaufrufs ausführen: ``(ausgefuehrt, fehler)``.
+
+        Eins nach dem andern, wie auf jedem Befehlsweg des Hubs - eine
+        Hue-Bridge soll nicht dreissig Befehle auf einmal bekommen. Aber auf
+        ein Gerät, das schweigt, warten die übrigen nur ``GEDULD``: Die
+        Integrationen geben ihm je Befehl 15 s (Tuya) bis 30 s (Matter), und
+        ein stromloses Gerät kostet sie jedes Mal ganz. Zwei davon in
+        «Alle Lichter aus» reichten, damit die Brücke nach 30 s «nichts
+        geschaltet» meldete, während der Hub noch arbeitete.
+
+        Die ganze Anfrage endet nach ``GESAMTFRIST``; wer bis dahin nicht
+        geantwortet hat, steht in ``fehler`` - und wird **nicht** abgebrochen
+        (ein Beamer oder eine PlayStation braucht zum Aufwachen länger,
+        Punkt 768). Die Absage der Anmeldung selbst (401, 429, Sperre mit
+        Satz) gilt für die ganze Anfrage, auch wenn sie von einem Gerät
+        kommt, auf das nicht mehr gewartet wurde.
+        """
+        uhr = asyncio.get_running_loop().time
+        schluss = uhr() + GESAMTFRIST
+        absagen: dict[int, str] = {}
+        aufgaben: dict[int, asyncio.Task[str | None]] = {}
+
+        def einsammeln() -> None:
+            for aufgabe in aufgaben.values():
+                if aufgabe.done() and not aufgabe.cancelled():
+                    gescheitert = aufgabe.exception()
+                    if gescheitert is not None:
+                        raise gescheitert
+
+        try:
+            for nummer, (ha_id, schritte) in enumerate(je_geraet):
+                if isinstance(schritte, haus3d.Abgelehnt):
+                    abgelehnt(user, domain, service, ha_id, schritte)
+                    absagen[nummer] = schritte.message
+                    continue
+                if not schritte:
+                    # Eine leere Liste heisst «für dieses Gerät nichts zu tun»
+                    # (eine Store bei «alles aus») - weder Fehler noch Erfolg.
+                    continue
+                aufgabe = asyncio.create_task(ein_geraet(schritte, user, request))
+                hintergrund.add(aufgabe)
+                aufgabe.add_done_callback(nachlauf)
+                aufgaben[nummer] = aufgabe
+                await asyncio.wait({aufgabe}, timeout=max(0.0, min(GEDULD, schluss - uhr())))
+                einsammeln()
+            offen = [aufgabe for aufgabe in aufgaben.values() if not aufgabe.done()]
+            if offen:
+                await asyncio.wait(offen, timeout=max(0.0, schluss - uhr()))
+            einsammeln()
+        finally:
+            # Was jetzt noch läuft, läuft zu Ende - auch wenn die Anfrage
+            # mit einem Fehler endet oder abgebrochen wird.
+            for nummer, aufgabe in aufgaben.items():
+                if not aufgabe.done():
+                    aufgabe.add_done_callback(spaet_gemeldet(je_geraet[nummer][0], user.name))
+
+        ausgefuehrt = 0
+        fehler: list[dict[str, str]] = []
+        # In der Reihenfolge des Aufrufs: Die Brücke zeigt den ersten.
+        for nummer, (ha_id, _) in enumerate(je_geraet):
+            if nummer in absagen:
+                fehler.append({"entity_id": ha_id, "message": absagen[nummer]})
+                continue
+            lauf = aufgaben.get(nummer)
+            if lauf is None:
+                continue
+            if not lauf.done():
+                fehler.append({"entity_id": ha_id, "message": SATZ_NOCH_NICHT})
+                continue
+            grund = SATZ_VERSCHLUCKT if lauf.cancelled() else lauf.result()
+            if grund is not None:
+                fehler.append({"entity_id": ha_id, "message": grund})
+            else:
+                ausgefuehrt += 1
+        return ausgefuehrt, fehler
+
     @app.post("/api/haus3d/dienst")
     async def haus3d_dienst(request: Request) -> JSONResponse:
         """Ein Dienstaufruf der Oberfläche (``light.turn_on`` …).
@@ -731,28 +892,7 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
             return ergebnis_dienst(
                 0, [{"entity_id": einziges_ziel(data), "message": nein.message}]
             )
-        ausgefuehrt = 0
-        fehler: list[dict[str, str]] = []
-        for ha_id, schritte in je_geraet:
-            if isinstance(schritte, haus3d.Abgelehnt):
-                abgelehnt(user, domain, service, ha_id, schritte)
-                fehler.append({"entity_id": ha_id, "message": schritte.message})
-                continue
-            grund: str | None = None
-            for schritt in schritte:
-                grund = await ausfuehren(schritt, user, request)
-                if grund is not None:
-                    # Der Rest dieses Geräts entfällt: Nach einem
-                    # gescheiterten «einschalten» noch die Farbe zu
-                    # schicken, ergäbe die zweite Fehlermeldung zum
-                    # selben Tipp.
-                    break
-            if grund is not None:
-                fehler.append({"entity_id": ha_id, "message": grund})
-            elif schritte:
-                # Eine leere Liste heisst «für dieses Gerät nichts zu tun»
-                # (eine Store bei «alles aus») - weder Fehler noch Erfolg.
-                ausgefuehrt += 1
+        ausgefuehrt, fehler = await fuehren(user, request, domain, service, je_geraet)
         return ergebnis_dienst(ausgefuehrt, fehler)
 
     # ── WebSocket ───────────────────────────────────────────────────────
@@ -814,6 +954,17 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
             return
         token = await anmeldung(websocket)
         if token is None:
+            return
+        # Noch einmal fragen: Zwischen Annehmen und erster Nachricht liegen
+        # bis zu zehn Sekunden. Wer in dieser Zeit viele Leitungen öffnet,
+        # **bevor** der erste Fehlversuch gezählt ist, kam sonst mit jeder
+        # an der Sperre vorbei - «zehn Versuche je Viertelstunde» wären so
+        # viele gewesen, wie sich in zehn Sekunden Leitungen öffnen lassen.
+        # Von hier bis ``failed`` steht kein ``await`` (``zutritt`` ist
+        # synchron): Käme eines dazwischen, wäre die Lücke wieder da.
+        warten = ctx.throttle.blocked_for(adresse)
+        if warten > 0:
+            await _schliessen(websocket, CODE_GEBREMST, str(round(warten)))
             return
         user, code, grund = zutritt(token)
         if user is None:

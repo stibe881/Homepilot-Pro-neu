@@ -449,6 +449,7 @@ const heraus =
   'zustandFertig, einstellungenFertig, spracheFertig, symbolPfad, zustandWort, fremdesZiel, ' +
   'planIstLeer, standEinarbeiten, vormerken, zuweisen, callWS, callService, callApi, ' +
   'subscribeMessage, SYMBOLE, ERSATZ_SYMBOL, grundrissHolen, grundrissJetzt: () => grundriss, ' +
+  'hintergrundSatz, ' +
   'gleich, hassJetzt: () => hass, alsZugang: (neu) => { zugang = neu; }, ' +
   // Ein Stand auf dem Weg, den er auch im Browser nimmt: vormerken, dann zuweisen.
   'standKommt: (stand) => { offen.stand = stand; zuweisen(); }';
@@ -490,6 +491,15 @@ const versuch = async (tun) => {
 (async () => {
   const aus = {};
   const HIER = 'http://hub.test:8080';
+  // Wie viele Meldungszeilen unten angekommen sind: Eine Meldung ersetzt die
+  // vorige, und im Bild steht immer nur die letzte - gezählt wird hier.
+  const zeilen = { n: 0 };
+  const meldeort = welt.document.getElementById('meldungen');
+  const echtAnhaengen = meldeort.append.bind(meldeort);
+  meldeort.append = (...neue) => {
+    zeilen.n += neue.length;
+    echtAnhaengen(...neue);
+  };
 
   aus.fragment = {
     gut: b.zugangAusFragment(marke({ url: 'https://hub.test', token: 'abc', name: 'Stibe' })),
@@ -716,6 +726,41 @@ const versuch = async (tun) => {
     neues_geraet: 'switch.neu' in h6.states && 'switch.neu' in h6.entities && 'geraet_neu' in h6.devices && h6.areas === h2.areas && h6.entities !== h2.entities && h6.devices !== h2.devices,
     geraet_weg: !('switch.neu' in h7.states) && !('switch.neu' in h7.entities) && !('geraet_neu' in h7.devices) && 'geraet_a' in h7.devices,
   };
+  // Ein neuer Geräteeintrag überholt, was ein Fühler desselben Geräts im selben
+  // Bild noch vorgemerkt hat: Der Hub schickt ihn nur mit der Hauptentität mit,
+  // und der Fühler erbte danach das ALTE Gerät aus seiner früheren Meldung und
+  // schrieb es über das neue. Ein Gerät gehört dem Gerät, nicht der Kennung.
+  const gAlt = { id: 'geraet_thermo', name: 'Thermometer', area_id: null };
+  const gNeu = { id: 'geraet_thermo', name: 'Thermometer', area_id: 'raum_stube' };
+  const teil = (id, raum, geraet) =>
+    b.vormerken({
+      type: 'zustand', entity_id: id, state: { state: '21', attributes: {} },
+      eintrag: { entity_id: id, area_id: raum, device_id: 'geraet_thermo' }, geraet,
+    });
+  teil('sensor.thermo', null, gAlt);
+  teil('sensor.thermo_humidity', null, gAlt);
+  teil('sensor.thermo', 'raum_stube', gNeu);
+  teil('sensor.thermo_humidity', 'raum_stube', null);
+  // Ein anderes Gerät im selben Bild behält seinen eigenen Eintrag.
+  b.vormerken({
+    type: 'zustand', entity_id: 'switch.fremd', state: { state: 'off', attributes: {} },
+    eintrag: { entity_id: 'switch.fremd', area_id: null, device_id: 'geraet_fremd' },
+    geraet: { id: 'geraet_fremd', name: 'Fremd', area_id: null },
+  });
+  b.zuweisen();
+  const h8 = b.hassJetzt();
+  aus.geraet_ueberholt = {
+    geraet: h8.devices.geraet_thermo,
+    eintraege: [h8.entities['sensor.thermo'].area_id, h8.entities['sensor.thermo_humidity'].area_id],
+    fremdes: h8.devices.geraet_fremd,
+  };
+  // Und der Eintrag des Fühlers (nicht das Gerät) erbt weiter: Ein späteres
+  // «nichts Neues am Eintrag» wischt den früheren desselben Bildes nicht weg.
+  b.vormerken({ type: 'zustand', entity_id: 'sensor.thermo', state: { state: '22', attributes: {} }, eintrag: { entity_id: 'sensor.thermo', area_id: 'raum_keller', device_id: 'geraet_thermo' }, geraet: null });
+  b.vormerken({ type: 'zustand', entity_id: 'sensor.thermo', state: { state: '23', attributes: {} }, eintrag: null, geraet: null });
+  b.zuweisen();
+  aus.eintrag_erbt_weiter = b.hassJetzt().entities['sensor.thermo'].area_id;
+
   // «Darf zeichnen» gilt nur bei einem echten true.
   const als = (user) => {
     const s = stand();
@@ -793,6 +838,60 @@ const versuch = async (tun) => {
   // Erst wenn auch der Stand absagt, ist der Zutritt wirklich weg.
   aus.dienst_zutritt_weg = await dienst({ dienst: { status: 403, koerper: { detail: 'Gäste sehen das 3D-Haus nicht.' } }, stand: { status: 403, koerper: { detail: 'Gäste sehen das 3D-Haus nicht.' } } }, 'light', 'turn_on', {});
 
+  // ── der Hintergrund, der hier nie lädt ──
+  // «Hintergrund → Bild» verlangt ein Bild, das die Seite laden dürfte: Eine
+  // Adresse von aussen sperrt die Richtlinie (nichts verlässt das Haus), und
+  // «/local/…» gibt es nur in Home Assistant. Gespeichert wird es trotzdem -
+  // der Hub prüft den Plan nicht auf Inhalt -, und das Bild fehlte ohne ein Wort.
+  const BASIS = HIER + '/haus3d/';
+  const bild = (adresse, art = 'image') => ({ floors: [], settings: { backdrop: { kind: art, image: adresse, dim: 0.45 } } });
+  aus.hintergrund_satz = {
+    local: b.hintergrundSatz(bild('/local/foto.jpg'), BASIS),
+    fremd: b.hintergrundSatz(bild('https://bilder.example/foto.jpg'), BASIS),
+    ohne_schema: b.hintergrundSatz(bild('//bilder.example/foto.jpg'), BASIS),
+    anderer_port: b.hintergrundSatz(bild(HIER.replace('8080', '9000') + '/foto.jpg'), BASIS),
+    eigene_herkunft: b.hintergrundSatz(bild(HIER + '/haus3d/neonplan/images/solar-pro.jpg'), BASIS),
+    eigener_pfad: b.hintergrundSatz(bild('/haus3d/neonplan/images/solar-pro.jpg'), BASIS),
+    daten: b.hintergrundSatz(bild('data:image/png;base64,iVBORw0KGgo='), BASIS),
+    farbe: b.hintergrundSatz(bild('/local/foto.jpg', 'color'), BASIS),
+    ohne_bild: b.hintergrundSatz(bild(null), BASIS),
+    ohne_hintergrund: b.hintergrundSatz({ floors: [], settings: {} }, BASIS),
+    unsinn: [null, undefined, 7, 'x', [], { settings: 5 }, { settings: { backdrop: 'bild' } }].map((x) => b.hintergrundSatz(x, BASIS)),
+  };
+  let stand_nr = 100;
+  const speichern = async (building, art = 'neonplan3d/building/save') => {
+    stand_nr += 1;
+    hub = () => ({ status: 200, koerper: { ok: true, result: art === 'neonplan3d/backup/import' ? { revision: stand_nr, building } : { revision: stand_nr } } });
+    const ab = anfragen.length;
+    const vorher = zeilen.n;
+    await b.callWS({ type: art, building, base_revision: stand_nr - 1 });
+    const gereicht = anfragen[anfragen.length - 1].inhalt.msg.building;
+    return {
+      meldungen: zeilen.n - vorher,
+      text: zeilen.n - vorher ? meldung() : null,
+      // Der Plan geht unverändert an den Hub - die Brücke sagt nur etwas dazu.
+      unveraendert: anfragen.length === ab + 1 && JSON.stringify(gereicht) === JSON.stringify(building),
+    };
+  };
+  aus.hintergrund = {
+    local: await speichern(bild('/local/foto.jpg')),
+    local_nochmal: await speichern(bild('/local/foto.jpg')),
+    fremd: await speichern(bild('https://bilder.example/foto.jpg')),
+    fremd_nochmal: await speichern(bild('https://bilder.example/foto.jpg')),
+    daten: await speichern(bild('data:image/png;base64,iVBORw0KGgo=')),
+    eigener_pfad: await speichern(bild('/haus3d/neonplan/images/solar-pro.jpg')),
+    farbe: await speichern(bild('/local/foto.jpg', 'color')),
+    ohne: await speichern({ floors: [] }),
+    // Dieselbe Adresse noch einmal, nachdem dazwischen etwas anderes galt: wieder ein Satz.
+    local_wieder: await speichern(bild('/local/foto.jpg')),
+    eingespielt: await speichern(bild('https://bilder.example/sicherung.jpg'), 'neonplan3d/backup/import'),
+  };
+  // Wer nur zuschaut, bekommt keinen Satz: Er kann nichts daran ändern.
+  hub = () => ({ status: 200, koerper: { ok: true, result: { building: bild('/local/foto.jpg'), revision: 200 } } });
+  const vorLesen = zeilen.n;
+  await b.callWS({ type: 'neonplan3d/building/get' });
+  aus.hintergrund_nur_gelesen = zeilen.n - vorLesen;
+
   // ── der 2D-Grundriss als Vorlage ──
   // Erst die Auskunft, dann das Bild - und das Bild nur, wenn eines hinterlegt ist.
   const grundriss = async (antworten) => {
@@ -853,6 +952,85 @@ def bruecke() -> dict[str, Any]:
     assert lauf.returncode == 0, lauf.stderr
     ergebnis: dict[str, Any] = json.loads(lauf.stdout)
     return ergebnis
+
+
+def test_ein_neuer_geraeteeintrag_ueberholt_was_der_fuehler_im_selben_bild_noch_vorgemerkt_hat(
+    bruecke,
+):
+    """Der Fall: Ein Thermometer erscheint und wechselt den Raum, bevor das
+    nächste Bild gezeichnet wird (ein Reiter im Hintergrund zeichnet gar
+    nicht). Die Hauptentität trägt das neue Gerät, der Fühler nicht - und
+    erbte aus seiner früheren Meldung das alte, das er dann über das neue
+    schrieb. ``hass.devices`` blieb veraltet; der Hub hielt das neue für
+    gesendet, und auch der Fünf-Minuten-Takt reparierte nichts."""
+    assert bruecke["geraet_ueberholt"]["geraet"] == {
+        "id": "geraet_thermo",
+        "name": "Thermometer",
+        "area_id": "raum_stube",
+    }
+    assert bruecke["geraet_ueberholt"]["eintraege"] == ["raum_stube", "raum_stube"]
+    # Ein anderes Gerät im selben Bild bleibt, wie es war.
+    assert bruecke["geraet_ueberholt"]["fremdes"] == {
+        "id": "geraet_fremd",
+        "name": "Fremd",
+        "area_id": None,
+    }
+
+
+def test_der_eintrag_einer_entitaet_erbt_weiter_nur_das_geraet_gehoert_dem_geraet(bruecke):
+    """Gegenprobe zur Behebung: Was der Kennung gehört (``eintrag``), erbt
+    sie weiter - ein späteres «nichts Neues» wischt den Eintrag nicht weg."""
+    assert bruecke["eintrag_erbt_weiter"] == "raum_keller"
+
+
+def test_ein_hintergrundbild_das_hier_nie_laedt_bekommt_beim_speichern_einen_satz(bruecke):
+    """Der Fall: «Einstellungen → Hintergrund → Bild» nennt im Hilfetext
+    «/local/dateiname.jpg» - den Ordner gibt es nur in Home Assistant -, und
+    eine Adresse von aussen sperrt die Richtlinie (nichts verlässt das
+    Haus). Gespeichert wurde beides, und es erschien weder Bild noch ein Wort.
+    Die Sperre bleibt; die Brücke sagt einen Satz."""
+    hg = bruecke["hintergrund"]
+    assert hg["local"]["meldungen"] == 1
+    assert "/local/" in hg["local"]["text"] and "Farbe" in hg["local"]["text"]
+    assert hg["fremd"]["meldungen"] == 1
+    assert "von aussen" in hg["fremd"]["text"] and "Farbverlauf" in hg["fremd"]["text"]
+    assert hg["eingespielt"]["meldungen"] == 1
+    assert "von aussen" in hg["eingespielt"]["text"]
+    # Der Editor speichert 700 ms nach jeder Änderung - dieselbe Adresse
+    # sagt nur einmal etwas, auch wenn daneben etwas anderes geändert wird.
+    assert hg["local_nochmal"]["meldungen"] == 0
+    assert hg["fremd_nochmal"]["meldungen"] == 0
+    # Was hier lädt, bekommt nichts zu hören.
+    for fall in ("daten", "eigener_pfad", "farbe", "ohne"):
+        assert hg[fall]["meldungen"] == 0, fall
+    # Ging dazwischen etwas anderes, gilt dieselbe Adresse wieder als neu.
+    assert hg["local_wieder"]["meldungen"] == 1
+    # Und der Plan geht unverändert an den Hub: Er prüft ihn nicht auf Inhalt.
+    assert all(fall["unveraendert"] for fall in hg.values())
+    # Wer nur zuschaut, kann nichts daran ändern.
+    assert bruecke["hintergrund_nur_gelesen"] == 0
+
+
+def test_der_hintergrundsatz_trifft_nur_adressen_die_hier_nie_laden(bruecke):
+    satz = bruecke["hintergrund_satz"]
+    assert "/local/" in satz["local"]
+    for fremd in ("fremd", "ohne_schema", "anderer_port"):
+        assert "von aussen" in satz[fremd], fremd
+    for geht in ("eigene_herkunft", "eigener_pfad", "daten", "farbe", "ohne_bild", "ohne_hintergrund"):
+        assert satz[geht] is None, geht
+    assert satz["unsinn"] == [None] * 7
+
+
+def test_die_gesamtfrist_des_dienstaufrufs_liegt_unter_der_frist_der_bruecke():
+    """Gibt die Brücke vor dem Hub auf, steht im Haus «Hub nicht erreichbar -
+    nichts geschaltet», während der Hub noch arbeitet. Der Hub muss also
+    **vor** ihr antworten - mit ehrlichem Satz je Gerät."""
+    from homepilot.api.routes import haus3d as routen
+
+    frist = re.search(r"const WARTEN_DIENST = (\d+);", BRUECKE)
+    assert frist is not None
+    assert int(frist.group(1)) > routen.GESAMTFRIST * 1000
+    assert routen.GEDULD < routen.GESAMTFRIST
 
 
 def test_aus_dem_fragment_kommt_nur_das_token(bruecke):

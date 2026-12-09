@@ -642,6 +642,76 @@ def test_a_measurement_does_not_drag_a_floating_point_tail_along():
     assert h.zustand(mit(HM_FEUCHTE, state=51), START)["state"] == "51"
 
 
+# Ein fehlerhafter oder böswilliger Absender am eigenen MQTT-Broker kann
+# Zahlen schicken, die ausserhalb des Rechenbereichs liegen
+# (integrations/mqtt.py reicht ``Power`` unverändert durch). Eine ganze
+# Zahl über 1.8e308 wirft schon bei ``math.isfinite``, ein Wert wie 1e306
+# erst beim Umrechnen. Ein solches Gerät darf nicht das ganze Haus kosten.
+KRUMME_ZAHLEN = [
+    pytest.param(mit(STECKDOSE, power=10**400), id="power-ganze-zahl-mit-401-stellen"),
+    pytest.param(mit(HM_KLIMA, humidity=10**400), id="humidity-ganze-zahl-mit-401-stellen"),
+    pytest.param(mit(FUEHLER, state=10**400), id="fuehler-ganze-zahl-mit-401-stellen"),
+    pytest.param({**FUEHLER, "last_change": 10**400}, id="last_change-ganze-zahl-mit-401-stellen"),
+    pytest.param(mit(LICHT_AN, brightness=10**400), id="helligkeit-ganze-zahl-mit-401-stellen"),
+    pytest.param(mit(LICHT_AN, brightness=1e306), id="helligkeit-1e306-an-brennender-lampe"),
+    pytest.param(mit(LICHT_AN, color_temp=1e-320), id="weisston-nahe-null"),
+]
+
+
+@pytest.mark.parametrize("krumm", KRUMME_ZAHLEN)
+def test_a_number_outside_the_range_of_calculation_is_no_measurement_and_no_crash(krumm):
+    gesund = mit(DIMMER, state="on")
+    krumm = {**krumm, "id": "probe.krumm"}
+    assert h.abbild(krumm, START) is not None
+    stand = h.stand([gesund, krumm], [], [], START, LAT, LON, START)
+    assert h.kennung(gesund) in stand["states"]
+    assert h.kennung(krumm) in stand["states"]
+
+
+def test_a_huge_number_in_a_derived_field_leaves_that_sensor_out_and_keeps_the_device():
+    krumm = mit(STECKDOSE, power=10**400)
+    bild = h.abbild(krumm, START)
+    assert bild is not None
+    assert set(bild["teile"]) == {h.kennung(krumm)}
+    assert bild["teile"][h.kennung(krumm)]["state"]["state"] == "on"
+
+
+def test_a_huge_whole_number_as_the_main_value_of_a_sensor_is_unknown():
+    assert h.zustand(mit(FUEHLER, state=10**400), START)["state"] == "unknown"
+    assert h.zustand(mit(FUEHLER, state=-(10**400)), START)["state"] == "unknown"
+
+
+def test_a_brightness_beyond_the_range_of_calculation_lights_fully_instead_of_raising():
+    attribute = h.zustand(mit(LICHT_AN, brightness=1e306), START)["attributes"]
+    assert attribute["brightness"] == 255
+    assert h.zustand(mit(LICHT_AN, brightness=-5), START)["attributes"]["brightness"] == 0
+
+
+def test_a_white_tone_so_small_that_it_has_no_kelvin_is_left_out():
+    attribute = h.zustand(mit(LICHT_AN, color_temp=1e-320), START)["attributes"]
+    assert "color_temp_kelvin" not in attribute
+    assert h.zustand(mit(LICHT_AN, color_temp=370), START)["attributes"]["color_temp_kelvin"] == 2703
+
+
+def test_a_bool_is_still_no_number_and_nan_and_inf_are_still_no_measurement():
+    assert h._zahl(True) is None and h._zahl(False) is None
+    assert h._zahl(float("nan")) is None and h._zahl(float("inf")) is None
+    assert h._zahl(10**400) is None and h._zahl(-(10**400)) is None
+    assert h._zahl(5) == 5.0 and h._zahl(21.5) == 21.5
+    assert h._unsinn(10**400) and h._unsinn(float("inf")) and not h._unsinn(21)
+    assert not h._unsinn(True)
+
+
+def test_a_service_call_with_a_huge_number_becomes_a_sentence_and_not_an_error():
+    daten = {"entity_id": h.kennung(LICHT_AN), "brightness": 10**400}
+    ergebnis = dict(h.dienst_je_geraet("light", "turn_on", daten, ALLE, SZENEN))
+    nein = ergebnis[h.kennung(LICHT_AN)]
+    assert isinstance(nein, h.Abgelehnt) and nein.code == "invalid_format"
+    daten = {"entity_id": h.kennung(LICHT_AN), "brightness_pct": 10**400}
+    nein = dict(h.dienst_je_geraet("light", "turn_on", daten, ALLE, SZENEN))[h.kennung(LICHT_AN)]
+    assert isinstance(nein, h.Abgelehnt) and nein.code == "invalid_format"
+
+
 @pytest.mark.parametrize(
     ("einheit", "klasse"),
     # «hPa»: Der Luftdruck einer Homematic-Wetterstation kommt mit Einheit,
@@ -1688,6 +1758,33 @@ def test_an_unknown_service_is_named_in_the_refusal():
 def test_a_call_without_a_device_is_refused():
     for data in ({}, None, {"entity_id": []}, {"entity_id": ""}, {"entity_id": 7}):
         assert absage("light", "turn_on", data).code == "invalid_format"
+
+
+def test_a_call_naming_more_devices_than_a_house_has_is_refused_as_a_whole():
+    # Die Grenze für den Aufruf als Ganzes: Wer 11 000 erfundene Kennungen
+    # nennt, bekäme sonst 11 000 Absagen und 11 000 Logzeilen. Mit genau
+    # so vielen wie erlaubt geht der Aufruf wie bisher durch.
+    kennungen = [f"light.a{n}" for n in range(h.MAX_ZIELE)]
+    je_geraet = h.dienst_je_geraet("light", "turn_on", {"entity_id": kennungen}, ALLE, SZENEN)
+    assert [ha_id for ha_id, _ in je_geraet] == kennungen
+    zu_viele = [*kennungen, f"light.a{h.MAX_ZIELE}"]
+    with pytest.raises(h.Abgelehnt) as gefangen:
+        h.dienst_je_geraet("light", "turn_on", {"entity_id": zu_viele}, ALLE, SZENEN)
+    assert gefangen.value.code == "invalid_format"
+    assert str(h.MAX_ZIELE) in gefangen.value.message
+
+
+def test_the_limit_of_devices_per_call_lies_above_what_a_house_names_in_one_go():
+    # «Alles aus» nennt jedes eingeschaltete Gerät in einem Aufruf. Die
+    # Grenze darf nie unter die Geräte eines Hauses fallen - das Probehaus
+    # der Prüfung hatte 319 Geräte und 418 Zustände.
+    assert h.MAX_ZIELE >= 1000
+
+
+def test_the_same_device_named_many_times_counts_once_against_the_limit():
+    # ``_ziele`` zählt doppelte einmal: Das ist kein Weg, die Grenze zu reissen.
+    daten = {"entity_id": [L] * (h.MAX_ZIELE * 3)}
+    assert [ha_id for ha_id, _ in h.dienst_je_geraet("light", "turn_on", daten, ALLE, SZENEN)] == [L]
 
 
 def test_a_target_block_is_not_read_only_entity_id_counts():

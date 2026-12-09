@@ -240,6 +240,34 @@ def _still_weg(datei: Path) -> bool:
         return False
 
 
+def _auflisten(ordner_: Path) -> list[Path]:
+    """Was in einem Ordner liegt, sortiert - nichts, wenn es ihn nicht gibt.
+
+    Jeder andere Fehler geht hoch: Ein Ordner, den jemand mit root angelegt
+    hat (``verlauf/`` mit 0700, der Hub läuft als uid 1000), wirft
+    ``PermissionError`` - und ``glob`` verschwiege das und lieferte «leer».
+    """
+    try:
+        return sorted(ordner_.iterdir())
+    except (FileNotFoundError, NotADirectoryError):
+        return []
+
+
+def _eintraege(ordner_: Path) -> list[Path]:
+    """Wie ``_auflisten``, aber ein Ordner, der sich nicht auflisten lässt,
+    wird gemeldet und übergangen.
+
+    Fürs Aufräumen und Wegräumen der Reste, die beide Zugabe sind: Sie
+    dürfen den Start nicht abbrechen, sonst bliebe die vorgemerkte
+    Raumumbenennung liegen und würde bei jedem Start wieder nicht vollzogen.
+    """
+    try:
+        return _auflisten(ordner_)
+    except OSError as err:
+        log.warning("haus3d ereignis=ordner_unlesbar ordner=%s fehler=%s", ordner_.name, err)
+        return []
+
+
 def _punkt_aus(roh: Any, erwartet: str) -> tuple[Punkt, dict[str, Any]] | None:
     """Aus dem Inhalt einer Verlaufsdatei ein Punkt samt Plan - oder nichts."""
     if not isinstance(roh, dict) or roh.get("id") != erwartet:
@@ -356,8 +384,15 @@ class Ablage:
 
         Der Start danach liest wieder einen heilen Plan und räumt auf -
         und die Fassung daneben fragte dabei niemand. Gesucht wird im
-        Rohtext (halb geschrieben ist sie kein JSON) und, wenn sie sich
-        doch als JSON lesen lässt, an den Stellen eines Plans.
+        Rohtext (eine Liste, die keine ist, lässt das Gerüst eines Plans
+        ins Leere laufen) und an den Stellen eines Plans.
+
+        Ist sie gar kein JSON mehr (abgeschnitten, fremd), liest niemand
+        aus ihr, welche Bilder der Plan nannte: Was hinter der Bruchstelle
+        stand, findet auch der Rohtext nicht. Dann wird in diesem Lauf
+        nicht aufgeräumt - dieselbe Regel wie für den Plan selbst, solange
+        er nicht zu lesen war, und sie gilt, bis jemand die Fassung richtet
+        oder entfernt.
         """
         if self.folder is None:
             return
@@ -374,11 +409,17 @@ class Ablage:
             geladen.vollstaendig = False
             log.warning("haus3d ereignis=beiseite_unlesbar datei=%s fehler=%s", _PLAN_BEISEITE, err)
             return
-        gefunden = haus3dplan.bild_ids_im_text(text)
         try:
             roh = json.loads(text)
         except (ValueError, RecursionError):
-            roh = None
+            geladen.vollstaendig = False
+            log.warning(
+                "haus3d ereignis=beiseite_kein_json datei=%s - solange sie so daliegt, "
+                "wird nicht aufgeräumt (ansehen, richten oder entfernen)",
+                _PLAN_BEISEITE,
+            )
+            return
+        gefunden = haus3dplan.bild_ids_im_text(text)
         if isinstance(roh, dict):
             gefunden |= haus3dplan.bild_ids(roh.get("building"))
         geladen.bilder_beiseite = frozenset(gefunden)
@@ -388,8 +429,15 @@ class Ablage:
         if self.folder is None:
             quellen: list[tuple[str, Any]] = list(self._punkte.items())
         else:
-            ordner_ = self.folder / _VERLAUF
-            dateien = sorted(ordner_.glob("*.json")) if ordner_.is_dir() else []
+            try:
+                dateien = [d for d in _auflisten(self.folder / _VERLAUF) if d.name.endswith(".json")]
+            except OSError as err:
+                # Nicht als leer führen: Die Punkte nennen Bilder, die der
+                # Plan längst nicht mehr nennt - der Start räumte sie als
+                # herrenlos weg. Das Haus selbst läuft weiter.
+                geladen.vollstaendig = False
+                log.warning("haus3d ereignis=verlauf_unlesbar fehler=%s", err)
+                dateien = []
             quellen = [(datei.stem, datei) for datei in dateien]
         for name, quelle in quellen:
             roh = _lesen(quelle) if isinstance(quelle, Path) else quelle
@@ -585,10 +633,7 @@ class Ablage:
                     self._bildgroessen.pop(name, None)
                     weg += 1
             return weg
-        ordner_ = self.folder / _BILDER
-        if not ordner_.is_dir():
-            return 0
-        for datei in sorted(ordner_.iterdir()):
+        for datei in _eintraege(self.folder / _BILDER):
             if not datei.is_file():
                 continue
             ist_bild = datei.suffix == ".json" and haus3dplan.bild_id_gueltig(datei.stem)
@@ -625,9 +670,7 @@ class Ablage:
             return 0
         weg = 0
         for ordner_ in (self.folder, self.folder / _VERLAUF):
-            if not ordner_.is_dir():
-                continue
-            for datei in sorted(ordner_.iterdir()):
+            for datei in _eintraege(ordner_):
                 if _ist_zwischendatei(datei.name) and datei.is_file() and _still_weg(datei):
                     weg += 1
         return weg

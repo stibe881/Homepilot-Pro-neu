@@ -143,6 +143,8 @@ let geplant = false;
 const abos = new Set();
 let letzteRevision = null;
 let planLeer = null;
+// Für welche Bildadresse im Hintergrund schon gesagt wurde, dass sie hier nie lädt.
+let hintergrundGemeldet = null;
 let hinweisZu = false;
 let grundriss = null; // null: noch nicht nachgesehen; false: keiner; sonst Blob
 
@@ -873,6 +875,19 @@ function standEinarbeiten(stand) {
 function vormerken(nachricht) {
   const id = nachricht.entity_id;
   if (typeof id !== 'string' || !id) return;
+  // Ein Geräteeintrag gehört dem Gerät, nicht der Kennung: Mehrere Entitäten
+  // teilen ihn (ein Thermometer und sein Feuchtefühler), und der Hub schickt
+  // einen geänderten nur mit der Hauptentität mit. Was dasselbe Gerät in
+  // diesem Bild schon vorgemerkt hat, gilt ab jetzt mit dem neuen - sonst
+  // erbte der Fühler unten aus seiner früheren Meldung das ALTE Gerät und
+  // schriebe es beim Einarbeiten über das neue. Der Hub hält das neue für
+  // gesendet; auch der Fünf-Minuten-Takt holte es nicht mehr nach.
+  const neuesGeraet = nachricht.geraet;
+  if (neuesGeraet && typeof neuesGeraet === 'object' && typeof neuesGeraet.id === 'string') {
+    for (const anderer of offen.zustaende.values()) {
+      if (anderer.geraet && anderer.geraet.id === neuesGeraet.id) anderer.geraet = neuesGeraet;
+    }
+  }
   const zustand = nachricht.state == null ? null : zustandFertig(id, nachricht.state);
   const vorher = offen.zustaende.get(id);
   const erbt = zustand && vorher && vorher.state;
@@ -1054,8 +1069,13 @@ async function callWS(nachricht) {
   // Gespeichert oder eingespielt: Der Hinweis unter dem leeren Haus richtet
   // sich nach dem, was jetzt gilt - sonst böte er den Grundriss «zum
   // Nachzeichnen» noch an, wenn das erste Zimmer längst steht.
-  else if (art === 'neonplan3d/building/save') planGelesen({ building: nachricht.building });
-  else if (art === 'neonplan3d/backup/import') planGelesen(ergebnis);
+  else if (art === 'neonplan3d/building/save') {
+    planGelesen({ building: nachricht.building });
+    hintergrundHinweis(nachricht.building);
+  } else if (art === 'neonplan3d/backup/import') {
+    planGelesen(ergebnis);
+    hintergrundHinweis(ergebnis && ergebnis.building);
+  }
   if (AENDERT_DEN_PLAN.has(art) && ergebnis && typeof ergebnis.revision === 'number') {
     // ZUERST die Abonnenten, DANN die Antwort. In Home Assistant kommt das
     // Ereignis auf derselben Leitung vor der Antwort, und der Editor
@@ -1584,6 +1604,63 @@ function verweisFangen(ereignis) {
 function planIstLeer(building) {
   const etagen = building && Array.isArray(building.floors) ? building.floors : [];
   return !etagen.some((etage) => etage && Array.isArray(etage.rooms) && etage.rooms.length > 0);
+}
+
+/**
+ * Der Satz, wenn der Hintergrund des Plans ein Bild nennt, das hier nie lädt -
+ * sonst `null` (rein, testbar).
+ *
+ * «Hintergrund → Bild» der Oberfläche verlangt eine Adresse, und ihr Hilfetext
+ * nennt `/local/dateiname.jpg`: einen Ordner von Home Assistant, den es hier
+ * nicht gibt. Eine Adresse von aussen sperrt die Richtlinie der Seite
+ * (`img-src 'self'`) - zu Recht, nichts verlässt das Haus. Gespeichert wird
+ * beides trotzdem (der Hub prüft den Plan nicht auf Inhalt), und das Bild
+ * fehlte ohne ein Wort. Die Sperre bleibt; hier steht nur, warum.
+ *
+ * Nur, was sicher nie lädt: Eine Adresse mit `data:` oder ein Pfad auf dieser
+ * Herkunft bekommt nichts zu hören. `basis` ist die Adresse der Seite.
+ */
+function hintergrundSatz(building, basis) {
+  const hintergrund = karteAus(karteAus(karteAus(building).settings).backdrop);
+  if (hintergrund.kind !== 'image' || typeof hintergrund.image !== 'string') return null;
+  const adresse = hintergrund.image.trim();
+  if (fremdesZiel(adresse, basis)) {
+    return 'Bilder von aussen lädt das 3D-Haus nicht - nichts verlässt das Haus. Nimm eine Farbe oder einen Farbverlauf.';
+  }
+  let ziel;
+  try {
+    ziel = new URL(adresse, basis);
+  } catch {
+    return null;
+  }
+  if (ziel.origin === new URL(basis).origin && ziel.pathname.startsWith('/local/')) {
+    return 'Den Ordner /local/ gibt es nur in Home Assistant - hier bleibt der Hintergrund leer. Nimm eine Farbe oder einen Farbverlauf.';
+  }
+  return null;
+}
+
+/**
+ * Nach dem Speichern oder Einspielen: sagt dem, der den Plan ändert, dass sein
+ * Hintergrundbild hier nie erscheint. Je Adresse einmal - der Editor speichert
+ * 700 ms nach jeder Änderung, auch wenn es um etwas ganz anderes geht. Nur
+ * hier und nicht beim Lesen: Wer bloss zuschaut, kann nichts daran ändern.
+ * Wirft nie, und fragt nichts an (kein zweiter 404 in der Konsole).
+ */
+function hintergrundHinweis(building) {
+  let satz = null;
+  try {
+    satz = hintergrundSatz(building, location.href);
+  } catch {
+    satz = null;
+  }
+  if (!satz) {
+    hintergrundGemeldet = null;
+    return;
+  }
+  const adresse = String(building.settings.backdrop.image).trim();
+  if (adresse === hintergrundGemeldet) return;
+  hintergrundGemeldet = adresse;
+  melden(satz);
 }
 
 function planGelesen(ergebnis) {
