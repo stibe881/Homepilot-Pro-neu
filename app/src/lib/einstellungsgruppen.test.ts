@@ -61,6 +61,20 @@ describe('passt', () => {
     expect(passt(punkt('besuch', 'Besuch', 'Wer gerade da ist'), 'wlan')).toBe(true);
   });
 
+  it('findet unter «3D» das Konto, wenn der Punkt «3D-Haus» ausgeblendet ist (Punkt 782)', () => {
+    // Wer das Haus ausgeblendet hat, hat den Punkt «3D-Haus» nicht mehr
+    // in der Liste. Der Schalter, der es zurückholt, steht im Konto -
+    // und genau dorthin muss «3D» dann führen, sonst findet die Suche
+    // gar nichts.
+    const ohneHaus = [
+      punkt('account', 'Konto', 'Profil, Passwort, Ansicht, Benachrichtigungen'),
+      punkt('system', 'System', 'Integrationen, Sicherung, Konfiguration'),
+    ];
+    expect(filtere(ohneHaus, '3d').map((p) => p.key)).toEqual(['account']);
+    expect(filtere(ohneHaus, '3D-Haus').map((p) => p.key)).toEqual(['account']);
+    expect(filtere(ohneHaus, 'reiter').map((p) => p.key)).toEqual(['account']);
+  });
+
   it('ist gegen Akzente und Grossschreibung gleichgültig', () => {
     expect(passt(punkt('automations', 'Abläufe', ''), 'ABLAUFE')).toBe(true);
     expect(passt(punkt('automations', 'Abläufe', ''), 'abläu')).toBe(true);

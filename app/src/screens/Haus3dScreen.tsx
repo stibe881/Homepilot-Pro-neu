@@ -37,6 +37,10 @@ export function Haus3dScreen({
    *  Leitung der App steht (Haus3dScreen.web.tsx, `Eingerahmt`). Die
    *  Karte hier fragt den Hub selbst und sagt, was er antwortet. */
   verbindung?: ConnectionStatus;
+  /** Nur im Browser gebraucht: Dort wartet der Rahmen auch auf die
+   *  persönlichen Einstellungen. Die Karte hier lädt nichts, bevor
+   *  jemand den Knopf drückt. */
+  bekannt?: boolean;
 }) {
   const colors = useColors();
   const typ = useTyp();

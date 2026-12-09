@@ -37,14 +37,38 @@ export const HAUS_STAND = '/api/haus3d/stand';
 export type HausOrt = 'reiter' | 'punkt' | null;
 
 /**
+ * Gibt es das 3D-Haus für diese Person an diesem Gerät überhaupt - ob sie
+ * es nun sehen will oder nicht? (rein, testbar)
+ *
+ * Zwei Absagen, und beide kommen nicht von der Person selbst:
+ *
+ * - **Gäste: nein.** Der Hub lehnt sie ohnehin ab (403); ein Reiter,
+ *   hinter dem nur die Absage steht, wäre ein Knopf für nichts.
+ * - **Kindermodus: nein.** Das Tablet im Kinderzimmer zeigt die
+ *   Kinderseite und sonst nichts vom Haus - auch nicht als Modell.
+ *
+ * Eigens gefragt, weil die Schalter in den Einstellungen daran hängen
+ * und nicht an `hausOrt`: «3D-Haus anzeigen» muss gerade dann dastehen,
+ * wenn das Haus ausgeblendet ist - sonst bekäme man es nie zurück. Wem
+ * es das Haus aber gar nicht gibt, dem wird auch kein Schalter dafür
+ * angeboten.
+ */
+export function hausGibtEs(lage: { gast: boolean; kindPanel: boolean }): boolean {
+  return !lage.gast && !lage.kindPanel;
+}
+
+/**
  * Wo steht das 3D-Haus für diese Person an diesem Gerät? (rein, testbar)
  *
  * Drei Antworten, und die Reihenfolge der Fragen zählt:
  *
- * - **Gäste: nirgends.** Der Hub lehnt sie ohnehin ab (403); ein Reiter,
- *   hinter dem nur die Absage steht, wäre ein Knopf für nichts.
- * - **Kindermodus: nirgends.** Das Tablet im Kinderzimmer zeigt die
- *   Kinderseite und sonst nichts vom Haus - auch nicht als Modell.
+ * - **Wem es das Haus nicht gibt: nirgends** - Gäste und der Kindermodus,
+ *   siehe `hausGibtEs`.
+ * - **Wer es ausgeblendet hat: nirgends.** «3D-Haus anzeigen» in den
+ *   Einstellungen, je Person beim Hub (`haus3dAus` in hooks/usePrefs.ts):
+ *   Nicht jeder im Haus will den Würfel in der Leiste. Das ist eine Frage
+ *   der Anzeige und kein Recht - der Hub sperrt dabei nichts, und wer die
+ *   Adresse kennt, kommt weiter hinein.
  * - **Reiter nur, wo die senkrechte Leiste steht.** Die untere Leiste des
  *   iPhones hat mit acht Einträgen schon keinen Platz mehr: Ein neunter
  *   liesse je Eintrag 41 Punkte, und sie kürzt still, statt überzulaufen -
@@ -58,9 +82,102 @@ export function hausOrt(lage: {
   kindPanel: boolean;
   /** Steht die senkrechte Leiste (Breite ab `breakpoints.rail`)? */
   leiste: boolean;
+  /** Hat die Person das 3D-Haus für sich ausgeblendet? Ohne Angabe
+   *  nein - die Vorgabe ist sichtbar. */
+  ausgeblendet?: boolean;
 }): HausOrt {
-  if (lage.gast || lage.kindPanel) return null;
+  if (!hausGibtEs(lage) || lage.ausgeblendet) return null;
   return lage.leiste ? 'reiter' : 'punkt';
+}
+
+/**
+ * Steht das 3D-Haus an diesem Gerät in der App selbst? (rein, testbar)
+ *
+ * Nur im Browser, und nur wenn die Web-Fassung vom Hub selbst kommt: Dann
+ * steht das Haus als Rahmen im Reiter (screens/Haus3dScreen.web.tsx).
+ * Überall sonst - iPhone und iPad, oder eine Web-Fassung von fremder
+ * Herkunft - steht dort eine Karte mit einem Knopf, der das Haus anderswo
+ * öffnet.
+ *
+ * Die Plattform kommt als Eingabe und wird nicht hier gelesen: So steht
+ * die Regel einmal, und ein Test kann beide Seiten fragen. Davon hängt
+ * ab, ob «Mit dem 3D-Haus öffnen» angeboten wird und ob ein gespeicherter
+ * Wert wirkt - ein Tablet, das beim Öffnen eine Karte «im Browser öffnen»
+ * zeigte statt des Hauses, hätte nichts gewonnen.
+ */
+export function hausImRahmen(
+  plattform: string,
+  url: string | null | undefined,
+  herkunft: string | null | undefined
+): boolean {
+  return plattform === 'web' && gleicheHerkunft(url, herkunft);
+}
+
+/**
+ * Wohin dieses Gerät heimkehrt (rein, testbar).
+ *
+ * «Daheim» ist der Abschnitt, in dem die App aufmacht, zu dem das
+ * Wandpanel nach drei Minuten ohne Berührung zurückkehrt
+ * (lib/rueckkehr.ts) und auf den ausweicht, wer im 3D-Haus steht, das es
+ * für ihn nicht gibt (`hausAusweg`). Dreimal dieselbe Frage - stünde sie
+ * an drei Stellen, liefen die Antworten auseinander.
+ *
+ * - **Kindermodus: die Familie.** Die Startseite gibt es auf dem Tablet
+ *   im Kinderzimmer gar nicht.
+ * - **«Mit dem 3D-Haus öffnen»: das 3D-Haus** (`hausStart` in den
+ *   Einstellungen dieses Geräts, api/types.ts). Gedacht fürs Wandtablet
+ *   im Flur, das das Haus zeigen soll statt der Kacheln. Aber nur, wo das
+ *   Haus in der App selbst steht (`hausImRahmen`) und wo es die Person
+ *   auch hat (`hausOrt`): Der Schalter gehört dem Gerät, das Haus der
+ *   Person - meldet sich am Tablet ein Gast an oder hat jemand das Haus
+ *   für sich ausgeblendet, gilt für ihn die Startseite.
+ * - **Sonst: die Startseite**, wie immer schon.
+ */
+export function hausHeimat(lage: {
+  /** «Mit dem 3D-Haus öffnen» ist an diesem Gerät eingeschaltet. */
+  hausStart: boolean;
+  /** Steht das Haus hier in der App selbst (`hausImRahmen`)? */
+  imRahmen: boolean;
+  /** Wo das Haus für diese Person steht (`hausOrt`) - `null`: gar nicht. */
+  ort: HausOrt;
+  /** Läuft das Gerät im Kindermodus? */
+  kindPanel: boolean;
+}): Section {
+  if (lage.kindPanel) return 'family';
+  if (lage.hausStart && lage.imRahmen && lage.ort !== null) return 'haus3d';
+  return 'start';
+}
+
+/** Ob «Mit dem 3D-Haus öffnen» zur Wahl steht: frei, ausgegraut (das
+ *  Haus ist ausgeblendet) - oder gar nicht. */
+export type HausStartAngebot = 'frei' | 'ausgeblendet' | null;
+
+/** Der Satz unter dem ausgegrauten Schalter - er nennt den anderen
+ *  Schalter beim Namen, damit man weiss, wo es wieder aufgeht. */
+export const HAUS_START_AUSGEBLENDET =
+  'Das 3D-Haus ist für dich ausgeblendet - dieses Gerät öffnet deshalb auf der Startseite. ' +
+  'Unter «Kacheln» lässt es sich mit «3D-Haus anzeigen» wieder einblenden.';
+
+/**
+ * Wird «Mit dem 3D-Haus öffnen» an diesem Gerät angeboten? (rein, testbar)
+ *
+ * - **Gar nicht**, wo das Haus nicht in der App selbst steht (iPhone und
+ *   iPad zeigen nur die Karte, die den Browser öffnet), und für wen es
+ *   das Haus nicht gibt (Gast, Kindermodus). Ein Schalter, der dort
+ *   nichts bewirkt, wäre eine Frage ohne Antwort.
+ * - **Ausgegraut**, wenn die Person das Haus für sich ausgeblendet hat:
+ *   Der Schalter gehört dem Gerät und bleibt, wie er ist - aber er wirkt
+ *   für sie nicht (`hausHeimat`), und das soll dastehen, statt dass er
+ *   kommentarlos verschwindet oder scheinbar nichts tut.
+ */
+export function hausStartAngebot(lage: {
+  imRahmen: boolean;
+  gast: boolean;
+  kindPanel: boolean;
+  ausgeblendet: boolean;
+}): HausStartAngebot {
+  if (!lage.imRahmen || !hausGibtEs(lage)) return null;
+  return lage.ausgeblendet ? 'ausgeblendet' : 'frei';
 }
 
 /**
@@ -76,10 +193,14 @@ export function hausOrt(lage: {
  * ist. An der Probe im Browser aufgefallen. Dazu kommt, dass die App
  * beim Start die Person von gestern aus dem Zwischenspeicher zeigt, bis
  * der Hub die heutige nennt: Entscheiden lässt sich das erst, wenn die
- * Antwort da ist, also nicht beim Wiederaufnehmen selbst.
+ * Antwort da ist, also nicht beim Wiederaufnehmen selbst. Dasselbe gilt
+ * für «Mit dem 3D-Haus öffnen»: Das Gerät macht im Haus auf, bevor es
+ * weiss, ob die Person es ausgeblendet hat.
  *
- * Im Kindermodus zur Familie, sonst auf die Startseite - dieselben Ziele
- * wie die Rückkehr des Wandpanels.
+ * Dorthin, wo dieses Gerät daheim ist (`hausHeimat`) - im Kindermodus
+ * also zur Familie, sonst auf die Startseite. Ins Haus zurück schickt
+ * das nie: Gefragt wird hier nur, wenn es das Haus nicht gibt, und dann
+ * ist es auch nicht die Heimat.
  */
 export function hausAusweg(
   section: Section,
@@ -87,7 +208,9 @@ export function hausAusweg(
   kindPanel: boolean
 ): Section | null {
   if (section !== 'haus3d' || ort !== null) return null;
-  return kindPanel ? 'family' : 'start';
+  // Ohne Haus zählt der Schalter am Gerät nicht - deshalb muss er hier
+  // gar nicht erst gefragt werden.
+  return hausHeimat({ hausStart: false, imRahmen: false, ort, kindPanel });
 }
 
 /**
@@ -106,6 +229,13 @@ export function hausAusweg(
  *   hat. Wer da ist, sagt erst der Hub - und der Rahmen ist anders als
  *   eine Kachel aus dem Zwischenspeicher kein Bild von gestern, sondern
  *   eine Seite, die sofort anklopft.
+ * - **Und erst wenn die persönlichen Einstellungen da sind** (`bekannt`).
+ *   Ob jemand das Haus für sich ausgeblendet hat, steht beim Hub
+ *   (`haus3dAus`) und kommt einen Abruf nach der Leitung. Ein Gerät mit
+ *   «Mit dem 3D-Haus öffnen» macht im Haus auf, bevor es das weiss - für
+ *   den, der es ausgeblendet hat, lüde der Rahmen sonst in diesem
+ *   Augenblick die ganze Seite, nur um gleich wieder zu verschwinden.
+ *   Ohne Angabe gilt «bekannt»: Wo niemand fragt, wartet auch nichts.
  * - **Steht er, bleibt er - auch wenn die Leitung abreisst.** Die Seite
  *   im Rahmen hat ihre eigene Leitung und sagt selbst, wenn der Hub weg
  *   ist. Hinge der Rahmen an der Leitung der App, lüde er bei jedem
@@ -120,9 +250,13 @@ export function hausAusweg(
  *   erreichen, lädt auch seine Seite nicht, und im Rahmen stünde die
  *   Fehlerseite des Browsers.
  */
-export function rahmenFrei(bisher: boolean, verbindung: ConnectionStatus): boolean {
+export function rahmenFrei(
+  bisher: boolean,
+  verbindung: ConnectionStatus,
+  bekannt: boolean = true
+): boolean {
   if (verbindung === 'signed_out') return false;
-  if (verbindung === 'connected') return true;
+  if (verbindung === 'connected' && bekannt) return true;
   return bisher;
 }
 

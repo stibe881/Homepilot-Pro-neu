@@ -10,6 +10,7 @@ import logging
 import os
 import stat
 import time
+from pathlib import Path
 
 import pytest
 
@@ -50,6 +51,23 @@ def altern(datei, tage):
     """Eine Datei so alt machen, als läge sie seit Tagen da."""
     damals = time.time() - tage * TAG
     os.utime(datei, (damals, damals))
+
+
+def sperren(monkeypatch, *dateien):
+    """Diese Dateien sind da, lassen sich aber nicht lesen (EACCES).
+
+    Über ``Path.read_text`` statt über die Rechte: Die Tests laufen auch
+    als root, und root liest an jedem Modus vorbei.
+    """
+    echt = Path.read_text
+    gesperrt = {Path(datei) for datei in dateien}
+
+    def read_text(self, *args, **kwargs):
+        if self in gesperrt:
+            raise PermissionError(13, "Permission denied", str(self))
+        return echt(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
 
 
 # ── Der Ort ─────────────────────────────────────────────────────────────
@@ -145,6 +163,64 @@ def test_ein_plan_auf_der_platte_der_die_pruefung_nicht_besteht_gilt_als_leeres_
     # Die Datei bleibt liegen - für den, der sie von Hand richten will.
     assert (ordner / "plan-main.json").read_text("utf-8") == inhalt
     assert any("haus3d ereignis=plan_unlesbar" in zeile.getMessage() for zeile in caplog.records)
+
+
+def test_ein_plan_der_kein_text_ist_gilt_als_leeres_haus_nicht_als_lesefehler(ordner):
+    """Kaputter **Inhalt** bleibt beim alten Weg: leer geführt, die Datei
+    bleibt liegen. Nur was sich gar nicht erst lesen lässt, ist etwas
+    anderes."""
+    ordner.mkdir()
+    (ordner / "plan-main.json").write_bytes(b"\xff\xfe\x00kein utf-8\x80")
+    geladen = a.Ablage(ordner).laden()
+    assert (geladen.building, geladen.vollstaendig) == (p.leerer_plan(), False)
+
+
+def test_ein_lesefehler_an_der_plan_datei_ist_kein_leerer_plan(ablage, ordner, monkeypatch):
+    """Die Datei ist da und heil, nur gerade nicht zu lesen - mit root
+    hineinkopiert, während der Hub als uid 1000 läuft, oder eine müde
+    SD-Karte. Gälte das als leeres Haus, legte die erste Speicherung den
+    heilen Plan zur Seite und schriebe ein leeres an seine Stelle."""
+    ablage.plan_schreiben(3, haus(raeume=2))
+    vorher = (ordner / "plan-main.json").read_bytes()
+    with monkeypatch.context() as gesperrt:
+        sperren(gesperrt, ordner / "plan-main.json")
+        with pytest.raises(PermissionError):
+            a.Ablage(ordner).laden()
+    assert (ordner / "plan-main.json").read_bytes() == vorher
+    assert sorted(d.name for d in ordner.iterdir()) == ["plan-main.json"]
+    # Sobald sie sich lesen lässt, ist der Plan da, wie er war.
+    geladen = a.Ablage(ordner).laden()
+    assert (geladen.revision, geladen.building, geladen.vollstaendig) == (3, haus(raeume=2), True)
+
+
+def test_ein_lesefehler_am_kennbuch_ist_kein_leeres_kennbuch(ablage, ordner, monkeypatch):
+    """Ein leeres Kennbuch baut der Dienst beim Start aus der Registry neu
+    und schreibt es hin - die vorgemerkten Räume wären weg."""
+    ablage.kennungen_schreiben({"demo.x": "light.demo_x"}, {"Büro": "Studio"})
+    with monkeypatch.context() as gesperrt:
+        sperren(gesperrt, ordner / "kennungen.json")
+        with pytest.raises(PermissionError):
+            a.Ablage(ordner).laden()
+    geladen = a.Ablage(ordner).laden()
+    assert geladen.kennbuch == {"demo.x": "light.demo_x"}
+    assert geladen.raeume_offen == {"Büro": "Studio"}
+
+
+def test_ein_punkt_oder_bild_das_sich_nicht_lesen_laesst_haelt_das_haus_nicht_auf(
+    ablage, ordner, monkeypatch
+):
+    """Nur Plan und Kennbuch sind das Haus. Ein Punkt, der sich nicht lesen
+    lässt, fehlt in der Liste (und es wird nicht aufgeräumt); ein Bild gilt
+    als nicht vorhanden."""
+    ablage.plan_schreiben(1, haus())
+    ablage.punkt_schreiben(punkt("aaaaaaaaaaaa", 100.0))
+    ablage.bild_schreiben("img_a", BILD)
+    sperren(monkeypatch, ordner / "verlauf" / "aaaaaaaaaaaa.json", ordner / "bilder" / "img_a.json")
+    neu = a.Ablage(ordner)
+    geladen = neu.laden()
+    assert (geladen.revision, geladen.verlauf, geladen.vollstaendig) == (1, [], False)
+    assert neu.punkt_lesen("aaaaaaaaaaaa") is None
+    assert neu.bild_lesen("img_a") is None
 
 
 def test_die_revision_gilt_auch_ueber_einem_plan_der_nicht_stimmt(ordner):
@@ -391,6 +467,116 @@ def test_aufraeumen_fasst_nur_den_ordner_der_bilder_an(ablage, ordner):
     assert (ordner / "plan-main.json").is_file()
     assert (ordner / "verlauf" / "aaaaaaaaaaaa.json").is_file()
     assert (ordner / "kennungen.json").is_file()
+
+
+@pytest.mark.parametrize(
+    "inhalt",
+    [
+        # Eine Liste, die keine ist - sonst heiles JSON.
+        '{"revision": 4, "building": {"floors": [{"rooms": "keine Liste", '
+        '"background": {"image_id": "img_hintergr1"}, '
+        '"furniture": [{"pictures": [{"image": "pic_rahmen01"}]}]}]}}',
+        # Halb geschrieben: kein JSON mehr, die Kennungen stehen aber da.
+        '{"revision": 4, "building": {"floors": [{"background": {"image_id": "img_hintergr1"}, '
+        '"furniture": [{"frame_source": "pic_rahmen01"}], "rooms": [',
+    ],
+)
+def test_die_bilder_des_zur_seite_gelegten_plans_nennt_das_laden_mit(ordner, inhalt):
+    """Der Plan liegt daneben, «für den, der ihn von Hand richten will» -
+    räumte der nächste Start seine Bilder weg, käme er gerichtet mit
+    grauen Rahmen und ohne Hintergrund zurück."""
+    ordner.mkdir()
+    (ordner / "plan-main.json").write_text(inhalt, "utf-8")
+    ablage = a.Ablage(ordner)
+    assert ablage.laden().bilder_beiseite == set()
+    ablage.plan_schreiben(5, haus())
+    geladen = a.Ablage(ordner).laden()
+    assert geladen.bilder_beiseite == {"img_hintergr1", "pic_rahmen01"}
+    assert geladen.vollstaendig is True
+
+
+def test_eine_bildkennung_die_nicht_wie_eine_der_oberflaeche_aussieht_findet_das_laden_im_json(ordner):
+    """Am Hintergrund darf jede gültige Kennung stehen - die findet nur,
+    wer die Datei als Plan liest."""
+    ordner.mkdir()
+    (ordner / "plan-main.unlesbar.json").write_text(
+        '{"revision": 4, "building": {"floors": [{"rooms": 5, '
+        '"background": {"image_id": "eigenes.bild"}}]}}',
+        "utf-8",
+    )
+    assert a.Ablage(ordner).laden().bilder_beiseite == {"eigenes.bild"}
+
+
+def test_laesst_sich_der_zur_seite_gelegte_plan_nicht_lesen_wird_nicht_aufgeraeumt(
+    ablage, ordner, monkeypatch, caplog
+):
+    """Welche Bilder er braucht, weiss dann niemand - das Haus selbst läuft
+    aber weiter, es ist ja nur die Fassung daneben."""
+    ablage.plan_schreiben(5, haus())
+    (ordner / "plan-main.unlesbar.json").write_text('{"building": "img_hintergr1"}', "utf-8")
+    sperren(monkeypatch, ordner / "plan-main.unlesbar.json")
+    with caplog.at_level(logging.WARNING):
+        geladen = a.Ablage(ordner).laden()
+    assert (geladen.revision, geladen.building) == (5, haus())
+    assert geladen.vollstaendig is False
+    assert any("haus3d ereignis=beiseite_unlesbar" in z.getMessage() for z in caplog.records)
+
+
+def test_der_rest_eines_abgebrochenen_schreibens_neben_plan_und_punkten_ist_nach_dem_start_weg(
+    ablage, ordner
+):
+    """Stirbt der Hub zwischen Zwischendatei und Umbenennen (Stromausfall,
+    kill -9), erlebt das Schreiben seine eigene Ausnahme nicht mehr, und
+    «plan-main.json<zufall>.tmp» bleibt liegen. Im Ordner der Bilder geht
+    so etwas nach einem Tag mit - hier nähme es nie jemand weg, und es läge
+    in jeder Sicherung."""
+    ablage.plan_schreiben(1, haus())
+    ablage.punkt_schreiben(punkt("aaaaaaaaaaaa", 100.0))
+    ablage.kennungen_schreiben({"demo.x": "light.demo_x"}, {})
+    (ordner / "plan-main.unlesbar.json").write_text('{"revision": 0}', "utf-8")
+    reste = [
+        ordner / "plan-main.jsonabc.tmp",
+        ordner / "kennungen.json_q1.tmp",
+        ordner / "verlauf" / "aaaaaaaaaaaa.jsonxyz.tmp",
+        # So nennt das Zurückspielen einer Sicherung seine Zwischendatei.
+        ordner / "plan-main.json.tmp",
+    ]
+    for rest in reste:
+        rest.write_text('{"revision": 2, "building": {"floo', "utf-8")
+    neu = a.Ablage(ordner)
+    geladen = neu.laden()
+    assert neu.reste_wegraeumen() == len(reste)
+    assert not any(rest.exists() for rest in reste)
+    assert sorted(str(d.relative_to(ordner)) for d in ordner.rglob("*") if d.is_file()) == [
+        "kennungen.json", "plan-main.json", "plan-main.unlesbar.json", "verlauf/aaaaaaaaaaaa.json",
+    ]
+    assert (geladen.revision, [q.id for q in geladen.verlauf]) == (1, ["aaaaaaaaaaaa"])
+    # Ein zweites Mal ist nichts mehr da.
+    assert neu.reste_wegraeumen() == 0
+
+
+def test_was_keine_zwischendatei_ist_bleibt_beim_wegraeumen_der_reste_liegen(ablage, ordner):
+    ablage.plan_schreiben(1, haus())
+    ablage.bild_schreiben("img_a", BILD)
+    bleibt = [
+        ordner / "notiz.tmp",
+        ordner / "plan-main.json.alt",
+        ordner / "verlauf" / "liesmich.txt",
+        # Im Ordner der Bilder gilt weiter die Frist von einem Tag.
+        ordner / "bilder" / "img_b.jsonx7k2.tmp",
+    ]
+    (ordner / "verlauf").mkdir()
+    for datei in bleibt:
+        datei.write_text("x", "utf-8")
+    (ordner / "ordner.json.tmp").mkdir()
+    assert ablage.reste_wegraeumen() == 0
+    assert all(datei.exists() for datei in bleibt)
+    assert (ordner / "ordner.json.tmp").is_dir()
+
+
+def test_reste_wegraeumen_ohne_ordner_ist_nichts(tmp_path):
+    assert a.Ablage(tmp_path / "gibtesnicht").reste_wegraeumen() == 0
+    assert a.Ablage(None).reste_wegraeumen() == 0
 
 
 def test_aufraeumen_ohne_ordner_ist_nichts(ablage):

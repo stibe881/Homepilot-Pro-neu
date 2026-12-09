@@ -116,15 +116,50 @@ class Geladen:
     #: Plan, der sich nicht lesen liess, liest auch niemand, welche Bilder
     #: er braucht.
     vollstaendig: bool = True
+    #: Welche Bilder der Plan nennt, der zur Seite gelegt wurde
+    #: (``plan-main.unlesbar.json``). Sie bleiben liegen, solange er da
+    #: liegt: Wer ihn richtet und zurücklegt, bekäme ihn sonst mit grauen
+    #: Rahmen und ohne Hintergrund.
+    bilder_beiseite: frozenset[str] = frozenset()
     kennbuch: dict[str, str] = field(default_factory=dict)
     raeume_offen: dict[str, str] = field(default_factory=dict)
 
 
 def _lesen(datei: Path) -> Any:
-    """Eine JSON-Datei lesen - ``None``, wenn sie fehlt oder keine ist."""
+    """Eine JSON-Datei lesen - ``None``, wenn sie fehlt oder keine ist.
+
+    Für Punkte und Bilder: Dort ist «lässt sich nicht lesen» dasselbe wie
+    «gibt es nicht» - der Punkt fehlt in der Liste, das Bild ist grau, und
+    überschrieben wird dadurch nichts.
+    """
     try:
         return json.loads(datei.read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError):
+        return None
+
+
+def _lesen_streng(datei: Path) -> Any:
+    """Wie ``_lesen``, aber ein Lesefehler ist **kein** «nichts da».
+
+    Für den Plan und das Kennbuch. ``None`` heisst hier nur: Die Datei
+    fehlt, oder ihr Inhalt ist kein JSON. Lässt sie sich dagegen gar nicht
+    erst lesen (``EACCES`` an einer Datei, die jemand mit root in den
+    Ordner kopiert hat, während der Hub als uid 1000 läuft; ``EIO`` einer
+    müden SD-Karte), geht der Fehler hoch, und der Dienst meldet
+    ``not_loaded``. Gälte das als «leer», nähme er die nächste Speicherung
+    an und legte den heilen Plan zur Seite - und aus dem leeren Kennbuch
+    baute der Start ein neues, ohne die vorgemerkten Räume.
+    """
+    try:
+        text = datei.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except ValueError:
+        # Kein UTF-8: Das ist kaputter Inhalt, kein Lesefehler.
+        return None
+    try:
+        return json.loads(text)
+    except (ValueError, RecursionError):
         return None
 
 
@@ -156,6 +191,16 @@ def _schreiben(ziel: Path, inhalt: Any) -> None:
         if temporaer is not None:
             _still_weg(Path(temporaer))
         raise
+
+
+def _ist_zwischendatei(name: str) -> bool:
+    """Heisst so eine Zwischendatei von ``_schreiben``? (rein, testbar)
+
+    ``<ziel>.json<zufall>.tmp`` - und ``<ziel>.json.tmp``, so nennt das
+    Zurückspielen einer Sicherung (core/persistence.py) die seine. Alles
+    andere im Ordner hat jemand mit Absicht hingelegt.
+    """
+    return name.endswith(".tmp") and ".json" in name
 
 
 def _still_weg(datei: Path) -> bool:
@@ -237,6 +282,7 @@ class Ablage:
         """Alles lesen, was da ist - und nichts davon glauben."""
         geladen = Geladen()
         self._plan_laden(geladen)
+        self._beiseite_laden(geladen)
         self._verlauf_laden(geladen)
         self._bilder_zaehlen()
         kennungen = self._kennungen_roh()
@@ -253,7 +299,7 @@ class Ablage:
         else:
             datei = self.folder / _PLAN
             vorhanden = datei.is_file()
-            roh = _lesen(datei) if vorhanden else None
+            roh = _lesen_streng(datei) if vorhanden else None
         if not vorhanden:
             return
         revision = roh.get("revision") if isinstance(roh, dict) else None
@@ -274,6 +320,38 @@ class Ablage:
                 err.message,
                 _PLAN,
             )
+
+    def _beiseite_laden(self, geladen: Geladen) -> None:
+        """Die Bilder des Plans merken, der zur Seite gelegt wurde.
+
+        Der Start danach liest wieder einen heilen Plan und räumt auf -
+        und die Fassung daneben fragte dabei niemand. Gesucht wird im
+        Rohtext (halb geschrieben ist sie kein JSON) und, wenn sie sich
+        doch als JSON lesen lässt, an den Stellen eines Plans.
+        """
+        if self.folder is None:
+            return
+        try:
+            # Was kein UTF-8 ist, wird ersetzt statt abgelehnt: Die
+            # Kennungen sind reines ASCII und stehen auch dann noch da.
+            text = (self.folder / _PLAN_BEISEITE).read_text(encoding="utf-8", errors="replace")
+        except FileNotFoundError:
+            return
+        except OSError as err:
+            # Welche Bilder sie braucht, weiss dann niemand - also bleibt
+            # in diesem Lauf alles liegen. Das Haus selbst hält das nicht
+            # auf: Es ist nur die Fassung daneben.
+            geladen.vollstaendig = False
+            log.warning("haus3d ereignis=beiseite_unlesbar datei=%s fehler=%s", _PLAN_BEISEITE, err)
+            return
+        gefunden = haus3dplan.bild_ids_im_text(text)
+        try:
+            roh = json.loads(text)
+        except (ValueError, RecursionError):
+            roh = None
+        if isinstance(roh, dict):
+            gefunden |= haus3dplan.bild_ids(roh.get("building"))
+        geladen.bilder_beiseite = frozenset(gefunden)
 
     def _verlauf_laden(self, geladen: Geladen) -> None:
         gefunden: list[Punkt] = []
@@ -311,7 +389,7 @@ class Ablage:
     def _kennungen_roh(self) -> Any:
         if self.folder is None:
             return self._kennungen
-        return _lesen(self.folder / _KENNUNGEN)
+        return _lesen_streng(self.folder / _KENNUNGEN)
 
     # ── Plan ───────────────────────────────────────────────────────────
 
@@ -433,6 +511,33 @@ class Ablage:
                 weg += 1
                 if ist_bild:
                     self._bildgroessen.pop(datei.stem, None)
+        return weg
+
+    def reste_wegraeumen(self) -> int:
+        """Zwischendateien wegnehmen, die ein Absturz mitten im Schreiben
+        neben Plan, Kennbuch und Punkten hinterlassen hat. Gibt zurück,
+        wie viele.
+
+        ``_schreiben`` räumt seine Zwischendatei nur weg, wenn es die
+        Ausnahme noch erlebt. Stirbt der Hub zwischen Zwischendatei und
+        Umbenennen (Stromausfall, ``kill -9``), bleibt sie liegen - bis zu
+        vier Megabyte, in jeder täglichen Sicherung und nach dem
+        Zurückspielen wieder da. Im Ordner der Bilder nimmt ``aufraeumen``
+        so etwas nach einem Tag mit; hier nähme es nie jemand weg.
+
+        Ohne Frist, anders als bei den Bildern: Gerufen wird beim Start
+        unter der Sperre des Dienstes, da schreibt niemand - und eine
+        Zwischendatei nennt kein Plan, auf den man warten müsste.
+        """
+        if self.folder is None:
+            return 0
+        weg = 0
+        for ordner_ in (self.folder, self.folder / _VERLAUF):
+            if not ordner_.is_dir():
+                continue
+            for datei in sorted(ordner_.iterdir()):
+                if _ist_zwischendatei(datei.name) and datei.is_file() and _still_weg(datei):
+                    weg += 1
         return weg
 
     # ── Kennbuch ───────────────────────────────────────────────────────

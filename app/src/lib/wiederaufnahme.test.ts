@@ -1,4 +1,4 @@
-import { FRIST_MINUTEN, merkbar, zurueckZu } from './wiederaufnahme';
+import { FRIST_MINUTEN, aufmachen, merkbar, zurueckZu } from './wiederaufnahme';
 
 const JETZT = 1_700_000_000_000;
 const gerade = { section: 'automations', at: JETZT - 60_000 };
@@ -38,6 +38,34 @@ describe('zurueckZu', () => {
     expect(zurueckZu('unfug', JETZT)).toBeNull();
     expect(zurueckZu({ section: 'automations' }, JETZT)).toBeNull();
     expect(zurueckZu({ at: JETZT }, JETZT)).toBeNull();
+  });
+});
+
+describe('aufmachen', () => {
+  it('macht auf der Startseite auf, wenn nichts anderes gesagt ist', () => {
+    expect(aufmachen(null, JETZT)).toBe('start');
+  });
+
+  it('bringt einen zurück, wo man gerade war - auch wenn das Gerät woanders daheim ist', () => {
+    // Punkt 782: «Mit dem 3D-Haus öffnen» macht das 3D-Haus zur Heimat.
+    // Wer mitten in einem Ablauf angerufen wurde, will trotzdem den
+    // Ablauf wiedersehen.
+    expect(aufmachen(gerade, JETZT, { heimat: 'haus3d' })).toBe('automations');
+  });
+
+  it('macht daheim auf, sobald die Frist um ist', () => {
+    const gestern = { section: 'automations', at: JETZT - (FRIST_MINUTEN + 1) * 60_000 };
+    expect(aufmachen(gestern, JETZT, { heimat: 'haus3d' })).toBe('haus3d');
+    expect(aufmachen(gestern, JETZT)).toBe('start');
+  });
+
+  it('macht am Wandtablet immer daheim auf', () => {
+    expect(aufmachen(gerade, JETZT, { tablet: true })).toBe('start');
+    expect(aufmachen(gerade, JETZT, { tablet: true, heimat: 'haus3d' })).toBe('haus3d');
+  });
+
+  it('macht aus einer kaputten Zeile die Heimat, keine Ausnahme', () => {
+    expect(aufmachen('unfug', JETZT, { heimat: 'haus3d' })).toBe('haus3d');
   });
 });
 

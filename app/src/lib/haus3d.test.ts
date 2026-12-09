@@ -3,6 +3,7 @@ import { gruppiere, passt } from './einstellungsgruppen';
 import {
   HAUS_PFAD,
   HAUS_STAND,
+  HAUS_START_AUSGEBLENDET,
   type HausLeitung,
   RAHMEN_MINDESTENS,
   RAHMEN_RAND_UNTEN,
@@ -12,11 +13,18 @@ import {
   hausAusweg,
   hausBereit,
   hausFragen,
+  hausGibtEs,
+  hausHeimat,
+  hausImRahmen,
   hausOrt,
+  hausStartAngebot,
   rahmenFrei,
   rahmenHoehe,
   rahmenWarteSatz,
 } from './haus3d';
+import { RUECKKEHR_NACH, darfZurueck, rueckkehrWechsel } from './rueckkehr';
+import { seitenSuchen } from './seitensuche';
+import { FRIST_MINUTEN, aufmachen } from './wiederaufnahme';
 import { zugangAusFragment } from './zugangslink';
 
 describe('wo das 3D-Haus steht (Punkt 782)', () => {
@@ -96,7 +104,231 @@ describe('wer im 3D-Haus steht, das es für ihn nicht gibt (Punkt 782)', () => {
   });
 });
 
+describe('«3D-Haus anzeigen» - wer das Haus für sich ausblendet (Punkt 782)', () => {
+  it('nimmt den Reiter weg, wo die Leiste steht', () => {
+    expect(hausOrt({ gast: false, kindPanel: false, leiste: true, ausgeblendet: true })).toBeNull();
+  });
+
+  it('nimmt auch am Telefon den Punkt unter «Haus bedienen» weg', () => {
+    // Dort ist das Haus kein Reiter, sondern ein Punkt in den
+    // Einstellungen - ausgeblendet heisst auch dort: weg.
+    expect(hausOrt({ gast: false, kindPanel: false, leiste: false, ausgeblendet: true })).toBeNull();
+  });
+
+  it('lässt alles, wie es war, solange niemand den Schalter anfasst', () => {
+    // Die Vorgabe ist sichtbar: Fehlt der Wert beim Hub, oder steht er
+    // ausdrücklich auf «nicht ausgeblendet», ist das Haus da.
+    expect(hausOrt({ gast: false, kindPanel: false, leiste: true })).toBe('reiter');
+    expect(hausOrt({ gast: false, kindPanel: false, leiste: true, ausgeblendet: false })).toBe('reiter');
+    expect(hausOrt({ gast: false, kindPanel: false, leiste: false, ausgeblendet: false })).toBe('punkt');
+  });
+
+  it('schickt auf die Startseite, wer gerade im Haus steht', () => {
+    // Am zweiten Gerät derselben Person: Dort steht sie vielleicht noch
+    // im Haus, wenn die Einstellung vom Hub kommt.
+    const ort = hausOrt({ gast: false, kindPanel: false, leiste: true, ausgeblendet: true });
+    expect(hausAusweg('haus3d', ort, false)).toBe('start');
+  });
+
+  it('bietet den Schalter weiter an, auch wenn das Haus ausgeblendet ist - sonst käme es nie zurück', () => {
+    // Der Schalter hängt daran, ob es das Haus für die Person GIBT, nicht
+    // daran, ob sie es gerade sieht.
+    expect(hausGibtEs({ gast: false, kindPanel: false })).toBe(true);
+  });
+
+  it('bietet den Schalter nicht an, wo es das Haus ohnehin nicht gibt', () => {
+    expect(hausGibtEs({ gast: true, kindPanel: false })).toBe(false);
+    expect(hausGibtEs({ gast: false, kindPanel: true })).toBe(false);
+  });
+
+  it('bleibt in den Einstellungen unter «3D» und «3D-Haus» auffindbar, wenn der Punkt selbst weg ist', () => {
+    // Wer das Haus ausgeblendet hat, sucht den Schalter, der es
+    // zurückholt - und der steht im Konto.
+    const konto = { key: 'account', label: 'Konto', detail: 'Profil, Passwort, Ansicht' };
+    expect(passt(konto, '3D')).toBe(true);
+    expect(passt(konto, '3D-Haus')).toBe(true);
+    expect(passt(konto, '3d haus')).toBe(true);
+    expect(passt(konto, 'reiter')).toBe(true);
+    // Und in der Suche über das ganze Haus ebenso.
+    expect(seitenSuchen('3d').map((treffer) => treffer.section)).toContain('account');
+    expect(seitenSuchen('3d-haus').map((treffer) => treffer.section)).toContain('account');
+  });
+});
+
+describe('wo das 3D-Haus in der App selbst steht (Punkt 782)', () => {
+  const HUB = 'http://hub.local:8123';
+
+  it('steht im Browser im Rahmen, wenn die Seite vom Hub kommt', () => {
+    expect(hausImRahmen('web', HUB, HUB)).toBe(true);
+  });
+
+  it('steht auf iPhone und iPad nie in der App - dort öffnet die Karte den Browser', () => {
+    expect(hausImRahmen('ios', HUB, HUB)).toBe(false);
+    expect(hausImRahmen('ios', HUB, null)).toBe(false);
+    expect(hausImRahmen('android', HUB, HUB)).toBe(false);
+  });
+
+  it('steht auch im Browser nicht im Rahmen, wenn die Seite von woanders kommt', () => {
+    // Entwicklungsserver, oder eine zweite Adresse für denselben Hub:
+    // Dort steht ebenfalls nur eine Karte mit einem Knopf.
+    expect(hausImRahmen('web', HUB, 'http://localhost:8081')).toBe(false);
+    expect(hausImRahmen('web', HUB, null)).toBe(false);
+  });
+});
+
+describe('«Mit dem 3D-Haus öffnen» - wo dieses Gerät daheim ist (Punkt 782)', () => {
+  const reiter = hausOrt({ gast: false, kindPanel: false, leiste: true });
+  const lage = { hausStart: true, imRahmen: true, ort: reiter, kindPanel: false };
+
+  it('ist ohne den Schalter die Startseite, wie immer', () => {
+    expect(hausHeimat({ ...lage, hausStart: false })).toBe('start');
+  });
+
+  it('ist mit dem Schalter das 3D-Haus', () => {
+    expect(hausHeimat(lage)).toBe('haus3d');
+  });
+
+  it('ist das 3D-Haus auch im schmalen Fenster, wo es ein Punkt der Einstellungen ist', () => {
+    const punkt = hausOrt({ gast: false, kindPanel: false, leiste: false });
+    expect(hausHeimat({ ...lage, ort: punkt })).toBe('haus3d');
+  });
+
+  it('bleibt im Kindermodus die Familie - auch wenn der Schalter noch von früher an ist', () => {
+    const ort = hausOrt({ gast: false, kindPanel: true, leiste: true });
+    expect(hausHeimat({ ...lage, ort, kindPanel: true })).toBe('family');
+    expect(hausHeimat({ ...lage, hausStart: false, ort, kindPanel: true })).toBe('family');
+  });
+
+  it('bleibt für einen Gast die Startseite - der Schalter gehört dem Gerät, das Haus der Person', () => {
+    const ort = hausOrt({ gast: true, kindPanel: false, leiste: true });
+    expect(hausHeimat({ ...lage, ort })).toBe('start');
+  });
+
+  it('bleibt auf iPhone und iPad die Startseite - ein gespeicherter Wert wirkt dort nicht', () => {
+    // Die Einstellungen eines Geräts können aus einem Einladungslink
+    // oder einer Sicherung stammen: Der Wert steht dann da, aber das
+    // Haus steht nicht in der App.
+    expect(hausHeimat({ ...lage, imRahmen: hausImRahmen('ios', 'http://hub', 'http://hub') })).toBe('start');
+  });
+
+  it('ausgeblendet schlägt «Mit dem 3D-Haus öffnen»', () => {
+    const ort = hausOrt({ gast: false, kindPanel: false, leiste: true, ausgeblendet: true });
+    expect(hausHeimat({ ...lage, ort })).toBe('start');
+  });
+
+  it('weicht aus dem Haus nie ins Haus aus', () => {
+    // Ausweichen heisst: Das Haus gibt es für diese Person nicht. Dann
+    // ist es auch an einem Gerät mit dem Schalter nicht die Heimat -
+    // sonst drehte sich die App im Kreis.
+    for (const kindPanel of [false, true]) {
+      expect(hausAusweg('haus3d', null, kindPanel)).not.toBe('haus3d');
+      expect(hausAusweg('haus3d', null, kindPanel)).toBe(
+        hausHeimat({ ...lage, ort: null, kindPanel })
+      );
+    }
+  });
+
+  describe('beim Öffnen', () => {
+    const JETZT = 1_700_000_000_000;
+
+    it('macht im 3D-Haus auf, wenn niemand gerade woanders war', () => {
+      expect(aufmachen(null, JETZT, { heimat: hausHeimat(lage) })).toBe('haus3d');
+      const gestern = { section: 'light', at: JETZT - (FRIST_MINUTEN + 1) * 60_000 };
+      expect(aufmachen(gestern, JETZT, { heimat: hausHeimat(lage) })).toBe('haus3d');
+    });
+
+    it('bringt zurück, wer vor wenigen Minuten woanders war - die alte Regel gewinnt', () => {
+      const gerade = { section: 'automations', at: JETZT - 60_000 };
+      expect(aufmachen(gerade, JETZT, { heimat: hausHeimat(lage) })).toBe('automations');
+    });
+
+    it('macht am Wandtablet immer daheim auf, also im 3D-Haus', () => {
+      const gerade = { section: 'automations', at: JETZT - 60_000 };
+      expect(aufmachen(gerade, JETZT, { tablet: true, heimat: hausHeimat(lage) })).toBe('haus3d');
+    });
+
+    it('macht ohne den Schalter auf der Startseite auf, wie bisher', () => {
+      expect(aufmachen(null, JETZT)).toBe('start');
+      expect(aufmachen(null, JETZT, { heimat: hausHeimat({ ...lage, hausStart: false }) })).toBe('start');
+      const gerade = { section: 'automations', at: JETZT - 60_000 };
+      expect(aufmachen(gerade, JETZT)).toBe('automations');
+      expect(aufmachen(gerade, JETZT, { tablet: true })).toBe('start');
+    });
+  });
+
+  describe('bei der Rückkehr des Wandpanels', () => {
+    it('geht nach drei Minuten ohne Berührung ins 3D-Haus statt auf die Startseite', () => {
+      expect(darfZurueck(RUECKKEHR_NACH + 1, 0, false)).toBe(true);
+      expect(rueckkehrWechsel('light', hausHeimat(lage))).toBe('haus3d');
+      expect(rueckkehrWechsel('start', hausHeimat(lage))).toBe('haus3d');
+    });
+
+    it('lässt den Abschnitt stehen, wenn das Panel schon im 3D-Haus steht - der Rahmen lädt nicht neu', () => {
+      // Die Rückkehr schlägt alle dreissig Sekunden wieder. Jeder
+      // Wechsel hängte den Rahmen aus und lüde das Haus von vorn.
+      expect(rueckkehrWechsel('haus3d', hausHeimat(lage))).toBeNull();
+    });
+
+    it('geht ohne den Schalter auf die Startseite, wie bisher', () => {
+      const heimat = hausHeimat({ ...lage, hausStart: false });
+      expect(rueckkehrWechsel('light', heimat)).toBe('start');
+      expect(rueckkehrWechsel('haus3d', heimat)).toBe('start');
+      expect(rueckkehrWechsel('start', heimat)).toBeNull();
+    });
+
+    it('geht im Kindermodus weiterhin zur Familie', () => {
+      const ort = hausOrt({ gast: false, kindPanel: true, leiste: true });
+      const heimat = hausHeimat({ ...lage, ort, kindPanel: true });
+      expect(rueckkehrWechsel('settings', heimat)).toBe('family');
+      expect(rueckkehrWechsel('family', heimat)).toBeNull();
+    });
+  });
+
+  describe('der Schalter in den Einstellungen', () => {
+    const frage = { imRahmen: true, gast: false, kindPanel: false, ausgeblendet: false };
+
+    it('steht zur Wahl, wo das Haus im Rahmen steht', () => {
+      expect(hausStartAngebot(frage)).toBe('frei');
+    });
+
+    it('wird auf iPhone und iPad nicht angeboten', () => {
+      expect(hausStartAngebot({ ...frage, imRahmen: false })).toBeNull();
+    });
+
+    it('wird Gästen und im Kindermodus nicht angeboten', () => {
+      expect(hausStartAngebot({ ...frage, gast: true })).toBeNull();
+      expect(hausStartAngebot({ ...frage, kindPanel: true })).toBeNull();
+    });
+
+    it('steht ausgegraut da, wenn das Haus ausgeblendet ist - und sagt, wo es wieder aufgeht', () => {
+      expect(hausStartAngebot({ ...frage, ausgeblendet: true })).toBe('ausgeblendet');
+      expect(HAUS_START_AUSGEBLENDET).toContain('ausgeblendet');
+      expect(HAUS_START_AUSGEBLENDET).toContain('«3D-Haus anzeigen»');
+      // Schweizer Schreibung, wie überall, wo der Benutzer liest.
+      expect(HAUS_START_AUSGEBLENDET).not.toContain('ß');
+    });
+
+    it('wird ausgeblendet nicht angeboten, wo es ohnehin nicht stünde', () => {
+      expect(hausStartAngebot({ ...frage, imRahmen: false, ausgeblendet: true })).toBeNull();
+      expect(hausStartAngebot({ ...frage, gast: true, ausgeblendet: true })).toBeNull();
+    });
+  });
+});
+
 describe('ab wann der Rahmen um das 3D-Haus steht (Punkt 782)', () => {
+  it('wartet auch mit stehender Leitung, bis die persönlichen Einstellungen da sind', () => {
+    // Ein Gerät mit «Mit dem 3D-Haus öffnen» macht im Haus auf, bevor es
+    // weiss, ob die Person es ausgeblendet hat. Der Rahmen lüde sonst die
+    // ganze Seite für jemanden, der gleich zur Startseite wechselt.
+    expect(rahmenFrei(false, 'connected', false)).toBe(false);
+    expect(rahmenFrei(false, 'connected', true)).toBe(true);
+  });
+
+  it('bleibt stehen, wenn er einmal stand - auch falls die Einstellungen neu geholt werden', () => {
+    expect(rahmenFrei(true, 'connected', false)).toBe(true);
+    expect(rahmenFrei(true, 'disconnected', false)).toBe(true);
+  });
+
   it('steht nicht, solange die Leitung der App noch aufgebaut wird - bis dahin gilt die Person von vorhin', () => {
     // Der Fall aus der Probe: Der Besitzer war im 3D-Haus, danach meldet
     // sich ein Gast an. Beim Start zeigt die App den Besitzer aus dem

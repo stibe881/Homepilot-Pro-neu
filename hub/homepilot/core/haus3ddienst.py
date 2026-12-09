@@ -171,10 +171,20 @@ class Haus3dDienst:
         melden: int | None = None
         async with self._sperre:
             geladen = await self._laden()
+            # Was ein Absturz mitten im Schreiben liegen liess. Auch wenn
+            # sich nicht alles lesen liess: Eine Zwischendatei nennt
+            # niemand, und sie läge sonst in jeder Sicherung.
+            reste = await asyncio.to_thread(self._ablage.reste_wegraeumen)
+            if reste:
+                log.info("haus3d ereignis=reste_aufgeraeumt anzahl=%d", reste)
             if geladen.vollstaendig:
                 behalten = haus3dplan.bild_ids(self._building)
                 for punkt in self._verlauf:
                     behalten |= punkt.bilder
+                # Auch was der zur Seite gelegte Plan nennt: Er liegt da,
+                # damit ihn jemand richten kann - und käme sonst ohne
+                # seine Bilder zurück.
+                behalten |= geladen.bilder_beiseite
                 entfernt = await asyncio.to_thread(self._ablage.aufraeumen, behalten, self.uhr())
                 if entfernt:
                     log.info("haus3d ereignis=bilder_aufgeraeumt anzahl=%d", entfernt)

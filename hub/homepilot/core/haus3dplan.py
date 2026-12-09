@@ -294,6 +294,18 @@ def bild_ids(building: Any) -> set[str]:
     return {name for name in gefunden if BILD_ID.fullmatch(name)}
 
 
+def bild_ids_im_text(text: str) -> set[str]:
+    """Jede Bildkennung der Oberfläche, die irgendwo in einem Rohtext steht (rein, testbar).
+
+    Für den Plan, der zur Seite gelegt wurde, weil ihn niemand lesen
+    konnte: Halb geschrieben ist er kein JSON mehr, ``bild_ids`` fände in
+    ihm nichts - die Kennungen stehen aber lesbar da. Gefunden wird nur,
+    was die Oberfläche selbst vergibt (``img_…``, ``pic_…``); das genügt,
+    denn von dort kommen die Bilder.
+    """
+    return set(_BILDNAME.findall(text))
+
+
 def bild_id_gueltig(image_id: Any) -> TypeGuard[str]:
     """Taugt das als Kennung eines Bildes - und damit als Dateiname? (rein, testbar)"""
     return isinstance(image_id, str) and BILD_ID.fullmatch(image_id) is not None

@@ -96,6 +96,65 @@ describe('sichtbareBereiche', () => {
       expect(sichtbareBereiche([], [], alle)).toEqual(alle);
     });
 
+    describe('ausgeblendet («3D-Haus anzeigen» aus)', () => {
+      const ausgeblendet = verborgen({
+        gast: false,
+        kindPanel: false,
+        leiste: true,
+        ausgeblendet: true,
+      });
+      const sichtbar = verborgen({ gast: false, kindPanel: false, leiste: true });
+
+      it('steht nicht in der Leiste - auch nicht auf dem breiten Bildschirm', () => {
+        expect(sichtbareBereiche([], ausgeblendet)).not.toContain('haus3d');
+        expect(sichtbareBereiche([], sichtbar)).toContain('haus3d');
+      });
+
+      it('steht nicht in der Liste zum Ordnen der Reiter', () => {
+        // DashboardScreen baut die Liste für «Reihenfolge der Reiter» aus
+        // derselben Funktion - was hier fehlt, lässt sich dort auch nicht
+        // ziehen.
+        const eigene = ['haus3d', 'start', 'home', 'light', 'covers', 'cameras', 'family', 'beamer', 'settings'];
+        expect(sichtbareBereiche([], ausgeblendet, eigene)).toEqual([
+          'start',
+          'home',
+          'light',
+          'covers',
+          'cameras',
+          'family',
+          'beamer',
+          'settings',
+        ]);
+      });
+
+      it('kommt beim Wieder-Einblenden an seine alte Stelle in der eigenen Reihenfolge zurück', () => {
+        // Die gespeicherte Reihenfolge behält «haus3d», solange es
+        // ausgeblendet ist - sie wird dabei nur übergangen.
+        const eigene = ['start', 'haus3d', 'home', 'light', 'covers', 'cameras', 'family', 'beamer', 'settings'];
+        expect(sichtbareBereiche([], ausgeblendet, eigene)).not.toContain('haus3d');
+        expect(sichtbareBereiche([], sichtbar, eigene)).toEqual(eigene);
+      });
+
+      it('rückt vor die Einstellungen, wenn dazwischen ohne das Haus neu geordnet wurde', () => {
+        // Wer die Reiter ordnet, während das Haus ausgeblendet ist,
+        // speichert eine Reihenfolge ohne «haus3d». Blendet er es wieder
+        // ein, ist es ein Reiter wie jeder neue: vor dem Zahnrad, nicht
+        // dahinter - und nichts anderes verrutscht.
+        const ohneHaus = ['light', 'start', 'home', 'covers', 'cameras', 'family', 'beamer', 'settings'];
+        expect(sichtbareBereiche([], sichtbar, ohneHaus)).toEqual([
+          'light',
+          'start',
+          'home',
+          'covers',
+          'cameras',
+          'family',
+          'beamer',
+          'haus3d',
+          'settings',
+        ]);
+      });
+    });
+
     it('reiht mehrere neue Reiter in ihrer festen Abfolge vor die Einstellungen', () => {
       // Die erste Kamera kommt nach dem Ordnen dazu, und das 3D-Haus auch.
       expect(sichtbareBereiche([], [], ['start', 'home', 'settings'])).toEqual([

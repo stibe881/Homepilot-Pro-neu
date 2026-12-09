@@ -126,7 +126,12 @@ const STICHWORTE: Record<string, readonly string[]> = {
   // «sitzung», «abmelden», «geräte»: Seit Punkt 244 wohnen der
   // Passwort-Wechsel und «Meine Geräte» im Konto - wer sein verlorenes
   // Telefon hinauswerfen will, tippt eines dieser Wörter, nicht «Konto».
-  account: ['push', 'benachrichtigung', 'mitteilung', 'profil', 'darstellung', 'design', 'farbe', 'symbol', 'sperre', 'passwort', 'sitzung', 'sitzungen', 'abmelden', 'geräte', 'reihenfolge', 'sortierung', 'kacheln', 'tageszeit', 'wandpanel', 'grundriss'],
+  // «3d-haus» und «reiter» (Punkt 782): Im Konto stehen «3D-Haus
+  // anzeigen» und «Mit dem 3D-Haus öffnen». Wer das Haus ausgeblendet
+  // hat, findet unter «3D» sonst gar nichts mehr - der Punkt «3D-Haus»
+  // ist dann ja weg -, und gerade er sucht den Schalter, der es
+  // zurückholt.
+  account: ['push', 'benachrichtigung', 'mitteilung', 'profil', 'darstellung', 'design', 'farbe', 'symbol', 'sperre', 'passwort', 'sitzung', 'sitzungen', 'abmelden', 'geräte', 'reihenfolge', 'sortierung', 'kacheln', 'tageszeit', 'wandpanel', 'grundriss', '3d-haus', 'reiter'],
   connection: ['token', 'hub', 'adresse', 'server', 'url', 'anmelden', 'kalender', 'spotify', 'google', 'mail', 'dienst', 'dienste'],
   automations: ['szene', 'szenen', 'automation', 'regel', 'zeitplan'],
   besuch: ['wlan', 'gast', 'gäste', 'babysitter', 'qr'],

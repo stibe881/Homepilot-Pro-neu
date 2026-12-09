@@ -9,8 +9,14 @@ doppelt.
 from fastapi.testclient import TestClient
 
 from homepilot.api import create_app
+from homepilot.core.entity import Entity, EntityKind
 from homepilot.core.hub import Hub
-from homepilot.integrations.group import combined_state, merged_commands, slug
+from homepilot.integrations.group import (
+    combined_state,
+    merged_commands,
+    never_switched,
+    slug,
+)
 
 from .conftest import make_config
 
@@ -468,3 +474,226 @@ def test_ein_schalter_bekommt_keine_farbe_angedichtet():
     """`is_light` ist falsch - dann gibt es nichts einzufärben."""
     members = [FakeMember({"state": "on", "color": "#ff0000"})]
     assert "color" not in combined_state(members, False)
+
+
+# ── Schloss und Alarmanlage ─────────────────────────────────────────────
+
+
+def _hub_mit_anlage_in_der_leuchte():
+    """Eine Leuchte, in der die Alarmanlage und ein Schloss stecken - so,
+    wie sie nur aus der config.yaml kommt: Die App bietet beides gar
+    nicht an, und die Route nimmt beides nicht."""
+    return Hub(
+        make_config(
+            token="geheim",
+            users=[
+                {"name": "Stefan", "role": "besitzer", "token": "t-stefan"},
+                {"name": "Maja", "role": "kind", "token": "t-maja"},
+            ],
+            integrations=[
+                {"integration": "demo"},
+                {
+                    "integration": "group",
+                    "groups": [
+                        {
+                            "id": "gehen",
+                            "name": "Gehen",
+                            "kind": "switch",
+                            "members": ["demo.switch_coffee", "alarm.anlage", "nuki.tuer"],
+                            "hide_members": False,
+                        }
+                    ],
+                },
+            ],
+        )
+    )
+
+
+def _umgestelltes_schloss() -> Entity:
+    """Ein Schloss, das jemand zum Schalter umgestellt hat und das (anders
+    als die echten) Ein und Aus führt - der Fall, in dem nur noch
+    ``native_kind`` sagt, was es ist."""
+    return Entity(
+        id="nuki.tuer",
+        kind=EntityKind.SWITCH,
+        native_kind=EntityKind.LOCK,
+        name="Haustür",
+        integration="nuki",
+        state={"state": "locked"},
+        commands=["lock", "unlock", "turn_on", "turn_off", "toggle"],
+    )
+
+
+def test_schloss_und_alarmanlage_zaehlen_nie_als_schaltbares_mitglied():
+    """Beide Felder zählen, wie bei der Sperre des 3D-Hauses: Was als
+    Schloss gemeldet ist, bleibt eines, egal was heute an der Kachel
+    steht. Eine Lampe und eine Steckdose schaltet die Leuchte weiter."""
+    schloss = Entity(id="nuki.tuer", kind=EntityKind.LOCK, name="Haustür", integration="nuki")
+    anlage = Entity(id="alarm.anlage", kind=EntityKind.ALARM, name="Alarmanlage", integration="alarm")
+    assert never_switched(schloss) and never_switched(anlage)
+    assert never_switched(_umgestelltes_schloss())
+    lampe = Entity(id="hue.spot_1", kind=EntityKind.LIGHT, name="Spot 1", integration="hue")
+    dose = Entity(
+        id="demo.switch_coffee",
+        kind=EntityKind.SWITCH,
+        native_kind=EntityKind.SWITCH,
+        name="Kaffeemaschine",
+        integration="demo",
+    )
+    assert not never_switched(lampe) and not never_switched(dose)
+
+
+def test_eine_leuchte_schaltet_schloss_und_alarmanlage_nicht_mit(caplog):
+    """Die Anlage führt «ein, aus, umschalten» mit Absicht - für den Knopf
+    auf der Startseite. Als Mitglied einer Leuchte ging sie damit bei
+    jedem «Leuchte aus» unscharf: für ein Kind an der Sperre der
+    Befehlsroute vorbei (Punkt 497), im 3D-Haus an der Zusage «Schlösser
+    und Alarmanlage nie» (Punkt 782). Die Kaffeemaschine daneben schaltet
+    weiter - ein übersprungenes Mitglied ist kein Fehler der Leuchte."""
+    hub = _hub_mit_anlage_in_der_leuchte()
+    with TestClient(create_app(hub)) as client:
+        stefan = {"Authorization": "Bearer t-stefan"}
+        maja = {"Authorization": "Bearer t-maja"}
+        client.portal.call(hub.registry.add, _umgestelltes_schloss())
+
+        gesendet: list[tuple[str, str]] = []
+        echt = hub.integrations.dispatch_command
+
+        async def spion(entity_id, command, data=None):
+            gesendet.append((entity_id, command))
+            return await echt(entity_id, command, data)
+
+        hub.integrations.dispatch_command = spion
+
+        def befehl(kennung: str, command: str, kopf: dict, data: dict | None = None) -> int:
+            return client.post(
+                f"/api/entities/{kennung}/command",
+                json={"command": command, "data": data or {}},
+                headers=kopf,
+            ).status_code
+
+        def anlage() -> tuple[str, str | None]:
+            zustand = hub.registry.get("alarm.anlage").state
+            return zustand["state"], zustand["mode"]
+
+        def kaffee() -> str:
+            return hub.registry.get("demo.switch_coffee").state["state"]
+
+        # Scharf, und die Kaffeemaschine läuft.
+        assert befehl("alarm.anlage", "arm_night", stefan, {"force": True}) == 200
+        assert befehl("demo.switch_coffee", "turn_on", stefan) == 200
+        scharf = anlage()
+        assert scharf[0] != "unscharf" and scharf[1] == "nacht"
+        gesendet.clear()
+
+        # «Aus» als Besitzer, dann «umschalten» zweimal als Kind: einmal
+        # ein, einmal aus. Vorher hiess das: unscharf, scharf «ausser
+        # Haus», wieder unscharf.
+        with caplog.at_level("WARNING", logger="homepilot.integrations.group"):
+            assert befehl("group.gehen", "turn_off", stefan) == 200
+        assert kaffee() == "off" and anlage() == scharf
+        assert befehl("group.gehen", "toggle", maja) == 200
+        assert kaffee() == "on" and anlage() == scharf
+        assert befehl("group.gehen", "toggle", maja) == 200
+        assert kaffee() == "off" and anlage() == scharf
+        assert {ziel for ziel, _ in gesendet} == {"group.gehen", "demo.switch_coffee"}
+        assert hub.registry.get("nuki.tuer").state["state"] == "locked"
+        # Wer sich über den stummen Schalter wundert, findet es im Log.
+        zeilen = [zeile.getMessage() for zeile in caplog.records]
+        assert any("alarm.anlage" in zeile and "group.gehen" in zeile for zeile in zeilen)
+
+        # Der direkte Weg zur Anlage bleibt: Die Kachel entschärft.
+        assert befehl("alarm.anlage", "turn_off", stefan) == 200
+        assert anlage()[0] == "unscharf"
+        gesendet.clear()
+        # Und aus «unscharf» stellt die Leuchte auch nicht scharf.
+        assert befehl("group.gehen", "turn_on", stefan) == 200
+        assert kaffee() == "on" and anlage()[0] == "unscharf"
+        assert gesendet == [("group.gehen", "turn_on"), ("demo.switch_coffee", "turn_on")]
+
+
+def test_schloss_und_alarmanlage_nimmt_die_route_nicht_als_mitglied_an():
+    """Der Besitzer soll es beim Anlegen erfahren, statt sich später über
+    einen Schalter zu wundern, der die Anlage stumm auslässt."""
+    hub = _hub()
+    with TestClient(create_app(hub)) as client:
+        headers = {"Authorization": "Bearer t-stefan"}
+        client.portal.call(hub.registry.add, _umgestelltes_schloss())
+        for heikel in ("alarm.anlage", "nuki.tuer"):
+            abgelehnt = client.post(
+                "/api/lightgroups",
+                json={"name": "Abend", "members": ["demo.light_livingroom", heikel]},
+                headers=headers,
+            )
+            assert abgelehnt.status_code == 400, heikel
+            satz = abgelehnt.json()["detail"]
+            assert "Schloss" in satz and "Alarmanlage" in satz and "ß" not in satz
+        assert client.get("/api/lightgroups", headers=headers).json()["groups"] == []
+        assert hub.registry.get("group.abend") is None
+
+        # Dieselbe Grenze beim Ändern - sonst führte der Umweg hinein.
+        client.post(
+            "/api/lightgroups",
+            json={"name": "Abend", "members": ["demo.light_livingroom", "demo.light_bedroom"]},
+            headers=headers,
+        )
+        hinein = client.put(
+            "/api/lightgroups/abend",
+            json={"name": "Abend", "members": ["demo.light_livingroom", "alarm.anlage"]},
+            headers=headers,
+        )
+        assert hinein.status_code == 400
+        assert client.get("/api/lightgroups", headers=headers).json()["groups"][0]["members"] == [
+            "demo.light_livingroom",
+            "demo.light_bedroom",
+        ]
+
+
+def test_eine_alte_leuchte_mit_der_anlage_laesst_sich_aendern_wenn_die_anlage_dabei_geht():
+    """Eine Leuchte, die die Anlage schon enthält (angelegt, bevor die
+    Route das ablehnte): Sie darf nicht für immer festsitzen. Wer die
+    Anlage herausnimmt, kommt durch - behalten lässt sie sich nicht."""
+    hub = _hub()
+    with TestClient(create_app(hub)) as client:
+        headers = {"Authorization": "Bearer t-stefan"}
+        hub.data.set(
+            "light_groups",
+            [
+                {
+                    "id": "gehen",
+                    "name": "Gehen",
+                    "members": ["demo.switch_coffee", "alarm.anlage"],
+                    "kind": "switch",
+                    "hide_members": False,
+                }
+            ],
+        )
+        client.portal.call(hub.integrations.get("group").rebuild)
+        assert hub.registry.get("group.gehen") is not None
+
+        behalten = client.put(
+            "/api/lightgroups/gehen",
+            json={
+                "name": "Gehen neu",
+                "members": ["demo.switch_coffee", "alarm.anlage"],
+                "kind": "switch",
+            },
+            headers=headers,
+        )
+        assert behalten.status_code == 400
+        assert hub.registry.get("group.gehen").name == "Gehen"
+
+        ohne = client.put(
+            "/api/lightgroups/gehen",
+            json={
+                "name": "Gehen",
+                "members": ["demo.switch_coffee", "demo.light_bedroom"],
+                "kind": "switch",
+            },
+            headers=headers,
+        )
+        assert ohne.status_code == 200
+        assert client.get("/api/lightgroups", headers=headers).json()["groups"][0]["members"] == [
+            "demo.switch_coffee",
+            "demo.light_bedroom",
+        ]

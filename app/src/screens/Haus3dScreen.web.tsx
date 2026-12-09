@@ -10,9 +10,9 @@ import {
   HausBereitschaft,
   RAHMEN_MINDESTENS,
   drossel,
-  gleicheHerkunft,
   hausAdresse,
   hausFragen,
+  hausImRahmen,
   rahmenFrei,
   rahmenHoehe,
   rahmenWarteSatz,
@@ -41,6 +41,7 @@ export function Haus3dScreen({
   settings,
   onBeruehrt,
   verbindung,
+  bekannt = true,
 }: {
   settings: HubSettings;
   /** Dem Wandpanel sagen, dass jemand da ist - siehe `Rahmen`. */
@@ -48,9 +49,16 @@ export function Haus3dScreen({
   /** Wie die Leitung der App zum Hub steht - davon hängt ab, ob der
    *  Rahmen schon stehen darf (siehe `Eingerahmt`). */
   verbindung: ConnectionStatus;
+  /** Sind die persönlichen Einstellungen schon vom Hub da? Erst dann
+   *  weiss die App, ob die Person das Haus ausgeblendet hat - und so
+   *  lange wartet der Rahmen (siehe `Eingerahmt`). Ohne Angabe ja. */
+  bekannt?: boolean;
 }) {
   const herkunft = typeof window === 'undefined' ? null : window.location.origin;
-  if (gleicheHerkunft(settings.url, herkunft)) {
+  // Diese Datei gibt es nur im Browser - die Plattform steht damit fest.
+  // Dieselbe Regel entscheidet, ob «Mit dem 3D-Haus öffnen» angeboten
+  // wird (lib/haus3d.ts): Sie soll nicht an zwei Stellen stehen.
+  if (hausImRahmen('web', settings.url, herkunft)) {
     return (
       <Eingerahmt
         // Je Anmeldung von vorn: Wer sich neu anmeldet, wartet wieder
@@ -59,6 +67,7 @@ export function Haus3dScreen({
         key={settings.token}
         token={settings.token}
         verbindung={verbindung}
+        bekannt={bekannt}
         onBeruehrt={onBeruehrt}
       />
     );
@@ -79,16 +88,20 @@ export function Haus3dScreen({
  * holte sich mit dem abgewiesenen Token die Absage der Seite.
  *
  * Die Regel steht in lib/haus3d.ts (`rahmenFrei`): erst mit stehender
- * Leitung, dann bleibend (ein Wackler im WLAN lädt nicht neu, was jemand
- * gerade zeichnet), abgemeldet weg.
+ * Leitung und wenn die persönlichen Einstellungen da sind (wer das Haus
+ * ausgeblendet hat, soll es nicht erst laden und dann verlieren), dann
+ * bleibend (ein Wackler im WLAN lädt nicht neu, was jemand gerade
+ * zeichnet), abgemeldet weg.
  */
 function Eingerahmt({
   token,
   verbindung,
+  bekannt,
   onBeruehrt,
 }: {
   token: string;
   verbindung: ConnectionStatus;
+  bekannt: boolean;
   onBeruehrt?: () => void;
 }) {
   // Gemerkt wird nur, was eben galt. Entschieden wird beim Zeichnen:
@@ -96,7 +109,7 @@ function Eingerahmt({
   // ist im selben Bild weg, in dem das Gerät abgemeldet wird - nicht
   // erst eine Wirkung später.
   const [bisher, setBisher] = useState(false);
-  const frei = rahmenFrei(bisher, verbindung);
+  const frei = rahmenFrei(bisher, verbindung, bekannt);
   useEffect(() => {
     setBisher(frei);
   }, [frei]);

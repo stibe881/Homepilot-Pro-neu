@@ -269,6 +269,14 @@ export interface HubSettings {
    *  sonst käme man am Gerät nie wieder heraus. Leer heisst: normale
    *  App. Wie panel und grundriss eine Eigenschaft dieses Geräts. */
   kindPanel?: string | null;
+  /** «Mit dem 3D-Haus öffnen» (Punkt 782): Dieses Gerät macht im 3D-Haus
+   *  auf statt auf der Startseite, und als Wandpanel kehrt es auch
+   *  dorthin zurück (`hausHeimat` in lib/haus3d.ts). Am Gerät und nicht
+   *  an der Person, aus demselben Grund wie der Grundriss: Das Wandtablet
+   *  im Flur soll das Haus zeigen, das Telefon derselben Person die
+   *  Startseite. Wirkt nur, wo das Haus in der App selbst steht - im
+   *  Browser; auf iPhone und iPad wird es weder angeboten noch gelesen. */
+  hausStart?: boolean;
 }
 
 /** Eine Zustandsänderung für die Liste „Zuletzt passiert“. */

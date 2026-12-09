@@ -20,6 +20,8 @@ import { useOrtung } from '../hooks/useOrtung';
 import { ConnectionStatus } from '../hooks/useHub';
 import { zweiterTipp } from '../lib/bestaetigung';
 import { DICHTEN, type Dichte, lesen as dichteLesen } from '../lib/dichte';
+import { type Geraetestand, einstellungenMit } from '../lib/geraetestand';
+import { HAUS_START_AUSGEBLENDET, type HausStartAngebot } from '../lib/haus3d';
 import { defaultHubUrl } from '../lib/origin';
 import { VERBINDUNGSWORT, verbindungsFarbe } from '../lib/verbindungsstand';
 import { PAUSEN, ortungsHinweis, pauseBis, pausiert } from '../lib/ortung';
@@ -106,6 +108,28 @@ interface Props {
    */
   reiter?: { id: string; name: string }[];
   onReiterOrder?: (ids: string[]) => void;
+  /**
+   * «3D-Haus anzeigen» (Punkt 782): ob die Person den Reiter mit dem
+   * Würfel sieht.
+   *
+   * Wert und Rückruf kommen von aussen wie die Reihenfolge der Reiter
+   * darüber - der Wert liegt je Person beim Hub (hooks/usePrefs.ts,
+   * `haus3dAus`). Ohne Rückruf bleibt die Zeile weg: bei der
+   * Ersteinrichtung, und für wen es das Haus ohnehin nicht gibt (Gast,
+   * Kindermodus - `hausGibtEs` in lib/haus3d.ts). Sie hängt bewusst
+   * **nicht** daran, ob das Haus gerade zu sehen ist: Sonst verschwände
+   * der Schalter mit dem Reiter, und man bekäme ihn nie zurück.
+   */
+  haus3dZeigen?: boolean;
+  onHaus3dZeigen?: (an: boolean) => void;
+  /**
+   * Ob «Mit dem 3D-Haus öffnen» an diesem Gerät zur Wahl steht - frei,
+   * ausgegraut oder gar nicht (`hausStartAngebot` in lib/haus3d.ts).
+   * Entschieden wird draussen, weil es an der Person hängt und am Ort
+   * der Seite, die dieser Bildschirm beide nicht kennt. Ohne Angabe
+   * bleibt der Schalter weg.
+   */
+  hausStartWahl?: HausStartAngebot;
   /** Woran die App gerade ist – für die Ampel in der Hub-Karte. Ohne
    *  Angabe «verbunden»: Wer diese Seite sieht, hat den Hub erreicht. */
   stand?: ConnectionStatus;
@@ -126,6 +150,9 @@ export function SettingsScreen({
   onRaumNutzung,
   reiter = [],
   onReiterOrder,
+  haus3dZeigen = true,
+  onHaus3dZeigen,
+  hausStartWahl = null,
   stand = 'connected',
   sicherheit,
   geraet,
@@ -210,6 +237,14 @@ export function SettingsScreen({
     setGrundriss(an);
     if (initial) onSave({ ...initial, grundriss: an });
   };
+  // «Mit dem 3D-Haus öffnen» (Punkt 782): wie der Grundriss eine
+  // Eigenschaft dieses Geräts, und wie er sofort gespeichert - mit den
+  // abgelegten Einstellungen, nicht mit dem Formular daneben.
+  const [hausStart, setHausStart] = useState(!!initial?.hausStart);
+  const hausStartWaehlen = (an: boolean) => {
+    setHausStart(an);
+    if (initial) onSave({ ...initial, hausStart: an });
+  };
   const [panel, setPanel] = useState(!!initial?.panel);
   // Kindermodus: Das Panel im Kinderzimmer zeigt nur die Kinderseite
   // dieses einen Kindes. Die Namen kommen aus den Familienmitgliedern -
@@ -286,6 +321,12 @@ export function SettingsScreen({
   // Dasselbe für Adresse und Token auf der Verbindungen-Seite.
   const [zugangOffen, setZugangOffen] = useState(false);
 
+  // Was dieser Bildschirm über das Gerät hält - an einer Stelle, damit
+  // die drei Wege unten (Speichern, Abmelden, QR-Code) dasselbe
+  // mitnehmen. Jeder zählte seine Felder früher selbst auf, und jeder
+  // vergass ein anderes (lib/geraetestand.ts).
+  const geraetestand: Geraetestand = { theme, panel, appSymbol, grundriss, hausStart };
+
   /** Speichern - und wenn der Name neu ist, zuerst den Hub-Benutzer
    *  umbenennen. Erst wenn das gelungen ist, wird lokal gespeichert:
    *  Ein Gerät, das «Stefano» grüsst, während der Hub «Stefan» führt,
@@ -326,24 +367,21 @@ export function SettingsScreen({
       setUmbenennen(false);
     }
     setNameFehler(null);
-    onSave({
-      url: url.trim().replace(/\/+$/, ''),
-      token: token.trim(),
-      name: gewuenscht,
-      theme,
-      panel,
-      appSymbol,
-      grundriss,
-      kindPanel: (kindPanel ?? '').trim() || null,
-      // Was sonst noch im Gerät steht, bleibt erhalten: Wer die
-      // Adresse ändert, will nicht seine ausgeblendeten Geräte
-      // verlieren - und schon gar nicht die Sperren, die bisher
-      // hier fehlten und bei jedem Speichern still verschwanden.
-      hidden: initial?.hidden,
-      locked: initial?.locked,
-      order: initial?.order,
-      favorites: initial?.favorites,
-    });
+    onSave(
+      einstellungenMit(
+        // Was sonst noch im Gerät steht, bleibt erhalten: Wer die
+        // Adresse ändert, will nicht seine ausgeblendeten Geräte
+        // verlieren - und schon gar nicht die Sperren, die bisher
+        // hier fehlten und bei jedem Speichern still verschwanden.
+        // Als Ganzes übernommen statt Feld für Feld: Die Aufzählung
+        // hier hatte zuletzt die Kachelgrösse vergessen, und jedes
+        // neue Feld (Punkt 782: «Mit dem 3D-Haus öffnen») wäre das
+        // nächste gewesen.
+        { ...initial, kindPanel: (kindPanel ?? '').trim() || null },
+        { url: url.trim().replace(/\/+$/, ''), token: token.trim(), name: gewuenscht },
+        geraetestand
+      )
+    );
   };
 
   // Der Kopf der Seite: wer bin ich, was darf ich, auf wie vielen
@@ -449,7 +487,7 @@ export function SettingsScreen({
                 // Best effort: Lokal wird die Sitzung gleich vergessen -
                 // erreicht der Abruf den Hub nicht, läuft sie dort ab.
               }).catch(() => {});
-              onSave({ url, token: '', name, theme, panel, appSymbol, grundriss });
+              onSave(einstellungenMit(null, { url, token: '', name }, geraetestand));
             }}
             accessibilityRole="button"
             style={({ pressed }) => [styles.logout, pressed && { opacity: 0.7 }]}
@@ -471,7 +509,7 @@ export function SettingsScreen({
                 // Best effort wie beim Abmelden: Was der Hub nicht
                 // erfährt, läuft dort von selbst ab.
               }).catch(() => {});
-              onSave({ url, token: '', name, theme, panel, appSymbol, grundriss });
+              onSave(einstellungenMit(null, { url, token: '', name }, geraetestand));
             }}
             accessibilityRole="button"
             style={({ pressed }) => [
@@ -696,6 +734,23 @@ export function SettingsScreen({
           }
         />
       ) : null}
+      {/* «3D-Haus anzeigen» (Punkt 782), bei der Reihenfolge der Reiter:
+          Beides beantwortet «was steht in meiner Leiste?». Der Schalter
+          hängt am Rückruf und nicht daran, ob das Haus gerade zu sehen
+          ist - ausgeblendet muss er erst recht dastehen. */}
+      {onHaus3dZeigen ? (
+        <Schalterzeile
+          titel="3D-Haus anzeigen"
+          symbol="cube-outline"
+          an={haus3dZeigen}
+          onChange={onHaus3dZeigen}
+          hinweis={
+            haus3dZeigen
+              ? 'Der Reiter mit dem Würfel - auf dem Telefon der Punkt «3D-Haus» in den Einstellungen. Ausgeschaltet verschwindet er für dich auf allen Geräten; das Haus und sein Plan bleiben.'
+              : 'Ausgeblendet - für dich, auf allen deinen Geräten. Das Haus und sein Plan sind noch da, und für die anderen ändert sich nichts. Eingeschaltet steht der Reiter mit dem Würfel wieder an seinem Platz.'
+          }
+        />
+      ) : null}
       {onReiterOrder && reiter.length > 1 ? (
         <>
           <Pressable
@@ -756,6 +811,28 @@ export function SettingsScreen({
         onChange={grundrissWaehlen}
         hinweis="Die Räume-Seite zeigt zuoberst den Wohnungsplan mit den Geräten als Punkten - antippen schaltet. Gedacht fürs Wandpanel; Bild und Punkte richtet man direkt dort ein. Wirkt sofort, nur auf diesem Gerät."
       />
+
+      {/* «Mit dem 3D-Haus öffnen» (Punkt 782). Nur wo das Haus in der
+          App selbst steht - auf iPhone und iPad öffnete es bloss den
+          Browser - und nicht für Gäste oder im Kindermodus; das
+          entscheidet lib/haus3d.ts (`hausStartAngebot`). Hat die Person
+          das Haus ausgeblendet, bleibt der Schalter stehen, aber
+          ausgegraut und mit dem Grund daneben: Er gehört dem Gerät und
+          gilt für die Nächste wieder, die sich hier anmeldet. */}
+      {hausStartWahl ? (
+        <Schalterzeile
+          titel="Mit dem 3D-Haus öffnen"
+          symbol="cube-outline"
+          an={hausStart}
+          onChange={hausStartWaehlen}
+          gesperrt={hausStartWahl === 'ausgeblendet'}
+          hinweis={
+            hausStartWahl === 'ausgeblendet'
+              ? HAUS_START_AUSGEBLENDET
+              : 'Dieses Gerät zeigt beim Öffnen das 3D-Haus statt der Startseite - gedacht fürs Wandtablet, das dann auch dorthin zurückkehrt. Der Reiter «Start» bleibt. Wirkt sofort, nur auf diesem Gerät.'
+          }
+        />
+      ) : null}
 
       {/* Hier und nicht bei der Verbindung: Der Modus ändert, wie die
           App aussieht und sich verhält - nicht, womit sie spricht. */}
@@ -1031,7 +1108,9 @@ export function SettingsScreen({
           setUrl(next.url);
           setToken(next.token);
           if (next.name) setName(next.name);
-          onSave({ ...next, theme, panel, appSymbol, grundriss });
+          onSave(
+            einstellungenMit(next, { url: next.url, token: next.token, name: next.name }, geraetestand)
+          );
         }}
       />
 

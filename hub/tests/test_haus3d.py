@@ -441,6 +441,29 @@ def test_a_silent_device_is_unavailable_and_loses_its_stale_values():
     assert h.zustand({**FUEHLER, "available": False}, START)["state"] == "unavailable"
 
 
+def test_an_overkiz_blind_the_gateway_reports_absent_stays_drivable():
+    # integrations/overkiz.py: «Nicht erreichbar» heisst dort «hat sich
+    # länger nicht gemeldet», nicht «kann nichts empfangen» - ein Befehl
+    # kommt meistens trotzdem an, und danach gilt die Store wieder als da.
+    # «unavailable» sperrte in NeonPlan Auf, Stopp und Zu: Die Store blieb
+    # gesperrt, bis ein Befehl durchkam, und genau den bot das Bild nicht an.
+    abwesend = {**OVERKIZ, "available": False, "state": {"state": "closed", "position": 0}}
+    zustand = h.zustand(abwesend, START)
+    assert zustand["state"] == "closed"
+    assert zustand["attributes"]["supported_features"] == 1 | 2 | 4 | 8
+    # Die letzte Stellung bleibt weg: Wie alt sie ist, weiss niemand.
+    assert "current_position" not in zustand["attributes"]
+    assert h.zustand({**abwesend, "state": {"state": "unknown"}}, START)["state"] == "open"
+    assert schritte("cover", "open_cover", {"entity_id": zustand["entity_id"]}, [abwesend], []) == [
+        (OVERKIZ_ID, "open", {})
+    ]
+    # Nur Overkiz: Bei jeder anderen Store heisst «nicht erreichbar», was es sagt.
+    assert h.zustand({**abwesend, "id": "demo.cover_x", "integration": "demo"}, START)["state"] == "unavailable"
+    # Und nur die Store: Ein Fühler am selben Gateway misst nichts, solange er schweigt.
+    fuehler = {**FUEHLER, "id": "overkiz.sonne", "integration": "overkiz", "available": False}
+    assert h.zustand(fuehler, START)["state"] == "unavailable"
+
+
 # ── Zustand: Licht und Schalter ─────────────────────────────────────────
 
 
@@ -675,8 +698,10 @@ def test_a_contact_without_a_reported_class_is_known_by_its_name_as_everywhere_i
 
 
 def test_a_sensor_without_a_class_whose_name_says_nothing_gets_no_class():
-    # Die Zone der Anwesenheit (integrations/geofence.py) meldet keine
-    # Klasse - auch eine Wahl am Gerät macht daraus kein Fenster.
+    # Ein Melder, der keine Klasse meldet und dessen Name weder Fenster
+    # noch Tür sagt - auch eine Wahl am Gerät macht daraus kein Fenster.
+    # (Die Personen der Anwesenheit sind kein solcher Fall: Sie melden
+    # «presence», siehe test_a_person_at_home_is_a_presence_sensor_that_is_on.)
     zone = {**FENSTER, "id": "geofence.zuhause", "name": "Zuhause", "state": {"state": "on"}}
     assert "device_class" not in h.zustand(zone, START)["attributes"]
     assert "device_class" not in h.zustand({**zone, "contact_kind": "door"}, START)["attributes"]
@@ -687,6 +712,35 @@ def test_motion_smoke_and_water_keep_their_class():
     for klasse in ("motion", "occupancy", "presence", "smoke", "moisture", "gas"):
         melder = mit(BEWEGUNG, device_class=klasse)
         assert h.zustand(melder, START)["attributes"]["device_class"] == klasse
+
+
+def test_a_person_at_home_is_a_presence_sensor_that_is_on():
+    # integrations/geofence.py legt je Person einen Melder der Klasse
+    # «presence» an, und der sagt nie «on»: Sein Zustand ist «home»,
+    # «away», ein Ortsname oder «unknown» (core/presence.py). Alles ausser
+    # «on» wurde «off» - zuhause, weg und in der Schule sahen im Bild
+    # gleich aus, nämlich nach «niemand da».
+    def person(lage: str, **mehr) -> dict:
+        return {
+            "id": "geofence.stefan", "kind": "binary_sensor", "name": "Stefan", "integration": "geofence",
+            "state": {"state": lage, "device_class": "presence", "place": None, **mehr}, "commands": [],
+            "available": True, "room": None, "rooms": [],
+        }
+
+    zuhause = h.zustand(person("home", place="home"), START)
+    assert zuhause["state"] == "on" and zuhause["attributes"]["device_class"] == "presence"
+    assert h.zustand(person("Home "), START)["state"] == "on"
+    assert h.zustand(person("away"), START)["state"] == "off"
+    assert h.zustand(person("schule", place="schule"), START)["state"] == "off"
+    assert h.zustand(person("unknown"), START)["state"] == "unknown"
+    # Die Sammelfrage «Jemand zuhause» sagt selbst «on» und «off».
+    jemand = {**person("on"), "id": "geofence.anyone_home", "name": "Jemand zuhause"}
+    assert h.zustand(jemand, START)["state"] == "on"
+    assert h.zustand(mit(jemand, state="off"), START)["state"] == "off"
+    # Nur bei dieser Klasse: «home» ist kein Wort eines Bewegungsmelders
+    # oder Fensterkontakts, und dort bleibt ein fremdes Wort «off».
+    assert h.zustand(mit(BEWEGUNG, state="home"), START)["state"] == "off"
+    assert h.zustand(mit(FENSTER, state="home"), START)["state"] == "off"
 
 
 def test_a_window_contact_that_has_not_reported_yet_is_unknown_and_not_closed():
@@ -980,6 +1034,42 @@ def test_the_allowed_scenes_are_filtered_from_the_whole_list():
     assert [s["id"] for s in h.erlaubte_szenen(SZENEN, KIND_SIEHT)] == ["kino"]
 
 
+def test_with_a_duplicate_scene_id_the_scene_the_hub_would_run_decides():
+    # Zweimal dieselbe `id:` in der config.yaml weist der Hub nicht ab,
+    # und er führt die ERSTE aus (SceneManager.get, core/scenes.py).
+    # Geprüft wurde aber Szene für Szene: Die harmlose zweite kam durch,
+    # stand als «Abend» im Bild - und ein Tipp darauf löste die erste
+    # aus, samt Haustür.
+    abend = "scene.szene_abend"
+    mit_schloss = {**GEHEN, "id": "abend", "name": "Abend (alt)"}
+    harmlos = {**ELTERN, "id": "abend", "name": "Abend"}
+    doppelt = [mit_schloss, harmlos]
+    assert h.erlaubte_szenen(doppelt, ALLE) == []
+    assert abend not in h.geraete_nach_kennung(ALLE, doppelt)
+    assert abend not in h.stand(ALLE, doppelt, [], START, LAT, LON)["states"]
+    fehler = absage("scene", "turn_on", {"entity_id": abend}, ALLE, doppelt)
+    assert (fehler.code, fehler.message) == ("not_allowed", h.SATZ_SCHLOSS)
+
+    # Die erste fasst ein Gerät an, das dieses Kind nicht sieht: Dann gibt
+    # es die Kennung für das Kind nicht - auch wenn die zweite ganz in
+    # seinem Zimmer bliebe.
+    fremd = {**ELTERN, "id": "abend", "name": "Abend (alt)"}
+    im_zimmer = {**KINO, "id": "abend", "name": "Abend"}
+    assert h.erlaubte_szenen([fremd, im_zimmer], KIND_SIEHT) == []
+    assert absage("scene", "turn_on", {"entity_id": abend}, KIND_SIEHT, [fremd, im_zimmer]).code == "not_found"
+
+    # Auch die Absage nennt den Grund der Szene, die liefe: Ist die erste
+    # unsichtbar, verrät die zweite nicht, dass in ihr ein Schloss steckt.
+    sieht = [LICHT, SCHLOSS]
+    assert absage("scene", "turn_on", {"entity_id": abend}, sieht, [fremd, mit_schloss]).code == "not_found"
+
+    # Umgekehrt entscheidet ebenfalls die erste - und sie ist es, die läuft.
+    umgekehrt = [harmlos, mit_schloss]
+    assert h.erlaubte_szenen(umgekehrt, ALLE) == [harmlos]
+    assert h.geraete_nach_kennung(ALLE, umgekehrt)[abend].daten["name"] == "Abend"
+    assert schritte("scene", "turn_on", {"entity_id": abend}, ALLE, umgekehrt) == [("szene", "abend")]
+
+
 def test_a_hub_scene_comes_as_id_state_and_entry_in_one():
     bild = h.szenen_abbild(KINO, START)
     assert bild == {
@@ -1115,6 +1205,53 @@ def test_a_colour_for_a_lamp_that_is_off_turns_it_on_first():
     assert schritte("light", "turn_on", {"entity_id": L, "rgb_color": [255, 136, 0]}) == [
         (L_ID, "turn_on", {}), (L_ID, "set_color", {"color": "#ff8800"}),
     ]
+
+
+def test_a_white_tone_for_a_lamp_that_is_off_travels_with_the_turn_on():
+    # Punkt 645: «Büro Spot 1 schaltete immer auf warmweiss.» Zwei
+    # Anfragen nacheinander - erst «an», dann der Weisston - sind bei Hue
+    # zwei PUT, und der zweite ging auf der Funkstrecke der Lampe unter.
+    # Seither reist der Weisston mit dem Einschalten (hue.light_body,
+    # core/automation.py); das 3D-Haus schickte wieder die alte Folge.
+    from homepilot.integrations import hue
+
+    aus = mit({**HUE, "commands": ["turn_on", "turn_off", "toggle", "set_brightness", "set_color_temp"]}, state="off")
+    kennung = h.kennung(aus)
+    folge = schritte("light", "turn_on", {"entity_id": kennung, "color_temp_kelvin": 4000}, [aus])
+    assert folge == [
+        (HUE_ID, "turn_on", {"color_temp": 250}), (HUE_ID, "set_color_temp", {"color_temp": 250}),
+    ]
+    # Bei Hue ist der erste Schritt damit EIN PUT: an, und gleich im Ton.
+    assert hue.light_body(folge[0][1], folge[0][2], False) == {
+        "on": {"on": True}, "color_temperature": {"mirek": 250},
+    }
+    # Der zweite Schritt bleibt: Zigbee2MQTT, Tuya, Matter und die Demo
+    # lesen die Beilage am «turn_on» nicht.
+    assert schritte("light", "turn_on", {"entity_id": L, "color_temp": 250}) == [
+        (L_ID, "turn_on", {"color_temp": 250}), (L_ID, "set_color_temp", {"color_temp": 250}),
+    ]
+    # Eine Lampe, die schon brennt, bekommt weiter nur den Weisston ...
+    assert schritte("light", "turn_on", {"entity_id": kennung, "color_temp_kelvin": 4000}, [mit(aus, state="on")]) == [
+        (HUE_ID, "set_color_temp", {"color_temp": 250})
+    ]
+    # ... und ohne Angabe bleibt «turn_on» ohne Beilage.
+    assert schritte("light", "turn_on", {"entity_id": kennung}, [aus]) == [(HUE_ID, "turn_on", {})]
+    # Nur der Weisston: Eine Farbe - auch zusammen mit einem Weisston -
+    # reist nicht mit. Eine Leuchte reichte sie sonst an jeden Spot
+    # weiter, der «turn_on» führt, auch an einen ohne Farbe.
+    farbig = mit(HUE, state="off")
+    assert schritte(
+        "light", "turn_on", {"entity_id": kennung, "rgb_color": [255, 0, 0], "color_temp_kelvin": 4000}, [farbig]
+    ) == [
+        (HUE_ID, "turn_on", {}),
+        (HUE_ID, "set_color", {"color": "#ff0000"}),
+        (HUE_ID, "set_color_temp", {"color_temp": 250}),
+    ]
+    # Kann die Lampe keinen Weisston, bleibt sie aus - nicht halb eingeschaltet.
+    ohne_ton = {**aus, "commands": ["turn_on", "turn_off", "set_brightness"]}
+    assert absage("light", "turn_on", {"entity_id": kennung, "color_temp_kelvin": 4000}, [ohne_ton]).code == (
+        "not_supported"
+    )
 
 
 def test_a_colour_for_a_lamp_that_is_on_is_only_the_colour():

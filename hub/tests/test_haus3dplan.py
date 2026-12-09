@@ -290,6 +290,17 @@ def test_bild_ids_scheitert_nicht_an_einem_plan_der_nicht_stimmt(kaputt):
     assert p.bild_ids(kaputt) == set()
 
 
+def test_bild_ids_im_text_findet_die_kennungen_auch_in_einer_datei_die_kein_json_mehr_ist():
+    """Für den Plan, der zur Seite gelegt wurde, weil ihn niemand lesen
+    konnte: halb geschrieben, oder eine Liste, die keine ist. Seine Bilder
+    sollen bleiben, bis jemand ihn gerichtet hat."""
+    halb = '{"revision":4,"building":{"floors":[{"background":{"image_id":"img_hintergr1"},'
+    halb += '"furniture":[{"frame_source":"pic_rahmen01, pic_rahmen02"},{"pictures":[{"image":"pic_'
+    assert p.bild_ids_im_text(halb) == {"img_hintergr1", "pic_rahmen01", "pic_rahmen02"}
+    assert p.bild_ids_im_text("") == set()
+    assert p.bild_ids_im_text("kein Bild weit und breit, nur img_ und pic_ab") == set()
+
+
 BILD = "data:image/png;base64,iVBORw0KGgo="
 
 

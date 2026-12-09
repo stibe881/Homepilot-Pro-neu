@@ -14,8 +14,10 @@ import json
 import logging
 import os
 import re
+import tarfile
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -152,6 +154,23 @@ def abbild(ordner):
 def altern(datei, tage):
     damals = time.time() - tage * TAG
     os.utime(datei, (damals, damals))
+
+
+def sperren(monkeypatch, *dateien):
+    """Diese Dateien sind da, lassen sich aber nicht lesen (EACCES).
+
+    Über ``Path.read_text`` statt über die Rechte: Die Tests laufen auch
+    als root, und root liest an jedem Modus vorbei.
+    """
+    echt = Path.read_text
+    gesperrt = {Path(datei) for datei in dateien}
+
+    def read_text(self, *args, **kwargs):
+        if self in gesperrt:
+            raise PermissionError(13, "Permission denied", str(self))
+        return echt(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
 
 
 def geraete_im_plan(building):
@@ -728,6 +747,102 @@ async def test_liess_sich_der_plan_nicht_lesen_wird_nichts_aufgeraeumt(tmp_path,
         assert await ruf(hub, "image/get", image_id="img_ab12cd34") == {"data": BILD}
 
 
+async def test_die_bilder_eines_zur_seite_gelegten_plans_ueberstehen_die_naechsten_starts(
+    tmp_path, ordner
+):
+    """Der Plan, den niemand lesen konnte, liegt nach der ersten
+    Speicherung daneben - «für den, der ihn von Hand richten will». Beim
+    Start danach ist der neue Plan lesbar, es wird wieder aufgeräumt, und
+    die Bilder des alten nannte niemand mehr: Gerichtet und zurückgelegt
+    käme er mit grauen Rahmen und ohne Hintergrund."""
+    async with laufend(tmp_path) as hub:
+        for kennung in ("img_hintergr1", "pic_rahmen01", "img_verwaist"):
+            await ruf(hub, "image/set", image_id=kennung, data=BILD)
+        await speichern(hub, haus(hintergrund="img_hintergr1", bilder=("pic_rahmen01",)))
+    for kennung in ("img_hintergr1", "pic_rahmen01", "img_verwaist"):
+        altern(ordner / "bilder" / f"{kennung}.json", 3)
+    # Eine Liste, die keine ist - von Hand bearbeitet, aus einem fremden Archiv.
+    kaputt = lesen(ordner / "plan-main.json")
+    kaputt["building"]["floors"][0]["rooms"] = "keine Liste"
+    (ordner / "plan-main.json").write_text(json.dumps(kaputt), "utf-8")
+    async with laufend(tmp_path) as hub:
+        assert hub.haus3d.stand_plan() == {"revision": 1, "leer": True}
+        assert await speichern(hub, haus(raeume=2), base_revision=1) == {"revision": 2}
+        assert (ordner / "plan-main.unlesbar.json").is_file()
+    for _ in range(2):
+        async with laufend(tmp_path) as hub:
+            assert (await ruf(hub, "building/get"))["revision"] == 2
+            for kennung in ("img_hintergr1", "pic_rahmen01"):
+                assert await ruf(hub, "image/get", image_id=kennung) == {"data": BILD}
+            # Was weder Plan noch Punkt noch die Fassung daneben nennt, geht weiter weg.
+            assert (await absage(hub, "image/get", image_id="img_verwaist")).code == "not_found"
+    # Erst wenn die Fassung daneben weg ist, gehen auch ihre Bilder.
+    (ordner / "plan-main.unlesbar.json").unlink()
+    async with laufend(tmp_path) as hub:
+        assert (await absage(hub, "image/get", image_id="img_hintergr1")).code == "not_found"
+
+
+async def test_laesst_sich_der_zur_seite_gelegte_plan_nicht_lesen_raeumt_dieser_start_nicht_auf(
+    tmp_path, ordner, monkeypatch
+):
+    async with laufend(tmp_path) as hub:
+        await ruf(hub, "image/set", image_id="img_hintergr1", data=BILD)
+        await speichern(hub, haus())
+    altern(ordner / "bilder" / "img_hintergr1.json", 3)
+    (ordner / "plan-main.unlesbar.json").write_text('{"building": "img_hintergr1"}', "utf-8")
+    with monkeypatch.context() as gesperrt:
+        sperren(gesperrt, ordner / "plan-main.unlesbar.json")
+        async with laufend(tmp_path) as hub:
+            # Das Haus selbst läuft - es ist nur die Fassung daneben.
+            assert (await ruf(hub, "building/get"))["revision"] == 1
+            assert await ruf(hub, "image/get", image_id="img_hintergr1") == {"data": BILD}
+
+
+async def test_ein_rest_vom_absturz_liegt_nicht_in_der_naechsten_sicherung(tmp_path, ordner):
+    """Stirbt der Hub zwischen Zwischendatei und Umbenennen (Stromausfall,
+    kill -9, zu wenig Speicher), bleibt «plan-main.json<zufall>.tmp»
+    liegen - bis zu vier Megabyte, die nie jemand wegnähme, in jeder der
+    vierzehn täglichen Sicherungen und nach dem Zurückspielen wieder da."""
+    async with laufend(tmp_path) as hub:
+        await speichern(hub, haus(raeume=1))
+        await ruf(hub, "history/snapshot")
+        punkt = (await punkte(hub))[0]["id"]
+    reste = [
+        ordner / "plan-main.jsondu_bzgee.tmp",
+        ordner / "kennungen.jsonq7srnckq.tmp",
+        ordner / "verlauf" / f"{punkt}.jsonnrlxx2ec.tmp",
+    ]
+    for rest in reste:
+        rest.write_text('{"revision": 2, "building": {"floo', "utf-8")
+    async with laufend(tmp_path) as hub:
+        assert not any(rest.exists() for rest in reste)
+        gemacht = hub.data.backup()
+        with tarfile.open(tmp_path / "backups" / gemacht["name"]) as archiv:
+            namen = [name for name in archiv.getnames() if name.startswith("haus3d/")]
+        assert not [name for name in namen if name.endswith(".tmp")]
+        assert {"haus3d/plan-main.json", f"haus3d/verlauf/{punkt}.json"} <= set(namen)
+        # Der Stand selbst ist, wie er war.
+        assert await ruf(hub, "building/get") == {
+            "building": haus(raeume=1), "revision": 1, "plan": "main",
+        }
+        assert [q["id"] for q in await punkte(hub)] == [punkt]
+
+
+async def test_der_rest_eines_absturzes_geht_auch_wenn_sich_der_plan_nicht_lesen_liess(
+    tmp_path, ordner
+):
+    """Die Bilder bleiben dann liegen - aus dem Plan liest ja niemand,
+    welche er braucht. Eine Zwischendatei dagegen nennt nie jemand."""
+    ordner.mkdir()
+    (ordner / "plan-main.json").write_text('{"revision": 1, "building": {"floors": [', "utf-8")
+    rest = ordner / "plan-main.jsonabc.tmp"
+    rest.write_text('{"revision": 2, "building": {"floo', "utf-8")
+    async with laufend(tmp_path) as hub:
+        assert hub.haus3d.stand_plan()["leer"] is True
+        assert not rest.exists()
+        assert (ordner / "plan-main.json").is_file()
+
+
 # ── Sicherung der Oberfläche ────────────────────────────────────────────
 
 
@@ -1082,24 +1197,69 @@ async def test_scheitert_das_schreiben_bleibt_der_alte_stand_und_die_oberflaeche
     assert (await absage(zuhause, "image/get", image_id="img_a")).code == "not_found"
 
 
-async def test_laesst_sich_die_platte_nicht_lesen_gilt_kein_leeres_haus(zuhause, monkeypatch):
+async def test_ist_die_plan_datei_da_aber_nicht_zu_lesen_gilt_kein_leeres_haus_und_sie_bleibt_unberuehrt(
+    tmp_path, ordner, monkeypatch, caplog
+):
     """Sonst überschriebe die erste Speicherung einen Plan, der bloss
-    gerade nicht zu lesen war."""
-    await speichern(zuhause, haus(raeume=1))
-    await zuhause.haus3d.stop()
-    ablage = zuhause.haus3d._ablage
-    echt = ablage.laden
+    gerade nicht zu lesen war: mit root in den Ordner kopiert, während der
+    Hub als uid 1000 läuft, oder eine SD-Karte, die einen Lesefehler
+    meldet. Die Oberfläche zeigte dazu «Noch kein Grundriss vorhanden» und
+    lüde zum Zeichnen ein."""
+    async with laufend(tmp_path) as hub:
+        await speichern(hub, haus(KAFFEE_SCHALTER, raeume=1))
+    vorher = abbild(ordner)
+    hub = neuer_hub(tmp_path)
+    try:
+        with monkeypatch.context() as gesperrt, caplog.at_level(logging.ERROR, logger=LOG):
+            sperren(gesperrt, ordner / "plan-main.json")
+            await hub.start()
+            assert (await absage(hub, "building/get")).code == "not_loaded"
+            # Mit und ohne Revision: Die 3D-Ansicht speichert ohne.
+            for felder in ({}, {"base_revision": 0}, {"base_revision": 1}):
+                fehler = await absage(hub, "building/save", building=haus(raeume=9), **felder)
+                assert fehler.code == "not_loaded"
+            assert (await absage(hub, "backup/import", building=haus(raeume=9))).code == "not_loaded"
+            # Nichts angefasst - auch nicht «zur Seite gelegt».
+            assert abbild(ordner) == vorher
+            assert not (ordner / "plan-main.unlesbar.json").exists()
+            assert any(z.startswith("haus3d ereignis=lesefehler ") for z in logzeilen(caplog))
+        # Sobald sie sich lesen lässt, ist der Plan da, wie er war.
+        assert await ruf(hub, "building/get") == {
+            "building": haus(KAFFEE_SCHALTER, raeume=1), "revision": 1, "plan": "main",
+        }
+        assert await speichern(hub, haus(raeume=2), base_revision=1) == {"revision": 2}
+    finally:
+        await hub.stop()
 
-    def gesperrt():
-        raise PermissionError(13, "Permission denied")
 
-    monkeypatch.setattr(ablage, "laden", gesperrt)
-    assert (await absage(zuhause, "building/get")).code == "not_loaded"
-    assert (await absage(zuhause, "building/save", building=haus(raeume=9))).code == "not_loaded"
-    monkeypatch.setattr(ablage, "laden", echt)
-    assert await ruf(zuhause, "building/get") == {
-        "building": haus(raeume=1), "revision": 1, "plan": "main",
-    }
+async def test_ist_das_kennbuch_nicht_zu_lesen_bleiben_vorgemerkte_raeume_auf_der_platte(
+    tmp_path, ordner, monkeypatch
+):
+    """Ein Kennbuch, das als leer gälte, baute der Start aus der Registry
+    neu und schriebe es hin: Die vorgemerkte Umbenennung wäre weg, und ein
+    Artwechsel aus der Zeit, in der der Hub stand, zöge nie mehr nach."""
+    async with laufend(tmp_path, rooms={"Küche": ["demo.light_livingroom"]}) as hub:
+        await speichern(hub, haus(KAFFEE_SCHALTER, bereich=KUECHE))
+        await hub.haus3d.raum_umbenannt("Küche", "Kochen")
+    vorher = abbild(ordner)
+    neue_liste = {"Kochen": ["demo.light_livingroom"]}
+    with monkeypatch.context() as gesperrt:
+        sperren(gesperrt, ordner / "kennungen.json")
+        async with laufend(tmp_path, rooms=neue_liste) as hub:
+            # Die Steckdose ist jetzt ein Licht - verglichen wird trotzdem nicht.
+            await hub.set_entity_meta(KAFFEE, device_art="licht")
+            await hub.registry.update_state(KAFFEE, {"on": True})
+            await hub.haus3d.abwarten()
+            assert (await absage(hub, "building/get")).code == "not_loaded"
+            assert (await absage(hub, "building/save", building=haus())).code == "not_loaded"
+    assert abbild(ordner) == vorher
+    assert lesen(ordner / "kennungen.json")["raeume_offen"] == {"Küche": "Kochen"}
+    # Wieder lesbar: Der Raum zieht um, und die Steckdose von damals auch.
+    async with laufend(tmp_path, rooms=neue_liste) as hub:
+        stockwerk = (await ruf(hub, "building/get"))["building"]["floors"][0]
+        assert stockwerk["rooms"][0]["area_id"] == KOCHEN
+        assert [g["entity_id"] for g in stockwerk["placements"]] == [KAFFEE_LICHT]
+        assert lesen(ordner / "kennungen.json")["raeume_offen"] == {}
 
 
 async def test_der_hub_startet_auch_wenn_sich_das_3d_haus_nicht_laden_laesst(tmp_path, monkeypatch):

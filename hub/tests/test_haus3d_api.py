@@ -1478,3 +1478,148 @@ def test_ohne_mitgeliefertes_paket_startet_der_hub_trotzdem(tmp_path, monkeypatc
         assert client.get("/haus3d/neonplan/neonplan3d.js").status_code == 404
         assert stand(client)["fassung"] == ""
 
+
+
+# ── Übersetzung und Sperren: was die Prüfung gefunden hat ───────────────
+
+
+def test_eine_gruppe_mit_der_alarmanlage_schaltet_die_anlage_aus_dem_3d_haus_nicht(
+    tmp_path, monkeypatch
+):
+    """Entscheid 5 auch auf dem Umweg: Die Anlage führt «ein, aus,
+    umschalten», und als Mitglied einer Leuchte ging sie mit jedem Dienst
+    auf die Leuchte mit - und mit jeder Hub-Szene, die die Leuchte
+    schaltet. Die Übersetzung sieht einer Leuchte ihre Mitglieder nicht
+    an; gehalten wird es dort, wo weitergereicht wird
+    (integrations/group.py)."""
+    gruppe, gruppe_ha, weg = "group.gehen", "switch.group_gehen", "scene.szene_weg"
+    with laufend(
+        tmp_path,
+        integrations=[
+            {"integration": "demo"},
+            {
+                "integration": "group",
+                "groups": [
+                    {
+                        "id": "gehen",
+                        "name": "Gehen",
+                        "kind": "switch",
+                        "members": [KAFFEE, "alarm.anlage"],
+                        "hide_members": False,
+                    }
+                ],
+            },
+        ],
+        scenes=[
+            {
+                "id": "weg",
+                "name": "Weg",
+                # Ohne Umschalter: Der zweite Druck soll wieder ausschalten,
+                # nicht den ersten zurücknehmen.
+                "toggles": False,
+                "actions": [{"entity_id": gruppe, "command": "turn_off"}],
+            }
+        ],
+    ) as (hub, client):
+        befehle = mitschreiben(hub, monkeypatch)
+
+        def kachel(kennung: str, command: str, data: dict | None = None) -> None:
+            """Der direkte Weg: die Befehlsroute der Kachel, als Besitzer."""
+            antwort = client.post(
+                f"/api/entities/{kennung}/command",
+                json={"command": command, "data": data or {}},
+                headers=auth(),
+            )
+            assert antwort.status_code == 200, antwort.text
+
+        def anlage() -> tuple[str, str | None]:
+            zustand = zustand_im_hub(hub, "alarm.anlage")
+            return zustand["state"], zustand["mode"]
+
+        assert gruppe_ha in stand(client)["states"]
+        for token in (BESITZER, KIND):
+            assert weg in stand(client, token)["states"]
+            for domain, service, ziel in (
+                ("switch", "turn_off", gruppe_ha),
+                ("homeassistant", "toggle", gruppe_ha),
+                ("scene", "turn_on", weg),
+            ):
+                kachel("alarm.anlage", "arm_night", {"force": True})
+                kachel(KAFFEE, "turn_on")
+                scharf = anlage()
+                assert scharf[0] != "unscharf" and scharf[1] == "nacht"
+                befehle.clear()
+                assert dienst(client, domain, service, {"entity_id": ziel}, token) == {
+                    "ok": True,
+                    "ausgefuehrt": 1,
+                    "fehler": [],
+                }
+                # Die Kaffeemaschine hat geschaltet, die Anlage hat nichts gehört.
+                assert zustand_im_hub(hub, KAFFEE)["state"] == "off", (token, service)
+                assert [b for b in befehle if b[0] == "alarm.anlage"] == []
+                assert (KAFFEE, "turn_off") in befehle
+                assert anlage() == scharf
+
+        # Und in der anderen Richtung: Aus «unscharf» stellt ein «Ein» auf
+        # die Leuchte nicht scharf. Entschärft wird über die Kachel - der
+        # direkte Weg bleibt, wie er war.
+        kachel("alarm.anlage", "disarm")
+        assert anlage()[0] == "unscharf"
+        kachel(KAFFEE, "turn_off")
+        befehle.clear()
+        assert dienst(client, "switch", "turn_on", {"entity_id": gruppe_ha}, KIND)["ok"]
+        assert befehle == [(gruppe, "turn_on"), (KAFFEE, "turn_on")]
+        assert anlage()[0] == "unscharf"
+        assert zustand_im_hub(hub, KAFFEE)["state"] == "on"
+
+
+def test_bei_doppelter_kennung_laeuft_aus_dem_3d_haus_nie_die_szene_mit_dem_schloss(
+    tmp_path, monkeypatch
+):
+    """Zweimal dieselbe `id:` in der config.yaml: Der Hub führt die erste
+    aus. Das 3D-Haus prüfte Szene für Szene, zeigte die harmlose zweite -
+    auch dem Kind mit Raumschranke - und löste mit ihr die erste aus,
+    samt Haustür und Wohnzimmer."""
+    abend = "scene.szene_abend"
+    mit_schloss = {
+        "id": "abend",
+        "name": "Abend (alt)",
+        "actions": [
+            {"entity_id": STUBE, "command": "turn_on"},
+            {"entity_id": TUER, "command": "unlock"},
+        ],
+    }
+    harmlos = {
+        "id": "abend",
+        "name": "Abend",
+        "actions": [{"entity_id": ZIMMER, "command": "turn_on"}],
+    }
+    with laufend(tmp_path, scenes=[mit_schloss, harmlos]) as (hub, client):
+        assert hub.scenes.get("abend").name == "Abend (alt)"
+        befehle = mitschreiben(hub, monkeypatch)
+        saetze = {}
+        for token in (BESITZER, KIND_ZIMMER):
+            haus_ = stand(client, token)
+            assert abend not in haus_["states"] and abend not in haus_["entities"]
+            antwort = dienst(client, "scene", "turn_on", {"entity_id": abend}, token)
+            assert antwort["ok"] is False and antwort["ausgefuehrt"] == 0
+            saetze[token] = antwort["fehler"][0]["message"]
+        # Der Besitzer liest, woran es liegt; für das Kind gibt es die
+        # Szene nicht - es sieht das Schloss nicht einmal.
+        assert saetze[BESITZER] == haus3d.SATZ_SCHLOSS
+        assert saetze[KIND_ZIMMER] != haus3d.SATZ_SCHLOSS and "gibt es" in saetze[KIND_ZIMMER]
+        assert befehle == []
+        assert zustand_im_hub(hub, TUER)["state"] == "locked"
+        assert zustand_im_hub(hub, STUBE)["state"] == "off"
+        assert zustand_im_hub(hub, ZIMMER)["state"] == "off"
+
+    # Die Gegenprobe: Steht die harmlose zuerst, ist sie es, die der Hub
+    # ausführt - dann steht sie im Haus und läuft.
+    ordner = tmp_path / "umgekehrt"
+    ordner.mkdir()
+    with laufend(ordner, scenes=[harmlos, mit_schloss]) as (hub, client):
+        befehle = mitschreiben(hub, monkeypatch)
+        assert stand(client, KIND_ZIMMER)["states"][abend]["attributes"]["friendly_name"] == "Abend"
+        assert dienst(client, "scene", "turn_on", {"entity_id": abend}, KIND_ZIMMER)["ok"]
+        assert befehle == [(ZIMMER, "turn_on")]
+        assert zustand_im_hub(hub, TUER)["state"] == "locked"

@@ -65,6 +65,14 @@ SWITCH_COMMANDS = ("turn_on", "turn_off", "toggle")
 # Zustände, die als «an» zählen.
 ON_STATES = ("on", "true", "playing", "open")
 
+# Was eine Leuchte nie mitschaltet, auch wenn es als Mitglied eingetragen
+# ist: Türschloss und Alarmanlage. Dieselben beiden Arten, die ein Kind
+# nie schaltet (Punkt 497, ``KID_NIE_SCHALTEN`` in core/users.py) und die
+# das 3D-Haus nie schaltet (Punkt 782, ``NIE_SCHALTEN`` in core/haus3d.py)
+# - beide Sperren fragen nach der Art des angesprochenen Geräts, und das
+# ist hier die Leuchte.
+NEVER_SWITCHED = frozenset({EntityKind.LOCK, EntityKind.ALARM})
+
 
 def slug(name: str) -> str:
     """Aus «Deckenlampe Wohnzimmer» wird «deckenlampe_wohnzimmer».
@@ -95,6 +103,16 @@ def merged_commands(
         if member is not None:
             can.update(member.commands)
     return [command for command in allowed if command in can or command in SWITCH_COMMANDS]
+
+
+def never_switched(member: Entity) -> bool:
+    """Ein Schloss oder eine Alarmanlage - auch mit umgestellter Art (rein, testbar).
+
+    Beide Felder zählen, wie bei ``_gesperrt`` in core/haus3d.py: Was als
+    Schloss gemeldet ist, bleibt eines, egal was heute an der Kachel
+    steht («Was ist das?», Punkt 757).
+    """
+    return bool({str(member.kind or ""), str(member.native_kind or "")} & NEVER_SWITCHED)
 
 
 def combined_state(members: list[Entity | None], is_light: bool) -> dict[str, Any]:
@@ -279,6 +297,26 @@ class GroupIntegration(Integration):
             # sonst stünde für die ganze Leuchte ein Fehler da, obwohl vier
             # von fünf umgeschaltet haben.
             if member is None or command not in member.commands:
+                continue
+            # Ein Schloss oder die Alarmanlage schaltet keine Leuchte mit.
+            # Die Anlage führt «ein, aus, umschalten» mit Absicht - für
+            # den Knopf auf der Startseite (integrations/alarm.py) -, und
+            # als Mitglied ging sie damit bei jedem «Leuchte aus»
+            # unscharf: für ein Kind an der Sperre der Befehlsroute
+            # vorbei (Punkt 497), im 3D-Haus an der Zusage «Schlösser und
+            # Alarmanlage nie» (Punkt 782). Beide Sperren sehen nur die
+            # Leuchte, nicht ihre Mitglieder - also gilt es hier, wo
+            # weitergereicht wird. Erst hier und nicht beim Anlegen: Ein
+            # Mitglied, das sich später meldet, hat dort noch keine Art.
+            # Wer die Anlage schalten will, schaltet sie selbst.
+            if never_switched(member):
+                self.log.warning(
+                    "Leuchte %s: %s (%s) ist ein Schloss oder eine Alarmanlage "
+                    "und wird nicht mitgeschaltet",
+                    entity.id,
+                    member_id,
+                    command,
+                )
                 continue
             try:
                 await self.hub.integrations.dispatch_command(member_id, command, data)

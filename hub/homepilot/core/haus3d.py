@@ -673,7 +673,14 @@ def _melder(entity: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     # «unknown» stehen: Einen Melder bedient niemand.
     if _unsinn(wert):
         return "unknown", attribute
-    return ("on" if _an(wert) else "off"), attribute
+    # Eine Person der Anwesenheit (integrations/geofence.py) ist ein
+    # Melder der Klasse «presence», sagt aber nie «on»: Ihr Zustand ist
+    # «home», «away» oder ein Ortsname. Ohne diese Zeile wurde alles davon
+    # «off» - zuhause, weg und in der Schule sahen im Bild gleich aus.
+    # Nur bei dieser Klasse: Für einen Kontakt oder Bewegungsmelder ist
+    # «home» kein Wort, und ein fremdes Wort bleibt dort «off».
+    zuhause = gemeldet == "presence" and str(wert).strip().lower() == "home"
+    return ("on" if _an(wert) or zuhause else "off"), attribute
 
 
 def _abspieler(entity: dict[str, Any]) -> tuple[str, dict[str, Any]]:
@@ -855,7 +862,20 @@ def zustand(entity: dict[str, Any], start: datetime | None = None) -> dict[str, 
         # oder eine PlayStation ist ausgeschaltet nicht im Netz, lässt
         # sich aber wecken. «unavailable» sperrte genau den Knopf dafür.
         weckbar = domaene == "media_player" and "turn_on" in _befehle(entity)
-        lage = "off" if weckbar else "unavailable"
+        # Dasselbe für eine Overkiz-Store: «Nicht erreichbar» heisst dort
+        # «hat sich länger nicht gemeldet», nicht «kann nichts empfangen»
+        # (integrations/overkiz.py, «Funk ist kein Draht») - ein Befehl
+        # kommt meistens trotzdem an, und danach gilt sie wieder als da.
+        # Von selbst meldet sich eine io-Store nicht zurück: Mit
+        # «unavailable» blieb sie im Bild gesperrt, bis ein Befehl
+        # durchkam, und genau den gab es dort nicht. Sie behält also, was
+        # `_store` sagt - ohne Stellung, die ist oben schon weggefallen.
+        # Nur Overkiz: Bei jeder anderen Store heisst es, was es sagt.
+        funkt_trotzdem = domaene == "cover" and _integration(entity) == "overkiz"
+        if weckbar:
+            lage = "off"
+        elif not funkt_trotzdem:
+            lage = "unavailable"
     return _rahmen(ha_id, lage, {"friendly_name": _name(entity), **attribute}, zeit)
 
 
@@ -1064,12 +1084,34 @@ def szene_erlaubt(szene: dict[str, Any], geraete: Iterable[dict[str, Any]]) -> b
     return _szenen_grund(szene, _nach_id(geraete)) is None
 
 
+def _erste_je_kennung(szenen: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Je Szenenkennung die erste Szene der Liste - die, die der Hub ausführt (rein, testbar).
+
+    Zweimal dieselbe ``id:`` in der config.yaml weist der Hub nicht ab,
+    und ``SceneManager.get`` (core/scenes.py) nimmt die erste. Geprüft
+    wurde hier aber Szene für Szene: Stand zuerst eine mit Schloss und
+    danach eine harmlose, kam die harmlose ins Bild - und ein Tipp darauf
+    löste die erste aus. Also zählt je Kennung nur die Szene, die
+    wirklich liefe. Szenen ohne Kennung bleiben draussen wie bisher.
+    """
+    erste: dict[str, dict[str, Any]] = {}
+    for szene in szenen:
+        if szene.get("id"):
+            erste.setdefault(str(szene["id"]), szene)
+    return list(erste.values())
+
+
 def erlaubte_szenen(
     szenen: Iterable[dict[str, Any]], geraete: Iterable[dict[str, Any]]
 ) -> list[dict[str, Any]]:
-    """Die Hub-Szenen, die dieser Benutzer im 3D-Haus sieht (rein, testbar)."""
+    """Die Hub-Szenen, die dieser Benutzer im 3D-Haus sieht (rein, testbar).
+
+    Bei doppelter Kennung entscheidet die erste Szene (siehe
+    ``_erste_je_kennung``): Ist sie nicht erlaubt, gibt es die Kennung
+    nicht - auch wenn eine spätere harmlos wäre.
+    """
     nach_id = _nach_id(geraete)
-    return [s for s in szenen if s.get("id") and _szenen_grund(s, nach_id) is None]
+    return [s for s in _erste_je_kennung(szenen) if _szenen_grund(s, nach_id) is None]
 
 
 def szenen_zustand(szene: dict[str, Any], start: datetime | None = None) -> dict[str, Any]:
@@ -1367,7 +1409,18 @@ def _licht_dienst(service: str, data: dict[str, Any], g: _Geraet) -> list[Schrit
     elif not an or (farbe is None and mirek is None):
         # Eine Farbe allein schaltet nicht jede Lampe ein - die Demo ja,
         # Zigbee nicht unbedingt. Also zuerst an, dann die Farbe.
-        schritte.append(g.fuehrt("turn_on"))
+        #
+        # Der Weisston reist dabei gleich mit (Punkt 645, wie in
+        # core/automation.py): Bei Hue sind zwei Befehle zwei PUT, und
+        # der zweite ging auf der Funkstrecke der Lampe unter - «Büro
+        # Spot 1 schaltete immer auf warmweiss». Mit der Beilage legt Hue
+        # ihn in denselben PUT wie das Einschalten (`light_body`); der
+        # Schritt «set_color_temp» unten bleibt für alle, die die Beilage
+        # nicht lesen, und bestätigt bei Hue nur noch. Nur der Weisston,
+        # nicht die Farbe: Eine Leuchte reichte sie an jeden Spot weiter,
+        # der «turn_on» führt - auch an einen ohne Farbe.
+        vorab = {"color_temp": mirek} if mirek is not None and farbe is None else None
+        schritte.append(g.fuehrt("turn_on", vorab))
     if farbe is not None:
         schritte.append(g.fuehrt("set_color", {"color": farbe}, f"«{g.name}» kann keine Farben."))
     if mirek is not None:
@@ -1601,10 +1654,13 @@ def dienst_je_geraet(
     geraete, szenen = list(geraete), list(szenen)
     ziele = geraete_nach_kennung(geraete, szenen)
     nach_id = _nach_id(geraete)
+    # Auch hier je Kennung nur die Szene, die liefe: Sonst nennte die
+    # Absage den Grund einer zweiten Szene gleicher Kennung - und verriete
+    # deren Schloss, wo es die erste für diesen Benutzer gar nicht gibt.
     gesperrte_szenen = frozenset(
         szenen_kennung(str(s.get("id")))
-        for s in szenen
-        if s.get("id") and _szenen_grund(s, nach_id) == "schloss"
+        for s in _erste_je_kennung(szenen)
+        if _szenen_grund(s, nach_id) == "schloss"
     )
 
     ergebnis: list[tuple[str, list[Schritt] | Abgelehnt]] = []

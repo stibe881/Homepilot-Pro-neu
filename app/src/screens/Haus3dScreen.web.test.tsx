@@ -139,6 +139,21 @@ describe('der Rahmen um das 3D-Haus (Punkt 782)', () => {
     expect(rahmen(baum)).toHaveLength(1);
   });
 
+  it('wartet auch bei stehender Leitung, bis die persönlichen Einstellungen da sind - wer das Haus ausgeblendet hat, lädt es nicht erst', async () => {
+    // Ein Gerät mit «Mit dem 3D-Haus öffnen» beginnt in diesem Reiter.
+    // Ob die Person das Haus ausgeblendet hat, weiss erst der Hub - bis
+    // dahin ruft der Rahmen dort nicht an.
+    let baum!: ReactTestRenderer;
+    await act(async () => {
+      baum = create(<Haus3dScreen settings={settings} verbindung="connected" bekannt={false} />);
+    });
+    expect(rahmen(baum)).toHaveLength(0);
+    await act(async () => {
+      baum.update(<Haus3dScreen settings={settings} verbindung="connected" bekannt />);
+    });
+    expect(rahmen(baum)).toHaveLength(1);
+  });
+
   it('rahmt nichts ein, wenn die Seite nicht vom Hub selbst kommt - dort steht die Karte', async () => {
     fenster.window!.location = { origin: 'http://localhost:8081' };
     const baum = await zeigen('connected');
