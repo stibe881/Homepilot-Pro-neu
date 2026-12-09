@@ -95,6 +95,9 @@ from .routes import (
     haus as routes_haus,
 )
 from .routes import (
+    haus3d as routes_haus3d,
+)
+from .routes import (
     huesync as routes_huesync,
 )
 from .routes import (
@@ -373,6 +376,8 @@ def create_app(hub: Hub) -> FastAPI:
         visible=visible,
         user_name=_user_name,
         token_from=token_from,
+        resolve_token=resolve_token,
+        fenster_zu=fenster_zu,
     )
     for register in (
         routes_system.register,
@@ -407,6 +412,7 @@ def create_app(hub: Hub) -> FastAPI:
         routes_googlehome.register,
         routes_nintendo.register,
         routes_diagnose.register,
+        routes_haus3d.register,
     ):
         register(app, ctx)
 

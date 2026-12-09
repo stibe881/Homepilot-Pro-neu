@@ -1,0 +1,1480 @@
+"""Das 3D-Haus an der Tür: Seite, Dateien, Schnittstelle, WebSocket (Punkt 782).
+
+Was hier steht, sind die Regeln, die der Hub durchsetzt - die Oberfläche
+tut es nicht. Jeder Test nennt den Fall, gegen den er steht.
+"""
+
+import contextlib
+import inspect
+import json
+import re
+import threading
+import time
+from datetime import UTC, datetime, timedelta
+from urllib.parse import urljoin
+
+import pytest
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+
+from homepilot.api import create_app
+from homepilot.api.routes import haus3d as routen
+from homepilot.core import haus3d, haus3ddienst, haus3dplan
+from homepilot.core.config import ApiConfig, HubConfig
+from homepilot.core.entity import Entity, EntityKind
+from homepilot.core.hub import Hub
+
+BESITZER = "t-besitzer"
+BEWOHNER = "t-bewohner"
+KIND = "t-kind"
+KIND_ZIMMER = "t-kind-zimmer"
+GAST = "t-gast"
+PROBE = "t-probe"
+
+USERS = [
+    {"name": "Stefan", "role": "besitzer", "token": BESITZER},
+    {"name": "Livia", "role": "bewohner", "token": BEWOHNER},
+    # Ein Kind ohne Raumschranke: sieht alles, darf aber keine Geräte
+    # einrichten - und damit auch nicht zeichnen.
+    {"name": "Maja", "role": "kind", "token": KIND},
+    {"name": "Noah", "role": "kind", "token": KIND_ZIMMER, "rooms": ["Kinderzimmer"]},
+    {"name": "Besuch", "role": "gast", "token": GAST, "features": ["licht", "raeume"]},
+    # Ein Probierkonto mit der höchsten Rolle: Es dürfte alles - und
+    # erreicht trotzdem kein Gerät und keinen Plan.
+    {"name": "Probe", "role": "besitzer", "token": PROBE, "sandbox": True},
+]
+ROOMS = {"Wohnzimmer": ["demo.light_livingroom"], "Kinderzimmer": ["demo.light_bedroom"]}
+SCENES = [
+    {
+        "id": "kino",
+        "name": "Kino",
+        "actions": [{"entity_id": "demo.light_livingroom", "command": "turn_on"}],
+    },
+    {
+        # Eine Szene, die auch die Haustür anfasst.
+        "id": "gehen",
+        "name": "Gehen",
+        "actions": [
+            {"entity_id": "demo.light_livingroom", "command": "turn_on"},
+            {"entity_id": "nuki.tuer", "command": "unlock"},
+        ],
+    },
+]
+
+STUBE = "demo.light_livingroom"
+STUBE_HA = "light.demo_light_livingroom"
+ZIMMER = "demo.light_bedroom"
+ZIMMER_HA = "light.demo_light_bedroom"
+KAFFEE = "demo.switch_coffee"
+KAFFEE_SCHALTER = "switch.demo_switch_coffee"
+KAFFEE_LICHT = "light.demo_switch_coffee"
+TUER = "nuki.tuer"
+TUER_HA = "lock.nuki_tuer"
+ANLAGE_HA = "alarm_control_panel.alarm_anlage"
+KINO = "scene.szene_kino"
+GEHEN = "scene.szene_gehen"
+BILD = "data:image/png;base64,iVBORw0KGgo="
+MIB = 1024 * 1024
+
+
+def auth(token: str = BESITZER) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def neuer_hub(tmp_path, **mehr) -> Hub:
+    felder = {
+        "api": ApiConfig(),
+        "integrations": [{"integration": "demo"}],
+        "automations": [],
+        "users": USERS,
+        "rooms": ROOMS,
+        "scenes": SCENES,
+        "data_file": str(tmp_path / "homepilot-data.json"),
+        **mehr,
+    }
+    return Hub(HubConfig(**felder))
+
+
+@contextlib.contextmanager
+def laufend(tmp_path, **mehr):
+    hub = neuer_hub(tmp_path, **mehr)
+    with TestClient(create_app(hub), follow_redirects=False) as client:
+        # Ein Schloss, wie Nuki es meldet - die Demo hat keines.
+        client.portal.call(
+            hub.registry.add,
+            Entity(
+                id=TUER,
+                kind=EntityKind.LOCK,
+                name="Haustür",
+                integration="nuki",
+                state={"state": "locked"},
+                commands=["lock", "unlock"],
+            ),
+        )
+        yield hub, client
+
+
+@pytest.fixture
+def haus(tmp_path):
+    with laufend(tmp_path) as paar:
+        yield paar
+
+
+def stand(client, token: str = BESITZER) -> dict:
+    antwort = client.get("/api/haus3d/stand", headers=auth(token))
+    assert antwort.status_code == 200, antwort.text
+    return antwort.json()
+
+
+def ruf(client, befehl: str, token: str = BESITZER, **felder) -> dict:
+    antwort = client.post(
+        "/api/haus3d/ruf",
+        json={"msg": {"type": f"neonplan3d/{befehl}", **felder}},
+        headers=auth(token),
+    )
+    assert antwort.status_code == 200, antwort.text
+    return antwort.json()
+
+
+def dienst(client, domain: str, service: str, data: dict, token: str = BESITZER) -> dict:
+    antwort = client.post(
+        "/api/haus3d/dienst",
+        json={"domain": domain, "service": service, "data": data},
+        headers=auth(token),
+    )
+    assert antwort.status_code == 200, antwort.text
+    return antwort.json()
+
+
+def plan(*geraete: str) -> dict:
+    """Ein Plan mit einem Stockwerk, wie die Oberfläche ihn schickt."""
+    stockwerk = {
+        "id": "eg",
+        "name": "Erdgeschoss",
+        "rooms": [{"id": "r0", "area_id": None}],
+        "placements": [{"id": f"g{n}", "entity_id": k} for n, k in enumerate(geraete)],
+        "furniture": [],
+        "openings": [],
+    }
+    return {**haus3dplan.leerer_plan(), "floors": [stockwerk]}
+
+
+def mitschreiben(hub, monkeypatch) -> list[tuple[str, str]]:
+    """Jeden Befehl festhalten, der wirklich an eine Integration geht."""
+    befehle: list[tuple[str, str]] = []
+    echt = hub.integrations.dispatch_command
+
+    async def spion(entity_id, command, data=None):
+        befehle.append((entity_id, command))
+        return await echt(entity_id, command, data)
+
+    monkeypatch.setattr(hub.integrations, "dispatch_command", spion)
+    return befehle
+
+
+def zustand_im_hub(hub, kennung: str) -> dict:
+    return hub.registry.get(kennung).state
+
+
+def richtlinie(antwort) -> dict[str, list[str]]:
+    """Die Content-Security-Policy einer Antwort, Zeile für Zeile."""
+    teile = [t.split() for t in antwort.headers["content-security-policy"].split(";")]
+    return {teil[0]: teil[1:] for teil in teile if teil}
+
+
+@contextlib.contextmanager
+def leitung(client, token: str = BESITZER):
+    """Eine angemeldete Leitung - der Stand ist schon gelesen."""
+    with client.websocket_connect("/api/haus3d/ws") as ws:
+        ws.send_json({"type": "anmelden", "token": token})
+        erster = ws.receive_json()
+        assert erster["type"] == "stand", erster
+        yield ws, erster
+
+
+def bis_pong(ws) -> list[dict]:
+    """Alles, was bis hierher für die Leitung anstand.
+
+    Die Leitung hat **eine** Warteschlange: Was vor dem «ping»
+    eingereiht wurde, kommt vor dem «pong». So wartet kein Test auf eine
+    Nachricht, die nie kommt.
+    """
+    ws.send_json({"type": "ping"})
+    gelesen = []
+    while True:
+        nachricht = ws.receive_json()
+        if nachricht == {"type": "pong"}:
+            return gelesen
+        gelesen.append(nachricht)
+
+
+def zu_mit(ws, angemeldet: bool = False, hoechstens: int = 300) -> WebSocketDisconnect:
+    """Lesen, bis der Hub die Leitung schliesst - und sagen, womit.
+
+    Mit «ping» vor jedem Lesen: Bleibt die Leitung offen, kommt immer ein
+    «pong», und der Test wird rot, statt für immer zu warten. Nur vor
+    der Anmeldung nicht - dort wäre der «ping» selbst die erste Nachricht.
+    """
+    with pytest.raises(WebSocketDisconnect) as ende:
+        if not angemeldet:
+            ws.receive_json()
+        for _ in range(hoechstens):
+            ws.send_json({"type": "ping"})
+            ws.receive_json()
+    return ende.value
+
+
+def naechste_zu(ws, kennung: str, hoechstens: int = 400) -> dict:
+    """Die nächste Meldung zu dieser Kennung - für alles, was im Takt kommt.
+
+    Wieder mit «ping»: Käme die Meldung nie, wird der Test rot, statt zu
+    hängen. Die kurze Pause lässt dem Takt Zeit.
+    """
+    for _ in range(hoechstens):
+        ws.send_json({"type": "ping"})
+        nachricht = ws.receive_json()
+        if nachricht.get("entity_id") == kennung:
+            return nachricht
+        time.sleep(0.01)
+    raise AssertionError(f"Zu {kennung} kam nichts.")
+
+
+def abgewiesen(client, erste_nachricht, pfad: str = "/api/haus3d/ws") -> WebSocketDisconnect:
+    with client.websocket_connect(pfad) as ws:
+        ws.send_json(erste_nachricht)
+        return zu_mit(ws)
+
+
+def zuhoerer(hub) -> int:
+    """Wie viele Leitungen des 3D-Hauses am Bus hängen."""
+    return sum(
+        1
+        for rueckruf in hub.bus._listeners["state_changed"]
+        if rueckruf.__module__ == routen.__name__
+    )
+
+
+# ── Die Seite und ihre Dateien ──────────────────────────────────────────
+
+
+def test_die_seite_kommt_ohne_web_root_und_ohne_anmeldung(haus):
+    hub, client = haus
+    assert not hub.config.web_root
+    antwort = client.get("/haus3d/")
+    assert antwort.status_code == 200
+    assert antwort.headers["content-type"].startswith("text/html")
+    assert '<script type="module" src="bruecke.js"></script>' in antwort.text
+    assert antwort.headers["cache-control"] == "no-cache"
+    assert antwort.headers["referrer-policy"] == "no-referrer"
+    assert antwort.headers["x-content-type-options"] == "nosniff"
+    assert "content-security-policy" in antwort.headers
+
+
+def test_die_richtlinie_laesst_kein_fremdes_skript_und_keine_fremde_verbindung_zu(haus):
+    """Die Sicherung gegen gespeicherte Inhalte aus Plan und Sicherung.
+    Wer sie lockert, um einen Hinweis in der Konsole loszuwerden, baut
+    sie aus - deshalb steht sie hier Wort für Wort."""
+    _, client = haus
+    antwort = client.get("/haus3d/")
+    regeln = richtlinie(antwort)
+    assert regeln["script-src"] == ["'self'"]
+    assert regeln["default-src"] == ["'self'"]
+    assert regeln["connect-src"] == ["'self'", "ws://testserver", "wss://testserver"]
+    assert regeln["worker-src"] == ["'none'"]
+    assert regeln["object-src"] == ["'none'"]
+    assert regeln["base-uri"] == ["'none'"]
+    assert regeln["form-action"] == ["'none'"]
+    # Die Web-Fassung der App rahmt die Seite ein - sonst niemand.
+    assert regeln["frame-ancestors"] == ["'self'"]
+    assert regeln["img-src"] == ["'self'", "data:", "blob:"]
+    assert regeln["font-src"] == ["'self'", "data:"]
+    assert regeln["style-src"] == ["'self'", "'unsafe-inline'"]
+    kopf = antwort.headers["content-security-policy"]
+    assert "unsafe-eval" not in kopf
+    assert kopf.count("unsafe-inline") == 1
+    assert "http:" not in kopf and "https:" not in kopf and "*" not in kopf
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "boese.example; script-src *",
+        "boese.example 'unsafe-inline'",
+        "boese.example,https://anderswo.example",
+        "boese.example/pfad",
+        "a" * 300,
+        "",
+    ],
+)
+def test_ein_boeser_host_kopf_landet_nicht_in_der_richtlinie(haus, host):
+    _, client = haus
+    antwort = client.get("/haus3d/", headers={"Host": host})
+    assert antwort.status_code == 200
+    regeln = richtlinie(antwort)
+    assert regeln["connect-src"] == ["'self'"]
+    assert regeln["script-src"] == ["'self'"]
+    assert "boese" not in antwort.headers["content-security-policy"]
+    assert "anderswo" not in antwort.headers["content-security-policy"]
+
+
+@pytest.mark.parametrize("host", ["hub.local:8123", "192.168.1.20:8123", "[fe80::1]:8123"])
+def test_der_eigene_host_steht_als_websocket_adresse_in_der_richtlinie(host):
+    """Ältere Safari-Fassungen zählen ws:// nicht zu 'self'."""
+    assert f"connect-src 'self' ws://{host} wss://{host};" in routen.csp(host)
+    assert routen.csp(None).count("connect-src 'self';") == 1
+
+
+def test_ohne_schraegstrich_leitet_der_hub_auf_die_seite_weiter(haus):
+    _, client = haus
+    antwort = client.get("/haus3d?plan=main")
+    assert antwort.status_code == 307
+    ziel = urljoin("http://testserver/haus3d?plan=main", antwort.headers["location"])
+    assert ziel == "http://testserver/haus3d/?plan=main"
+    # Bezogen, nicht fest: So stimmt es auch unter einem Unterpfad.
+    assert urljoin("https://aussen.example/hub/haus3d", antwort.headers["location"]).startswith(
+        "https://aussen.example/hub/haus3d/"
+    )
+
+
+def test_mit_web_fassung_gewinnt_das_3d_haus_gegen_den_mount_auf_der_wurzel(tmp_path):
+    """Die Web-Fassung der App liegt auf «/» und finge sonst alles ab."""
+    web = tmp_path / "web"
+    web.mkdir()
+    (web / "index.html").write_text("<html>App</html>", "utf-8")
+    with laufend(tmp_path, web_root=str(web)) as (_, client):
+        assert client.get("/").text == "<html>App</html>"
+        assert client.get("/haus3d").status_code == 307
+        seite = client.get("/haus3d/")
+        assert "bruecke.js" in seite.text and "content-security-policy" in seite.headers
+        assert client.get("/haus3d/neonplan/neonplan3d.js").status_code == 200
+        assert client.get("/haus3d/bruecke.js").status_code == 200
+
+
+@pytest.mark.parametrize(
+    "pfad", ["/haus3d/neonplan/neonplan3d.js", "/haus3d/bruecke.js", "/haus3d/bruecke.css"]
+)
+def test_eine_mitgelieferte_datei_wird_nachgefragt_und_nicht_neu_geladen(haus, pfad):
+    """no-cache heisst nachfragen. Ohne 304 lüde jedes Öffnen drei
+    Megabyte neu - und ohne Nachfragen bliebe nach einem Update die alte
+    Oberfläche im Browser."""
+    _, client = haus
+    erste = client.get(pfad)
+    assert erste.status_code == 200 and erste.content
+    assert erste.headers["cache-control"] == "no-cache"
+    assert erste.headers["x-content-type-options"] == "nosniff"
+    art = "text/css" if pfad.endswith(".css") else "javascript"
+    assert art in erste.headers["content-type"]
+    zweite = client.get(pfad, headers={"If-None-Match": erste.headers["etag"]})
+    assert zweite.status_code == 304
+    assert zweite.content == b""
+    assert zweite.headers["cache-control"] == "no-cache"
+    # Die Bündel laden ihre Teile mit einer Abfrage dahinter.
+    assert client.get(pfad + "?v=abc123").status_code == 200
+
+
+def test_aus_dem_ordner_fuehrt_kein_weg_hinaus(haus):
+    """Vor allem nicht zur Seite ohne ihre Richtlinie."""
+    _, client = haus
+    for pfad in (
+        "/haus3d/neonplan/../seite.html",
+        "/haus3d/neonplan/%2e%2e/seite.html",
+        "/haus3d/neonplan/..%2fseite.html",
+        "/haus3d/neonplan/%2e%2e%2fpruefsummen.json",
+        "/haus3d/neonplan/../../core/users.py",
+        "/haus3d/neonplan/%2e%2e/%2e%2e/core/users.py",
+        "/haus3d/seite.html",
+        "/haus3d/pruefsummen.json",
+        "/haus3d/HERKUNFT.md",
+        "/haus3d/neonplan/",
+    ):
+        antwort = client.get(pfad)
+        assert antwort.status_code == 404, pfad
+        assert "tafel" not in antwort.text, pfad
+
+
+# ── Wer hereindarf ──────────────────────────────────────────────────────
+
+
+def test_ohne_token_gibt_es_nichts(haus):
+    _, client = haus
+    assert client.get("/api/haus3d/stand").status_code == 401
+    assert client.post("/api/haus3d/ruf", json={"msg": {}}).status_code == 401
+    assert client.post("/api/haus3d/dienst", json={}).status_code == 401
+    assert client.get("/api/haus3d/stand", headers=auth("falsch")).status_code == 401
+
+
+def test_ein_token_in_der_adresse_gilt_auf_keiner_route(haus, monkeypatch):
+    """Entscheid 8: Der Rest des Hubs nimmt ``?token=`` an - das 3D-Haus
+    nicht, auch nicht neben dem richtigen Kopf."""
+    hub, client = haus
+    befehle = mitschreiben(hub, monkeypatch)
+    gerufen: list[dict] = []
+
+    async def merken(msg, **_):
+        gerufen.append(msg)
+        return {}
+
+    monkeypatch.setattr(hub.haus3d, "ruf", merken)
+    koerper = {
+        "/api/haus3d/ruf": {"msg": {"type": "neonplan3d/building/get"}},
+        "/api/haus3d/dienst": {
+            "domain": "light",
+            "service": "turn_on",
+            "data": {"entity_id": STUBE_HA},
+        },
+    }
+    for kopf in ({}, auth(BESITZER)):
+        antworten = [client.get(f"/api/haus3d/stand?token={BESITZER}", headers=kopf)]
+        antworten += [
+            client.post(f"{pfad}?token={BESITZER}", json=inhalt, headers=kopf)
+            for pfad, inhalt in koerper.items()
+        ]
+        for antwort in antworten:
+            assert antwort.status_code == 401
+            assert antwort.json() == {"detail": routen.SATZ_ADRESSE}
+    assert befehle == [] and gerufen == []
+    assert zustand_im_hub(hub, STUBE)["state"] == "off"
+    # Die Seite selbst ist offen - dort stört eine Abfrage nicht.
+    assert client.get("/haus3d/?token=irgendwas").status_code == 200
+
+
+def test_ein_gast_bekommt_das_3d_haus_auf_keinem_weg(haus, monkeypatch):
+    hub, client = haus
+    befehle = mitschreiben(hub, monkeypatch)
+    antworten = [
+        client.get("/api/haus3d/stand", headers=auth(GAST)),
+        client.post(
+            "/api/haus3d/ruf",
+            json={"msg": {"type": "neonplan3d/building/get"}},
+            headers=auth(GAST),
+        ),
+        client.post(
+            "/api/haus3d/dienst",
+            json={"domain": "light", "service": "turn_on", "data": {"entity_id": STUBE_HA}},
+            headers=auth(GAST),
+        ),
+    ]
+    for antwort in antworten:
+        assert antwort.status_code == 403
+        assert antwort.json() == {"detail": "Das 3D-Haus ist für Gäste nicht freigegeben."}
+    assert befehle == []
+    assert zustand_im_hub(hub, STUBE)["state"] == "off"
+
+
+def test_ausserhalb_des_zeitfensters_sagt_der_hub_ab_wann(tmp_path):
+    """Punkt 624: eine Pause mit bekanntem Ende, kein Rauswurf - über HTTP
+    wie über die Leitung."""
+    von = datetime.now() + timedelta(hours=2)
+    fenster = {"from": von.strftime("%H:%M"), "to": (von + timedelta(hours=1)).strftime("%H:%M")}
+    users = [*USERS, {"name": "Levin", "role": "bewohner", "token": "t-levin", "hours": fenster}]
+    with laufend(tmp_path, users=users) as (_, client):
+        antwort = client.get("/api/haus3d/stand", headers=auth("t-levin"))
+        assert antwort.status_code == 403
+        assert datetime.fromisoformat(antwort.json()["detail"]["gilt_ab"]) > datetime.now()
+        ende = abgewiesen(client, {"type": "anmelden", "token": "t-levin"})
+        assert ende.code == 4403
+        assert datetime.fromisoformat(ende.reason) > datetime.now()
+
+
+# ── Der Stand ───────────────────────────────────────────────────────────
+
+
+def test_der_stand_spricht_home_assistant_und_nennt_keine_hub_kennung(haus):
+    _, client = haus
+    haus_ = stand(client)
+    assert set(haus_) == {
+        "states", "entities", "devices", "areas", "user", "config", "plan", "fassung",
+    }
+    for kennung, zustand in haus_["states"].items():
+        assert re.fullmatch(r"[a-z_]+\.[a-z0-9_]+", kennung), kennung
+        assert zustand["entity_id"] == kennung
+        assert isinstance(zustand["state"], str)
+        assert not kennung.startswith(("demo.", "nuki.", "alarm."))
+    for kennung in (STUBE_HA, ZIMMER_HA, KAFFEE_SCHALTER, TUER_HA, ANLAGE_HA, KINO, "sun.sun"):
+        assert kennung in haus_["states"], kennung
+    assert haus_["states"][TUER_HA]["state"] == "locked"
+    assert haus_["entities"][STUBE_HA]["device_id"] in haus_["devices"]
+    assert {b["name"] for b in haus_["areas"].values()} == {"Wohnzimmer", "Kinderzimmer"}
+    assert haus_["entities"][STUBE_HA]["area_id"] in haus_["areas"]
+    assert haus_["plan"] == {"revision": 0, "leer": True}
+    assert haus_["fassung"] == "4.1.2"
+
+
+def test_der_stand_zeigt_nur_was_der_benutzer_sehen_darf(haus):
+    """Ein Kind mit Raumschranke sieht sein Zimmer - nicht das Wohnzimmer,
+    nicht die Haustür, und keine Szene, die etwas davon anfasst."""
+    _, client = haus
+    haus_ = stand(client, KIND_ZIMMER)
+    assert set(haus_["states"]) == {ZIMMER_HA, "sun.sun"}
+    assert set(haus_["entities"]) == {ZIMMER_HA}
+    assert list(haus_["devices"]) == [haus_["entities"][ZIMMER_HA]["device_id"]]
+    assert "Haustür" not in json.dumps(haus_, ensure_ascii=False)
+    assert "Kino" not in json.dumps(haus_, ensure_ascii=False)
+
+
+def test_der_stand_verraet_nicht_wo_das_haus_steht(tmp_path, monkeypatch):
+    """Stünden die Koordinaten in hass.config, schickte «Umgebung laden»
+    sie an einen fremden Kartendienst. Die Sonne rechnet der Hub selbst -
+    mit dem Standort aus der config.yaml, wie die Beschattung."""
+    monkeypatch.setenv("TZ", "Europe/Zurich")
+    ort = {"latitude": -41.28664, "longitude": 174.77557}
+    with laufend(tmp_path, location=ort) as (_, client):
+        haus_ = stand(client)
+    assert haus_["config"] == {
+        "unit_system": {"temperature": "°C", "length": "km"},
+        "language": "de",
+        "time_zone": "Europe/Zurich",
+    }
+    text = json.dumps(haus_)
+    for wort in ("latitude", "longitude", "41.28", "174.77"):
+        assert wort not in text, wort
+    sonne = haus_["states"]["sun.sun"]
+    wann = datetime.fromisoformat(sonne["last_changed"])
+    dort = haus3d.sonne(wann, ort["latitude"], ort["longitude"])["attributes"]
+    daheim = haus3d.sonne(wann, *routen.STANDORT)["attributes"]
+    assert sonne["attributes"]["elevation"] == pytest.approx(dort["elevation"], abs=0.05)
+    assert abs(dort["elevation"] - daheim["elevation"]) > 1
+
+
+def test_ein_unlesbarer_standort_kostet_nicht_den_ganzen_stand(tmp_path):
+    with laufend(tmp_path, location={"latitude": "irgendwo"}) as (_, client):
+        sonne = stand(client)["states"]["sun.sun"]
+    assert sonne["state"] in ("above_horizon", "below_horizon")
+
+
+@pytest.mark.parametrize(
+    ("roh", "erwartet"),
+    [
+        ("Europe/Zurich", "Europe/Zurich"),
+        (":Europe/Zurich", "Europe/Zurich"),
+        ("America/Argentina/Buenos_Aires", "America/Argentina/Buenos_Aires"),
+        ("Etc/GMT+1", "Etc/GMT+1"),
+        ("UTC", "UTC"),
+        # Eine POSIX-Regel kennt die Zeitrechnung des Browsers nicht.
+        ("CET-1CEST,M3.5.0,M10.5.0/3", None),
+        ("CET", None),
+        ("../etc/passwd", None),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_die_zeitzone_geht_nur_als_name_hinaus(roh, erwartet):
+    assert routen.zeitzone(roh) == erwartet
+
+
+def test_ohne_brauchbare_zeitzone_fehlt_das_feld(haus, monkeypatch):
+    """Die Oberfläche nimmt dann die Zone des Browsers."""
+    _, client = haus
+    monkeypatch.setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3")
+    assert "time_zone" not in stand(client)["config"]
+
+
+@pytest.mark.parametrize(
+    ("token", "darf"),
+    [(BESITZER, True), (BEWOHNER, True), (KIND, False), (KIND_ZIMMER, False), (PROBE, False)],
+)
+def test_zeichnen_darf_wer_geraete_einrichtet_und_kein_probierkonto_ist(haus, token, darf):
+    """hass.user.is_admin und das Speichern fragen dieselbe Funktion: Die
+    Oberfläche zeigt den Editor genau dann, wenn er auch speichern darf."""
+    hub, client = haus
+    haus_ = stand(client, token)
+    assert haus_["user"]["is_admin"] is darf
+    assert haus_["user"]["is_admin"] is haus3ddienst.darf_zeichnen(
+        hub.users.by_name(haus_["user"]["name"])
+    )
+    antwort = ruf(client, "building/save", token, building=plan(), base_revision=0)
+    assert antwort["ok"] is darf
+
+
+# ── Die Backend-Befehle ─────────────────────────────────────────────────
+
+
+def test_bezahltes_bleibt_gesperrt(haus):
+    """Entscheid 2: keine Packs, keine Lizenz - und nichts schaltet sie frei."""
+    _, client = haus
+    assert ruf(client, "packs/list") == {"ok": True, "result": {"packs": []}}
+    lizenz = ruf(client, "license/get")["result"]
+    assert lizenz["active"] is False
+    assert lizenz["packs"] == []
+    assert not lizenz.get("features")
+    assert lizenz["key_hint"] is None and lizenz["licensee"] is None
+    for befehl in ("license/activate", "license/trial_start", "packs/import", "packs/install"):
+        antwort = ruf(client, befehl, key="NP3D-AAAA", pack={"id": "demo.pro"})
+        assert antwort["ok"] is False, befehl
+        assert antwort["error"]["code"] in ("not_supported", "no_key"), befehl
+    # Auch danach: nichts.
+    assert ruf(client, "packs/list")["result"] == {"packs": []}
+    assert ruf(client, "license/get")["result"]["active"] is False
+
+
+@pytest.mark.parametrize("token", [KIND, KIND_ZIMMER, PROBE])
+def test_wer_nicht_zeichnen_darf_aendert_nichts_und_zieht_keine_sicherung(haus, token):
+    hub, client = haus
+    assert ruf(client, "building/save", building=plan(STUBE_HA), base_revision=0)["ok"]
+    felder = {
+        "building/save": {"building": plan()},
+        "image/set": {"image_id": "img_ab12cd34", "data": BILD},
+        "image/delete": {"image_id": "img_ab12cd34"},
+        "history/list": {},
+        "history/snapshot": {},
+        "history/restore": {"id": "x"},
+        "backup/export": {},
+        "backup/import": {"building": plan()},
+    }
+    assert {f"neonplan3d/{befehl}" for befehl in felder} == haus3dplan.NUR_ADMIN
+    for befehl, beilage in felder.items():
+        antwort = ruf(client, befehl, token, **beilage)
+        assert antwort == {
+            "ok": False,
+            "error": {"code": "unauthorized", "message": haus3dplan.SATZ_KEIN_RECHT},
+        }, befehl
+    # Lesen darf jeder, der hereindarf - und sieht den unveränderten Plan.
+    gelesen = ruf(client, "building/get", token)
+    assert gelesen["result"] == {"building": plan(STUBE_HA), "revision": 1, "plan": "main"}
+    assert hub.haus3d.stand_plan() == {"revision": 1, "leer": False}
+
+
+def test_wer_zeichnen_darf_speichert_und_die_revision_steigt(haus):
+    _, client = haus
+    assert ruf(client, "building/save", building=plan(STUBE_HA), base_revision=0) == {
+        "ok": True,
+        "result": {"revision": 1},
+    }
+    assert stand(client)["plan"] == {"revision": 1, "leer": False}
+    # Eine Bewohnerin darf es auch: Sie richtet Geräte ein.
+    assert ruf(client, "building/save", BEWOHNER, building=plan(), base_revision=1) == {
+        "ok": True,
+        "result": {"revision": 2},
+    }
+    assert ruf(client, "image/set", image_id="img_ab12cd34", data=BILD) == {
+        "ok": True,
+        "result": None,
+    }
+    assert ruf(client, "image/get", KIND, image_id="img_ab12cd34")["result"]["data"] == BILD
+    assert ruf(client, "backup/export")["result"]["building"] == plan()
+
+
+def test_ein_veralteter_plan_wird_nicht_ueberschrieben(haus):
+    """Zwei offene Editoren: Der zweite bekommt stale_plan - genau diesen
+    Code wertet die Oberfläche aus."""
+    _, client = haus
+    assert ruf(client, "building/save", building=plan(STUBE_HA), base_revision=0)["ok"]
+    antwort = ruf(client, "building/save", BEWOHNER, building=plan(), base_revision=0)
+    assert antwort["ok"] is False
+    assert antwort["error"]["code"] == "stale_plan"
+    assert ruf(client, "building/get")["result"]["building"] == plan(STUBE_HA)
+
+
+def test_auch_unsinn_bekommt_eine_antwort_mit_code(haus):
+    """Immer 200 mit ok - die Brücke macht daraus die Absage, die die
+    Oberfläche lesen kann. Ein 500 wäre für sie ein unbekannter Fehler."""
+    _, client = haus
+    for koerper in (b"kein json", b"[]", b"{}", b'{"msg": "building/get"}', b""):
+        antwort = client.post(
+            "/api/haus3d/ruf",
+            content=koerper,
+            headers={**auth(), "Content-Type": "application/json"},
+        )
+        assert antwort.status_code == 200, koerper
+        assert antwort.json()["ok"] is False
+        assert antwort.json()["error"]["code"] == "invalid_format"
+    assert ruf(client, "gibt/es/nicht")["error"]["code"] == "unknown_command"
+    assert ruf(client, "plans/create")["error"]["code"] == "not_supported"
+
+
+def test_ein_fehler_im_dienst_wird_ein_satz_und_kein_500(haus, monkeypatch):
+    hub, client = haus
+
+    async def kaputt(*_, **__):
+        raise RuntimeError("Platte brennt")
+
+    monkeypatch.setattr(hub.haus3d, "ruf", kaputt)
+    antwort = ruf(client, "building/get")
+    assert antwort == {
+        "ok": False,
+        "error": {"code": "unknown_error", "message": routen.SATZ_VERSCHLUCKT},
+    }
+    assert "Platte" not in json.dumps(antwort)
+
+
+def test_dreizehn_megabyte_nimmt_der_hub_nicht_an_und_fragt_den_dienst_nicht(haus, monkeypatch):
+    hub, client = haus
+    gerufen = []
+
+    async def spion(msg, **_):
+        gerufen.append(msg)
+
+    monkeypatch.setattr(hub.haus3d, "ruf", spion)
+    brocken = b" " * (13 * MIB)
+    kopf = {"Content-Type": "application/json"}
+    antwort = client.post("/api/haus3d/ruf", content=brocken, headers={**auth(), **kopf})
+    assert antwort.status_code == 413
+    assert "zu gross" in antwort.json()["detail"] and "12 MB" in antwort.json()["detail"]
+    # Wer fragt, wird **vor** dem Körper geprüft: Ohne Token und als Gast
+    # kommt die Absage zur Person, nicht zur Grösse.
+    assert client.post("/api/haus3d/ruf", content=brocken, headers=kopf).status_code == 401
+    assert (
+        client.post("/api/haus3d/ruf", content=brocken, headers={**auth(GAST), **kopf}).status_code
+        == 403
+    )
+    assert gerufen == []
+    # Genau zwölf gehen durch - ein Byte mehr nicht.
+    frage = b'{"msg": {"type": "neonplan3d/packs/list"}}'
+    passend = b" " * (12 * MIB - len(frage)) + frage
+    assert len(passend) == 12 * MIB == routen.MAX_RUF
+    antwort = client.post("/api/haus3d/ruf", content=b" " + passend, headers={**auth(), **kopf})
+    assert antwort.status_code == 413
+    assert gerufen == []
+    antwort = client.post("/api/haus3d/ruf", content=passend, headers={**auth(), **kopf})
+    assert antwort.status_code == 200
+    assert gerufen == [{"type": "neonplan3d/packs/list"}]
+
+
+def test_ohne_laengenangabe_und_mit_gelogener_liest_der_hub_nicht_weiter(haus, monkeypatch):
+    """Die Ansage stammt vom Absender. Stückweise gesendet fehlt sie -
+    und eine zu kleine darf nicht heissen, dass der Rest trotzdem
+    gelesen wird."""
+    hub, client = haus
+    gerufen = []
+
+    async def spion(msg, **_):
+        gerufen.append(msg)
+
+    monkeypatch.setattr(hub.haus3d, "ruf", spion)
+    monkeypatch.setattr(routen, "MAX_RUF", 64)
+    stueckweise = client.post(
+        "/api/haus3d/ruf", content=iter([b'{"msg": {}}']), headers=auth()
+    )
+    assert "content-length" not in stueckweise.request.headers
+    assert stueckweise.status_code == 413
+    gelogen = client.post(
+        "/api/haus3d/ruf", content=b" " * 500, headers={**auth(), "Content-Length": "10"}
+    )
+    assert gelogen.request.headers["content-length"] == "10"
+    assert gelogen.status_code == 413
+    assert gerufen == []
+
+
+# ── Schalten ────────────────────────────────────────────────────────────
+
+
+def test_ein_dienstaufruf_schaltet_die_lampe_und_stellt_ihre_helligkeit(haus, monkeypatch):
+    hub, client = haus
+    befehle = mitschreiben(hub, monkeypatch)
+    assert dienst(client, "light", "turn_on", {"entity_id": STUBE_HA}) == {
+        "ok": True,
+        "ausgefuehrt": 1,
+        "fehler": [],
+    }
+    assert zustand_im_hub(hub, STUBE)["state"] == "on"
+    assert dienst(client, "light", "turn_on", {"entity_id": [STUBE_HA], "brightness_pct": 40})["ok"]
+    assert zustand_im_hub(hub, STUBE)["brightness"] == 40
+    assert dienst(client, "light", "turn_off", {"entity_id": STUBE_HA})["ok"]
+    assert zustand_im_hub(hub, STUBE)["state"] == "off"
+    assert befehle == [(STUBE, "turn_on"), (STUBE, "set_brightness"), (STUBE, "turn_off")]
+
+
+def test_ein_befehl_aus_dem_3d_haus_steht_im_zugriffsprotokoll(haus):
+    """Er geht durch dieselbe Routen-Funktion wie ein Tipp auf die Kachel -
+    mit Protokoll und mit dem Namen dessen, der geschaltet hat."""
+    hub, client = haus
+    dienst(client, "light", "turn_on", {"entity_id": STUBE_HA}, BEWOHNER)
+    eintrag = hub.audit.entries(entity_id=STUBE)[0]
+    assert (eintrag["user"], eintrag["command"]) == ("Livia", "turn_on")
+    assert hub.registry.get(STUBE).last_source == {"kind": "user", "label": "Livia"}
+
+
+def test_mehrere_geraete_in_einem_aufruf_und_eines_davon_gibt_es_nicht(haus):
+    """«Alle Lichter im Raum»: Ein Plan darf Geräte nennen, die es nicht
+    mehr gibt - die übrigen schalten trotzdem."""
+    hub, client = haus
+    antwort = dienst(
+        client, "light", "turn_on", {"entity_id": [STUBE_HA, "light.gibt_es_nicht", ZIMMER_HA]}
+    )
+    assert antwort["ok"] is False
+    assert antwort["ausgefuehrt"] == 2
+    assert [f["entity_id"] for f in antwort["fehler"]] == ["light.gibt_es_nicht"]
+    assert zustand_im_hub(hub, STUBE)["state"] == "on"
+    assert zustand_im_hub(hub, ZIMMER)["state"] == "on"
+
+
+def test_ein_unbekannter_dienst_wird_ein_satz(haus):
+    _, client = haus
+    antwort = dienst(client, "light", "explode", {"entity_id": STUBE_HA})
+    assert antwort["ok"] is False and antwort["ausgefuehrt"] == 0
+    assert antwort["fehler"][0]["entity_id"] == STUBE_HA
+    assert antwort["fehler"][0]["message"]
+    kaputt = client.post(
+        "/api/haus3d/dienst", content=b"kein json", headers={**auth(), "Content-Length": "9"}
+    )
+    assert kaputt.status_code == 200 and kaputt.json()["ok"] is False
+
+
+def test_ein_zu_grosser_dienstaufruf_wird_nicht_gelesen(haus):
+    _, client = haus
+    antwort = client.post("/api/haus3d/dienst", content=b" " * (routen.MAX_DIENST + 1), headers=auth())
+    assert antwort.status_code == 413
+
+
+@pytest.mark.parametrize(
+    ("domain", "service"),
+    [("lock", "unlock"), ("lock", "open"), ("homeassistant", "turn_on"), ("homeassistant", "toggle")],
+)
+def test_ein_schloss_schaltet_das_3d_haus_nicht(haus, monkeypatch, domain, service):
+    """Entscheid 5: Ein versehentlicher Tipp in einer 3D-Ansicht soll keine
+    Haustür öffnen - auch nicht für den Besitzer."""
+    hub, client = haus
+    befehle = mitschreiben(hub, monkeypatch)
+    antwort = dienst(client, domain, service, {"entity_id": TUER_HA})
+    assert antwort == {
+        "ok": False,
+        "ausgefuehrt": 0,
+        "fehler": [{"entity_id": TUER_HA, "message": haus3d.SATZ_SCHLOSS}],
+    }
+    assert befehle == []
+    assert zustand_im_hub(hub, TUER)["state"] == "locked"
+    assert hub.audit.entries(entity_id=TUER) == []
+
+
+def test_die_alarmanlage_schaltet_das_3d_haus_nicht(haus, monkeypatch):
+    hub, client = haus
+    befehle = mitschreiben(hub, monkeypatch)
+    vorher = dict(zustand_im_hub(hub, "alarm.anlage"))
+    for service in ("alarm_disarm", "alarm_arm_away"):
+        antwort = dienst(client, "alarm_control_panel", service, {"entity_id": ANLAGE_HA})
+        assert antwort["ok"] is False
+        assert antwort["fehler"] == [{"entity_id": ANLAGE_HA, "message": haus3d.SATZ_SCHLOSS}]
+    assert befehle == []
+    assert zustand_im_hub(hub, "alarm.anlage") == vorher
+
+
+def test_alles_aus_laesst_das_schloss_in_ruhe_und_schaltet_den_rest(haus, monkeypatch):
+    hub, client = haus
+    dienst(client, "light", "turn_on", {"entity_id": STUBE_HA})
+    befehle = mitschreiben(hub, monkeypatch)
+    antwort = dienst(client, "homeassistant", "turn_off", {"entity_id": [STUBE_HA, TUER_HA]})
+    assert antwort["ausgefuehrt"] == 1
+    assert antwort["fehler"] == [{"entity_id": TUER_HA, "message": haus3d.SATZ_SCHLOSS}]
+    assert befehle == [(STUBE, "turn_off")]
+    assert zustand_im_hub(hub, TUER)["state"] == "locked"
+
+
+def test_ein_kind_schaltet_nichts_ausserhalb_seiner_raeume(haus, monkeypatch):
+    hub, client = haus
+    befehle = mitschreiben(hub, monkeypatch)
+    antwort = dienst(client, "light", "turn_on", {"entity_id": STUBE_HA}, KIND_ZIMMER)
+    assert antwort["ok"] is False and antwort["ausgefuehrt"] == 0
+    assert antwort["fehler"][0]["entity_id"] == STUBE_HA
+    assert zustand_im_hub(hub, STUBE)["state"] == "off"
+    assert befehle == []
+    # Das eigene Zimmer geht.
+    assert dienst(client, "light", "turn_on", {"entity_id": ZIMMER_HA}, KIND_ZIMMER)["ok"]
+    assert zustand_im_hub(hub, ZIMMER)["state"] == "on"
+    assert befehle == [(ZIMMER, "turn_on")]
+
+
+def test_ein_kind_kommt_auch_ueber_eine_szene_nicht_ins_wohnzimmer(haus, monkeypatch):
+    """Die Szenenroute des Hubs prüft keine Raumschranke - deshalb kommt
+    die Szene für dieses Kind gar nicht erst ins Haus."""
+    hub, client = haus
+    befehle = mitschreiben(hub, monkeypatch)
+    assert KINO not in stand(client, KIND_ZIMMER)["states"]
+    antwort = dienst(client, "scene", "turn_on", {"entity_id": KINO}, KIND_ZIMMER)
+    assert antwort["ok"] is False and antwort["ausgefuehrt"] == 0
+    assert befehle == []
+    assert zustand_im_hub(hub, STUBE)["state"] == "off"
+
+
+def test_eine_szene_des_hubs_laesst_sich_ausloesen(haus, monkeypatch):
+    hub, client = haus
+    befehle = mitschreiben(hub, monkeypatch)
+    assert KINO in stand(client)["states"]
+    assert dienst(client, "scene", "turn_on", {"entity_id": KINO}) == {
+        "ok": True,
+        "ausgefuehrt": 1,
+        "fehler": [],
+    }
+    assert befehle == [(STUBE, "turn_on")]
+    assert zustand_im_hub(hub, STUBE)["state"] == "on"
+
+
+def test_eine_szene_mit_schloss_steht_nicht_im_haus_und_laeuft_nicht(haus, monkeypatch):
+    """Sonst öffnete ein Tipp auf «Gehen» die Haustür - am Riegel für das
+    einzelne Schloss vorbei."""
+    hub, client = haus
+    befehle = mitschreiben(hub, monkeypatch)
+    ausgeloest = []
+    monkeypatch.setattr(hub.scenes, "activate", lambda *a: ausgeloest.append(a))
+    for token in (BESITZER, BEWOHNER, KIND):
+        haus_ = stand(client, token)
+        assert GEHEN not in haus_["states"] and GEHEN not in haus_["entities"]
+        for domain in ("scene", "homeassistant"):
+            antwort = dienst(client, domain, "turn_on", {"entity_id": GEHEN}, token)
+            assert antwort == {
+                "ok": False,
+                "ausgefuehrt": 0,
+                "fehler": [{"entity_id": GEHEN, "message": haus3d.SATZ_SCHLOSS}],
+            }
+    assert befehle == [] and ausgeloest == []
+    assert zustand_im_hub(hub, TUER)["state"] == "locked"
+    assert zustand_im_hub(hub, STUBE)["state"] == "off"
+
+
+def test_ein_probierkonto_schaltet_nichts_auch_nicht_ueber_eine_szene(haus, monkeypatch, caplog):
+    """Punkt 665: Der Befehl kommt an und geht nirgends hin. Die
+    Szenenroute des Hubs kennt das Probierkonto nicht und schaltete
+    wirklich - also ruft das 3D-Haus sie für ein solches Konto nicht."""
+    hub, client = haus
+    befehle = mitschreiben(hub, monkeypatch)
+    ausgeloest = []
+    echt = hub.scenes.activate
+
+    async def szenenspion(scene_id):
+        ausgeloest.append(scene_id)
+        return await echt(scene_id)
+
+    monkeypatch.setattr(hub.scenes, "activate", szenenspion)
+    assert dienst(client, "light", "turn_on", {"entity_id": STUBE_HA}, PROBE) == {
+        "ok": True,
+        "ausgefuehrt": 1,
+        "fehler": [],
+    }
+    assert hub.audit.entries(entity_id=STUBE)[0]["command"] == "turn_on (Testmodus)"
+    assert KINO in stand(client, PROBE)["states"]
+    with caplog.at_level("INFO", logger=routen.log.name):
+        assert dienst(client, "scene", "turn_on", {"entity_id": KINO}, PROBE) == {
+            "ok": True,
+            "ausgefuehrt": 1,
+            "fehler": [],
+        }
+    assert any("ereignis=szene_testmodus" in zeile.getMessage() for zeile in caplog.records)
+    assert befehle == [] and ausgeloest == []
+    assert zustand_im_hub(hub, STUBE)["state"] == "off"
+    # Die Gegenprobe: Für den Besitzer läuft dieselbe Szene.
+    assert dienst(client, "scene", "turn_on", {"entity_id": KINO})["ok"]
+    assert ausgeloest == ["kino"] and befehle == [(STUBE, "turn_on")]
+
+
+def test_geschaltet_wird_durch_die_befehlsroute_mit_derselben_anfrage(haus, monkeypatch):
+    """Kein eigener Befehlsweg: Das 3D-Haus reicht den Befehl samt der
+    Anfrage an die Routen-Funktion hinter der Kachel. Was sie ablehnt,
+    lehnt auch das 3D-Haus ab - mit ihrem Satz."""
+    hub, client = haus
+    befehle = mitschreiben(hub, monkeypatch)
+    route = next(
+        r for r in client.app.routes if getattr(r, "path", "") == "/api/entities/{entity_id}/command"
+    )
+    gesehen = []
+
+    async def tuersteher(entity_id, body, request):
+        gesehen.append(
+            (entity_id, body.command, body.data, request.url.path, request.headers["authorization"])
+        )
+        raise HTTPException(status_code=403, detail="Heute nicht.")
+
+    monkeypatch.setattr(route, "endpoint", tuersteher)
+    antwort = dienst(
+        client, "light", "turn_on", {"entity_id": STUBE_HA, "brightness_pct": 40}, BEWOHNER
+    )
+    assert gesehen == [
+        (STUBE, "set_brightness", {"brightness": 40}, "/api/haus3d/dienst", f"Bearer {BEWOHNER}")
+    ]
+    assert antwort == {
+        "ok": False,
+        "ausgefuehrt": 0,
+        "fehler": [{"entity_id": STUBE_HA, "message": "Heute nicht."}],
+    }
+    assert befehle == []
+
+
+def test_das_routenmodul_greift_nicht_an_den_rechten_vorbei():
+    """Weder ein direkter Griff an die Integrationen noch eine eigene
+    Auflösung des Tokens: Beides hinge irgendwann hinter dem Original
+    zurück - und dann gälte im 3D-Haus eine Sperre nicht mehr."""
+    quelle = inspect.getsource(routen)
+    for wort in ("dispatch_command", "by_token", "sessions.identity", "scenes.activate"):
+        assert wort not in quelle, wort
+
+
+def test_das_umbenennen_eines_raums_merkt_das_3d_haus_vor(haus, tmp_path):
+    """Der Plan führt je Raum den Bereich, und der heisst nach dem Zimmer.
+    Ohne diese Meldung zöge ein umbenannter Raum im 3D-Haus nie um."""
+    hub, client = haus
+    assert ruf(client, "building/save", building=plan(STUBE_HA), base_revision=0)["ok"]
+    antwort = client.post(
+        "/api/rooms/Wohnzimmer/umbenennen", json={"name": "Stube"}, headers=auth()
+    )
+    assert antwort.status_code == 200, antwort.text
+    buch = json.loads((tmp_path / "haus3d" / "kennungen.json").read_text("utf-8"))
+    assert buch["raeume_offen"] == {"Wohnzimmer": "Stube"}
+    # Nur vorgemerkt: Der laufende Hub führt den Raum unter dem alten Namen.
+    assert hub.haus3d.stand_plan()["revision"] == 1
+
+
+def test_scheitert_das_vormerken_bleibt_der_raum_trotzdem_umbenannt(haus, monkeypatch):
+    hub, client = haus
+
+    async def kaputt(alt, neu):
+        raise haus3dplan.PlanFehler("write_failed", "Die Platte nimmt nichts an.")
+
+    monkeypatch.setattr(hub.haus3d, "raum_umbenannt", kaputt)
+    antwort = client.post(
+        "/api/rooms/Wohnzimmer/umbenennen", json={"name": "Stube"}, headers=auth()
+    )
+    assert antwort.status_code == 200
+    assert antwort.json()["ok"] is True
+
+
+# ── Die Leitung ─────────────────────────────────────────────────────────
+
+
+def test_ohne_anmeldung_schliesst_die_leitung(haus, monkeypatch):
+    """Die erste Nachricht ist die Anmeldung - alles andere ist keine. Und
+    ein Token in der Adresse zählt nicht (Entscheid 8)."""
+    _, client = haus
+    for erste in ({"type": "ping"}, {"token": BESITZER}, ["anmelden", BESITZER], "anmelden"):
+        ende = abgewiesen(client, erste)
+        assert (ende.code, ende.reason) == (1008, "Anmeldung unlesbar")
+    zu_lang = {"type": "anmelden", "token": BESITZER, "fuellung": "x" * 5000}
+    assert abgewiesen(client, zu_lang).code == 1008
+    # Mit dem Token in der Adresse statt in der Nachricht: nicht angemeldet.
+    mit_adresse = f"/api/haus3d/ws?token={BESITZER}"
+    assert abgewiesen(client, {"type": "ping"}, mit_adresse).code == 1008
+    assert abgewiesen(client, {"type": "anmelden"}, mit_adresse).code == 4401
+    assert abgewiesen(client, {"type": "anmelden", "token": ""}, mit_adresse).code == 4401
+
+
+def test_wer_nichts_sagt_haelt_die_leitung_nicht_offen(haus, monkeypatch):
+    _, client = haus
+    monkeypatch.setattr(routen, "ANMELDEFRIST", 0.05)
+    with client.websocket_connect("/api/haus3d/ws") as ws:
+        # Der Wecker nur, damit der Test rot wird statt zu hängen, falls
+        # die Frist nicht greift: Dann schliesst der «ping» die Leitung -
+        # mit einem anderen Grund.
+        wecker = threading.Timer(5, ws.send_json, [{"type": "ping"}])
+        wecker.start()
+        try:
+            ende = zu_mit(ws)
+        finally:
+            wecker.cancel()
+    assert (ende.code, ende.reason) == (1008, "Anmeldung fehlt")
+
+
+def test_ein_falsches_token_schliesst_mit_4401_und_fuettert_die_bremse(haus):
+    _, client = haus
+    for nummer in range(10):
+        ende = abgewiesen(client, {"type": "anmelden", "token": f"falsch{nummer}"})
+        assert (ende.code, ende.reason) == (4401, "Ungültiges Token")
+    # Jetzt ist die Adresse draussen, auch mit dem richtigen Token.
+    ende = abgewiesen(client, {"type": "anmelden", "token": BESITZER})
+    assert ende.code == 4429
+    assert int(ende.reason) > 0
+    assert client.get("/api/haus3d/stand", headers=auth()).status_code == 429
+
+
+def test_eine_verstuemmelte_anmeldung_ist_kein_rateversuch(haus):
+    _, client = haus
+    for _ in range(12):
+        assert abgewiesen(client, {"type": "ping"}).code == 1008
+    with leitung(client) as (_, erster):
+        assert erster["user"]["name"] == "Stefan"
+
+
+def test_ein_gast_wird_an_der_leitung_mit_4404_und_einem_satz_abgewiesen(haus):
+    _, client = haus
+    ende = abgewiesen(client, {"type": "anmelden", "token": GAST})
+    assert (ende.code, ende.reason) == (4404, "Das 3D-Haus ist für Gäste nicht freigegeben.")
+    # Der Grund einer schliessenden Leitung fasst 123 Bytes.
+    assert len(routen.SATZ_GAST.encode()) <= 123
+
+
+def test_beim_offenen_zugang_gilt_das_leere_token(tmp_path):
+    """Ein Hub ohne Benutzer und ohne Token: Die Brücke hat nichts zu
+    schicken - und das ist dort der Schlüssel."""
+    with laufend(tmp_path, users=[]) as (_, client):
+        with leitung(client, "") as (_, erster):
+            assert erster["user"] == {"name": "Offener Zugang", "is_admin": True}
+
+
+def test_nach_der_anmeldung_kommt_der_stand_wie_ueber_http(haus):
+    _, client = haus
+    with leitung(client, KIND_ZIMMER) as (_, erster):
+        ueber_http = stand(client, KIND_ZIMMER)
+        assert set(erster) == {"type", *ueber_http}
+        assert set(erster["states"]) == set(ueber_http["states"]) == {ZIMMER_HA, "sun.sun"}
+        for feld in ("entities", "devices", "areas", "user", "config", "plan", "fassung"):
+            assert erster[feld] == ueber_http[feld], feld
+        assert erster["states"][ZIMMER_HA] == ueber_http["states"][ZIMMER_HA]
+
+
+def test_ein_zustandswechsel_kommt_in_ha_form(haus):
+    hub, client = haus
+    with leitung(client) as (ws, _):
+        assert dienst(client, "light", "turn_on", {"entity_id": STUBE_HA})["ok"]
+        gekommen = bis_pong(ws)
+    assert len(gekommen) == 1
+    nachricht = gekommen[0]
+    assert nachricht["type"] == "zustand"
+    assert nachricht["entity_id"] == STUBE_HA
+    assert nachricht["state"]["entity_id"] == STUBE_HA
+    assert nachricht["state"]["state"] == "on"
+    assert nachricht["state"]["attributes"]["friendly_name"] == "Licht Wohnzimmer"
+    # Verzeichnis und Gerät haben sich nicht geändert: «unverändert».
+    assert nachricht["eintrag"] is None and nachricht["geraet"] is None
+    assert STUBE not in json.dumps(nachricht)
+
+
+def test_was_sich_in_ha_form_nicht_aendert_geht_nicht_hinaus(haus):
+    """Der Hub meldet auch, was die Oberfläche nichts angeht (Funkstärke,
+    eine zweite Meldung desselben Zustands)."""
+    hub, client = haus
+    with leitung(client) as (ws, _):
+        client.portal.call(hub.registry.update_state, STUBE, {"linkquality": 77})
+        client.portal.call(
+            hub.bus.publish,
+            "state_changed",
+            {"entity_id": ZIMMER, "entity": hub.registry.get(ZIMMER).as_dict()},
+        )
+        assert bis_pong(ws) == []
+
+
+def test_ein_entferntes_geraet_kommt_als_null_fuer_jede_seiner_kennungen(haus):
+    """entity_removed nennt nur die Hub-Kennung - die Leitung weiss, was
+    sie daraus gemacht hatte, auch den Feuchtefühler am Thermometer."""
+    hub, client = haus
+    with leitung(client) as (ws, erster):
+        geraet = erster["entities"]["sensor.demo_temp_livingroom"]["device_id"]
+        kennungen = {k for k, e in erster["entities"].items() if e["device_id"] == geraet}
+        assert len(kennungen) == 2
+        client.portal.call(hub.registry.remove, "demo.temp_livingroom")
+        gekommen = bis_pong(ws)
+    assert {n["entity_id"] for n in gekommen} == kennungen
+    for nachricht in gekommen:
+        assert nachricht == {
+            "type": "zustand",
+            "entity_id": nachricht["entity_id"],
+            "state": None,
+            "eintrag": None,
+            "geraet": None,
+        }
+
+
+def test_ein_geraet_das_unsichtbar_wird_verschwindet_und_kommt_wieder(haus):
+    """Kein Ereignis sagt «für dieses Kind nicht mehr»: Das Gerät zieht
+    bloss um. Bliebe es stehen, zeigte das Bild weiter seinen Zustand."""
+    hub, client = haus
+    with leitung(client, KIND_ZIMMER) as (ws, erster):
+        assert ZIMMER_HA in erster["states"]
+        client.portal.call(hub.set_entity_room, ZIMMER, "Wohnzimmer")
+        weg = bis_pong(ws)
+        assert [(n["entity_id"], n["state"]) for n in weg] == [(ZIMMER_HA, None)]
+        client.portal.call(hub.set_entity_room, STUBE, "Kinderzimmer")
+        da = bis_pong(ws)
+    assert [n["entity_id"] for n in da] == [STUBE_HA]
+    assert da[0]["state"]["state"] == "off"
+    # Neu für die Oberfläche: mit Verzeichniseintrag und Gerät.
+    assert da[0]["eintrag"]["entity_id"] == STUBE_HA
+    assert da[0]["geraet"]["id"] == da[0]["eintrag"]["device_id"]
+
+
+def test_nach_einem_artwechsel_geht_erst_die_alte_kennung_dann_kommt_die_neue(haus):
+    """«Was ist das?» macht aus der Steckdose ein Licht - mit neuer
+    Kennung. Die alte bliebe sonst als Geist im Bild stehen."""
+    hub, client = haus
+    assert ruf(client, "building/save", building=plan(KAFFEE_SCHALTER), base_revision=0)["ok"]
+
+    async def umstellen():
+        await hub.set_entity_meta(KAFFEE, device_art="licht")
+        await hub.haus3d.abwarten()
+
+    with leitung(client) as (ws, erster):
+        assert KAFFEE_SCHALTER in erster["states"] and KAFFEE_LICHT not in erster["states"]
+        client.portal.call(umstellen)
+        gekommen = bis_pong(ws)
+    zustaende = [n for n in gekommen if n["type"] == "zustand"]
+    assert [(n["entity_id"], n["state"] is None) for n in zustaende] == [
+        (KAFFEE_SCHALTER, True),
+        (KAFFEE_LICHT, False),
+    ]
+    assert zustaende[1]["eintrag"]["entity_id"] == KAFFEE_LICHT
+    assert zustaende[1]["geraet"]["id"] == zustaende[1]["eintrag"]["device_id"]
+    # Der Plan ist nachgezogen - die Oberfläche lädt ihn neu.
+    assert {"type": "plan", "plan": "main", "revision": 2} in gekommen
+    assert ruf(client, "building/get")["result"]["building"] == plan(KAFFEE_LICHT)
+
+
+def test_ein_neuer_raum_kommt_als_bereich_vor_dem_geraet_das_darin_steht(haus):
+    """Für Räume gibt es kein Ereignis: Ein Raum entsteht, indem ihm ein
+    Gerät zugewiesen wird."""
+    hub, client = haus
+    with leitung(client) as (ws, erster):
+        assert "Küche" not in {b["name"] for b in erster["areas"].values()}
+        client.portal.call(hub.set_entity_room, KAFFEE, "Küche")
+        gekommen = bis_pong(ws)
+    assert [n["type"] for n in gekommen] == ["bereiche", "zustand"]
+    kueche = next(k for k, b in gekommen[0]["areas"].items() if b["name"] == "Küche")
+    assert set(erster["areas"]) < set(gekommen[0]["areas"])
+    assert gekommen[1]["entity_id"] == KAFFEE_SCHALTER
+    assert gekommen[1]["eintrag"]["area_id"] == kueche
+    assert gekommen[1]["geraet"]["area_id"] == kueche
+
+
+def test_nach_dem_speichern_erfaehrt_jede_offene_leitung_die_neue_revision(haus):
+    _, client = haus
+    with leitung(client) as (ws, _), leitung(client, KIND) as (ws_kind, _):
+        assert ruf(client, "building/save", building=plan(STUBE_HA), base_revision=0)["ok"]
+        assert bis_pong(ws) == [{"type": "plan", "plan": "main", "revision": 1}]
+        assert bis_pong(ws_kind) == [{"type": "plan", "plan": "main", "revision": 1}]
+
+
+def test_auf_ping_kommt_pong_und_unsinn_stoert_die_leitung_nicht(haus):
+    _, client = haus
+    with leitung(client) as (ws, _):
+        ws.send_text("kein json")
+        ws.send_bytes(b"\x00\x01")
+        ws.send_json({"type": "command", "entity_id": STUBE, "command": "turn_on"})
+        assert bis_pong(ws) == []
+        assert bis_pong(ws) == []
+
+
+def test_die_leitung_schaltet_nichts(haus, monkeypatch):
+    """Der Befehlsweg von /ws ist hier nicht nachgebaut: Geschaltet wird
+    über /api/haus3d/dienst, wo die Rechte geprüft werden."""
+    hub, client = haus
+    befehle = mitschreiben(hub, monkeypatch)
+    with leitung(client) as (ws, _):
+        ws.send_json({"type": "command", "entity_id": STUBE, "command": "turn_on"})
+        ws.send_json({"type": "dienst", "domain": "lock", "service": "unlock"})
+        bis_pong(ws)
+    assert befehle == []
+
+
+def test_im_takt_kommen_die_sonne_und_neue_szenen(haus, monkeypatch):
+    """Für beides gibt es kein Ereignis im Hub."""
+    hub, client = haus
+    monkeypatch.setattr(routen, "TAKT", 0.03)
+    neu = {
+        "id": "lesen",
+        "name": "Lesen",
+        "actions": [{"entity_id": ZIMMER, "command": "turn_on"}],
+    }
+    with leitung(client) as (ws, erster):
+        assert "scene.szene_lesen" not in erster["states"]
+        nachricht = naechste_zu(ws, "sun.sun")
+        assert nachricht["state"]["state"] in ("above_horizon", "below_horizon")
+        assert nachricht["eintrag"] is None and nachricht["geraet"] is None
+        client.portal.call(hub.scenes.load, [*SCENES, neu], None)
+        nachricht = naechste_zu(ws, "scene.szene_lesen")
+        assert nachricht["state"]["attributes"]["friendly_name"] == "Lesen"
+        assert nachricht["eintrag"]["entity_id"] == "scene.szene_lesen"
+        client.portal.call(hub.scenes.load, SCENES, None)
+        assert naechste_zu(ws, "scene.szene_lesen")["state"] is None
+
+
+@pytest.mark.parametrize(
+    ("aenderung", "code"), [({"enabled": False}, 4401), ({"role": "gast"}, 4404)]
+)
+def test_wer_den_zutritt_verliert_verliert_auch_die_offene_leitung(haus, monkeypatch, aenderung, code):
+    """Eine offene Leitung fragte sonst nie wieder, wer sie ist: gesperrt
+    oder zum Gast gemacht, liefe das Bild einfach weiter."""
+    hub, client = haus
+    monkeypatch.setattr(routen, "TAKT", 0.03)
+    with leitung(client, BEWOHNER) as (ws, _):
+        livia = hub.users.by_name("Livia")
+        for feld, wert in aenderung.items():
+            setattr(livia, feld, wert)
+        assert zu_mit(ws, angemeldet=True).code == code
+
+
+def test_im_takt_verschwindet_was_der_benutzer_nicht_mehr_sehen_darf(haus, monkeypatch):
+    """Bekommt ein Kind einen Raum weggenommen, meldet kein Gerät etwas."""
+    hub, client = haus
+    monkeypatch.setattr(routen, "TAKT", 0.03)
+    with leitung(client, KIND) as (ws, erster):
+        assert STUBE_HA in erster["states"]
+        hub.users.by_name("Maja").rooms = ["Kinderzimmer"]
+        assert naechste_zu(ws, STUBE_HA)["state"] is None
+
+
+def test_laeuft_die_warteschlange_voll_schliesst_die_leitung(haus, monkeypatch):
+    """Ein Browser, der nicht abnimmt, darf im Hub nichts ansammeln. Die
+    Brücke verbindet neu und holt den ganzen Stand."""
+    hub, client = haus
+    monkeypatch.setattr(routen, "WARTESCHLANGE", 3)
+    vorher = zuhoerer(hub)
+
+    async def flut():
+        # Ohne Atempause: Die Leitung kommt nicht zum Senden.
+        for entity in hub.registry.all():
+            await hub.bus.publish("state_changed", {"entity_id": entity.id, "entity": entity.as_dict()})
+
+    with leitung(client) as (ws, _):
+        assert zuhoerer(hub) == vorher + 1
+        client.portal.call(flut)
+        ende = zu_mit(ws, angemeldet=True)
+    assert ende.code == 1013
+    assert zuhoerer(hub) == vorher
+
+
+def test_der_rueckruf_am_bus_wartet_auf_niemanden(haus):
+    """Der Bus wartet jeden Zuhörer ab. Ein Rückruf, der auf einen
+    hängenden Browser wartete, hielte jede Zustandsmeldung im Haus auf."""
+    hub, client = haus
+    with leitung(client):
+        eigene = [
+            rueckruf
+            for typ in ("state_changed", "entity_added", "entity_removed", haus3ddienst.EREIGNIS)
+            for rueckruf in hub.bus._listeners[typ]
+            if rueckruf.__module__ == routen.__name__
+        ]
+        assert len(eigene) == 4
+        for rueckruf in eigene:
+            assert not inspect.iscoroutinefunction(rueckruf)
+            assert rueckruf("state_changed", {"entity_id": STUBE}) is None
+
+
+def test_eine_geschlossene_leitung_hoert_nicht_mehr_zu(haus):
+    hub, client = haus
+    vorher = zuhoerer(hub)
+    with leitung(client), leitung(client, KIND):
+        assert zuhoerer(hub) == vorher + 2
+    assert zuhoerer(hub) == vorher
+    assert not [
+        r for r in hub.bus._listeners[haus3ddienst.EREIGNIS] if r.__module__ == routen.__name__
+    ]
+
+
+def test_ein_unerwarteter_fehler_in_der_leitung_steht_im_log_und_raeumt_auf(
+    haus, monkeypatch, caplog
+):
+    """Auf die Aufgaben einer Leitung wartet niemand: Was in ihnen
+    schiefgeht, darf weder still verschwinden noch den Zuhörer am Bus
+    zurücklassen."""
+    hub, client = haus
+    vorher = zuhoerer(hub)
+
+    def kaputt(_roh):
+        raise ValueError("kaputt")
+
+    with leitung(client) as (ws, _), caplog.at_level("WARNING", logger=routen.log.name):
+        assert zuhoerer(hub) == vorher + 1
+        monkeypatch.setattr(routen, "_objekt", kaputt)
+        ws.send_json({"type": "ping"})
+        frist = time.monotonic() + 5
+        while zuhoerer(hub) != vorher and time.monotonic() < frist:
+            time.sleep(0.02)
+        assert zuhoerer(hub) == vorher
+    assert "haus3d ereignis=leitung_gescheitert fehler=ValueError('kaputt')" in caplog.text
+
+
+# ── Das Gedächtnis einer Leitung (rein) ─────────────────────────────────
+
+START = datetime(2026, 1, 1, tzinfo=UTC)
+LAMPE = {
+    "id": "hue.stube", "kind": "light", "name": "Stube", "integration": "hue",
+    "state": {"state": "off"}, "commands": ["turn_on", "turn_off"], "available": True,
+    "room": "Wohnzimmer",
+}
+THERMO = {
+    "id": "z2m.thermo", "kind": "sensor", "name": "Thermo", "integration": "z2m",
+    "state": {"state": 21.5, "unit": "°C", "humidity": 40.0}, "commands": [], "available": True,
+    "room": "Wohnzimmer",
+}
+SZENE = {"id": "abend", "name": "Abend", "actions": [{"entity_id": "hue.stube", "command": "turn_on"}]}
+
+
+def gemerkt(geraete, szenen=()):
+    """Ein Gedächtnis nach dem ersten Stand - wie die Leitung es füllt."""
+    sonne = haus3d.sonne(START, *routen.STANDORT)
+    haus_ = haus3d.stand(geraete, szenen, ["Wohnzimmer"], START, *routen.STANDORT, start=START)
+    gedaechtnis = routen.Gedaechtnis()
+    gedaechtnis.merken(list(geraete), list(szenen), haus_["areas"], sonne, START)
+    return gedaechtnis, haus_, sonne
+
+
+def test_das_gedaechtnis_haelt_genau_fest_was_im_stand_steht():
+    """Auch bei zwei Geräten mit derselben Kennung - dann gilt das erste,
+    im Stand wie im Gedächtnis."""
+    doppelt = {**LAMPE, "name": "Zwilling"}
+    gedaechtnis, haus_, _ = gemerkt([LAMPE, THERMO, doppelt], [SZENE])
+    assert gedaechtnis.kennungen() == set(haus_["states"])
+    assert len(haus_["states"]) == 5  # Lampe, Thermometer, Feuchte, Szene, Sonne
+
+
+def test_ohne_aenderung_ist_nichts_faellig():
+    gedaechtnis, _, sonne = gemerkt([LAMPE, THERMO], [SZENE])
+    assert gedaechtnis.geraet("hue.stube", LAMPE, START) == []
+    assert gedaechtnis.raeume(["Wohnzimmer"]) == []
+    assert gedaechtnis.abgleich([LAMPE, THERMO], [SZENE], ["Wohnzimmer"], sonne, START) == []
+
+
+def test_ein_neuer_name_reist_als_eintrag_und_geraet_mit_der_hauptentitaet():
+    gedaechtnis, _, _ = gemerkt([THERMO])
+    umbenannt = {**THERMO, "name": "Fühler"}
+    faellig = gedaechtnis.geraet("z2m.thermo", umbenannt, START)
+    haupt = next(n for n in faellig if n["entity_id"] == "sensor.z2m_thermo")
+    assert haupt["eintrag"]["name"] == "Fühler"
+    assert haupt["geraet"]["name"] == "Fühler"
+    # Der Geräteeintrag geht einmal hinaus, nicht mit jedem Fühler.
+    assert sum(1 for n in faellig if n["geraet"] is not None) == 1
+    assert gedaechtnis.geraet("z2m.thermo", umbenannt, START) == []
+
+
+def test_ein_unsichtbares_geraet_raeumt_alle_seine_kennungen():
+    gedaechtnis, haus_, _ = gemerkt([LAMPE, THERMO])
+    faellig = gedaechtnis.geraet("z2m.thermo", None, START)
+    assert {n["entity_id"] for n in faellig} == set(haus_["states"]) - {
+        "light.hue_stube", "sun.sun",
+    }
+    assert all(n["state"] is None for n in faellig)
+    assert gedaechtnis.geraet("z2m.thermo", None, START) == []
+
+
+def test_der_abgleich_findet_szenen_die_kamen_und_gingen():
+    gedaechtnis, _, sonne = gemerkt([LAMPE])
+    gekommen = gedaechtnis.abgleich([LAMPE], [SZENE], ["Wohnzimmer"], sonne, START)
+    assert [(n["entity_id"], n["eintrag"] is not None) for n in gekommen] == [
+        ("scene.szene_abend", True)
+    ]
+    # Die Lampe wird unsichtbar: Sie geht - und die Szene mit ihr.
+    gegangen = gedaechtnis.abgleich([], [SZENE], ["Wohnzimmer"], sonne, START)
+    assert {(n["entity_id"], n["state"]) for n in gegangen} == {
+        ("light.hue_stube", None),
+        ("scene.szene_abend", None),
+    }
+
+
+def test_der_abgleich_meldet_die_sonne_nur_wenn_sie_sich_bewegt_hat():
+    gedaechtnis, _, sonne = gemerkt([LAMPE])
+    spaeter = haus3d.sonne(START + timedelta(minutes=5), *routen.STANDORT)
+    faellig = gedaechtnis.abgleich([LAMPE], [], ["Wohnzimmer"], spaeter, START)
+    assert faellig == [routen.meldung("sun.sun", spaeter)]
+    assert gedaechtnis.abgleich([LAMPE], [], ["Wohnzimmer"], spaeter, START) == []
+
+
+def test_nennt_ein_aufruf_genau_ein_geraet_steht_es_bei_der_absage():
+    assert routen.einziges_ziel({"entity_id": "lock.tuer"}) == "lock.tuer"
+    assert routen.einziges_ziel({"entity_id": ["lock.tuer"]}) == "lock.tuer"
+    assert routen.einziges_ziel({"entity_id": ["a.b", "c.d"]}) == ""
+    assert routen.einziges_ziel({"entity_id": [7]}) == ""
+    assert routen.einziges_ziel(None) == ""
+
+
+def test_die_fassung_kommt_aus_den_pruefsummen_des_pakets():
+    """Eine Zahl, eine Stelle: Wer die Oberfläche erneuert, ändert nur
+    die Prüfsummen."""
+    angaben = json.loads((routen.ORDNER / "pruefsummen.json").read_text("utf-8"))
+    assert routen._fassung() == angaben["fassung"]
+
+
+def test_ohne_mitgeliefertes_paket_startet_der_hub_trotzdem(tmp_path, monkeypatch):
+    """Ein Abbild ohne die Paketdaten soll das 3D-Haus kosten, nicht den Hub."""
+    monkeypatch.setattr(routen, "ORDNER", tmp_path / "nichts")
+    with laufend(tmp_path) as (_, client):
+        assert client.get("/api/health").status_code == 200
+        assert client.get("/haus3d/").status_code == 404
+        assert client.get("/haus3d/bruecke.js").status_code == 404
+        assert client.get("/haus3d/neonplan/neonplan3d.js").status_code == 404
+        assert stand(client)["fassung"] == ""
+
