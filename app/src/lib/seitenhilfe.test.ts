@@ -30,6 +30,7 @@ describe('seitenhilfe', () => {
       'activity',
       'widgets',
       'family',
+      'haus3d',
     ];
     for (const bereich of erwartet) {
       expect(hilfeFuer(bereich)).not.toBeNull();
@@ -54,6 +55,21 @@ describe('seitenhilfe', () => {
       expect(hilfe!.punkte.length).toBeGreaterThan(0);
       expect(bereich).toBeTruthy();
     }
+  });
+
+  it('sagt beim 3D-Haus, dass die Oberfläche fremd ist und wie sie die Dinge nennt (Punkt 782)', () => {
+    // Die Oberfläche spricht von «Home Assistant» und «Bereichen» und
+    // lässt sich nicht umschreiben. Wer das nicht vorher gelesen hat,
+    // hält es für einen Fehler - oder für eine fremde App.
+    const hilfe = hilfeFuer('haus3d');
+    const text = (hilfe?.punkte ?? []).map((punkt) => punkt.text).join(' ');
+    expect(hilfe?.punkte).toHaveLength(3);
+    expect(text).toContain('NeonPlan 3D');
+    expect(text).toContain('«Home Assistant»');
+    expect(text).toContain('«Bereich»');
+    expect(text).toContain('PC oder Tablet');
+    // Schweizer Schreibweise, wie überall in der App.
+    expect(`${hilfe?.wofuer} ${text}`).not.toContain('ß');
   });
 
   it('beschriftet den Knopf mit dem Namen des Ziels', () => {

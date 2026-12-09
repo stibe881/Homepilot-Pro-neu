@@ -1,0 +1,1739 @@
+"""3D-Haus: der Dienst hinter der Oberfläche (Punkt 782).
+
+Geprüft am echten Hub mit der Demo-Integration und einer Datendatei in
+``tmp_path`` - was die Oberfläche auf jeden Befehl bekommt, wer was darf,
+und die Regeln, die man dem Code nicht ansieht: eine Sperre um alles
+Schreibende, ``stop()`` schreibt nichts, Abwesenheit löscht nie aus dem
+Kennbuch, verglichen wird nur mit gesetztem ``meta_provider``, und ein
+umbenannter Raum zieht erst mit der neuen Raumliste um.
+"""
+
+import asyncio
+import contextlib
+import json
+import logging
+import os
+import re
+import threading
+import time
+
+import pytest
+
+from homepilot.core import haus3d
+from homepilot.core import haus3dplan as p
+from homepilot.core.haus3ddienst import EREIGNIS, Haus3dDienst, darf_zeichnen
+from homepilot.core.haus3dplan import PlanFehler
+from homepilot.core.hub import Hub
+from homepilot.core.users import User
+
+from .conftest import make_config
+
+N = "neonplan3d/"
+BILD = "data:image/png;base64,iVBORw0KGgo="
+TAG = 24 * 3600.0
+LOG = "homepilot.core.haus3ddienst"
+
+# Die Kaffeemaschine der Demo-Integration: eine Steckdose, aus der man in
+# der App ein Licht machen kann («Was ist das?», Punkt 757).
+KAFFEE = "demo.switch_coffee"
+KAFFEE_SCHALTER = "switch.demo_switch_coffee"
+KAFFEE_LICHT = "light.demo_switch_coffee"
+STUBE = "light.demo_light_livingroom"
+
+
+def haus(*geraete, raeume=1, bereich=None, hintergrund=None, bilder=()):
+    """Ein Plan mit einem Stockwerk, wie die Oberfläche ihn schickt."""
+    stockwerk = {
+        "id": "eg",
+        "name": "Erdgeschoss",
+        "rooms": [{"id": f"r{n}", "area_id": bereich} for n in range(raeume)],
+        "placements": [{"id": f"g{n}", "entity_id": k} for n, k in enumerate(geraete)],
+        "furniture": [{"id": "rahmen", "pictures": [{"image": b} for b in bilder]}],
+        "openings": [],
+    }
+    if hintergrund:
+        stockwerk["background"] = {"image_id": hintergrund}
+    return {**p.leerer_plan(), "floors": [stockwerk]}
+
+
+def neuer_hub(tmp_path, **mehr):
+    return Hub(make_config(data_file=str(tmp_path / "homepilot-data.json"), **mehr))
+
+
+@contextlib.asynccontextmanager
+async def laufend(tmp_path, **mehr):
+    """Ein Hub von Start bis Halt - für die Fälle, die einen Neustart brauchen."""
+    hub = neuer_hub(tmp_path, **mehr)
+    await hub.start()
+    try:
+        yield hub
+    finally:
+        await hub.stop()
+
+
+@pytest.fixture
+async def zuhause(tmp_path):
+    async with laufend(tmp_path) as hub:
+        yield hub
+
+
+@pytest.fixture
+def ordner(tmp_path):
+    return tmp_path / "haus3d"
+
+
+async def ruf(hub, befehl, *, admin=True, benutzer="Stefan", **felder):
+    return await hub.haus3d.ruf({"type": N + befehl, **felder}, admin=admin, benutzer=benutzer)
+
+
+async def speichern(hub, gezeichnet, /, **felder):
+    return await ruf(hub, "building/save", building=gezeichnet, **felder)
+
+
+async def art_setzen(hub, kennung, art):
+    """«Was ist das?» in der App - und warten, bis der Plan nachgezogen ist.
+
+    Der Umzug läuft im Hintergrund: Der Bus soll nicht auf die Platte des
+    3D-Hauses warten.
+    """
+    await hub.set_entity_meta(kennung, device_art=art)
+    await hub.haus3d.abwarten()
+
+
+async def art_melden(hub, kennung, art):
+    """Die Art setzen, **während** jemand die Sperre des Dienstes hält.
+
+    Mit einer Frist: Wartete der Bus wieder auf den Umzug, hinge der Test
+    sonst für immer, statt rot zu werden.
+    """
+    await asyncio.wait_for(hub.set_entity_meta(kennung, device_art=art), timeout=5)
+
+
+async def absage(hub, befehl, **felder):
+    with pytest.raises(PlanFehler) as fehler:
+        await ruf(hub, befehl, **felder)
+    return fehler.value
+
+
+async def punkte(hub):
+    return (await ruf(hub, "history/list"))["snapshots"]
+
+
+def mithoeren(hub):
+    gehoert = []
+    hub.bus.subscribe(EREIGNIS, lambda _typ, daten: gehoert.append(daten))
+    return gehoert
+
+
+def uhr_stellen(hub, zeit):
+    """Die Uhr des Dienstes anhalten; ``stand[0]`` stellt sie weiter."""
+    stand = [zeit]
+    hub.haus3d.uhr = lambda: stand[0]
+    return stand
+
+
+def lesen(datei):
+    return json.loads(datei.read_text("utf-8"))
+
+
+def buch(ordner):
+    return lesen(ordner / "kennungen.json")["geraete"]
+
+
+def abbild(ordner):
+    """Der ganze Ordner, Datei für Datei - um zu sehen, ob sich etwas tat."""
+    return {
+        str(datei.relative_to(ordner)): datei.read_bytes()
+        for datei in sorted(ordner.rglob("*"))
+        if datei.is_file()
+    }
+
+
+def altern(datei, tage):
+    damals = time.time() - tage * TAG
+    os.utime(datei, (damals, damals))
+
+
+def geraete_im_plan(building):
+    return [g["entity_id"] for g in building["floors"][0]["placements"]]
+
+
+def logzeilen(caplog):
+    return [zeile.getMessage() for zeile in caplog.records if zeile.name == LOG]
+
+
+# ── Holen und Speichern ─────────────────────────────────────────────────
+
+
+async def test_ein_neues_haus_ist_leer_und_hat_die_revision_null(zuhause):
+    antwort = await ruf(zuhause, "building/get")
+    assert antwort == {"building": p.leerer_plan(), "revision": 0, "plan": "main"}
+    # Kein ``version`` neben dem Plan: Die Oberfläche vergliche es mit ihrer
+    # eigenen Fassung und verlangte einen Neustart von Home Assistant.
+    assert "version" not in antwort
+
+
+async def test_speichern_zaehlt_die_revision_hoch_und_meldet_es_auf_dem_bus(zuhause, ordner):
+    gehoert = mithoeren(zuhause)
+    assert await speichern(zuhause, haus(STUBE), base_revision=0) == {"revision": 1}
+    assert await speichern(zuhause, haus(STUBE, raeume=2), base_revision=1) == {"revision": 2}
+    assert gehoert == [{"plan": "main", "revision": 1}, {"plan": "main", "revision": 2}]
+    assert await ruf(zuhause, "building/get") == {
+        "building": haus(STUBE, raeume=2),
+        "revision": 2,
+        "plan": "main",
+    }
+    assert lesen(ordner / "plan-main.json") == {"revision": 2, "building": haus(STUBE, raeume=2)}
+
+
+async def test_eine_speicherung_auf_veraltetem_stand_wird_abgelehnt(zuhause, ordner):
+    """Zwei Tablets: Das zweite hat noch den Stand von vorhin."""
+    await speichern(zuhause, haus(raeume=1), base_revision=0)
+    gehoert = mithoeren(zuhause)
+    fehler = await absage(zuhause, "building/save", building=haus(raeume=7), base_revision=0)
+    assert fehler.code == "stale_plan"
+    assert "Revision 1" in fehler.message
+    assert (await ruf(zuhause, "building/get"))["building"] == haus(raeume=1)
+    assert lesen(ordner / "plan-main.json")["revision"] == 1
+    assert gehoert == []
+
+
+async def test_speichern_ohne_base_revision_wird_angenommen(zuhause):
+    """Zwei Speicherwege der Oberfläche (aus der 3D-Ansicht) schicken keine."""
+    assert await speichern(zuhause, haus(raeume=1)) == {"revision": 1}
+    assert await speichern(zuhause, haus(raeume=2)) == {"revision": 2}
+    assert await speichern(zuhause, haus(raeume=3), base_revision=None) == {"revision": 3}
+    assert (await ruf(zuhause, "building/get"))["building"] == haus(raeume=3)
+
+
+async def test_zwei_gleichzeitige_speicherungen_genau_eine_gewinnt(zuhause, ordner):
+    """Zwischen «stimmt die Revision noch?» und dem fertigen Schreiben liegt
+    ein ``await``. Ohne die Sperre bestünden beide die Prüfung, bekämen
+    beide die Revision 1, und eine überschriebe die andere still."""
+    ablage = zuhause.haus3d._ablage
+    echt = ablage.plan_schreiben
+
+    def langsam(revision, building):
+        time.sleep(0.05)
+        echt(revision, building)
+
+    ablage.plan_schreiben = langsam
+    gehoert = mithoeren(zuhause)
+    ergebnisse = await asyncio.gather(
+        speichern(zuhause, haus(raeume=1), base_revision=0),
+        speichern(zuhause, haus(raeume=2), base_revision=0),
+        return_exceptions=True,
+    )
+    assert [e for e in ergebnisse if isinstance(e, dict)] == [{"revision": 1}]
+    assert [e.code for e in ergebnisse if isinstance(e, PlanFehler)] == ["stale_plan"]
+    # Und es gilt der Plan dessen, der gewonnen hat - im Speicher wie auf der Platte.
+    gewinner = haus(raeume=1) if isinstance(ergebnisse[0], dict) else haus(raeume=2)
+    assert await ruf(zuhause, "building/get") == {
+        "building": gewinner, "revision": 1, "plan": "main",
+    }
+    assert lesen(ordner / "plan-main.json") == {"revision": 1, "building": gewinner}
+    assert gehoert == [{"plan": "main", "revision": 1}]
+
+
+async def test_gleichzeitige_speicherungen_ohne_base_revision_bekommen_jede_ihre_revision(
+    zuhause, ordner
+):
+    ablage = zuhause.haus3d._ablage
+    echt = ablage.plan_schreiben
+
+    def langsam(revision, building):
+        time.sleep(0.01)
+        echt(revision, building)
+
+    ablage.plan_schreiben = langsam
+    ergebnisse = await asyncio.gather(
+        *(speichern(zuhause, haus(raeume=n)) for n in range(1, 7))
+    )
+    assert sorted(e["revision"] for e in ergebnisse) == [1, 2, 3, 4, 5, 6]
+    stand = await ruf(zuhause, "building/get")
+    assert stand["revision"] == 6
+    # Was im Speicher gilt, liegt auch auf der Platte - nicht der Plan eines anderen.
+    assert lesen(ordner / "plan-main.json") == {"revision": 6, "building": stand["building"]}
+
+
+@pytest.mark.parametrize("basis", ["0", True, 0.5, [0], {"n": 0}])
+async def test_eine_revision_die_keine_ganze_zahl_ist_wird_abgelehnt(zuhause, basis):
+    fehler = await absage(zuhause, "building/save", building=haus(), base_revision=basis)
+    assert fehler.code == "invalid_format"
+    assert (await ruf(zuhause, "building/get"))["revision"] == 0
+
+
+async def test_ein_feld_das_der_hub_nicht_kennt_ist_kein_fehler(zuhause):
+    """Die Oberfläche schickt mit jeder Fassung neue Felder. Wiese der Hub
+    sie ab, läse sie das als «Backend zu alt» - und schickte die Speicherung
+    ohne ``base_revision`` noch einmal."""
+    antwort = await speichern(zuhause, haus(), base_revision=0, id=17, client="tablet", neu={})
+    assert antwort == {"revision": 1}
+
+
+@pytest.mark.parametrize(
+    "plan",
+    [
+        None,
+        "kein Plan",
+        [],
+        {},
+        {"floors": "eg"},
+        {"floors": [{"rooms": [], "placements": [], "furniture": []}]},
+        {"floors": [{"rooms": [None], "placements": [], "furniture": [], "openings": []}]},
+        {"floors": [{"rooms": [], "placements": [{}], "furniture": [], "openings": []}]},
+        {"floors": [], "hoehe": float("nan")},
+    ],
+)
+async def test_was_kein_plan_ist_wird_nicht_abgelegt(zuhause, ordner, plan):
+    await speichern(zuhause, haus(raeume=1))
+    fehler = await absage(zuhause, "building/save", building=plan, base_revision=1)
+    assert fehler.code == "invalid_format"
+    assert await ruf(zuhause, "building/get") == {
+        "building": haus(raeume=1), "revision": 1, "plan": "main",
+    }
+    assert lesen(ordner / "plan-main.json")["revision"] == 1
+
+
+async def test_ein_plan_ueber_der_groessengrenze_wird_abgelehnt(zuhause, monkeypatch):
+    monkeypatch.setattr(p, "MAX_PLAN_ZEICHEN", 500)
+    assert (await absage(zuhause, "building/save", building=haus(raeume=40))).code == "too_large"
+    zu_viele = {**p.leerer_plan(), "floors": haus()["floors"] * 21}
+    assert (await absage(zuhause, "building/save", building=zu_viele)).code == "too_large"
+    assert (await ruf(zuhause, "building/get"))["revision"] == 0
+
+
+async def test_einen_anderen_plan_als_den_hauptplan_gibt_es_nicht(zuhause):
+    assert (await absage(zuhause, "building/get", plan="garten")).code == "not_found"
+    fehler = await absage(zuhause, "building/save", plan="garten", building=haus())
+    assert fehler.code == "not_found"
+    assert (await absage(zuhause, "history/list", plan="garten")).code == "not_found"
+    assert (await ruf(zuhause, "building/get"))["revision"] == 0
+    # Die Oberfläche lässt das Feld für den Hauptplan weg - nennen darf sie ihn.
+    assert await speichern(zuhause, haus(), plan="main") == {"revision": 1}
+    assert (await ruf(zuhause, "building/get", plan="main"))["revision"] == 1
+
+
+async def test_ein_zuhoerer_darf_im_ereignis_selbst_wieder_schreiben(zuhause):
+    """Gemeldet wird nach der Sperre. Unter ihr wartete ein Zuhörer, der
+    selbst etwas ablegt, auf sich selbst - für immer."""
+
+    async def nachfassen(_typ, daten):
+        if daten["revision"] == 1:
+            await ruf(zuhause, "history/snapshot")
+
+    zuhause.bus.subscribe(EREIGNIS, nachfassen)
+    await asyncio.wait_for(speichern(zuhause, haus()), timeout=5)
+    assert len(await punkte(zuhause)) == 1
+
+
+async def test_stand_plan_sagt_die_revision_und_ob_schon_gezeichnet_ist(zuhause):
+    assert zuhause.haus3d.stand_plan() == {"revision": 0, "leer": True}
+    await speichern(zuhause, p.leerer_plan())
+    assert zuhause.haus3d.stand_plan() == {"revision": 1, "leer": True}
+    await speichern(zuhause, haus())
+    assert zuhause.haus3d.stand_plan() == {"revision": 2, "leer": False}
+
+
+# ── Wer darf ────────────────────────────────────────────────────────────
+
+
+def test_zeichnen_darf_wer_geraete_einrichten_darf_und_kein_probierkonto_ist():
+    assert darf_zeichnen(User("Stefan", "besitzer", "t"))
+    assert darf_zeichnen(User("Livia", "bewohner", "t"))
+    assert not darf_zeichnen(User("Mia", "kind", "t"))
+    assert not darf_zeichnen(User("Besuch", "gast", "t"))
+    # Ein gespeicherter Plan ist gespeichert - «nur zum Schein» gibt es hier nicht.
+    assert not darf_zeichnen(User("Probe", "besitzer", "t", sandbox=True))
+    assert not darf_zeichnen(User("Probe", "bewohner", "t", sandbox=True))
+
+
+@pytest.mark.parametrize("befehl", sorted(p.NUR_ADMIN))
+async def test_wer_nicht_zeichnen_darf_aendert_nichts_und_bekommt_das_haus_nicht_am_stueck(
+    zuhause, ordner, befehl, caplog
+):
+    """Der Dienst setzt es durch - er verlässt sich nicht darauf, dass die
+    Oberfläche den Editor ausblendet."""
+    await speichern(zuhause, haus(raeume=1, bilder=("pic_abcd1234",)))
+    await ruf(zuhause, "image/set", image_id="pic_abcd1234", data=BILD)
+    await ruf(zuhause, "history/snapshot")
+    punkt = (await punkte(zuhause))[0]["id"]
+    vorher = abbild(ordner)
+    gehoert = mithoeren(zuhause)
+    with caplog.at_level(logging.WARNING, logger=LOG), pytest.raises(PlanFehler) as fehler:
+        await zuhause.haus3d.ruf(
+            {
+                "type": befehl,
+                "building": haus(raeume=9),
+                "image_id": "pic_abcd1234",
+                "data": BILD + "AAAA",
+                "snapshot_id": punkt,
+            },
+            admin=False,
+            benutzer="Besuch",
+        )
+    assert (fehler.value.code, fehler.value.message) == ("unauthorized", p.SATZ_KEIN_RECHT)
+    assert abbild(ordner) == vorher
+    assert gehoert == []
+    assert (await ruf(zuhause, "building/get"))["revision"] == 1
+    assert any(
+        zeile.startswith("haus3d ereignis=abgelehnt ")
+        and "benutzer=Besuch" in zeile
+        and f"befehl={befehl}" in zeile
+        for zeile in logzeilen(caplog)
+    )
+
+
+async def test_ansehen_darf_jeder_der_vor_dem_haus_steht(zuhause):
+    await speichern(zuhause, haus(STUBE, hintergrund="img_ab12cd34"))
+    await ruf(zuhause, "image/set", image_id="img_ab12cd34", data=BILD)
+    plan = await ruf(zuhause, "building/get", admin=False, benutzer="Besuch")
+    assert plan == {"building": haus(STUBE, hintergrund="img_ab12cd34"), "revision": 1, "plan": "main"}
+    bild = await ruf(zuhause, "image/get", admin=False, benutzer="Besuch", image_id="img_ab12cd34")
+    assert bild == {"data": BILD}
+    assert (await ruf(zuhause, "plans/list", admin=False))["plans"][0]["id"] == "main"
+
+
+# ── Logzeilen ───────────────────────────────────────────────────────────
+
+
+async def test_jeder_schreibende_ruf_schreibt_eine_logzeile(zuhause, caplog):
+    """Wer, was, welche Revision - sonst ist ein überschriebener Plan am
+    nächsten Morgen nicht mehr zu erklären."""
+
+    async def zeile_nach(befehl, **felder):
+        caplog.clear()
+        with caplog.at_level(logging.INFO, logger=LOG):
+            await ruf(zuhause, befehl, benutzer="Livia", **felder)
+        return logzeilen(caplog)
+
+    def steht(zeilen, ereignis, *teile):
+        return any(
+            zeile.startswith(f"haus3d ereignis={ereignis} ")
+            and "benutzer=Livia" in zeile
+            and all(teil in zeile for teil in teile)
+            for zeile in zeilen
+        )
+
+    zeilen = await zeile_nach("building/save", building=haus(bilder=("pic_abcd1234",)))
+    assert steht(zeilen, "gespeichert", "revision=1", "stockwerke=1", "raeume=1"), zeilen
+    zeilen = await zeile_nach("image/set", image_id="pic_abcd1234", data=BILD)
+    assert steht(zeilen, "bild_abgelegt", "bild=pic_abcd1234"), zeilen
+    zeilen = await zeile_nach("history/snapshot")
+    assert steht(zeilen, "punkt_angelegt", "revision=1"), zeilen
+    # Das Bild nennt jetzt ein Wiederherstellungspunkt - es bleibt, und das steht da.
+    zeilen = await zeile_nach("image/delete", image_id="pic_abcd1234")
+    assert steht(zeilen, "bild_bleibt", "bild=pic_abcd1234"), zeilen
+    zeilen = await zeile_nach("image/delete", image_id="img_anderes1")
+    assert steht(zeilen, "bild_entfernt", "bild=img_anderes1", "gab_es=nein"), zeilen
+    zeilen = await zeile_nach("backup/export")
+    assert steht(zeilen, "sicherung_ausgegeben", "revision=1"), zeilen
+    zeilen = await zeile_nach("backup/import", building=haus(raeume=2), packs=[{"id": "x"}])
+    assert steht(zeilen, "sicherung_eingespielt", "revision=2", "uebergangen=1"), zeilen
+    punkt = (await punkte(zuhause))[-1]["id"]
+    zeilen = await zeile_nach("history/restore", snapshot_id=punkt)
+    assert steht(zeilen, "zurueckgeholt", f"punkt={punkt}", "revision=3"), zeilen
+
+
+async def test_eine_abgelehnte_veraltete_speicherung_steht_im_log(zuhause, caplog):
+    await speichern(zuhause, haus())
+    with caplog.at_level(logging.INFO, logger=LOG):
+        await absage(zuhause, "building/save", building=haus(), base_revision=0)
+    assert any(
+        zeile.startswith("haus3d ereignis=veraltet ") and "basis=0" in zeile and "stand=1" in zeile
+        for zeile in logzeilen(caplog)
+    )
+
+
+# ── Wiederherstellungspunkte ────────────────────────────────────────────
+
+
+async def test_von_selbst_gibt_es_hoechstens_alle_zehn_minuten_einen_punkt(zuhause):
+    """So hinterlässt eine lange Sitzung eine Spur, ohne jeden Strich zu sichern."""
+    zeit = uhr_stellen(zuhause, 100_000.0)
+    await speichern(zuhause, haus(raeume=1))
+    # Vorher war nichts gezeichnet - ein leeres Haus ist kein Stand zum Zurückholen.
+    assert await punkte(zuhause) == []
+    zeit[0] += 1
+    await speichern(zuhause, haus(raeume=2))
+    assert [(q["revision"], q["rooms"]) for q in await punkte(zuhause)] == [(1, 1)]
+    zeit[0] += 600
+    await speichern(zuhause, haus(raeume=3))
+    assert len(await punkte(zuhause)) == 1
+    zeit[0] += 1
+    await speichern(zuhause, haus(raeume=4))
+    assert [(q["revision"], q["rooms"]) for q in await punkte(zuhause)] == [(3, 3), (1, 1)]
+
+
+async def test_die_liste_der_punkte_nennt_den_juengsten_zuerst_mit_seinen_kennzahlen(
+    zuhause, ordner
+):
+    zeit = uhr_stellen(zuhause, 100_000.0)
+    await speichern(zuhause, haus(raeume=2))
+    assert await ruf(zuhause, "history/snapshot") is None
+    zeit[0] += 5
+    await speichern(zuhause, haus(raeume=3))
+    await ruf(zuhause, "history/snapshot")
+    liste = await punkte(zuhause)
+    assert [{k: v for k, v in q.items() if k != "id"} for q in liste] == [
+        {"revision": 2, "saved_at": 100_005.0, "floors": 1, "rooms": 3, "furniture": 1},
+        {"revision": 1, "saved_at": 100_000.0, "floors": 1, "rooms": 2, "furniture": 1},
+    ]
+    # Je Punkt eine Datei, benannt nach seiner Kennung.
+    assert sorted(d.stem for d in (ordner / "verlauf").iterdir()) == sorted(q["id"] for q in liste)
+    assert lesen(ordner / "verlauf" / f"{liste[1]['id']}.json") == {
+        "id": liste[1]["id"],
+        "revision": 1,
+        "saved_at": 100_000.0,
+        "building": haus(raeume=2),
+    }
+
+
+async def test_einen_punkt_zurueckholen_sichert_zuerst_den_jetzigen_stand(zuhause, ordner):
+    """Wer den falschen Punkt erwischt, kommt so wieder zurück."""
+    zeit = uhr_stellen(zuhause, 100_000.0)
+    await speichern(zuhause, haus(raeume=1))
+    await ruf(zuhause, "history/snapshot")
+    zeit[0] += 60
+    await speichern(zuhause, haus(raeume=5))
+    alter_punkt = (await punkte(zuhause))[0]["id"]
+    gehoert = mithoeren(zuhause)
+    zeit[0] += 60
+    assert await ruf(zuhause, "history/restore", snapshot_id=alter_punkt) == {"revision": 3}
+    assert await ruf(zuhause, "building/get") == {
+        "building": haus(raeume=1), "revision": 3, "plan": "main",
+    }
+    assert lesen(ordner / "plan-main.json") == {"revision": 3, "building": haus(raeume=1)}
+    assert gehoert == [{"plan": "main", "revision": 3}]
+    assert [(q["revision"], q["rooms"]) for q in await punkte(zuhause)] == [(2, 5), (1, 1)]
+
+
+@pytest.mark.parametrize("kennung", ["gibtesnicht00", "", None, 7, "../plan-main", "abc\n"])
+async def test_einen_punkt_den_es_nicht_gibt_holt_niemand_zurueck(zuhause, kennung):
+    await speichern(zuhause, haus())
+    await ruf(zuhause, "history/snapshot")
+    gehoert = mithoeren(zuhause)
+    assert (await absage(zuhause, "history/restore", snapshot_id=kennung)).code == "not_found"
+    assert (await ruf(zuhause, "building/get"))["revision"] == 1
+    assert len(await punkte(zuhause)) == 1
+    assert gehoert == []
+
+
+async def test_es_bleiben_hoechstens_zwanzig_punkte_und_die_aeltesten_dateien_gehen(
+    zuhause, ordner
+):
+    zeit = uhr_stellen(zuhause, 100_000.0)
+    await speichern(zuhause, haus())
+    for _ in range(23):
+        zeit[0] += 1
+        await ruf(zuhause, "history/snapshot")
+    liste = await punkte(zuhause)
+    assert [q["saved_at"] for q in liste] == [100_023.0 - n for n in range(20)]
+    assert sorted(d.stem for d in (ordner / "verlauf").iterdir()) == sorted(q["id"] for q in liste)
+
+
+async def test_die_punkte_ueberstehen_einen_neustart(tmp_path):
+    async with laufend(tmp_path) as hub:
+        zeit = uhr_stellen(hub, 100_000.0)
+        await speichern(hub, haus(raeume=1))
+        await ruf(hub, "history/snapshot")
+        zeit[0] += 5
+        await speichern(hub, haus(raeume=2))
+        await ruf(hub, "history/snapshot")
+        vorher = await punkte(hub)
+    async with laufend(tmp_path) as hub:
+        assert await punkte(hub) == vorher
+        assert await ruf(hub, "history/restore", snapshot_id=vorher[1]["id"]) == {"revision": 3}
+        assert (await ruf(hub, "building/get"))["building"] == haus(raeume=1)
+
+
+# ── Bilder ──────────────────────────────────────────────────────────────
+
+
+async def test_ein_bild_ablegen_und_wieder_holen(zuhause, ordner):
+    assert await ruf(zuhause, "image/set", image_id="img_ab12cd34", data=BILD) is None
+    assert await ruf(zuhause, "image/get", image_id="img_ab12cd34") == {"data": BILD}
+    assert lesen(ordner / "bilder" / "img_ab12cd34.json") == {"data": BILD}
+    assert (await absage(zuhause, "image/get", image_id="img_gibtsnicht")).code == "not_found"
+    assert (await absage(zuhause, "image/get")).code == "not_found"
+
+
+@pytest.mark.parametrize("kennung", ["img_a\n", "\nimg_a", "../plan-main", "a/b", "", "x" * 65, None, 5])
+async def test_eine_bild_kennung_die_keine_ist_wird_nie_zum_dateinamen(zuhause, ordner, kennung):
+    """Auch nicht mit einem Zeilenumbruch am Ende: An dem liess ein Muster
+    mit ``$`` und ``match`` die Kennung durch, und sie wird zum Dateinamen."""
+    await speichern(zuhause, haus())
+    vorher = abbild(ordner)
+    assert (await absage(zuhause, "image/set", image_id=kennung, data=BILD)).code == "invalid_format"
+    assert (await absage(zuhause, "image/get", image_id=kennung)).code == "not_found"
+    assert (await absage(zuhause, "image/delete", image_id=kennung)).code == "invalid_format"
+    assert abbild(ordner) == vorher
+    assert not (ordner / "bilder").exists()
+
+
+@pytest.mark.parametrize(
+    "inhalt",
+    [
+        "data:image/svg+xml;base64,PHN2Zz4=",
+        "data:text/html;base64,PGh0bWw+",
+        "javascript:alert(1)",
+        "https://example.org/bild.png",
+        BILD + "\n",
+        "data:image/png;base64,",
+        "",
+        None,
+        17,
+    ],
+)
+async def test_was_kein_bild_ist_wird_nicht_abgelegt(zuhause, ordner, inhalt):
+    """Was hier liegt, setzt die Oberfläche unverändert in ein ``<img>``."""
+    fehler = await absage(zuhause, "image/set", image_id="img_ab12cd34", data=inhalt)
+    assert fehler.code == "invalid_format"
+    assert not (ordner / "bilder").exists()
+
+
+async def test_ein_bild_ueber_der_einzelgrenze_wird_abgelehnt(zuhause, ordner, monkeypatch):
+    monkeypatch.setattr(p, "MAX_BILD_ZEICHEN", len(BILD))
+    await ruf(zuhause, "image/set", image_id="img_passt001", data=BILD)
+    fehler = await absage(zuhause, "image/set", image_id="img_zugross1", data=BILD + "A")
+    assert fehler.code == "too_large"
+    assert not (ordner / "bilder" / "img_zugross1.json").exists()
+
+
+async def test_ein_bild_ueber_der_gesamtgrenze_wird_abgelehnt(zuhause, ordner, monkeypatch):
+    """Alle Bilder liegen in jeder täglichen Sicherung - die Grenze zählt zusammen."""
+    monkeypatch.setattr(p, "MAX_BILDER_GESAMT_ZEICHEN", 2 * len(BILD) + 4)
+    await ruf(zuhause, "image/set", image_id="img_eins0001", data=BILD)
+    await ruf(zuhause, "image/set", image_id="img_zwei0001", data=BILD)
+    fehler = await absage(zuhause, "image/set", image_id="img_drei0001", data=BILD)
+    assert fehler.code == "too_large"
+    assert not (ordner / "bilder" / "img_drei0001.json").exists()
+    # Ein Bild ersetzen zählt nur mit dem Unterschied …
+    await ruf(zuhause, "image/set", image_id="img_eins0001", data=BILD + "AAAA")
+    assert (await absage(zuhause, "image/set", image_id="img_eins0001", data=BILD + "A" * 5)).code == (
+        "too_large"
+    )
+    assert await ruf(zuhause, "image/get", image_id="img_eins0001") == {"data": BILD + "AAAA"}
+    # … und ein gelöschtes macht Platz.
+    await ruf(zuhause, "image/delete", image_id="img_zwei0001")
+    await ruf(zuhause, "image/set", image_id="img_drei0001", data=BILD)
+
+
+async def test_die_gesamtgrenze_gilt_auch_nach_einem_neustart(tmp_path, monkeypatch):
+    monkeypatch.setattr(p, "MAX_BILDER_GESAMT_ZEICHEN", 2 * len(BILD) + 4)
+    async with laufend(tmp_path) as hub:
+        await ruf(hub, "image/set", image_id="img_eins0001", data=BILD)
+        await ruf(hub, "image/set", image_id="img_zwei0001", data=BILD)
+    async with laufend(tmp_path) as hub:
+        assert (await absage(hub, "image/set", image_id="img_drei0001", data=BILD)).code == "too_large"
+        await ruf(hub, "image/set", image_id="img_zwei0001", data=BILD + "AAAA")
+
+
+async def test_mehr_bilder_als_die_hoechstzahl_nimmt_der_hub_nicht_an(zuhause, monkeypatch):
+    monkeypatch.setattr(p, "MAX_BILDER", 2)
+    await ruf(zuhause, "image/set", image_id="img_eins0001", data=BILD)
+    await ruf(zuhause, "image/set", image_id="img_zwei0001", data=BILD)
+    assert (await absage(zuhause, "image/set", image_id="img_drei0001", data=BILD)).code == "too_large"
+    # Ein vorhandenes ersetzen ist kein neues.
+    await ruf(zuhause, "image/set", image_id="img_zwei0001", data=BILD + "AAAA")
+
+
+async def test_ein_bild_loeschen(zuhause, ordner):
+    await ruf(zuhause, "image/set", image_id="img_ab12cd34", data=BILD)
+    assert await ruf(zuhause, "image/delete", image_id="img_ab12cd34") is None
+    assert (await absage(zuhause, "image/get", image_id="img_ab12cd34")).code == "not_found"
+    assert list((ordner / "bilder").iterdir()) == []
+    # Ein zweites Mal ist kein Fehler: Die Oberfläche räumt auf, ohne zu fragen.
+    assert await ruf(zuhause, "image/delete", image_id="img_ab12cd34") is None
+
+
+async def test_ein_bild_das_ein_wiederherstellungspunkt_noch_zeigt_bleibt_liegen(zuhause):
+    """Sonst käme der zurückgeholte Stand mit grauen Rahmen."""
+    await ruf(zuhause, "image/set", image_id="pic_abcd1234", data=BILD)
+    await speichern(zuhause, haus(bilder=("pic_abcd1234",)))
+    await ruf(zuhause, "history/snapshot")
+    await speichern(zuhause, haus())
+    assert await ruf(zuhause, "image/delete", image_id="pic_abcd1234") is None
+    assert await ruf(zuhause, "image/get", image_id="pic_abcd1234") == {"data": BILD}
+
+
+async def test_ein_bild_auf_der_platte_das_keines_ist_gibt_der_hub_nicht_heraus(tmp_path, ordner):
+    """Nach «Sicherung zurückspielen» liegt hier, was nie geprüft wurde."""
+    (ordner / "bilder").mkdir(parents=True)
+    (ordner / "bilder" / "img_fremd001.json").write_text(
+        '{"data": "data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+"}', "utf-8"
+    )
+    async with laufend(tmp_path) as hub:
+        assert (await absage(hub, "image/get", image_id="img_fremd001")).code == "not_found"
+
+
+# ── Aufräumen ───────────────────────────────────────────────────────────
+
+
+async def test_ein_bild_das_noch_kein_plan_nennt_uebersteht_das_aufraeumen(tmp_path, ordner):
+    """Die Oberfläche lädt ein Bild hoch, **bevor** sie den Plan speichert,
+    der es nennt - und dazwischen kann der Hub neu starten."""
+    async with laufend(tmp_path) as hub:
+        await ruf(hub, "image/set", image_id="img_eben0001", data=BILD)
+    async with laufend(tmp_path) as hub:
+        assert await ruf(hub, "image/get", image_id="img_eben0001") == {"data": BILD}
+        await speichern(hub, haus(hintergrund="img_eben0001"))
+    altern(ordner / "bilder" / "img_eben0001.json", 30)
+    async with laufend(tmp_path) as hub:
+        assert await ruf(hub, "image/get", image_id="img_eben0001") == {"data": BILD}
+
+
+async def test_beim_start_geht_nur_was_alt_ist_und_niemand_mehr_nennt(tmp_path, ordner, caplog):
+    async with laufend(tmp_path) as hub:
+        for kennung in ("img_verwaist", "img_jung0001", "img_plan0001", "pic_punkt001"):
+            await ruf(hub, "image/set", image_id=kennung, data=BILD)
+        await speichern(hub, haus(hintergrund="img_plan0001", bilder=("pic_punkt001",)))
+        await ruf(hub, "history/snapshot")
+        # Aus dem Plan genommen - nur noch der Wiederherstellungspunkt zeigt es.
+        await speichern(hub, haus(hintergrund="img_plan0001"))
+    for kennung in ("img_verwaist", "img_plan0001", "pic_punkt001"):
+        altern(ordner / "bilder" / f"{kennung}.json", 2)
+    with caplog.at_level(logging.INFO, logger=LOG):
+        async with laufend(tmp_path) as hub:
+            assert (await absage(hub, "image/get", image_id="img_verwaist")).code == "not_found"
+            for kennung in ("img_jung0001", "img_plan0001", "pic_punkt001"):
+                assert await ruf(hub, "image/get", image_id=kennung) == {"data": BILD}
+    assert sorted(d.stem for d in (ordner / "bilder").iterdir()) == [
+        "img_jung0001", "img_plan0001", "pic_punkt001",
+    ]
+    assert "haus3d ereignis=bilder_aufgeraeumt anzahl=1" in logzeilen(caplog)
+
+
+async def test_aufgeraeumt_wird_nur_beim_start_nie_beim_speichern(tmp_path, ordner):
+    async with laufend(tmp_path) as hub:
+        await ruf(hub, "image/set", image_id="img_alt00001", data=BILD)
+        altern(ordner / "bilder" / "img_alt00001.json", 30)
+        await speichern(hub, haus())
+        await ruf(hub, "history/snapshot")
+        await ruf(hub, "backup/import", building=haus(raeume=2))
+        assert await ruf(hub, "image/get", image_id="img_alt00001") == {"data": BILD}
+    async with laufend(tmp_path) as hub:
+        assert (await absage(hub, "image/get", image_id="img_alt00001")).code == "not_found"
+
+
+async def test_liess_sich_der_plan_nicht_lesen_wird_nichts_aufgeraeumt(tmp_path, ordner):
+    """Aus einem Plan, den niemand lesen konnte, liest auch niemand, welche
+    Bilder er braucht."""
+    async with laufend(tmp_path) as hub:
+        await ruf(hub, "image/set", image_id="img_ab12cd34", data=BILD)
+        await speichern(hub, haus(hintergrund="img_ab12cd34"))
+    altern(ordner / "bilder" / "img_ab12cd34.json", 30)
+    (ordner / "plan-main.json").write_text('{"revision": 1, "building": {"floors": [', "utf-8")
+    async with laufend(tmp_path) as hub:
+        assert await ruf(hub, "image/get", image_id="img_ab12cd34") == {"data": BILD}
+
+
+# ── Sicherung der Oberfläche ────────────────────────────────────────────
+
+
+async def test_die_sicherung_hat_die_form_des_originals(zuhause):
+    await speichern(zuhause, haus(STUBE, raeume=2))
+    assert await ruf(zuhause, "backup/export") == {
+        "format": "neonplan3d-backup",
+        "version": 2,
+        "building": haus(STUBE, raeume=2),
+        "main": {"name": None, "icon": None, "site": None},
+        "plans": [],
+        "packs": [],
+    }
+
+
+async def test_eine_sicherung_einspielen_ersetzt_den_plan_und_sichert_den_alten(zuhause, ordner):
+    zeit = uhr_stellen(zuhause, 100_000.0)
+    await speichern(zuhause, haus(raeume=1))
+    await ruf(zuhause, "history/snapshot")
+    zeit[0] += 5
+    await speichern(zuhause, haus(raeume=2))
+    gehoert = mithoeren(zuhause)
+    zeit[0] += 5
+    antwort = await ruf(
+        zuhause, "backup/import", format="neonplan3d-backup", version=2, building=haus(raeume=4)
+    )
+    assert antwort == {"revision": 3, "building": haus(raeume=4), "packs": 0, "skipped": []}
+    assert await ruf(zuhause, "building/get") == {
+        "building": haus(raeume=4), "revision": 3, "plan": "main",
+    }
+    assert lesen(ordner / "plan-main.json") == {"revision": 3, "building": haus(raeume=4)}
+    assert gehoert == [{"plan": "main", "revision": 3}]
+    # Immer ein Punkt davor, auch wenn der letzte erst zehn Sekunden alt ist:
+    # Eine Sicherung ersetzt das ganze Haus auf einmal.
+    assert [(q["revision"], q["rooms"]) for q in await punkte(zuhause)] == [(2, 2), (1, 1)]
+
+
+async def test_eine_sicherung_einspielen_uebergeht_packs_und_plaene_und_nennt_sie(zuhause, ordner):
+    """Ein ungeprüft angenommenes Pack schaltete Bezahltes frei - das
+    Original prüft Unterschrift und Bindung, und beides kann der Hub nicht."""
+    antwort = await ruf(
+        zuhause,
+        "backup/import",
+        format="neonplan3d-backup",
+        version=2,
+        building=haus(raeume=2),
+        main={"name": "Zuhause", "icon": "mdi:home", "site": None},
+        plans=[{"id": "garten", "name": "Garten", "building": haus(raeume=9)}],
+        packs=[
+            {"id": "pack_moebel_gold", "features": ["timetravel", "voice"], "signature": "AAAA"},
+            {"id": "pack_zwei", "token": "eyJ"},
+        ],
+        license={"key": "NEON-1234", "active": True},
+    )
+    assert antwort == {
+        "revision": 1,
+        "building": haus(raeume=2),
+        "packs": 0,
+        "skipped": [
+            {"id": "pack_moebel_gold", "reason": "not_supported"},
+            {"id": "pack_zwei", "reason": "not_supported"},
+            {"id": "Plan «Garten»", "reason": "single_plan"},
+        ],
+    }
+    # Danach ist nichts freigeschaltet und nichts davon abgelegt.
+    assert await ruf(zuhause, "packs/list") == {"packs": []}
+    lizenz = await ruf(zuhause, "license/get")
+    assert lizenz == p.LIZENZ_OHNE
+    assert lizenz["active"] is False and lizenz["packs"] == []
+    assert [plan["id"] for plan in (await ruf(zuhause, "plans/list"))["plans"]] == ["main"]
+    auf_der_platte = b"".join(abbild(ordner).values())
+    for spur in (b"pack_moebel_gold", b"timetravel", b"NEON-1234", b"Garten"):
+        assert spur not in auf_der_platte
+
+
+async def test_eine_sicherung_ohne_brauchbaren_plan_aendert_nichts(zuhause):
+    await speichern(zuhause, haus(raeume=1))
+    fehler = await absage(zuhause, "backup/import", building={"floors": "x"}, packs=[{"id": "y"}])
+    assert fehler.code == "invalid_format"
+    assert (await ruf(zuhause, "building/get"))["revision"] == 1
+    assert await punkte(zuhause) == []
+
+
+async def test_die_liste_der_plaene_nennt_den_einen_hauptplan(zuhause):
+    await speichern(zuhause, haus(raeume=3))
+    assert await ruf(zuhause, "plans/list") == {
+        "plans": [
+            {
+                "id": "main", "name": None, "icon": None, "site": None, "created": None,
+                "revision": 1, "floors": 1, "rooms": 3, "furniture": 1,
+            }
+        ],
+        "trash": [],
+        "locate_plan": "main",
+    }
+
+
+# ── Was der Hub antwortet, ohne etwas zu tun ────────────────────────────
+
+
+@pytest.mark.parametrize("admin", [True, False])
+async def test_die_liste_der_packs_ist_immer_leer_und_die_lizenz_immer_die_ehrliche(zuhause, admin):
+    assert await ruf(zuhause, "packs/list", admin=admin) == {"packs": []}
+    lizenz = await ruf(zuhause, "license/get", admin=admin)
+    assert lizenz == p.LIZENZ_OHNE
+    assert lizenz["active"] is False
+    assert lizenz["packs"] == [] and lizenz["offers"] == [] and lizenz["trial"] is None
+    assert lizenz["key_hint"] is None and lizenz["licensee"] is None
+    # An ``packs[].features`` hängt in der Oberfläche alles Bezahlte.
+    assert "features" not in json.dumps([lizenz, await ruf(zuhause, "previews/get", admin=admin)])
+
+
+async def test_eine_feste_antwort_ist_jedes_mal_eine_frische(zuhause):
+    """Füllte jemand die Liste der Packs in der Antwort, stünde sie sonst
+    für alle gefüllt in der Vorlage."""
+    lizenz = await ruf(zuhause, "license/get")
+    lizenz["active"] = True
+    lizenz["packs"].append({"id": "alles", "features": ["timetravel"]})
+    (await ruf(zuhause, "packs/list"))["packs"].append({"id": "alles"})
+    assert await ruf(zuhause, "license/get") == p.LIZENZ_OHNE
+    assert p.LIZENZ_OHNE["active"] is False and p.LIZENZ_OHNE["packs"] == []
+    assert await ruf(zuhause, "packs/list") == {"packs": []}
+
+
+@pytest.mark.parametrize(
+    "befehl, antwort",
+    [
+        ("previews/get", {"base": None, "packs": [], "items": [], "bundle": None}),
+        ("diagnostics/client", {"enabled": False}),
+        ("voice/settings", {"sentences": "off"}),
+        ("screens/list", {"screens": []}),
+        ("locate/ask", None),
+        ("building/subscribe", None),
+        ("plans/subscribe", None),
+        ("voice/subscribe", None),
+    ],
+)
+async def test_befehle_mit_fester_antwort(zuhause, befehl, antwort):
+    """Ein Fehler wäre hier das Schlechtere: Die Oberfläche fragte immer wieder."""
+    assert await ruf(zuhause, befehl, admin=False) == antwort
+
+
+@pytest.mark.parametrize(
+    "befehl", ["recorder/statistics_during_period", "history/history_during_period"]
+)
+async def test_die_verlaufskurven_von_home_assistant_bekommen_keine_daten(zuhause, befehl):
+    assert await zuhause.haus3d.ruf({"type": befehl}, admin=False, benutzer="Stefan") == {}
+
+
+@pytest.mark.parametrize(
+    "befehl, code",
+    [
+        ("plans/create", "not_supported"),
+        ("plans/update", "not_supported"),
+        ("plans/order", "not_supported"),
+        ("plans/delete", "not_supported"),
+        ("plans/restore", "not_supported"),
+        ("plans/locate", "not_supported"),
+        ("license/activate", "not_supported"),
+        ("license/remove", "not_supported"),
+        ("license/trial_start", "not_supported"),
+        ("packs/import", "not_supported"),
+        ("packs/remove", "not_supported"),
+        ("license/refresh", "no_key"),
+        ("packs/install", "no_key"),
+        ("timetravel/history", "not_unlocked"),
+    ],
+)
+async def test_was_es_hier_nicht_gibt_sagt_der_hub_ehrlich_ab(zuhause, ordner, befehl, code):
+    vorher = abbild(ordner)
+    fehler = await absage(
+        zuhause,
+        befehl,
+        key="NEON-1234",
+        name="Garten",
+        pack={"id": "pack_alles", "features": ["timetravel"]},
+        token="eyJ",
+    )
+    assert fehler.code == code
+    assert fehler.message.endswith(".") and "HomePilot" in fehler.message or "Fassung" in fehler.message
+    # Und danach ist nichts freigeschaltet, nichts angelegt.
+    assert await ruf(zuhause, "packs/list") == {"packs": []}
+    assert (await ruf(zuhause, "license/get"))["active"] is False
+    assert [plan["id"] for plan in (await ruf(zuhause, "plans/list"))["plans"]] == ["main"]
+    assert abbild(ordner) == vorher
+
+
+@pytest.mark.parametrize(
+    "befehl",
+    [
+        "neonplan3d/diagnostics/get",
+        "neonplan3d/gibt/es/nicht",
+        "neonplan3d/",
+        "config/entity_registry/list",
+        "building/save",
+    ],
+)
+async def test_ein_unbekannter_befehl_bekommt_unknown_command_mit_seinem_namen(zuhause, befehl):
+    """Auf diesen Code hin fragt die Oberfläche nicht wieder."""
+    with pytest.raises(PlanFehler) as fehler:
+        await zuhause.haus3d.ruf({"type": befehl, "building": haus()}, admin=True, benutzer="Stefan")
+    assert (fehler.value.code, fehler.value.message) == ("unknown_command", befehl)
+    assert (await ruf(zuhause, "building/get"))["revision"] == 0
+
+
+async def test_der_name_eines_unbekannten_befehls_wird_gekuerzt(zuhause):
+    with pytest.raises(PlanFehler) as fehler:
+        await zuhause.haus3d.ruf({"type": N + "x" * 5000}, admin=True, benutzer="Stefan")
+    assert fehler.value.code == "unknown_command"
+    assert len(fehler.value.message) == 120
+
+
+@pytest.mark.parametrize("msg", [None, [], "neonplan3d/building/get", {}, {"type": 5}, {"type": ""}])
+async def test_eine_anfrage_ohne_befehl_wird_abgelehnt(zuhause, msg):
+    with pytest.raises(PlanFehler) as fehler:
+        await zuhause.haus3d.ruf(msg, admin=True, benutzer="Stefan")
+    assert fehler.value.code == "invalid_format"
+
+
+async def test_kein_fehlertext_des_dienstes_sagt_extra_keys_not_allowed(zuhause):
+    """Genau diesen Wortlaut liest die Oberfläche als «Backend zu alt» und
+    schickt dieselbe Speicherung ohne ``base_revision`` noch einmal - ohne
+    den Schutz davor, einen neueren Plan zu überschreiben."""
+    await speichern(zuhause, haus())
+    muster = re.compile(r"extra keys not allowed.*base_revision", re.IGNORECASE | re.DOTALL)
+    anfragen = [
+        ({"type": N + "building/save", "building": haus(), "base_revision": 0}, True),
+        ({"type": N + "building/save", "building": haus(), "base_revision": "x"}, True),
+        ({"type": N + "building/save", "building": {"floors": 1}, "base_revision": 1}, True),
+        ({"type": N + "building/save", "building": haus(), "base_revision": 1}, False),
+        ({"type": N + "building/save", "plan": "x", "building": haus(), "base_revision": 1}, True),
+        ({"type": N + "image/set", "image_id": "a\n", "data": BILD, "base_revision": 1}, True),
+        ({"type": N + "history/restore", "snapshot_id": "x", "base_revision": 1}, True),
+        ({"type": N + "plans/create", "base_revision": 1}, True),
+        # Der Name eines unbekannten Befehls wird zur Meldung - auch dieser.
+        ({"type": "extra keys not allowed @ data['base_revision']"}, True),
+        ({"type": N + "Extra Keys Not Allowed base_revision"}, True),
+    ]
+    for msg, admin in anfragen:
+        with pytest.raises(PlanFehler) as fehler:
+            await zuhause.haus3d.ruf(msg, admin=admin, benutzer="Stefan")
+        for text in (fehler.value.message, str(fehler.value), fehler.value.code):
+            assert "extra keys not allowed" not in text.lower(), msg
+            assert not muster.search(text), msg
+    assert (await ruf(zuhause, "building/get"))["revision"] == 1
+
+
+# ── Platte ──────────────────────────────────────────────────────────────
+
+
+async def test_stop_schreibt_nichts(tmp_path, ordner):
+    """Nach «Sicherung zurückspielen» liegen die zurückgelegten Dateien im
+    Ordner, und eine Sekunde später hält der Hub an. Schriebe der Dienst
+    dabei seinen Stand, wäre die Sicherung gleich wieder überschrieben."""
+    async with laufend(tmp_path) as hub:
+        await speichern(hub, haus(KAFFEE_SCHALTER, raeume=5))
+        await ruf(hub, "history/snapshot")
+        await ruf(hub, "image/set", image_id="img_ab12cd34", data=BILD)
+        await hub.haus3d.raum_umbenannt("Büro", "Studio")
+        # Das Zurückspielen: andere Dateien, am Dienst vorbei.
+        (ordner / "plan-main.json").write_text(
+            json.dumps({"revision": 7, "building": haus(raeume=2)}), "utf-8"
+        )
+        (ordner / "kennungen.json").write_text(
+            json.dumps({"geraete": {"hue.flur": "light.hue_flur"}, "raeume_offen": {}}), "utf-8"
+        )
+        for datei in (ordner / "verlauf").iterdir():
+            datei.unlink()
+        vorher = abbild(ordner)
+    assert abbild(ordner) == vorher
+    async with laufend(tmp_path) as hub:
+        assert await ruf(hub, "building/get") == {
+            "building": haus(raeume=2), "revision": 7, "plan": "main",
+        }
+        assert await punkte(hub) == []
+        assert buch(ordner)["hue.flur"] == "light.hue_flur"
+
+
+async def test_nach_sicherung_zurueckspielen_gilt_der_zurueckgelegte_plan(tmp_path):
+    """Der ganze Weg: sichern, weiterzeichnen, zurückspielen, Neustart."""
+    async with laufend(tmp_path) as hub:
+        await speichern(hub, haus(raeume=1))
+        await ruf(hub, "image/set", image_id="img_ab12cd34", data=BILD)
+        gemacht = hub.data.backup()
+        assert gemacht is not None
+        await speichern(hub, haus(raeume=6))
+        await ruf(hub, "image/set", image_id="img_ab12cd34", data=BILD + "AAAA")
+        hub.data.restore_backup(gemacht["name"])
+    async with laufend(tmp_path) as hub:
+        assert await ruf(hub, "building/get") == {
+            "building": haus(raeume=1), "revision": 1, "plan": "main",
+        }
+        assert await ruf(hub, "image/get", image_id="img_ab12cd34") == {"data": BILD}
+
+
+async def test_nach_dem_halt_gilt_was_auf_der_platte_liegt(zuhause, ordner):
+    await speichern(zuhause, haus(raeume=1))
+    await zuhause.haus3d.stop()
+    (ordner / "plan-main.json").write_text(
+        json.dumps({"revision": 12, "building": haus(raeume=3)}), "utf-8"
+    )
+    assert await ruf(zuhause, "building/get") == {
+        "building": haus(raeume=3), "revision": 12, "plan": "main",
+    }
+    assert await speichern(zuhause, haus(raeume=4), base_revision=12) == {"revision": 13}
+
+
+async def test_ein_plan_auf_der_platte_der_die_pruefung_nicht_besteht_wird_leer_gefuehrt(
+    tmp_path, ordner
+):
+    """Die Oberfläche bricht an einer Liste, die keine ist - und zwar ganz:
+    Dann liesse sich das Haus nicht einmal mehr öffnen, um es zu richten."""
+    ordner.mkdir()
+    roh = '{"revision": 4, "building": {"floors": [{"rooms": "keine Liste"}]}}'
+    (ordner / "plan-main.json").write_text(roh, "utf-8")
+    async with laufend(tmp_path) as hub:
+        assert await ruf(hub, "building/get") == {
+            "building": p.leerer_plan(), "revision": 4, "plan": "main",
+        }
+        assert hub.haus3d.stand_plan() == {"revision": 4, "leer": True}
+        # Die Datei bleibt liegen, bis jemand wirklich etwas Neues speichert …
+        assert (ordner / "plan-main.json").read_text("utf-8") == roh
+        assert await speichern(hub, haus(), base_revision=4) == {"revision": 5}
+        # … und dann liegt sie daneben, statt für immer weg zu sein.
+        assert (ordner / "plan-main.unlesbar.json").read_text("utf-8") == roh
+    async with laufend(tmp_path) as hub:
+        assert (await ruf(hub, "building/get"))["revision"] == 5
+
+
+async def test_scheitert_das_schreiben_bleibt_der_alte_stand_und_die_oberflaeche_erfaehrt_es(
+    zuhause, ordner, monkeypatch
+):
+    """Ein Plan, der nur im Speicher steht, wäre beim nächsten Neustart weg."""
+    await speichern(zuhause, haus(raeume=1))
+
+    def voll(*_args):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(zuhause.haus3d._ablage, "plan_schreiben", voll)
+    gehoert = mithoeren(zuhause)
+    fehler = await absage(zuhause, "building/save", building=haus(raeume=2), base_revision=1)
+    assert fehler.code == "write_failed"
+    assert await ruf(zuhause, "building/get") == {
+        "building": haus(raeume=1), "revision": 1, "plan": "main",
+    }
+    assert zuhause.haus3d.stand_plan()["revision"] == 1
+    assert lesen(ordner / "plan-main.json")["revision"] == 1
+    assert gehoert == []
+    # Auch ein Bild, das nicht auf die Platte kommt, gilt nicht als abgelegt.
+    monkeypatch.setattr(zuhause.haus3d._ablage, "bild_schreiben", voll)
+    assert (await absage(zuhause, "image/set", image_id="img_a", data=BILD)).code == "write_failed"
+    assert (await absage(zuhause, "image/get", image_id="img_a")).code == "not_found"
+
+
+async def test_laesst_sich_die_platte_nicht_lesen_gilt_kein_leeres_haus(zuhause, monkeypatch):
+    """Sonst überschriebe die erste Speicherung einen Plan, der bloss
+    gerade nicht zu lesen war."""
+    await speichern(zuhause, haus(raeume=1))
+    await zuhause.haus3d.stop()
+    ablage = zuhause.haus3d._ablage
+    echt = ablage.laden
+
+    def gesperrt():
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(ablage, "laden", gesperrt)
+    assert (await absage(zuhause, "building/get")).code == "not_loaded"
+    assert (await absage(zuhause, "building/save", building=haus(raeume=9))).code == "not_loaded"
+    monkeypatch.setattr(ablage, "laden", echt)
+    assert await ruf(zuhause, "building/get") == {
+        "building": haus(raeume=1), "revision": 1, "plan": "main",
+    }
+
+
+async def test_der_hub_startet_auch_wenn_sich_das_3d_haus_nicht_laden_laesst(tmp_path, monkeypatch):
+    echt = Haus3dDienst.start
+
+    async def kaputt(self):
+        raise RuntimeError("Platte weg")
+
+    monkeypatch.setattr(Haus3dDienst, "start", kaputt)
+    hub = neuer_hub(tmp_path)
+    await hub.start()
+    try:
+        assert hub.started_at
+        monkeypatch.setattr(Haus3dDienst, "start", echt)
+        # Der Dienst liest dann beim ersten Aufruf.
+        assert await speichern(hub, haus(), base_revision=0) == {"revision": 1}
+    finally:
+        await hub.stop()
+
+
+async def test_der_dienst_startet_nach_den_integrationen_und_vor_den_ablaeufen(tmp_path):
+    """Nach den Integrationen: Verglichen wird mit den Geräten, die es gibt.
+    Vor den Abläufen: Der Dienst liest in einem Thread und gibt dabei die
+    Ereignisschleife frei - ein Ablauf «Nach Stromausfall» liefe sonst an,
+    bevor der Start fertig ist. Und beim Halt vor dem Abbau der
+    Integrationen, solange die Registry ihre Angaben aus der App noch hat."""
+    hub = neuer_hub(tmp_path)
+    reihenfolge = []
+
+    def merken(name, echt):
+        async def gemerkt(*args, **kwargs):
+            reihenfolge.append(name)
+            return await echt(*args, **kwargs)
+
+        return gemerkt
+
+    hub.integrations.setup_all = merken("integrationen", hub.integrations.setup_all)
+    hub.haus3d.start = merken("haus3d", hub.haus3d.start)
+    hub.automations.start = merken("ablaeufe", hub.automations.start)
+    await hub.start()
+    assert reihenfolge == ["integrationen", "haus3d", "ablaeufe"]
+    reihenfolge.clear()
+    hub.haus3d.stop = merken("haus3d", hub.haus3d.stop)
+    hub.integrations.teardown_all = merken("integrationen", hub.integrations.teardown_all)
+    await hub.stop()
+    assert reihenfolge == ["haus3d", "integrationen"]
+
+
+async def test_eine_abgebrochene_speicherung_schreibt_zu_ende_und_haelt_die_sperre(zuhause, ordner):
+    """Bricht die Anfrage mitten im Schreiben ab, liefe der Thread weiter,
+    während die Sperre schon frei wäre - der nächste träfe auf eine halb
+    fertige Speicherung."""
+    ablage = zuhause.haus3d._ablage
+    echt = ablage.plan_schreiben
+    drin, weiter = threading.Event(), threading.Event()
+
+    def angehalten(revision, building):
+        drin.set()
+        weiter.wait(5)
+        echt(revision, building)
+
+    ablage.plan_schreiben = angehalten
+    erste = asyncio.ensure_future(speichern(zuhause, haus(raeume=1), base_revision=0))
+    assert await asyncio.to_thread(drin.wait, 5)
+    erste.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await erste
+    zweite = asyncio.ensure_future(speichern(zuhause, haus(raeume=2), base_revision=0))
+    await asyncio.sleep(0.05)
+    # Die erste schreibt noch: Die zweite wartet, statt daneben zu schreiben.
+    assert not zweite.done()
+    weiter.set()
+    with pytest.raises(PlanFehler) as fehler:
+        await zweite
+    assert fehler.value.code == "stale_plan"
+    assert await ruf(zuhause, "building/get") == {
+        "building": haus(raeume=1), "revision": 1, "plan": "main",
+    }
+    assert lesen(ordner / "plan-main.json") == {"revision": 1, "building": haus(raeume=1)}
+
+
+async def test_stop_wartet_auf_eine_laufende_speicherung(zuhause, ordner):
+    ablage = zuhause.haus3d._ablage
+    echt = ablage.plan_schreiben
+    drin, weiter = threading.Event(), threading.Event()
+
+    def angehalten(revision, building):
+        drin.set()
+        weiter.wait(5)
+        echt(revision, building)
+
+    ablage.plan_schreiben = angehalten
+    erste = asyncio.ensure_future(speichern(zuhause, haus(raeume=1), base_revision=0))
+    assert await asyncio.to_thread(drin.wait, 5)
+    halt = asyncio.ensure_future(zuhause.haus3d.stop())
+    await asyncio.sleep(0.05)
+    assert not halt.done()
+    weiter.set()
+    await halt
+    assert await erste == {"revision": 1}
+    assert lesen(ordner / "plan-main.json") == {"revision": 1, "building": haus(raeume=1)}
+
+
+async def test_ohne_datendatei_laeuft_der_dienst_im_speicher(tmp_path, monkeypatch):
+    """So legt kein Test, der seine Konfiguration von Hand baut, Dateien
+    neben sich ab."""
+    monkeypatch.chdir(tmp_path)
+    hub = Hub(make_config())
+    await hub.start()
+    try:
+        assert hub.haus3d._ablage.im_speicher
+        assert await ruf(hub, "building/get") == {
+            "building": p.leerer_plan(), "revision": 0, "plan": "main",
+        }
+        assert await speichern(hub, haus(KAFFEE_SCHALTER), base_revision=0) == {"revision": 1}
+        assert (await absage(hub, "building/save", building=haus(), base_revision=0)).code == (
+            "stale_plan"
+        )
+        await ruf(hub, "image/set", image_id="img_ab12cd34", data=BILD)
+        assert await ruf(hub, "image/get", image_id="img_ab12cd34") == {"data": BILD}
+        await ruf(hub, "history/snapshot")
+        punkt = (await punkte(hub))[0]["id"]
+        # Auch das Nachziehen der Kennungen geht ohne Platte.
+        await art_setzen(hub, KAFFEE, "licht")
+        assert geraete_im_plan((await ruf(hub, "building/get"))["building"]) == [KAFFEE_LICHT]
+        assert await ruf(hub, "history/restore", snapshot_id=punkt) == {"revision": 3}
+        assert geraete_im_plan((await ruf(hub, "building/get"))["building"]) == [KAFFEE_LICHT]
+        await ruf(hub, "image/delete", image_id="img_ab12cd34")
+    finally:
+        await hub.stop()
+    assert not list(tmp_path.rglob("*haus3d*"))
+    assert not list(tmp_path.rglob("plan-main*"))
+
+
+# ── Kennungen nachziehen ────────────────────────────────────────────────
+
+
+async def test_beim_ersten_start_merkt_sich_der_dienst_die_kennung_jedes_geraets(zuhause, ordner):
+    gemerkt = buch(ordner)
+    assert gemerkt[KAFFEE] == KAFFEE_SCHALTER
+    assert gemerkt["demo.light_livingroom"] == STUBE
+    assert gemerkt["alarm.anlage"] == "alarm_control_panel.alarm_anlage"
+    # Was im 3D-Haus nicht vorkommt, steht auch nicht im Buch.
+    assert "demo.calendar_family" not in gemerkt and "brand.anlage" not in gemerkt
+    assert gemerkt == haus3d.kennbuch(e.as_dict() for e in zuhause.registry.all())
+    assert lesen(ordner / "kennungen.json")["raeume_offen"] == {}
+
+
+async def test_ein_artwechsel_zieht_den_plan_und_die_wiederherstellungspunkte_nach(
+    zuhause, ordner, caplog
+):
+    """Macht jemand aus der Steckdose ein Licht, heisst sie ``light.…`` -
+    und der Plan zeigte sonst auf ein Gerät, das es nicht mehr gibt. Ein
+    zurückgeholter Stand ebenso."""
+    plan = haus(KAFFEE_SCHALTER, STUBE)
+    plan["floors"][0]["furniture"][0]["pictures"] = [{"image": f"camera:{KAFFEE_SCHALTER}"}]
+    plan["settings"]["je_geraet"] = {KAFFEE_SCHALTER: {"hoehe": 1.2}, STUBE: {"hoehe": 2.4}}
+    await speichern(zuhause, plan)
+    await ruf(zuhause, "history/snapshot")
+    punkt = (await punkte(zuhause))[0]
+    gehoert = mithoeren(zuhause)
+
+    with caplog.at_level(logging.INFO, logger=LOG):
+        await art_setzen(zuhause, KAFFEE, "licht")
+
+    stand = await ruf(zuhause, "building/get")
+    assert stand["revision"] == 2
+    assert geraete_im_plan(stand["building"]) == [KAFFEE_LICHT, STUBE]
+    assert stand["building"]["floors"][0]["furniture"][0]["pictures"] == [
+        {"image": f"camera:{KAFFEE_LICHT}"}
+    ]
+    assert stand["building"]["settings"]["je_geraet"] == {
+        KAFFEE_LICHT: {"hoehe": 1.2}, STUBE: {"hoehe": 2.4},
+    }
+    assert gehoert == [{"plan": "main", "revision": 2}]
+    assert lesen(ordner / "plan-main.json") == {"revision": 2, "building": stand["building"]}
+    assert buch(ordner)[KAFFEE] == KAFFEE_LICHT
+    # Der Punkt zieht mit und behält seine Nummer und seine Zeit.
+    datei = lesen(ordner / "verlauf" / f"{punkt['id']}.json")
+    assert geraete_im_plan(datei["building"]) == [KAFFEE_LICHT, STUBE]
+    assert (datei["revision"], datei["saved_at"]) == (1, punkt["saved_at"])
+    assert await punkte(zuhause) == [punkt]
+    assert any(
+        zeile.startswith("haus3d ereignis=umgezogen anlass=art ")
+        and "punkte=1" in zeile
+        and "revision=2" in zeile
+        for zeile in logzeilen(caplog)
+    )
+    # Und zurückgeholt zeigt er auf das Gerät, wie es heute heisst.
+    assert await ruf(zuhause, "history/restore", snapshot_id=punkt["id"]) == {"revision": 3}
+    assert geraete_im_plan((await ruf(zuhause, "building/get"))["building"]) == [KAFFEE_LICHT, STUBE]
+
+
+async def test_die_ruecknahme_der_wahl_zieht_wieder_zurueck(zuhause, ordner):
+    await speichern(zuhause, haus(KAFFEE_SCHALTER))
+    await art_setzen(zuhause, KAFFEE, "licht")
+    await art_setzen(zuhause, KAFFEE, None)
+    stand = await ruf(zuhause, "building/get")
+    assert (stand["revision"], geraete_im_plan(stand["building"])) == (3, [KAFFEE_SCHALTER])
+    assert buch(ordner)[KAFFEE] == KAFFEE_SCHALTER
+
+
+async def test_steht_das_geraet_nicht_im_plan_aendert_ein_artwechsel_nur_das_kennbuch(
+    zuhause, ordner
+):
+    await speichern(zuhause, haus(STUBE))
+    gehoert = mithoeren(zuhause)
+    await art_setzen(zuhause, KAFFEE, "licht")
+    assert await ruf(zuhause, "building/get") == {
+        "building": haus(STUBE), "revision": 1, "plan": "main",
+    }
+    assert gehoert == []
+    assert buch(ordner)[KAFFEE] == KAFFEE_LICHT
+
+
+async def test_der_artwechsel_uebersteht_einen_neustart_ohne_zweiten_umzug(tmp_path, ordner):
+    async with laufend(tmp_path) as hub:
+        await speichern(hub, haus(KAFFEE_SCHALTER))
+        await art_setzen(hub, KAFFEE, "licht")
+    async with laufend(tmp_path) as hub:
+        stand = await ruf(hub, "building/get")
+        assert (stand["revision"], geraete_im_plan(stand["building"])) == (2, [KAFFEE_LICHT])
+        assert buch(ordner)[KAFFEE] == KAFFEE_LICHT
+
+
+async def test_beim_start_zieht_um_was_sich_geaendert_hat_waehrend_der_hub_stand(tmp_path, ordner):
+    """Etwa ein Plan aus einer Sicherung von damals, als die Steckdose noch
+    ein Licht war."""
+    ordner.mkdir()
+    (ordner / "plan-main.json").write_text(
+        json.dumps({"revision": 3, "building": haus(KAFFEE_LICHT, STUBE)}), "utf-8"
+    )
+    (ordner / "kennungen.json").write_text(
+        json.dumps({"geraete": {KAFFEE: KAFFEE_LICHT}, "raeume_offen": {}}), "utf-8"
+    )
+    hub = neuer_hub(tmp_path)
+    gehoert = mithoeren(hub)
+    await hub.start()
+    try:
+        stand = await ruf(hub, "building/get")
+        assert (stand["revision"], geraete_im_plan(stand["building"])) == (4, [KAFFEE_SCHALTER, STUBE])
+        assert gehoert == [{"plan": "main", "revision": 4}]
+        assert buch(ordner)[KAFFEE] == KAFFEE_SCHALTER
+    finally:
+        await hub.stop()
+
+
+async def test_ohne_meta_provider_wird_nicht_verglichen(zuhause, ordner):
+    """Ohne ihn rechnet die Registry die Art ohne die Wahl aus der App -
+    der Plan zöge hin und beim nächsten Start wieder zurück."""
+    dienst = zuhause.haus3d
+    await dienst.stop()
+    # Der Stand: In der App ist die Steckdose ein Licht, und so steht sie im Plan.
+    (ordner / "plan-main.json").write_text(
+        json.dumps({"revision": 3, "building": haus(KAFFEE_LICHT)}), "utf-8"
+    )
+    (ordner / "kennungen.json").write_text(
+        json.dumps({"geraete": {KAFFEE: KAFFEE_LICHT}, "raeume_offen": {}}), "utf-8"
+    )
+    vorher = abbild(ordner)
+    geber = zuhause.registry.meta_provider
+    zuhause.registry.meta_provider = None
+    try:
+        # Die Registry nennt sie jetzt «switch» - ohne die Wahl aus der App.
+        assert zuhause.registry.get(KAFFEE).kind == "switch"
+        await dienst.start()
+        entity = zuhause.registry.get(KAFFEE).as_dict()
+        await zuhause.bus.publish("state_changed", {"entity_id": KAFFEE, "entity": entity})
+        await zuhause.bus.publish("entity_added", {"entity": entity})
+        # Es steht nicht einmal ein Vergleich an.
+        assert not dienst._laufend
+        await dienst.abwarten()
+        stand = await ruf(zuhause, "building/get")
+        assert (stand["revision"], geraete_im_plan(stand["building"])) == (3, [KAFFEE_LICHT])
+        assert abbild(ordner) == vorher
+    finally:
+        zuhause.registry.meta_provider = geber
+    # Mit ihm wird verglichen - die Gegenprobe, dass oben wirklich etwas anstand.
+    await dienst.stop()
+    await dienst.start()
+    stand = await ruf(zuhause, "building/get")
+    assert (stand["revision"], geraete_im_plan(stand["building"])) == (4, [KAFFEE_SCHALTER])
+
+
+async def test_haelt_der_hub_zwischen_meldung_und_umzug_an_zieht_nichts_mehr_um(zuhause, ordner):
+    """Der Umzug wartet an der Sperre. Hält der Hub inzwischen an, hat die
+    Registry ihre Angaben aus der App schon verloren - die Art, mit der
+    die Meldung kam, gälte beim nächsten Start nicht mehr."""
+    dienst = zuhause.haus3d
+    await speichern(zuhause, haus(KAFFEE_SCHALTER))
+    vorher = abbild(ordner)
+    geber = zuhause.registry.meta_provider
+    async with dienst._sperre:
+        await art_melden(zuhause, KAFFEE, "licht")
+        # Der Vergleich steht an und wartet - und jetzt fällt der Geber weg.
+        assert len(dienst._laufend) == 1
+        zuhause.registry.meta_provider = None
+    try:
+        await dienst.abwarten()
+        assert abbild(ordner) == vorher
+        assert (await ruf(zuhause, "building/get"))["revision"] == 1
+    finally:
+        zuhause.registry.meta_provider = geber
+
+
+async def test_wartet_ein_umzug_noch_wenn_der_dienst_haelt_schreibt_er_nichts_mehr(zuhause, ordner):
+    """``stop()`` schreibt nichts - auch nicht über einen Vergleich, der
+    vor dem Halt angestossen wurde und erst danach an die Reihe kommt."""
+    dienst = zuhause.haus3d
+    await speichern(zuhause, haus(KAFFEE_SCHALTER))
+    vorher = abbild(ordner)
+    async with dienst._sperre:
+        await art_melden(zuhause, KAFFEE, "licht")
+        halt = asyncio.ensure_future(dienst.stop())
+        await asyncio.sleep(0.05)
+        assert not halt.done()
+    await halt
+    await dienst.abwarten()
+    assert abbild(ordner) == vorher
+
+
+async def test_ein_neues_geraet_wartet_nicht_auf_die_platte_des_3d_hauses(zuhause, ordner):
+    """Der Bus wartet jeden Zuhörer ab. Zöge der Zuhörer selbst um, kehrte
+    ``registry.add`` erst zurück, wenn das Kennbuch geschrieben ist - eine
+    Integration, die gerade ihre Geräte anmeldet, stünde so lange (gesehen
+    an tests/test_nintendo.py: Die Kachel war da, die Integration wusste
+    es noch nicht)."""
+    dienst = zuhause.haus3d
+    echt = dienst._ablage.kennungen_schreiben
+    drin, weiter = threading.Event(), threading.Event()
+
+    def angehalten(kennbuch, raeume_offen):
+        drin.set()
+        weiter.wait(5)
+        echt(kennbuch, raeume_offen)
+
+    dienst._ablage.kennungen_schreiben = angehalten
+    entity = zuhause.registry.get(KAFFEE)
+    await zuhause.registry.remove(KAFFEE)
+    zuhause._meta_by_entity[KAFFEE] = {"entity_id": KAFFEE, "device_art": "licht"}
+    try:
+        # Kehrt zurück, obwohl die Platte hängt.
+        await asyncio.wait_for(zuhause.registry.add(entity), timeout=2)
+        assert await asyncio.to_thread(drin.wait, 5)
+        assert buch(ordner)[KAFFEE] == KAFFEE_SCHALTER
+    finally:
+        weiter.set()
+    await dienst.abwarten()
+    assert buch(ordner)[KAFFEE] == KAFFEE_LICHT
+
+
+async def test_meldet_sich_ein_geraet_mehrmals_steht_nur_ein_vergleich_an(zuhause, ordner):
+    """Ein neues Gerät meldet seinen Zustand oft mehrmals, bevor die Sperre
+    frei wird."""
+    dienst = zuhause.haus3d
+    await speichern(zuhause, haus(KAFFEE_SCHALTER))
+    async with dienst._sperre:
+        await art_melden(zuhause, KAFFEE, "licht")
+        for _ in range(5):
+            await zuhause.registry.update_state(KAFFEE, {"on": True})
+            await zuhause.registry.update_state(KAFFEE, {"on": False})
+        assert len(dienst._laufend) == 1
+    await dienst.abwarten()
+    stand = await ruf(zuhause, "building/get")
+    assert (stand["revision"], geraete_im_plan(stand["building"])) == (2, [KAFFEE_LICHT])
+
+
+async def test_verglichen_wird_mit_dem_was_die_registry_dann_sagt(zuhause, ordner):
+    """Zweimal umentschieden, bevor der erste Vergleich an der Reihe war:
+    Es gilt der Stand von jetzt, nicht der aus der ersten Meldung - sonst
+    zöge der Plan auf eine Kennung, die es schon nicht mehr gibt."""
+    dienst = zuhause.haus3d
+    await speichern(zuhause, haus(KAFFEE_SCHALTER))
+    gehoert = mithoeren(zuhause)
+    async with dienst._sperre:
+        await art_melden(zuhause, KAFFEE, "licht")
+        await art_melden(zuhause, KAFFEE, None)
+    await dienst.abwarten()
+    stand = await ruf(zuhause, "building/get")
+    assert (stand["revision"], geraete_im_plan(stand["building"])) == (1, [KAFFEE_SCHALTER])
+    assert gehoert == []
+    assert buch(ordner)[KAFFEE] == KAFFEE_SCHALTER
+
+
+async def test_scheitert_der_umzug_an_der_platte_steht_es_im_log_und_er_wird_nachgeholt(
+    zuhause, ordner, caplog
+):
+    """Auf den Umzug wartet niemand - was in ihm schiefgeht, stünde sonst
+    nirgends. Das Kennbuch bleibt beim alten Eintrag, damit die nächste
+    Meldung des Geräts es wieder versucht."""
+    ablage = zuhause.haus3d._ablage
+    echt = ablage.plan_schreiben
+    await speichern(zuhause, haus(KAFFEE_SCHALTER))
+
+    def voll(*_args):
+        raise OSError(28, "No space left on device")
+
+    ablage.plan_schreiben = voll
+    with caplog.at_level(logging.WARNING, logger=LOG):
+        await art_setzen(zuhause, KAFFEE, "licht")
+    assert any(z.startswith("haus3d ereignis=umzug_gescheitert ") for z in logzeilen(caplog))
+    stand = await ruf(zuhause, "building/get")
+    assert (stand["revision"], geraete_im_plan(stand["building"])) == (1, [KAFFEE_SCHALTER])
+    assert buch(ordner)[KAFFEE] == KAFFEE_SCHALTER
+    ablage.plan_schreiben = echt
+    await zuhause.registry.update_state(KAFFEE, {"on": True})
+    await zuhause.haus3d.abwarten()
+    stand = await ruf(zuhause, "building/get")
+    assert (stand["revision"], geraete_im_plan(stand["building"])) == (2, [KAFFEE_LICHT])
+    assert buch(ordner)[KAFFEE] == KAFFEE_LICHT
+
+
+async def test_liess_sich_das_haus_nicht_lesen_stoesst_keine_zustandsmeldung_etwas_an(
+    tmp_path, ordner, caplog
+):
+    """Ohne gelesenes Kennbuch gibt es nichts zu vergleichen. Sonst löste
+    bei einer Platte, die sich nicht lesen lässt, jede Zustandsmeldung des
+    Hauses einen Leseversuch und eine Warnung aus."""
+    hub = neuer_hub(tmp_path)
+    ablage = hub.haus3d._ablage
+    echt = ablage.laden
+    versuche = []
+
+    def gesperrt():
+        versuche.append(1)
+        raise PermissionError(13, "Permission denied")
+
+    ablage.laden = gesperrt
+    await hub.start()
+    try:
+        assert len(versuche) == 1
+        # Der eine Fehler vom Start steht im Log - danach kommt keiner mehr dazu.
+        assert logzeilen(caplog) == ["haus3d ereignis=lesefehler fehler=[Errno 13] Permission denied"]
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger=LOG):
+            await hub.set_entity_meta(KAFFEE, device_art="licht")
+            for an in (True, False, True):
+                await hub.registry.update_state(KAFFEE, {"on": an})
+            assert not hub.haus3d._laufend
+        assert len(versuche) == 1
+        assert logzeilen(caplog) == []
+        assert not ordner.exists()
+        # Sobald sich das Haus lesen lässt, vergleicht die nächste Meldung wieder.
+        ablage.laden = echt
+        assert (await ruf(hub, "building/get"))["revision"] == 0
+        await hub.registry.update_state(KAFFEE, {"on": False})
+        await hub.haus3d.abwarten()
+        assert buch(ordner)[KAFFEE] == KAFFEE_LICHT
+    finally:
+        await hub.stop()
+
+
+async def test_ein_entferntes_geraet_bleibt_im_kennbuch_und_zieht_beim_wiederkommen_um(
+    zuhause, ordner
+):
+    """Eine Integration, die neu geladen wird, nimmt ihre Geräte für
+    Minuten weg. Vergässe der Dienst dabei ihre Kennungen, wüsste er beim
+    Wiederkommen nicht mehr, welche im Plan steht."""
+    await speichern(zuhause, haus(KAFFEE_SCHALTER))
+    entity = zuhause.registry.get(KAFFEE)
+    vorher = abbild(ordner)
+    await zuhause.registry.remove(KAFFEE)
+    assert abbild(ordner) == vorher
+    assert buch(ordner)[KAFFEE] == KAFFEE_SCHALTER
+    # Während es fehlt, sagt jemand in der App: Das ist ein Licht.
+    zuhause._meta_by_entity[KAFFEE] = {"entity_id": KAFFEE, "device_art": "licht"}
+    await zuhause.registry.add(entity)
+    await zuhause.haus3d.abwarten()
+    stand = await ruf(zuhause, "building/get")
+    assert (stand["revision"], geraete_im_plan(stand["building"])) == (2, [KAFFEE_LICHT])
+    assert buch(ordner)[KAFFEE] == KAFFEE_LICHT
+
+
+async def test_ein_geraet_das_beim_start_fehlt_behaelt_seinen_eintrag(tmp_path, ordner):
+    """Eine Integration, die beim Start nicht hochkommt, ist kein Grund,
+    ihre Geräte zu vergessen."""
+    ordner.mkdir()
+    (ordner / "kennungen.json").write_text(
+        json.dumps(
+            {"geraete": {"hue.lampe_flur": "light.hue_lampe_flur", KAFFEE: KAFFEE_SCHALTER}}
+        ),
+        "utf-8",
+    )
+    async with laufend(tmp_path):
+        gemerkt = buch(ordner)
+        assert gemerkt["hue.lampe_flur"] == "light.hue_lampe_flur"
+        assert gemerkt[KAFFEE] == KAFFEE_SCHALTER
+        # Die anderen kommen dazu.
+        assert gemerkt["demo.light_livingroom"] == STUBE
+    async with laufend(tmp_path):
+        assert buch(ordner)["hue.lampe_flur"] == "light.hue_lampe_flur"
+
+
+async def test_ein_zusammengefasstes_geraet_behaelt_seinen_eintrag(zuhause, ordner):
+    """Es wird nicht mehr abgebildet - aber vielleicht löst jemand die
+    Gruppe wieder auf, und dann steht es noch im Plan."""
+    await speichern(zuhause, haus("light.demo_light_bedroom"))
+    vorher = abbild(ordner)
+    await zuhause.registry.set_combined("demo.light_bedroom", "gruppe.schlafzimmer")
+    await zuhause.haus3d.abwarten()
+    assert abbild(ordner) == vorher
+    await zuhause.registry.set_combined("demo.light_bedroom", None)
+    await zuhause.haus3d.abwarten()
+    assert abbild(ordner) == vorher
+    assert (await ruf(zuhause, "building/get"))["revision"] == 1
+
+
+async def test_eine_zustandsmeldung_ohne_artwechsel_stoesst_nichts_an(zuhause, ordner):
+    """Hier kommt jede Zustandsmeldung des Hauses vorbei - sie kostet einen
+    Blick ins Wörterbuch, keine Aufgabe und keinen Griff zur Platte."""
+    dienst = zuhause.haus3d
+    vorher = abbild(ordner)
+    for entity in zuhause.registry.all():
+        daten = {"entity_id": entity.id, "entity": entity.as_dict()}
+        await zuhause.bus.publish("state_changed", daten)
+        await zuhause.bus.publish("entity_added", daten)
+    await zuhause.bus.publish("state_changed", {"entity_id": "x"})
+    await zuhause.bus.publish("state_changed", {"entity": {"kind": "light"}})
+    await zuhause.registry.update_state("demo.light_livingroom", {"on": True, "brightness": 40})
+    assert not dienst._laufend
+    assert abbild(ordner) == vorher
+
+
+async def test_nach_dem_halt_hoert_der_dienst_nicht_mehr_zu(zuhause, ordner):
+    """Beim Abbau verschwinden die Geräte, und die Registry verliert ihre
+    Angaben aus der App - da soll niemand mehr Kennungen vergleichen."""
+    await speichern(zuhause, haus(KAFFEE_SCHALTER))
+    await zuhause.haus3d.stop()
+    vorher = abbild(ordner)
+    await art_setzen(zuhause, KAFFEE, "licht")
+    assert abbild(ordner) == vorher
+
+
+# ── Räume ───────────────────────────────────────────────────────────────
+
+KUECHE = haus3d.bereich_id("Küche")
+KOCHEN = haus3d.bereich_id("Kochen")
+
+
+async def test_umbenennen_allein_aendert_den_plan_nicht(tmp_path, ordner, caplog):
+    """Der laufende Hub führt den Raum weiter unter dem alten Namen, und
+    die Oberfläche findet die Geräte eines Raums über genau diesen Bereich.
+    Zöge der Plan sofort um, zeigten seine Räume bis zum Neustart ins Leere."""
+    async with laufend(tmp_path, rooms={"Küche": ["demo.light_livingroom"]}) as hub:
+        await speichern(hub, haus(STUBE, bereich=KUECHE))
+        gehoert = mithoeren(hub)
+        plan_vorher = (ordner / "plan-main.json").read_bytes()
+        with caplog.at_level(logging.INFO, logger=LOG):
+            assert await hub.haus3d.raum_umbenannt("Küche", "Kochen") is None
+        assert await ruf(hub, "building/get") == {
+            "building": haus(STUBE, bereich=KUECHE), "revision": 1, "plan": "main",
+        }
+        assert (ordner / "plan-main.json").read_bytes() == plan_vorher
+        assert gehoert == []
+        assert lesen(ordner / "kennungen.json")["raeume_offen"] == {"Küche": "Kochen"}
+        assert any(
+            zeile.startswith("haus3d ereignis=raum_vorgemerkt ") for zeile in logzeilen(caplog)
+        )
+
+
+async def test_die_umbenennung_wird_erst_mit_der_neuen_raumliste_vollzogen_und_nur_einmal(
+    tmp_path, ordner
+):
+    async with laufend(tmp_path, rooms={"Küche": ["demo.light_livingroom"]}) as hub:
+        await speichern(hub, haus(STUBE, bereich=KUECHE, raeume=2))
+        await ruf(hub, "history/snapshot")
+        punkt = (await punkte(hub))[0]["id"]
+        await hub.haus3d.raum_umbenannt("Küche", "Kochen")
+    # Neustart, aber die config.yaml sagt noch «Küche»: Es bleibt vorgemerkt.
+    async with laufend(tmp_path, rooms={"Küche": ["demo.light_livingroom"]}) as hub:
+        stand = await ruf(hub, "building/get")
+        assert stand == {"building": haus(STUBE, bereich=KUECHE, raeume=2), "revision": 1, "plan": "main"}
+        assert lesen(ordner / "kennungen.json")["raeume_offen"] == {"Küche": "Kochen"}
+    # Solange es beide gibt, auch: Dann ist «Kochen» ein anderes Zimmer.
+    beide = {"Küche": ["demo.light_livingroom"], "Kochen": ["demo.light_bedroom"]}
+    async with laufend(tmp_path, rooms=beide) as hub:
+        assert (await ruf(hub, "building/get"))["revision"] == 1
+    # Jetzt steht «Kochen» in der config.yaml, und «Küche» gibt es nicht mehr.
+    hub = neuer_hub(tmp_path, rooms={"Kochen": ["demo.light_livingroom"]})
+    gehoert = mithoeren(hub)
+    await hub.start()
+    try:
+        stand = await ruf(hub, "building/get")
+        assert stand == {"building": haus(STUBE, bereich=KOCHEN, raeume=2), "revision": 2, "plan": "main"}
+        assert gehoert == [{"plan": "main", "revision": 2}]
+        assert lesen(ordner / "kennungen.json")["raeume_offen"] == {}
+        # Der Wiederherstellungspunkt zieht mit.
+        datei = lesen(ordner / "verlauf" / f"{punkt}.json")
+        assert [r["area_id"] for r in datei["building"]["floors"][0]["rooms"]] == [KOCHEN, KOCHEN]
+    finally:
+        await hub.stop()
+    async with laufend(tmp_path, rooms={"Kochen": ["demo.light_livingroom"]}) as hub:
+        assert (await ruf(hub, "building/get"))["revision"] == 2
+
+
+async def test_ein_raumname_im_plan_der_kein_bereich_ist_bleibt_stehen(tmp_path, ordner):
+    """Nur unter ``area_id``: Dieselbe Zeichenkette kann der Name eines Möbels sein."""
+    plan = haus(bereich=KUECHE)
+    plan["floors"][0]["furniture"][0]["name"] = KUECHE
+    async with laufend(tmp_path, rooms={"Küche": ["demo.light_livingroom"]}) as hub:
+        await speichern(hub, plan)
+        await hub.haus3d.raum_umbenannt("Küche", "Kochen")
+    async with laufend(tmp_path, rooms={"Kochen": ["demo.light_livingroom"]}) as hub:
+        stockwerk = (await ruf(hub, "building/get"))["building"]["floors"][0]
+        assert stockwerk["rooms"][0]["area_id"] == KOCHEN
+        assert stockwerk["furniture"][0]["name"] == KUECHE
+
+
+async def test_zweimal_umbenannt_zeigt_der_erste_name_auf_den_letzten(zuhause, ordner):
+    """Im Plan steht noch der erste Name - die config.yaml zog nie nach."""
+    dienst = zuhause.haus3d
+    await dienst.raum_umbenannt("Büro", "Arbeitszimmer")
+    await dienst.raum_umbenannt("Arbeitszimmer", "Studio")
+    assert lesen(ordner / "kennungen.json")["raeume_offen"] == {
+        "Büro": "Studio", "Arbeitszimmer": "Studio",
+    }
+    # Und zurück auf den Anfang: Für «Büro» steht nichts mehr an.
+    await dienst.raum_umbenannt("Studio", "Büro")
+    offen = lesen(ordner / "kennungen.json")["raeume_offen"]
+    assert "Büro" not in offen and offen["Studio"] == "Büro"
+
+
+@pytest.mark.parametrize("alt, neu", [("Küche", "Küche"), ("", "Kochen"), ("Küche", " "), (None, None)])
+async def test_eine_umbenennung_die_keine_ist_merkt_niemand_vor(zuhause, ordner, alt, neu):
+    vorher = abbild(ordner)
+    await zuhause.haus3d.raum_umbenannt(alt, neu)
+    assert abbild(ordner) == vorher
+
+
+async def test_mehr_als_fuenfzig_vormerkungen_hebt_der_dienst_nicht_auf(zuhause, ordner):
+    """Fällig wird eine nur, wenn jemand die config.yaml nachzieht - tut es
+    niemand, bliebe sie für immer liegen."""
+    for n in range(55):
+        await zuhause.haus3d.raum_umbenannt(f"Alt {n}", f"Neu {n}")
+    offen = lesen(ordner / "kennungen.json")["raeume_offen"]
+    assert len(offen) == 50
+    assert "Alt 0" not in offen and offen["Alt 54"] == "Neu 54"

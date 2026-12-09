@@ -45,7 +45,11 @@ export const GRUPPEN: readonly { key: string; titel: string; keys: readonly stri
   {
     key: 'bedienen',
     titel: 'Haus bedienen',
-    keys: ['search', 'automations', 'alarm', 'brand', 'speakers', 'energy', 'besuch'],
+    // Das 3D-Haus (Punkt 782) zuletzt: Es steht nur dort in dieser Liste,
+    // wo die Leiste keinen Platz für einen eigenen Reiter hat - auf dem
+    // Telefon. Am Schluss verschiebt es nichts, woran sich jemand gewöhnt
+    // hat.
+    keys: ['search', 'automations', 'alarm', 'brand', 'speakers', 'energy', 'besuch', 'haus3d'],
   },
   {
     key: 'wissen',
@@ -92,6 +96,7 @@ const FARBEN: Record<string, string> = {
   speakers: '#F5A524',
   energy: '#12A594',
   besuch: '#E93D82',
+  haus3d: '#0091FF',
   personen: '#2F6BF6',
   users: '#3E63DD',
   devices: '#5D6572',
@@ -136,6 +141,9 @@ const STICHWORTE: Record<string, readonly string[]> = {
   widgets: ['homescreen', 'sperrbildschirm', 'kachel', 'kurzbefehl'],
   personen: ['ortung', 'standort', 'zuhause', 'unterwegs', 'kontakt'],
   search: ['finden', 'suchen'],
+  // «grundriss» und «plan»: So nennt man es, bevor man weiss, wie es hier
+  // heisst. «neonplan» steht in der Seitenhilfe und wird von dort gesucht.
+  haus3d: ['3d', 'modell', 'grundriss', 'plan', 'zeichnen', 'neonplan', 'browser'],
   hilfe: ['einführung', 'tour', 'anleitung', 'fragen', 'faq', 'erklärung', 'erste', 'schritte'],
 };
 

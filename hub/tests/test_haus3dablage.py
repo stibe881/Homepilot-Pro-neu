@@ -1,0 +1,463 @@
+"""3D-Haus: die Dateien neben der Datendatei (Punkt 782).
+
+Geprüft an einem echten Ordner (``tmp_path``): was wo liegt, dass beim
+Laden dasselbe gilt wie beim Schreiben, und dass das Aufräumen nichts
+Junges anfasst.
+"""
+
+import json
+import logging
+import os
+import stat
+import time
+
+import pytest
+
+from homepilot.core import haus3dablage as a
+from homepilot.core import haus3dplan as p
+from homepilot.core.persistence import BEILAGEN_ORDNER, archivname_erlaubt
+
+BILD = "data:image/png;base64,iVBORw0KGgo="
+TAG = 24 * 3600.0
+
+
+def haus(*bilder, raeume=1):
+    """Ein Plan mit einem Stockwerk; ``bilder`` hängen an einem Möbel."""
+    return {
+        **p.leerer_plan(),
+        "floors": [
+            {
+                "id": "eg", "name": "Erdgeschoss",
+                "rooms": [{"id": f"r{n}", "area_id": None} for n in range(raeume)],
+                "placements": [], "openings": [],
+                "furniture": [{"id": "tv", "pictures": [{"image": b} for b in bilder]}],
+            }
+        ],
+    }
+
+
+@pytest.fixture
+def ordner(tmp_path):
+    return tmp_path / "haus3d"
+
+
+@pytest.fixture
+def ablage(ordner):
+    return a.Ablage(ordner)
+
+
+def altern(datei, tage):
+    """Eine Datei so alt machen, als läge sie seit Tagen da."""
+    damals = time.time() - tage * TAG
+    os.utime(datei, (damals, damals))
+
+
+# ── Der Ort ─────────────────────────────────────────────────────────────
+
+
+def test_das_haus_liegt_im_ordner_haus3d_neben_der_datendatei(tmp_path):
+    assert a.ordner(str(tmp_path / "homepilot-data.json")) == tmp_path / "haus3d"
+
+
+def test_ohne_datendatei_gibt_es_keinen_ort():
+    assert a.ordner(None) is None
+    assert a.ordner("") is None
+
+
+def test_der_ordner_steht_in_der_sicherung(tmp_path):
+    """Sonst fehlt das gezeichnete Haus nach dem Plattenschaden."""
+    name = a.ordner(str(tmp_path / "homepilot-data.json")).name
+    assert name == a.ORDNER == "haus3d"
+    assert name in BEILAGEN_ORDNER
+    for datei in ("plan-main.json", "kennungen.json", "bilder/img_a.json", "verlauf/abc.json"):
+        assert archivname_erlaubt(f"{name}/{datei}")
+
+
+# ── Plan ────────────────────────────────────────────────────────────────
+
+
+def test_ein_neuer_ordner_ist_ein_leeres_haus(ablage, ordner):
+    geladen = ablage.laden()
+    assert (geladen.revision, geladen.building) == (0, p.leerer_plan())
+    assert geladen.verlauf == [] and geladen.kennbuch == {} and geladen.raeume_offen == {}
+    assert geladen.vollstaendig is True
+    # Lesen legt nichts an.
+    assert not ordner.exists()
+
+
+def test_der_plan_liegt_als_plan_main_json_mit_seiner_revision(ablage, ordner):
+    ablage.plan_schreiben(3, haus())
+    assert json.loads((ordner / "plan-main.json").read_text("utf-8")) == {
+        "revision": 3,
+        "building": haus(),
+    }
+    geladen = a.Ablage(ordner).laden()
+    assert (geladen.revision, geladen.building) == (3, haus())
+
+
+def test_der_plan_ist_nur_fuer_den_besitzer_lesbar_und_hinterlaesst_keinen_rest(ablage, ordner):
+    ablage.plan_schreiben(1, haus())
+    ablage.plan_schreiben(2, haus(raeume=2))
+    assert stat.S_IMODE((ordner / "plan-main.json").stat().st_mode) == 0o600
+    assert [d.name for d in ordner.iterdir()] == ["plan-main.json"]
+
+
+def test_umlaute_stehen_lesbar_in_der_datei(ablage, ordner):
+    plan = haus()
+    plan["floors"][0]["name"] = "Küche & Büro"
+    ablage.plan_schreiben(1, plan)
+    assert "Küche & Büro" in (ordner / "plan-main.json").read_text("utf-8")
+
+
+def test_ein_schreiben_das_scheitert_laesst_den_alten_plan_und_keinen_rest(ablage, ordner):
+    """Über eine Temporärdatei: Ein halber Plan ist keiner."""
+    ablage.plan_schreiben(1, haus())
+    with pytest.raises(ValueError):
+        ablage.plan_schreiben(2, {"floors": [], "hoehe": float("nan")})
+    assert [d.name for d in ordner.iterdir()] == ["plan-main.json"]
+    assert a.Ablage(ordner).laden().revision == 1
+
+
+@pytest.mark.parametrize(
+    "inhalt",
+    [
+        '{"revision": 4, "building": {"floors": "keine Liste"}}',
+        '{"revision": 4, "building": {"floors": [{"rooms": []}]}}',
+        '{"revision": 4, "building": {"floors": [{"rooms": [null], "placements": [], '
+        '"furniture": [], "openings": []}]}}',
+        '{"revision": 4}',
+        '{"revision": 4, "building": ',
+        "[]",
+        "",
+    ],
+)
+def test_ein_plan_auf_der_platte_der_die_pruefung_nicht_besteht_gilt_als_leeres_haus(
+    ordner, inhalt, caplog
+):
+    """Nach «Sicherung zurückspielen» liegt hier eine Datei, die nie
+    geprüft wurde - das Archiv kann hochgeladen sein."""
+    ordner.mkdir()
+    (ordner / "plan-main.json").write_text(inhalt, "utf-8")
+    with caplog.at_level(logging.WARNING):
+        geladen = a.Ablage(ordner).laden()
+    assert geladen.building == p.leerer_plan()
+    assert geladen.vollstaendig is False
+    # Die Datei bleibt liegen - für den, der sie von Hand richten will.
+    assert (ordner / "plan-main.json").read_text("utf-8") == inhalt
+    assert any("haus3d ereignis=plan_unlesbar" in zeile.getMessage() for zeile in caplog.records)
+
+
+def test_die_revision_gilt_auch_ueber_einem_plan_der_nicht_stimmt(ordner):
+    """Ein Tablet mit dem alten Stand soll merken, dass sich etwas geändert hat."""
+    ordner.mkdir()
+    (ordner / "plan-main.json").write_text('{"revision": 9, "building": {"floors": 1}}', "utf-8")
+    assert a.Ablage(ordner).laden().revision == 9
+
+
+@pytest.mark.parametrize("revision", ['"7"', "-1", "true", "1.5", "null"])
+def test_eine_revision_die_keine_ist_zaehlt_als_null(ordner, revision):
+    ordner.mkdir()
+    (ordner / "plan-main.json").write_text(
+        f'{{"revision": {revision}, "building": {json.dumps(haus())}}}', "utf-8"
+    )
+    geladen = a.Ablage(ordner).laden()
+    assert (geladen.revision, geladen.building) == (0, haus())
+
+
+def test_der_unlesbare_plan_wird_vor_dem_ersten_ueberschreiben_zur_seite_gelegt(ordner):
+    ordner.mkdir()
+    (ordner / "plan-main.json").write_text('{"revision": 4, "building": {"floors": 1}}', "utf-8")
+    ablage = a.Ablage(ordner)
+    ablage.laden()
+    ablage.plan_schreiben(5, haus())
+    assert json.loads((ordner / "plan-main.unlesbar.json").read_text("utf-8")) == {
+        "revision": 4,
+        "building": {"floors": 1},
+    }
+    # Nur dieses eine Mal: Der nächste Plan ist ein guter, den legt niemand weg.
+    ablage.plan_schreiben(6, haus(raeume=2))
+    assert json.loads((ordner / "plan-main.unlesbar.json").read_text("utf-8"))["revision"] == 4
+    assert a.Ablage(ordner).laden().revision == 6
+
+
+# ── Wiederherstellungspunkte ────────────────────────────────────────────
+
+
+def punkt(kennung, zeit, plan=None, revision=1):
+    return {"id": kennung, "revision": revision, "saved_at": zeit, "building": plan or haus()}
+
+
+def test_je_wiederherstellungspunkt_liegt_eine_eigene_datei(ablage, ordner):
+    """Lägen alle in einer Datei, schriebe jeder neue Punkt zwanzig Pläne neu."""
+    ablage.punkt_schreiben(punkt("aaaaaaaaaaaa", 100.0))
+    erste = (ordner / "verlauf" / "aaaaaaaaaaaa.json").stat().st_mtime_ns
+    ablage.punkt_schreiben(punkt("bbbbbbbbbbbb", 200.0))
+    assert sorted(d.name for d in (ordner / "verlauf").iterdir()) == [
+        "aaaaaaaaaaaa.json", "bbbbbbbbbbbb.json",
+    ]
+    assert (ordner / "verlauf" / "aaaaaaaaaaaa.json").stat().st_mtime_ns == erste
+    assert stat.S_IMODE((ordner / "verlauf" / "bbbbbbbbbbbb.json").stat().st_mode) == 0o600
+
+
+def test_die_punkte_kommen_nach_ihrer_zeit_geordnet_zurueck_ohne_ihre_plaene(ablage, ordner):
+    ablage.punkt_schreiben(punkt("cccccccccccc", 300.0, haus(raeume=3), revision=7))
+    ablage.punkt_schreiben(punkt("aaaaaaaaaaaa", 100.0, haus("pic_abcd1234"), revision=2))
+    ablage.punkt_schreiben(punkt("bbbbbbbbbbbb", 200.0))
+    verlauf = a.Ablage(ordner).laden().verlauf
+    assert [q.id for q in verlauf] == ["aaaaaaaaaaaa", "bbbbbbbbbbbb", "cccccccccccc"]
+    assert verlauf[2].as_dict() == {
+        "id": "cccccccccccc", "revision": 7, "saved_at": 300.0,
+        "floors": 1, "rooms": 3, "furniture": 1,
+    }
+    # Welche Bilder ein Punkt braucht, weiss er - fürs Aufräumen.
+    assert verlauf[0].bilder == {"pic_abcd1234"}
+
+
+def test_der_plan_eines_punkts_wird_erst_gelesen_wenn_ihn_jemand_zurueckholt(ablage):
+    ablage.punkt_schreiben(punkt("aaaaaaaaaaaa", 100.0, haus(raeume=4)))
+    assert ablage.punkt_lesen("aaaaaaaaaaaa") == haus(raeume=4)
+    assert ablage.punkt_lesen("gibtesnicht0") is None
+    assert ablage.punkt_lesen("../plan-main") is None
+
+
+@pytest.mark.parametrize(
+    "inhalt",
+    [
+        '{"id": "anders", "revision": 1, "saved_at": 1, "building": {"floors": []}}',
+        '{"id": "kaputt", "revision": 1, "saved_at": 1, "building": {"floors": 5}}',
+        '{"id": "kaputt", "revision": "1", "saved_at": 1, "building": {"floors": []}}',
+        '{"id": "kaputt", "revision": 1, "saved_at": "gestern", "building": {"floors": []}}',
+        '{"id": "kaputt"',
+    ],
+)
+def test_ein_punkt_auf_der_platte_der_nicht_stimmt_gilt_als_nicht_vorhanden(ordner, inhalt):
+    (ordner / "verlauf").mkdir(parents=True)
+    (ordner / "verlauf" / "kaputt.json").write_text(inhalt, "utf-8")
+    ablage = a.Ablage(ordner)
+    ablage.punkt_schreiben(punkt("aaaaaaaaaaaa", 100.0))
+    geladen = ablage.laden()
+    assert [q.id for q in geladen.verlauf] == ["aaaaaaaaaaaa"]
+    assert ablage.punkt_lesen("kaputt") is None
+    # Und aufgeräumt wird dann nicht: Welche Bilder er brauchte, weiss niemand.
+    assert geladen.vollstaendig is False
+
+
+def test_ein_punkt_laesst_sich_loeschen(ablage, ordner):
+    ablage.punkt_schreiben(punkt("aaaaaaaaaaaa", 100.0))
+    ablage.punkt_loeschen("aaaaaaaaaaaa")
+    ablage.punkt_loeschen("aaaaaaaaaaaa")
+    ablage.punkt_loeschen("../plan-main")
+    assert list((ordner / "verlauf").iterdir()) == []
+
+
+# ── Bilder ──────────────────────────────────────────────────────────────
+
+
+def test_ein_bild_liegt_als_eigene_datei_unter_seiner_kennung(ablage, ordner):
+    ablage.bild_schreiben("img_ab12cd34", BILD)
+    datei = ordner / "bilder" / "img_ab12cd34.json"
+    assert json.loads(datei.read_text("utf-8")) == {"data": BILD}
+    assert stat.S_IMODE(datei.stat().st_mode) == 0o600
+    assert ablage.bild_lesen("img_ab12cd34") == BILD
+    assert ablage.bild_lesen("img_gibtsnicht") is None
+
+
+def test_ein_bild_laesst_sich_ersetzen_und_loeschen(ablage, ordner):
+    ablage.bild_schreiben("img_a", BILD)
+    ablage.bild_schreiben("img_a", BILD + "AAAA")
+    assert ablage.bild_lesen("img_a") == BILD + "AAAA"
+    assert ablage.bild_loeschen("img_a") is True
+    assert ablage.bild_loeschen("img_a") is False
+    assert ablage.bild_lesen("img_a") is None
+    assert ablage.bilder() == {}
+
+
+@pytest.mark.parametrize("kennung", ["img_a\n", "../plan-main", "a/b", "", "x" * 65])
+def test_eine_kennung_die_keine_ist_liest_und_loescht_nichts(ablage, ordner, kennung):
+    ablage.plan_schreiben(1, haus())
+    assert ablage.bild_lesen(kennung) is None
+    assert ablage.bild_loeschen(kennung) is False
+    assert (ordner / "plan-main.json").is_file()
+
+
+@pytest.mark.parametrize(
+    "inhalt",
+    [
+        '{"data": "data:image/svg+xml;base64,PHN2Zz4="}',
+        '{"data": "data:text/html;base64,PGh0bWw+"}',
+        '{"data": "javascript:alert(1)"}',
+        '{"data": "data:image/png;base64,AAAA\\n"}',
+        '{"data": 5}',
+        '{"bild": "data:image/png;base64,AAAA"}',
+        '["data:image/png;base64,AAAA"]',
+        "kein json",
+    ],
+)
+def test_ein_bild_auf_der_platte_dessen_inhalt_nicht_stimmt_gilt_als_nicht_vorhanden(
+    ordner, inhalt
+):
+    """Was hier herausgeht, setzt die Oberfläche in ein ``<img>``."""
+    (ordner / "bilder").mkdir(parents=True)
+    (ordner / "bilder" / "img_fremd.json").write_text(inhalt, "utf-8")
+    assert a.Ablage(ordner).bild_lesen("img_fremd") is None
+
+
+def test_ein_bild_auf_der_platte_dessen_name_nicht_stimmt_gilt_als_nicht_vorhanden(ordner):
+    (ordner / "bilder").mkdir(parents=True)
+    gut = json.dumps({"data": BILD})
+    (ordner / "bilder" / "img gut.json").write_text(gut, "utf-8")
+    (ordner / "bilder" / "bild\n.json").write_text(gut, "utf-8")
+    (ordner / "bilder" / ("x" * 65 + ".json")).write_text(gut, "utf-8")
+    (ordner / "bilder" / "img_gut.json").write_text(gut, "utf-8")
+    ablage = a.Ablage(ordner)
+    ablage.laden()
+    assert set(ablage.bilder()) == {"img_gut"}
+    assert ablage.bild_lesen("img gut") is None
+    assert ablage.bild_lesen("bild\n") is None
+    assert ablage.bild_lesen("img_gut") == BILD
+
+
+def test_die_groesse_jedes_bildes_steht_nach_dem_laden_wieder_da(ablage, ordner):
+    ablage.bild_schreiben("img_a", BILD)
+    ablage.bild_schreiben("img_b", BILD + "A" * 1000)
+    assert ablage.bilder() == {"img_a": len(BILD), "img_b": len(BILD) + 1000}
+    neu = a.Ablage(ordner)
+    neu.laden()
+    assert neu.bilder() == {"img_a": len(BILD), "img_b": len(BILD) + 1000}
+
+
+def test_ein_bild_ueber_der_gesamtgrenze_passt_nicht_mehr_in_die_ablage(ablage, monkeypatch):
+    """Die Grenze zählt über alle Bilder: Sie liegen in jeder Sicherung."""
+    monkeypatch.setattr(p, "MAX_BILDER_GESAMT_ZEICHEN", 3 * len(BILD))
+    for kennung in ("img_a", "img_b"):
+        p.platz_pruefen(ablage.bilder(), kennung, len(BILD))
+        ablage.bild_schreiben(kennung, BILD)
+    p.platz_pruefen(ablage.bilder(), "img_c", len(BILD))
+    with pytest.raises(p.PlanFehler) as fehler:
+        p.platz_pruefen(ablage.bilder(), "img_c", len(BILD) + 1)
+    assert fehler.value.code == "too_large"
+    # Ein Bild ersetzen geht weiter - es zählt nur mit dem Unterschied.
+    p.platz_pruefen(ablage.bilder(), "img_a", 2 * len(BILD))
+    # Und ein gelöschtes macht Platz.
+    ablage.bild_loeschen("img_b")
+    p.platz_pruefen(ablage.bilder(), "img_c", 2 * len(BILD))
+
+
+# ── Aufräumen ───────────────────────────────────────────────────────────
+
+
+def test_ein_bild_das_noch_kein_plan_nennt_uebersteht_das_aufraeumen(ablage, ordner):
+    """Die Oberfläche lädt ein Bild hoch, **bevor** sie den Plan speichert,
+    der es nennt."""
+    ablage.bild_schreiben("img_eben", BILD)
+    assert ablage.aufraeumen(set()) == 0
+    assert ablage.bild_lesen("img_eben") == BILD
+    altern(ordner / "bilder" / "img_eben.json", 0.9)
+    assert ablage.aufraeumen(set()) == 0
+    assert ablage.bild_lesen("img_eben") == BILD
+
+
+def test_ein_altes_bild_das_niemand_nennt_geht_weg(ablage, ordner):
+    ablage.bild_schreiben("img_alt", BILD)
+    ablage.bild_schreiben("img_gebraucht", BILD)
+    altern(ordner / "bilder" / "img_alt.json", 2)
+    altern(ordner / "bilder" / "img_gebraucht.json", 2)
+    assert ablage.aufraeumen({"img_gebraucht"}) == 1
+    assert ablage.bild_lesen("img_alt") is None
+    assert ablage.bild_lesen("img_gebraucht") == BILD
+    assert ablage.bilder() == {"img_gebraucht": len(BILD)}
+
+
+def test_der_rest_eines_abgebrochenen_schreibens_geht_nach_einem_tag_mit(ablage, ordner):
+    ablage.bild_schreiben("img_a", BILD)
+    rest = ordner / "bilder" / "img_b.jsonx7k2.tmp"
+    rest.write_text('{"data": "data:ima', "utf-8")
+    assert ablage.aufraeumen({"img_a"}) == 0
+    assert rest.exists()
+    altern(rest, 2)
+    assert ablage.aufraeumen({"img_a"}) == 1
+    assert not rest.exists()
+    assert ablage.bild_lesen("img_a") == BILD
+
+
+def test_aufraeumen_fasst_nur_den_ordner_der_bilder_an(ablage, ordner):
+    ablage.plan_schreiben(1, haus())
+    ablage.punkt_schreiben(punkt("aaaaaaaaaaaa", 1.0))
+    ablage.kennungen_schreiben({"demo.x": "light.demo_x"}, {})
+    for datei in (ordner / "plan-main.json", ordner / "kennungen.json"):
+        altern(datei, 30)
+    altern(ordner / "verlauf" / "aaaaaaaaaaaa.json", 30)
+    assert ablage.aufraeumen(set()) == 0
+    assert (ordner / "plan-main.json").is_file()
+    assert (ordner / "verlauf" / "aaaaaaaaaaaa.json").is_file()
+    assert (ordner / "kennungen.json").is_file()
+
+
+def test_aufraeumen_ohne_ordner_ist_nichts(ablage):
+    assert ablage.aufraeumen({"img_a"}) == 0
+
+
+# ── Kennbuch ────────────────────────────────────────────────────────────
+
+
+def test_kennbuch_und_vorgemerkte_raeume_liegen_in_kennungen_json(ablage, ordner):
+    ablage.kennungen_schreiben(
+        {"demo.switch_coffee": "switch.demo_switch_coffee"}, {"Büro": "Arbeitszimmer"}
+    )
+    assert json.loads((ordner / "kennungen.json").read_text("utf-8")) == {
+        "geraete": {"demo.switch_coffee": "switch.demo_switch_coffee"},
+        "raeume_offen": {"Büro": "Arbeitszimmer"},
+    }
+    geladen = a.Ablage(ordner).laden()
+    assert geladen.kennbuch == {"demo.switch_coffee": "switch.demo_switch_coffee"}
+    assert geladen.raeume_offen == {"Büro": "Arbeitszimmer"}
+
+
+@pytest.mark.parametrize(
+    "inhalt",
+    ["kaputt", "[]", '{"geraete": [], "raeume_offen": 5}', '{"geraete": {"a": 1, "": "x", "b": ""}}'],
+)
+def test_ein_kennbuch_das_nicht_stimmt_ist_ein_leeres(ordner, inhalt):
+    ordner.mkdir()
+    (ordner / "kennungen.json").write_text(inhalt, "utf-8")
+    geladen = a.Ablage(ordner).laden()
+    assert geladen.kennbuch == {} and geladen.raeume_offen == {}
+    # Am Plan ändert das nichts - aufgeräumt werden darf trotzdem.
+    assert geladen.vollstaendig is True
+
+
+# ── Ohne Datendatei ─────────────────────────────────────────────────────
+
+
+def test_ohne_ordner_lebt_alles_im_speicher(tmp_path, monkeypatch):
+    """So legt kein Test, der seine Konfiguration von Hand baut, Dateien
+    neben sich ab."""
+    monkeypatch.chdir(tmp_path)
+    ablage = a.Ablage(None)
+    assert ablage.im_speicher is True
+    assert ablage.laden().building == p.leerer_plan()
+    ablage.plan_schreiben(2, haus("pic_abcd1234"))
+    ablage.punkt_schreiben(punkt("aaaaaaaaaaaa", 100.0, haus(raeume=2)))
+    ablage.bild_schreiben("pic_abcd1234", BILD)
+    ablage.bild_schreiben("img_verwaist", BILD)
+    ablage.kennungen_schreiben({"demo.x": "light.demo_x"}, {"A": "B"})
+    geladen = ablage.laden()
+    assert (geladen.revision, geladen.building) == (2, haus("pic_abcd1234"))
+    assert [q.id for q in geladen.verlauf] == ["aaaaaaaaaaaa"]
+    assert geladen.kennbuch == {"demo.x": "light.demo_x"}
+    assert geladen.raeume_offen == {"A": "B"}
+    assert ablage.punkt_lesen("aaaaaaaaaaaa") == haus(raeume=2)
+    assert ablage.bild_lesen("pic_abcd1234") == BILD
+    assert ablage.bilder() == {"pic_abcd1234": len(BILD), "img_verwaist": len(BILD)}
+    # Aufräumen: nichts Junges, und nach zwei Tagen nur das Verwaiste.
+    assert ablage.aufraeumen({"pic_abcd1234"}) == 0
+    assert ablage.aufraeumen({"pic_abcd1234"}, jetzt=time.time() + 2 * TAG) == 1
+    assert ablage.bilder() == {"pic_abcd1234": len(BILD)}
+    ablage.punkt_loeschen("aaaaaaaaaaaa")
+    assert ablage.laden().verlauf == []
+    assert ablage.bild_loeschen("pic_abcd1234") is True
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_ein_ordner_auf_der_platte_ist_kein_speicherbetrieb(ablage):
+    assert ablage.im_speicher is False

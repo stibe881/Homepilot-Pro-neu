@@ -1,0 +1,445 @@
+"""3D-Haus: wo Plan, Bilder und Wiederherstellungspunkte liegen (Punkt 782).
+
+Neben der Datendatei, im Ordner ``haus3d`` - nicht in ihr: Die
+homepilot-data.json wird bei jeder Änderung ganz geschrieben und bei
+jedem Start ganz gelesen, und ein gezeichnetes Haus mit seinen
+Hintergrundbildern machte daraus einen Vorgang von Sekunden (dieselbe
+Überlegung wie bei core/raumbilder.py).
+
+  plan-main.json       {"revision": n, "building": {…}}
+  verlauf/<id>.json    {"id", "revision", "saved_at", "building"} - je
+                       Wiederherstellungspunkt **eine** Datei. Lägen alle
+                       zwanzig in einer, schriebe jeder neue Punkt
+                       zwanzig Pläne neu.
+  bilder/<id>.json     {"data": "data:image/…"}
+  kennungen.json       {"geraete": {Hub-Kennung: HA-Kennung},
+                        "raeume_offen": {alter Raumname: neuer}}
+
+Alles hier ist **gewöhnliches, blockierendes** Lesen und Schreiben. Der
+Dienst (core/haus3ddienst.py) ruft es in einem Thread und hält dabei
+seine Sperre - diese Klasse weiss von beidem nichts.
+
+Zwei Regeln, die nicht aus den Funktionen hervorgehen:
+
+- **Beim Laden gilt dasselbe wie beim Schreiben.** Nach «Sicherung
+  zurückspielen» liegen hier Dateien, die nie eine Prüfung sahen - das
+  Archiv kann hochgeladen sein. Ein Plan, der die Prüfung nicht besteht,
+  wird als leeres Haus geführt (die Datei bleibt liegen); ein Bild mit
+  falschem Namen oder Inhalt gilt als nicht vorhanden.
+- **Ohne Datendatei lebt alles im Speicher.** Das kommt nur in Tests vor,
+  die ihre Konfiguration von Hand bauen - ein Hub aus einer YAML-Datei
+  hat immer eine. So legt kein Test Dateien neben sich ab.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import tempfile
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from . import haus3dplan
+
+log = logging.getLogger(__name__)
+
+#: So heisst der Ordner neben der Datendatei - und so steht er in
+#: ``persistence.BEILAGEN_ORDNER``, damit das Haus in der Sicherung ist.
+ORDNER = "haus3d"
+
+#: So lange bleibt ein Bild liegen, das kein Plan nennt. Die Oberfläche
+#: lädt ein Bild hoch, **bevor** sie den Plan speichert, der es nennt -
+#: und wer zwischen beidem den Hub neu startet, soll sein Bild behalten.
+BILD_FRIST = 24 * 3600.0
+
+_PLAN = f"plan-{haus3dplan.HAUPTPLAN}.json"
+_PLAN_BEISEITE = f"plan-{haus3dplan.HAUPTPLAN}.unlesbar.json"
+_KENNUNGEN = "kennungen.json"
+_VERLAUF = "verlauf"
+_BILDER = "bilder"
+# Was die Hülle {"data":""} um ein Bild an Zeichen kostet. Die Grösse
+# eines Bildes liest die Ablage aus der Dateigrösse (eine Data-URL ist
+# reines ASCII), statt beim Start jedes Bild zu öffnen.
+_HUELLE = len(json.dumps({"data": ""}, separators=(",", ":")))
+
+
+def ordner(data_file: str | None) -> Path | None:
+    """Wo das 3D-Haus liegt. Ohne Datendatei (Tests) auch kein Ort."""
+    if not data_file:
+        return None
+    return Path(data_file).parent / ORDNER
+
+
+@dataclass(frozen=True)
+class Punkt:
+    """Ein Wiederherstellungspunkt, ohne seinen Plan.
+
+    Den Plan selbst hält niemand im Speicher: Zwanzig Häuser als
+    Python-Objekte wären ein Vielfaches ihrer Dateien, und gebraucht wird
+    einer davon nur, wenn jemand ihn zurückholt.
+    """
+
+    id: str
+    revision: int
+    saved_at: float
+    floors: int = 0
+    rooms: int = 0
+    furniture: int = 0
+    #: Welche Bilder sein Plan nennt - sie bleiben liegen, solange es den
+    #: Punkt gibt, sonst käme er mit grauen Flächen zurück.
+    bilder: frozenset[str] = frozenset()
+
+    def as_dict(self) -> dict[str, Any]:
+        """So steht der Punkt in der Liste der Oberfläche."""
+        return {
+            "id": self.id,
+            "revision": self.revision,
+            "saved_at": self.saved_at,
+            "floors": self.floors,
+            "rooms": self.rooms,
+            "furniture": self.furniture,
+        }
+
+
+@dataclass
+class Geladen:
+    """Was beim Start auf der Platte lag."""
+
+    revision: int = 0
+    building: dict[str, Any] = field(default_factory=haus3dplan.leerer_plan)
+    #: Älteste zuerst.
+    verlauf: list[Punkt] = field(default_factory=list)
+    #: Liess sich alles lesen? Nur dann darf aufgeräumt werden: Aus einem
+    #: Plan, der sich nicht lesen liess, liest auch niemand, welche Bilder
+    #: er braucht.
+    vollstaendig: bool = True
+    kennbuch: dict[str, str] = field(default_factory=dict)
+    raeume_offen: dict[str, str] = field(default_factory=dict)
+
+
+def _lesen(datei: Path) -> Any:
+    """Eine JSON-Datei lesen - ``None``, wenn sie fehlt oder keine ist."""
+    try:
+        return json.loads(datei.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return None
+
+
+def _schreiben(ziel: Path, inhalt: Any) -> None:
+    """Über eine Temporärdatei schreiben, nur für den Besitzer lesbar.
+
+    Wie core/persistence.py: Bei einem Stromausfall mitten im Schreiben
+    bliebe sonst ein halber Plan zurück - und ein halber Plan ist keiner.
+    """
+    ziel.parent.mkdir(parents=True, exist_ok=True)
+    temporaer: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            "w",
+            encoding="utf-8",
+            dir=ziel.parent,
+            prefix=ziel.name,
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            temporaer = handle.name
+            json.dump(inhalt, handle, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(temporaer, 0o600)
+        os.replace(temporaer, ziel)
+    except BaseException:
+        # Den Rest nicht liegen lassen: Er läge sonst in jeder Sicherung.
+        if temporaer is not None:
+            _still_weg(Path(temporaer))
+        raise
+
+
+def _still_weg(datei: Path) -> bool:
+    try:
+        datei.unlink()
+        return True
+    except FileNotFoundError:
+        return False
+    except OSError:
+        log.warning("3D-Haus: %s liess sich nicht entfernen", datei.name)
+        return False
+
+
+def _punkt_aus(roh: Any, erwartet: str) -> tuple[Punkt, dict[str, Any]] | None:
+    """Aus dem Inhalt einer Verlaufsdatei ein Punkt samt Plan - oder nichts."""
+    if not isinstance(roh, dict) or roh.get("id") != erwartet:
+        return None
+    revision, zeit, building = roh.get("revision"), roh.get("saved_at"), roh.get("building")
+    if isinstance(revision, bool) or not isinstance(revision, int):
+        return None
+    if isinstance(zeit, bool) or not isinstance(zeit, (int, float)):
+        return None
+    try:
+        plan = haus3dplan.pruefen(building)
+    except haus3dplan.PlanFehler:
+        return None
+    return punkt_fuer(erwartet, revision, float(zeit), plan), plan
+
+
+def punkt_fuer(punkt_id: str, revision: int, saved_at: float, building: Any) -> Punkt:
+    """Die Kurzfassung eines Punkts aus seinem Plan (rein, testbar)."""
+    floors, rooms, furniture = haus3dplan.kennzahlen(building)
+    return Punkt(
+        punkt_id,
+        revision,
+        saved_at,
+        floors,
+        rooms,
+        furniture,
+        frozenset(haus3dplan.bild_ids(building)),
+    )
+
+
+def _namenspaare(roh: Any) -> dict[str, str]:
+    """Nur Paare aus zwei nicht leeren Zeichenketten - der Rest einer Datei
+    von der Platte ist nicht mehr wert als ihr Name."""
+    if not isinstance(roh, dict):
+        return {}
+    return {
+        alt: neu
+        for alt, neu in roh.items()
+        if isinstance(alt, str) and isinstance(neu, str) and alt and neu
+    }
+
+
+class Ablage:
+    """Plan, Verlauf, Bilder und Kennbuch - als Dateien oder im Speicher."""
+
+    def __init__(self, folder: Path | None) -> None:
+        self.folder = folder
+        # Liegt ein Plan auf der Platte, den niemand lesen konnte? Dann
+        # wird er vor dem ersten Überschreiben zur Seite gelegt.
+        self._plan_unlesbar = False
+        # Grösse je Bild, in Zeichen - für die Gesamtgrenze.
+        self._bildgroessen: dict[str, int] = {}
+        # Nur ohne Ordner benutzt:
+        self._plan: dict[str, Any] | None = None
+        self._punkte: dict[str, dict[str, Any]] = {}
+        self._bilder: dict[str, tuple[str, float]] = {}
+        self._kennungen: dict[str, Any] = {}
+
+    @property
+    def im_speicher(self) -> bool:
+        return self.folder is None
+
+    # ── Laden ──────────────────────────────────────────────────────────
+
+    def laden(self) -> Geladen:
+        """Alles lesen, was da ist - und nichts davon glauben."""
+        geladen = Geladen()
+        self._plan_laden(geladen)
+        self._verlauf_laden(geladen)
+        self._bilder_zaehlen()
+        kennungen = self._kennungen_roh()
+        if isinstance(kennungen, dict):
+            geladen.kennbuch = _namenspaare(kennungen.get("geraete"))
+            geladen.raeume_offen = _namenspaare(kennungen.get("raeume_offen"))
+        return geladen
+
+    def _plan_laden(self, geladen: Geladen) -> None:
+        self._plan_unlesbar = False
+        if self.folder is None:
+            roh: Any = self._plan
+            vorhanden = roh is not None
+        else:
+            datei = self.folder / _PLAN
+            vorhanden = datei.is_file()
+            roh = _lesen(datei) if vorhanden else None
+        if not vorhanden:
+            return
+        revision = roh.get("revision") if isinstance(roh, dict) else None
+        building = roh.get("building") if isinstance(roh, dict) else None
+        if isinstance(revision, int) and not isinstance(revision, bool) and revision >= 0:
+            # Die Zahl gilt auch über einem Plan, der nicht mehr stimmt:
+            # Ein Tablet, das noch den alten Stand zeigt, soll merken,
+            # dass sich etwas geändert hat.
+            geladen.revision = revision
+        try:
+            geladen.building = haus3dplan.pruefen(building)
+        except haus3dplan.PlanFehler as err:
+            self._plan_unlesbar = True
+            geladen.vollstaendig = False
+            log.warning(
+                "haus3d ereignis=plan_unlesbar grund=%r - das Haus wird leer geführt, "
+                "die Datei %s bleibt liegen",
+                err.message,
+                _PLAN,
+            )
+
+    def _verlauf_laden(self, geladen: Geladen) -> None:
+        gefunden: list[Punkt] = []
+        if self.folder is None:
+            quellen: list[tuple[str, Any]] = list(self._punkte.items())
+        else:
+            ordner_ = self.folder / _VERLAUF
+            dateien = sorted(ordner_.glob("*.json")) if ordner_.is_dir() else []
+            quellen = [(datei.stem, datei) for datei in dateien]
+        for name, quelle in quellen:
+            roh = _lesen(quelle) if isinstance(quelle, Path) else quelle
+            treffer = _punkt_aus(roh, name) if haus3dplan.bild_id_gueltig(name) else None
+            if treffer is None:
+                geladen.vollstaendig = False
+                log.warning("haus3d ereignis=punkt_unlesbar datei=%s.json", name)
+                continue
+            gefunden.append(treffer[0])
+        geladen.verlauf = sorted(gefunden, key=lambda p: (p.saved_at, p.id))
+
+    def _bilder_zaehlen(self) -> None:
+        if self.folder is None:
+            self._bildgroessen = {name: len(data) for name, (data, _) in self._bilder.items()}
+            return
+        groessen: dict[str, int] = {}
+        ordner_ = self.folder / _BILDER
+        for datei in sorted(ordner_.glob("*.json")) if ordner_.is_dir() else []:
+            if not haus3dplan.bild_id_gueltig(datei.stem):
+                continue
+            try:
+                groessen[datei.stem] = max(0, datei.stat().st_size - _HUELLE)
+            except OSError:
+                continue
+        self._bildgroessen = groessen
+
+    def _kennungen_roh(self) -> Any:
+        if self.folder is None:
+            return self._kennungen
+        return _lesen(self.folder / _KENNUNGEN)
+
+    # ── Plan ───────────────────────────────────────────────────────────
+
+    def plan_schreiben(self, revision: int, building: dict[str, Any]) -> None:
+        inhalt = {"revision": revision, "building": building}
+        if self.folder is None:
+            self._plan = inhalt
+            return
+        ziel = self.folder / _PLAN
+        if self._plan_unlesbar:
+            # Der Plan, den niemand lesen konnte, wäre mit diesem
+            # Schreiben für immer weg. Eine Fassung davon bleibt daneben
+            # liegen - für den, der sie von Hand richten will.
+            try:
+                os.replace(ziel, self.folder / _PLAN_BEISEITE)
+            except OSError:
+                pass
+            self._plan_unlesbar = False
+        _schreiben(ziel, inhalt)
+
+    # ── Wiederherstellungspunkte ───────────────────────────────────────
+
+    def punkt_schreiben(self, punkt: dict[str, Any]) -> None:
+        """Einen Punkt ablegen: ``{id, revision, saved_at, building}``."""
+        name = str(punkt["id"])
+        if self.folder is None:
+            self._punkte[name] = punkt
+            return
+        _schreiben(self.folder / _VERLAUF / f"{name}.json", punkt)
+
+    def punkt_lesen(self, punkt_id: str) -> dict[str, Any] | None:
+        """Der Plan eines Punkts - ``None``, wenn es ihn nicht (mehr) gibt
+        oder er die Prüfung nicht besteht."""
+        if not haus3dplan.bild_id_gueltig(punkt_id):
+            return None
+        if self.folder is None:
+            roh: Any = self._punkte.get(punkt_id)
+        else:
+            roh = _lesen(self.folder / _VERLAUF / f"{punkt_id}.json")
+        treffer = _punkt_aus(roh, punkt_id)
+        return None if treffer is None else treffer[1]
+
+    def punkt_loeschen(self, punkt_id: str) -> None:
+        if not haus3dplan.bild_id_gueltig(punkt_id):
+            return
+        if self.folder is None:
+            self._punkte.pop(punkt_id, None)
+            return
+        _still_weg(self.folder / _VERLAUF / f"{punkt_id}.json")
+
+    # ── Bilder ─────────────────────────────────────────────────────────
+
+    def bilder(self) -> dict[str, int]:
+        """Welche Bilder da liegen und wie gross jedes ist (Zeichen)."""
+        return dict(self._bildgroessen)
+
+    def bild_lesen(self, image_id: str) -> str | None:
+        """Ein Bild als Data-URL - ``None``, wenn es fehlt **oder nicht
+        stimmt**. Was hier herausgeht, setzt die Oberfläche in ein
+        ``<img>``."""
+        if not haus3dplan.bild_id_gueltig(image_id):
+            return None
+        if self.folder is None:
+            eintrag = self._bilder.get(image_id)
+            data: Any = eintrag[0] if eintrag else None
+        else:
+            roh = _lesen(self.folder / _BILDER / f"{image_id}.json")
+            data = roh.get("data") if isinstance(roh, dict) else None
+        return data if haus3dplan.bild_gueltig(data) else None
+
+    def bild_schreiben(self, image_id: str, data: str) -> None:
+        if self.folder is None:
+            self._bilder[image_id] = (data, time.time())
+        else:
+            _schreiben(self.folder / _BILDER / f"{image_id}.json", {"data": data})
+        self._bildgroessen[image_id] = len(data)
+
+    def bild_loeschen(self, image_id: str) -> bool:
+        if not haus3dplan.bild_id_gueltig(image_id):
+            return False
+        self._bildgroessen.pop(image_id, None)
+        if self.folder is None:
+            return self._bilder.pop(image_id, None) is not None
+        return _still_weg(self.folder / _BILDER / f"{image_id}.json")
+
+    def aufraeumen(self, behalten: set[str], jetzt: float | None = None) -> int:
+        """Bilder wegwerfen, die niemand mehr nennt. Gibt zurück, wie viele.
+
+        Nur beim Start gerufen, und nie etwas Junges (``BILD_FRIST``):
+        Ein eben hochgeladenes Bild nennt noch kein Plan. Im Ordner der
+        Bilder liegt nichts anderes - auch der Rest eines abgebrochenen
+        Schreibens geht deshalb nach einem Tag mit.
+        """
+        jetzt = time.time() if jetzt is None else jetzt
+        grenze = jetzt - BILD_FRIST
+        weg = 0
+        if self.folder is None:
+            for name, (_, zeit) in list(self._bilder.items()):
+                if name not in behalten and zeit < grenze:
+                    del self._bilder[name]
+                    self._bildgroessen.pop(name, None)
+                    weg += 1
+            return weg
+        ordner_ = self.folder / _BILDER
+        if not ordner_.is_dir():
+            return 0
+        for datei in sorted(ordner_.iterdir()):
+            if not datei.is_file():
+                continue
+            ist_bild = datei.suffix == ".json" and haus3dplan.bild_id_gueltig(datei.stem)
+            if ist_bild and datei.stem in behalten:
+                continue
+            try:
+                if datei.stat().st_mtime >= grenze:
+                    continue
+            except OSError:
+                continue
+            if _still_weg(datei):
+                weg += 1
+                if ist_bild:
+                    self._bildgroessen.pop(datei.stem, None)
+        return weg
+
+    # ── Kennbuch ───────────────────────────────────────────────────────
+
+    def kennungen_schreiben(self, kennbuch: dict[str, str], raeume_offen: dict[str, str]) -> None:
+        inhalt = {"geraete": dict(kennbuch), "raeume_offen": dict(raeume_offen)}
+        if self.folder is None:
+            self._kennungen = inhalt
+            return
+        _schreiben(self.folder / _KENNUNGEN, inhalt)

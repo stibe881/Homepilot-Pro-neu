@@ -1,0 +1,301 @@
+/**
+ * Das 3D-Haus (Punkt 782 der Werkbank) - die entscheidbare Hälfte.
+ *
+ * Der Hub liefert unter `/haus3d/` eine fremde Oberfläche aus (NeonPlan
+ * 3D) und beantwortet ihre Fragen. Die App zeichnet davon nichts selbst;
+ * sie entscheidet nur, **wie man hinkommt**:
+ *
+ * - Im Browser liegt die Web-Fassung meist beim Hub selbst. Dann steht
+ *   das Haus als Rahmen im Reiter - die Seite liest die Anmeldung der
+ *   App aus demselben Speicher, übergeben wird nichts.
+ * - Auf iPhone und iPad gibt es keinen Rahmen (ein WebView wäre ein
+ *   natives Modul und kostete einen neuen Build). Dort öffnet die App
+ *   die Seite im Browser und gibt den Zugang im Fragment mit.
+ *
+ * Alles hier ist ohne React und rein, damit ein Test es nachhalten kann:
+ * wer das Haus wo sieht, welche Adresse hinausgeht, wie hoch der Rahmen
+ * wird, was aus der Antwort des Hubs folgt. Die eine Ausnahme ist die
+ * Frage an den Hub selbst (`hausFragen`) - ihre Leitung kommt von aussen,
+ * und so ist auch sie ohne Netz prüfbar.
+ */
+import type { HubSettings } from '../api/types';
+
+import { zugangFragment } from './zugangslink';
+
+/** Unter diesem Pfad liefert der Hub die Seite aus (api/routes/haus3d.py).
+ *  Mit dem Schrägstrich am Ende: Die Seite lädt ihre Teile relativ dazu. */
+export const HAUS_PFAD = '/haus3d/';
+
+/** Daran sieht die App, ob der Hub das 3D-Haus schon kennt - und ob
+ *  diese Person hineindarf. */
+export const HAUS_STAND = '/api/haus3d/stand';
+
+/** Wo das 3D-Haus steht: als Reiter in der Leiste, als Punkt in den
+ *  Einstellungen - oder gar nicht. */
+export type HausOrt = 'reiter' | 'punkt' | null;
+
+/**
+ * Wo steht das 3D-Haus für diese Person an diesem Gerät? (rein, testbar)
+ *
+ * Drei Antworten, und die Reihenfolge der Fragen zählt:
+ *
+ * - **Gäste: nirgends.** Der Hub lehnt sie ohnehin ab (403); ein Reiter,
+ *   hinter dem nur die Absage steht, wäre ein Knopf für nichts.
+ * - **Kindermodus: nirgends.** Das Tablet im Kinderzimmer zeigt die
+ *   Kinderseite und sonst nichts vom Haus - auch nicht als Modell.
+ * - **Reiter nur, wo die senkrechte Leiste steht.** Die untere Leiste des
+ *   iPhones hat mit acht Einträgen schon keinen Platz mehr: Ein neunter
+ *   liesse je Eintrag 41 Punkte, und sie kürzt still, statt überzulaufen -
+ *   aufgefallen wäre es erst am Gerät. Dort ist das Haus ein Punkt in den
+ *   Einstellungen, der denselben Bildschirm öffnet.
+ */
+export function hausOrt(lage: {
+  /** Ist die Person ein Gast? */
+  gast: boolean;
+  /** Läuft das Gerät im Kindermodus? */
+  kindPanel: boolean;
+  /** Steht die senkrechte Leiste (Breite ab `breakpoints.rail`)? */
+  leiste: boolean;
+}): HausOrt {
+  if (lage.gast || lage.kindPanel) return null;
+  return lage.leiste ? 'reiter' : 'punkt';
+}
+
+/** Die Hub-Adresse ohne Schrägstriche am Ende - die Einstellungen führen
+ *  sie zwar so, aber wer sie von Hand eintippt, hängt gern einen an. */
+function ohneSchraegstrich(url: string | null | undefined): string {
+  return String(url ?? '').trim().replace(/\/+$/, '');
+}
+
+/**
+ * Die Adresse, unter der der Browser das 3D-Haus öffnet (rein, testbar).
+ *
+ * Der Zugang reist im Fragment (`#zugang=…`, lib/zugangslink.ts) und nie
+ * als `?token=`: Eine Abfrage steht in der Anfrage an den Hub und damit
+ * in seinem Protokoll, das Fragment verlässt den Browser nicht. Die Seite
+ * nimmt es und tilgt es sofort aus der Adresszeile.
+ *
+ * Der Name bleibt daheim: Die Seite liest nur das Token, und was sie
+ * nicht braucht, gehört nicht in eine Adresse.
+ *
+ * Ohne Token kein Fragment - der Leser verwürfe es ohnehin, und die
+ * Seite versucht es dann von sich aus ohne (ein Hub ohne Benutzer lässt
+ * jeden herein).
+ */
+export function hausAdresse(settings: Pick<HubSettings, 'url' | 'token'>): string {
+  const url = ohneSchraegstrich(settings.url);
+  const token = String(settings.token ?? '').trim();
+  const seite = `${url}${HAUS_PFAD}`;
+  return token ? seite + zugangFragment({ url, token }) : seite;
+}
+
+/**
+ * Zeigt diese Adresse auf die Herkunft der Seite? (rein, testbar)
+ *
+ * Davon hängt ab, ob die Web-Fassung das Haus einrahmen darf: Der Hub
+ * erlaubt das nur der eigenen Herkunft (`frame-ancestors 'self'`), und
+ * nur dort findet die Seite die Anmeldung der App im Speicher. Verglichen
+ * wird, was der Browser unter «Herkunft» versteht - Schema, Rechner und
+ * Port; ein Schrägstrich am Ende oder ein gross geschriebener Rechnername
+ * machen keine andere daraus. Dieselbe Regel steht in der Brücke
+ * (hub/homepilot/haus3d/bruecke.js) - sie liest die Anmeldung nur, wenn
+ * sie genauso urteilt.
+ *
+ * Unlesbares ist nie dieselbe Herkunft: Im Zweifel gibt es die Karte mit
+ * dem Knopf statt eines Rahmens, der leer bleibt.
+ */
+export function gleicheHerkunft(
+  url: string | null | undefined,
+  origin: string | null | undefined
+): boolean {
+  if (!url || !origin) return false;
+  try {
+    // Klein geschrieben verglichen: Der Browser schreibt Schema und
+    // Rechner von sich aus klein, das `URL` von React Native und das der
+    // Tests tun es nicht - die Antwort soll nicht davon abhängen, wer
+    // gerade rechnet. Eine Herkunft hat keinen Pfad, an dem die
+    // Schreibung etwas bedeutete.
+    return new URL(String(url)).origin.toLowerCase() === String(origin).toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
+/** So niedrig wird der Rahmen nie: Darunter bleibt von der Oberfläche
+ *  nur ihre eigene Kopfleiste, und das Haus ist ein Streifen. Lieber
+ *  rollt dann die Seite. */
+export const RAHMEN_MINDESTENS = 420;
+
+/** Der untere Rand des Seiteninhalts (screens/dashboard/stile.ts,
+ *  `content.paddingBottom`) - der Rahmen endet davor. */
+export const RAHMEN_RAND_UNTEN = 28;
+
+/**
+ * Wie hoch der Rahmen um das 3D-Haus wird (rein, testbar).
+ *
+ * Gerechnet statt mit `height: 100%`: Der Abschnitt liegt in einer
+ * Rollfläche ohne eigene Höhe, und ein Rahmen fällt dort auf die 150
+ * Pixel zurück, die er von sich aus hat. Die fremde Oberfläche nimmt als
+ * eigene Höhe genau die ihres Dokuments - sie wäre ein Streifen.
+ *
+ * Also: was sichtbar ist, minus die eigene Oberkante darin, minus der
+ * Rand darunter. `sichtHoehe` ist die Höhe der Fläche, in der der Rahmen
+ * steht (das Fenster, oder die Rollfläche über der unteren Leiste),
+ * `oberkante` der Abstand des Rahmens von deren oberem Rand.
+ *
+ * Unsinn (noch nicht gemessen, NaN) ergibt die Mindesthöhe statt eines
+ * Rahmens mit Höhe null.
+ *
+ * Auf Hundertstel gerundet, bevor abgeschnitten wird: Die Oberkante ist
+ * selbst eine Differenz zweier Messwerte, und während des Auftritts
+ * (components/Auftritt.tsx) sind beide krumm - der Browser misst mit
+ * einfacher Genauigkeit, und 114.4 minus 9.4 ist dann 105.0000019.
+ * Abgeschnitten machte dieser Rest den Rahmen einen Pixel niedriger, und
+ * zwar bleibend: Nach dem Auftritt misst niemand nach. An der Probe im
+ * Browser aufgefallen - einmal 567, einmal 566, am selben Fenster.
+ */
+export function rahmenHoehe(
+  sichtHoehe: number,
+  oberkante: number,
+  unten: number = RAHMEN_RAND_UNTEN
+): number {
+  const frei = Math.floor(Math.round((sichtHoehe - oberkante - unten) * 100) / 100);
+  return Number.isFinite(frei) ? Math.max(RAHMEN_MINDESTENS, frei) : RAHMEN_MINDESTENS;
+}
+
+/**
+ * Höchstens ein Aufruf je Zeitspanne (rein, testbar - die Uhr kommt von
+ * aussen).
+ *
+ * Für das Wandpanel: Als Berührung gilt der App nur, was an ihrer Wurzel
+ * ankommt, und ein Tipp in einem Rahmen kommt dort nie an. Der Bildschirm
+ * hängt deshalb Fänger ins Fenster des Rahmens und meldet weiter - aber
+ * ein Mausrad oder ein ziehender Finger feuert hundertmal in der Sekunde,
+ * und jede Meldung zeichnete die ganze Startseite neu. Die Rückkehr zur
+ * Startseite rechnet in Minuten; eine Meldung je Sekunde genügt ihr.
+ *
+ * Der erste Aufruf geht sofort durch - der Nachtschleier soll beim ersten
+ * Tipp weichen, nicht eine Sekunde später.
+ */
+export function drossel(
+  melden: () => void,
+  abstandMs = 1000,
+  uhr: () => number = Date.now
+): () => void {
+  let zuletzt: number | null = null;
+  return () => {
+    const jetzt = uhr();
+    // Auch wenn die Uhr zurückspringt (Zeitumstellung am Gerät): dann
+    // lieber einmal zu viel melden als eine Stunde lang gar nicht.
+    if (zuletzt !== null && jetzt >= zuletzt && jetzt - zuletzt < abstandMs) return;
+    zuletzt = jetzt;
+    melden();
+  };
+}
+
+/** Ob der Knopf «öffnen» etwas öffnen darf - und wenn nicht, warum. */
+export interface HausBereitschaft {
+  bereit: boolean;
+  /** Der Satz für den Benutzer. `null`, solange alles in Ordnung ist. */
+  satz: string | null;
+}
+
+/** Der Satz des Hubs aus einer Absage - als Text oder, beim Zeitfenster
+ *  (Punkt 624), als Objekt mit `message`. Alles andere ist keiner. */
+function hubSatz(koerper: unknown): string | null {
+  if (typeof koerper !== 'object' || koerper === null) return null;
+  const detail = (koerper as { detail?: unknown }).detail;
+  if (typeof detail === 'string') return detail.trim() || null;
+  if (typeof detail === 'object' && detail !== null) {
+    const message = (detail as { message?: unknown }).message;
+    if (typeof message === 'string') return message.trim() || null;
+  }
+  return null;
+}
+
+/**
+ * Was aus der Antwort auf `GET /api/haus3d/stand` folgt (rein, testbar).
+ *
+ * Gefragt wird, **bevor** der Browser aufgeht: Ein Knopf, der Safari
+ * öffnet und dort «Not Found» zeigt, lässt einen mit einer fremden App
+ * und einer englischen Fehlermeldung allein - und der Weg zurück ist
+ * nicht offensichtlich.
+ *
+ * - 200: bereit.
+ * - 404: Der Hub kennt die Seite nicht - er ist älter als die App. Das
+ *   kommt vor, weil die App nachgeladen wird und der Hub gebaut.
+ * - 403: Der Hub sagt selbst, warum («Gäste sehen das 3D-Haus nicht»,
+ *   oder beim Zeitfenster «Dein Zugang gilt ab 07:00 wieder») - sein
+ *   Satz ist genauer als jeder, der hier stünde.
+ * - 401: Die Anmeldung gilt nicht mehr. «Nicht erreichbar» wäre hier
+ *   falsch - der Hub hat ja geantwortet -, und wer das liest, sucht den
+ *   Fehler im WLAN statt bei der Anmeldung.
+ * - alles andere, auch gar keine Antwort (`null`): nicht erreichbar.
+ */
+export function hausBereit(status: number | null, koerper?: unknown): HausBereitschaft {
+  if (status === 200) return { bereit: true, satz: null };
+  if (status === 404) return { bereit: false, satz: 'Der Hub muss zuerst aktualisiert werden.' };
+  if (status === 403) {
+    return { bereit: false, satz: hubSatz(koerper) ?? 'Für diesen Zugang ist das 3D-Haus gesperrt.' };
+  }
+  if (status === 401) return { bereit: false, satz: 'Die Anmeldung gilt nicht mehr.' };
+  return { bereit: false, satz: 'Hub nicht erreichbar.' };
+}
+
+/** Von `fetch` nur, was hier gebraucht wird - damit ein Test die Leitung
+ *  stellen kann, ohne ein Netz nachzubauen. */
+export type HausLeitung = (
+  adresse: string,
+  init: { headers: Record<string, string>; signal?: AbortSignal }
+) => Promise<{ status: number; json: () => Promise<unknown> }>;
+
+/** Nach so langer Zeit gilt die Frage als unbeantwortet - dieselbe Frist
+ *  wie im Hub-Client (api/client.ts). */
+const FRIST_MS = 15000;
+
+/**
+ * Den Hub fragen, ob das 3D-Haus bereitsteht (testbar - die Leitung
+ * kommt von aussen).
+ *
+ * Nicht über `hubClient`: Der ersetzt den Satz eines 403 durch seinen
+ * eigenen («Dafür fehlt die Berechtigung …»), und gerade den des Hubs
+ * will die Karte zeigen. Er blendet ausserdem jeden Fehlschlag als
+ * Meldung ein - hier ist die Absage aber die Auskunft selbst und steht
+ * schon auf der Karte.
+ *
+ * Wirft nie: Jede Lage endet in einer Bereitschaft mit ihrem Satz.
+ * Das Token geht nur im Kopf mit, nie in der Adresse; ist es leer (ein
+ * Hub ohne Benutzer), bleibt der Kopf ganz weg.
+ */
+export async function hausFragen(
+  settings: Pick<HubSettings, 'url' | 'token'>,
+  leitung: HausLeitung = (adresse, init) => fetch(adresse, init),
+  fristMs: number = FRIST_MS
+): Promise<HausBereitschaft> {
+  const url = ohneSchraegstrich(settings.url);
+  if (!url) return hausBereit(null);
+  const token = String(settings.token ?? '').trim();
+  const steuerung = typeof AbortController === 'undefined' ? null : new AbortController();
+  const frist = setTimeout(() => steuerung?.abort(), fristMs);
+  try {
+    const antwort = await leitung(`${url}${HAUS_STAND}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      signal: steuerung?.signal,
+    });
+    let koerper: unknown = null;
+    // Nur die Absage lesen: Bei 200 steht dort der ganze Stand des
+    // Hauses, und den braucht hier niemand.
+    if (antwort.status === 403) {
+      try {
+        koerper = await antwort.json();
+      } catch {
+        // Kein JSON - dann eben der eigene Satz.
+      }
+    }
+    return hausBereit(antwort.status, koerper);
+  } catch {
+    return hausBereit(null);
+  } finally {
+    clearTimeout(frist);
+  }
+}

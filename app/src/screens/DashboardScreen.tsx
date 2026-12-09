@@ -164,6 +164,8 @@ import { Auftritt } from '../components/Auftritt';
 import { AutomationsScreen } from './AutomationsScreen';
 import { BereichRiegel } from '../components/BereichRiegel';
 import { BeamerScreen } from './BeamerScreen';
+import { Haus3dScreen } from './Haus3dScreen';
+import { hausOrt } from '../lib/haus3d';
 import { FamilyScreen } from './FamilyScreen';
 import { OverviewScreen } from './OverviewScreen';
 import { SettingsScreen } from './SettingsScreen';
@@ -1700,6 +1702,18 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
   const toggleIn = (list: string[], id: string) =>
     list.includes(id) ? list.filter((item) => item !== id) : [...list, id];
 
+  // Wo das 3D-Haus für diese Person an diesem Gerät steht (Punkt 782):
+  // als Reiter, als Punkt in den Einstellungen oder gar nicht - die
+  // Regel selbst steht in lib/haus3d.ts. Mit der Fensterbreite gefragt,
+  // weil es `hasRail` an dieser Stelle noch nicht gibt. Ein Wort und
+  // kein Objekt: So rechnet die Liste darunter nur neu, wenn sich die
+  // Antwort ändert, nicht bei jedem Ziehen am Fensterrand.
+  const hausPlatz = hausOrt({
+    gast: user?.role === 'gast',
+    kindPanel: !!(settings.kindPanel ?? '').trim(),
+    leiste: width >= breakpoints.rail,
+  });
+
   // Gäste sehen nur die freigegebenen Bereiche in der Navigation.
   const hiddenSections = useMemo<Section[]>(() => {
     // Kindermodus: Das Tablet im Kinderzimmer zeigt nur die Familie
@@ -1707,11 +1721,16 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
     // kein Rest der Wohnung. Die Einstellungen bleiben, sonst käme man
     // am Gerät nie wieder aus dem Modus heraus.
     if ((settings.kindPanel ?? '').trim()) {
-      return ['start', 'home', 'light', 'covers', 'cameras', 'beamer'];
+      return ['start', 'home', 'light', 'covers', 'cameras', 'haus3d', 'beamer'];
     }
     const result: Section[] = [];
     // Ohne Kameras kein Kamera-Reiter – ein leerer Bereich hilft niemandem.
     if (!entities.some((entity) => entity.kind === 'camera')) result.push('cameras');
+    // Das 3D-Haus (Punkt 782) ist nur dort ein Reiter, wo die Leiste
+    // senkrecht steht - unten auf dem Telefon ist für einen neunten kein
+    // Platz, dort ist es ein Punkt in den Einstellungen. Gäste bekommen
+    // es gar nicht (der Hub lehnt sie ab).
+    if (hausPlatz !== 'reiter') result.push('haus3d');
     if (!user || user.role !== 'gast') return result;
     const features = user.features ?? [];
     if (!features.includes('raeume')) result.push('home');
@@ -1723,7 +1742,7 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
     // jemandes Film. Gäste sehen den Reiter nicht (und der Hub lehnt ab).
     result.push('beamer');
     return result;
-  }, [user, entities, settings.kindPanel]);
+  }, [user, entities, settings.kindPanel, hausPlatz]);
 
   // Der Kindermodus zwingt die Ansicht auf die Familie: Beim Start und
   // wenn jemand den Modus gerade einschaltet - alles andere ist auf
@@ -1732,7 +1751,12 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
   useEffect(() => {
     if (!kindPanelName) return;
     setSection((bisher) =>
-      (['start', 'home', 'light', 'covers', 'cameras', 'beamer'] as Section[]).includes(bisher)
+      // Auch das 3D-Haus (Punkt 782): Wird das Tablet dort in den
+      // Kindermodus geschaltet, bliebe es sonst auf einem Abschnitt
+      // stehen, den es auf diesem Gerät gar nicht mehr gibt.
+      (
+        ['start', 'home', 'light', 'covers', 'cameras', 'haus3d', 'beamer'] as Section[]
+      ).includes(bisher)
         ? 'family'
         : bisher
     );
@@ -2675,6 +2699,17 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
       show: true,
     },
     {
+      key: 'haus3d',
+      icon: 'cube-outline',
+      label: '3D-Haus',
+      detail: 'Das Haus als Modell - ansehen und schalten',
+      // Nur wo der Reiter fehlt (Punkt 782): Auf dem Telefon hat die
+      // untere Leiste keinen Platz für ihn. Steht er in der Leiste, wäre
+      // dieser Punkt derselbe Weg ein zweites Mal - und die Leiste
+      // höbe «Einstellungen» hervor statt des Reiters (`railAktiv`).
+      show: hausPlatz === 'punkt',
+    },
+    {
       key: 'sorgen',
       icon: 'medkit-outline',
       label: 'Nicht in Ordnung',
@@ -2841,8 +2876,15 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
   // «Geräte» steht nicht in `einstellungsSeiten` - die Liste hat ihr
   // eigenes Raster und ihre eigene rechte Spalte -, ist aber ein Punkt
   // der Einstellungen und bekommt darum denselben Kopf.
+  // Ebenso das 3D-Haus, wo es ein Punkt der Einstellungen ist (schmaler
+  // Bildschirm, Punkt 782): Ohne den Kopf stünde dort die Begrüssung,
+  // und zurück zur Liste führte nur die Leiste. Wo es ein Reiter ist,
+  // bleibt die Begrüssung wie bei jedem anderen Reiter.
   const aufEinstellungsseite =
-    section === 'settings' || section === 'devices' || einstellungsSeiten.includes(section);
+    section === 'settings' ||
+    section === 'devices' ||
+    (section === 'haus3d' && hausPlatz === 'punkt') ||
+    einstellungsSeiten.includes(section);
   const einstellungsKopf =
     zweispaltig || !aufEinstellungsseite ? null : (
       <EinstellungsKopf
@@ -2988,6 +3030,13 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
       return (
         <BeamerScreen settings={settings} entities={entities} user={user} version={beamerVersion} />
       );
+    }
+    if (section === 'haus3d') {
+      // `onBeruehrt`: Im Browser steht das Haus in einem Rahmen, und
+      // Tipps darin erreichen die Wurzel der App nicht - der Bildschirm
+      // meldet sie selbst weiter, sonst hielte das Wandpanel den, der
+      // gerade zeichnet, für abwesend (Punkt 782).
+      return <Haus3dScreen settings={settings} onBeruehrt={beruehrt} />;
     }
     if (section === 'family') {
       return (

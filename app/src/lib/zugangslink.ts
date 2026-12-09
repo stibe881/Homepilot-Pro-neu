@@ -55,3 +55,27 @@ export function zugangAusFragment(fragment: string | null | undefined): LinkZuga
   const name = String(eintrag.name ?? '').trim();
   return name ? { url, token, name } : { url, token };
 }
+
+/**
+ * Das Fragment zu einem Zugang (rein, testbar) - der Schreiber zum Leser
+ * darüber.
+ *
+ * Bis zum 3D-Haus (Punkt 782 der Werkbank) baute nur der Hub solche
+ * Fragmente (api/routes/einladungen.py). Jetzt öffnet auch die App eine
+ * Seite des Hubs im Browser und muss ihr sagen, wer da kommt: Auf dem
+ * iPhone gibt es keinen Rahmen, in dem die Seite den Speicher der App
+ * lesen könnte. Ins Fragment und nicht in die Abfrage (`?token=`), weil
+ * es den Browser nie verlässt - es steht in keiner Anfrage und in keinem
+ * Protokoll des Hubs.
+ *
+ * Hier und nicht dort, wo es gebraucht wird: Zwei Stellen, die dasselbe
+ * Format von Hand bauen, laufen auseinander, und der Leser merkt es erst
+ * am Gerät. Der Test liest zurück, was diese Funktion schreibt.
+ *
+ * Ein leerer Name bleibt weg - der Leser liefert dann auch keinen.
+ */
+export function zugangFragment(zugang: LinkZugang): string {
+  const { url, token, name } = zugang;
+  const daten: LinkZugang = name ? { url, token, name } : { url, token };
+  return `#${MARKE}=${encodeURIComponent(JSON.stringify(daten))}`;
+}

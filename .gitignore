@@ -69,6 +69,11 @@ app/google-services.json
 # Die Raumfotos liegen neben den Daten, nicht im Repository.
 hub/raumbilder/
 
+# Ebenso das gezeichnete 3D-Haus (Plan, Bilder, Wiederherstellungspunkte).
+# Mit «hub/» davor: Ohne es verschwände auch hub/homepilot/haus3d/, und
+# dort liegt die mitgelieferte Oberfläche.
+hub/haus3d/
+
 # Die Browser-Probe holt sich Playwright und einen Browser dorthin.
 scripts/node_modules/
 
