@@ -36,6 +36,8 @@ from typing import Any
 
 import pytest
 
+from homepilot.core.haus3d import SATZ_NICHT_FREIGEGEBEN
+
 WURZEL = Path(__file__).resolve().parents[2]
 PAKET = WURZEL / "hub" / "homepilot" / "haus3d"
 NEONPLAN = PAKET / "neonplan"
@@ -823,9 +825,29 @@ const versuch = async (tun) => {
   };
   const gut = { status: 200, koerper: { ok: true, ausgefuehrt: 1, fehler: [] } };
   const stand_gut = { status: 200, koerper: stand() };
+  // Der Satz, mit dem der Hub «gibt es nicht» und «darfst du nicht sehen» gleich
+  // beantwortet - er kommt vom Hub (dritter Aufrufwert), nicht aus einer Abschrift.
+  const SATZ_NICHT_FREIGEGEBEN = process.argv[3];
+  const absage = (...paare) => ({
+    dienst: { status: 200, koerper: { ok: false, ausgefuehrt: 0, fehler: paare.map(([entity_id, message]) => ({ entity_id, message })) } },
+  });
   aus.dienst = {
     gut: await dienst({ dienst: gut }, 'light', 'turn_on', { entity_id: 'light.a', brightness: 128 }),
     fehlerliste: await dienst({ dienst: { status: 200, koerper: { ok: false, ausgefuehrt: 0, fehler: [{ entity_id: 'light.a', message: 'Gerät antwortet nicht' }, { entity_id: 'cover.a', message: 'x' }] } } }, 'light', 'turn_on', { entity_id: ['light.a', 'cover.a'] }),
+    // Ein Gerät, das die Brücke nicht kennt (ein Kind sieht ein fremdes weder im
+    // Stand noch bei den Einträgen): Der Hub lässt die Kennung bewusst aus dem
+    // Satz - sie wieder davorzusetzen verriete, was im Haus steht.
+    unbekanntes_geraet: await dienst(absage(['light.demo_light_livingroom', SATZ_NICHT_FREIGEGEBEN]), 'light', 'turn_on', { entity_id: 'light.demo_light_livingroom' }),
+    unbekanntes_geraet_und_weitere: await dienst(absage(['light.demo_light_livingroom', SATZ_NICHT_FREIGEGEBEN], ['light.demo_light_kitchen', SATZ_NICHT_FREIGEGEBEN]), 'light', 'turn_on', { entity_id: ['light.demo_light_livingroom', 'light.demo_light_kitchen'] }),
+    // Bekannt, aber ohne eigenen Namen: Die Kennung ist auch hier kein Name.
+    geraet_ohne_namen: await dienst(absage(['cover.a', 'Gerät antwortet nicht']), 'cover', 'open_cover', { entity_id: 'cover.a' }),
+    ohne_kennung: await dienst(absage([undefined, 'Das geht nicht.']), 'light', 'turn_on', {}),
+    // Nennt der Satz das Gerät schon beim Namen (so sagt es der Hub bei einem
+    // Fernseher: «Wohnzimmer TV» kennt nur lauter und leiser), steht er nicht doppelt davor.
+    satz_nennt_den_namen: await dienst(absage(['light.a', '«Stehlampe» kennt nur lauter und leiser, keine feste Lautstärke.']), 'light', 'turn_on', { entity_id: 'light.a' }),
+    satz_nennt_den_namen_klein: await dienst(absage(['light.a', 'Die stehlampe antwortet nicht.']), 'light', 'turn_on', { entity_id: 'light.a' }),
+    // Ein Wortstück ist kein Name: «Stehlampen-Gruppe» ist nicht «Stehlampe».
+    satz_nennt_nur_ein_wortstueck: await dienst(absage(['light.a', 'Die Stehlampen-Gruppe antwortet nicht.']), 'light', 'turn_on', { entity_id: 'light.a' }),
     kein_json: await dienst({ dienst: { status: 200 } }, 'light', 'turn_on', {}),
     kaputt: await dienst({ dienst: { status: 500, koerper: { detail: 'Interner Fehler' } } }, 'light', 'turn_on', {}),
     netz_weg: await dienst({}, 'light', 'turn_on', {}),
@@ -941,7 +963,7 @@ def bruecke() -> dict[str, Any]:
     if node is None:
         pytest.skip("node ist nicht installiert")
     lauf = subprocess.run(
-        [node, "-", str(PAKET / "bruecke.js")],
+        [node, "-", str(PAKET / "bruecke.js"), SATZ_NICHT_FREIGEGEBEN],
         input=BRUECKEN_PROBE,
         capture_output=True,
         text=True,
@@ -1408,6 +1430,49 @@ def test_callservice_wirft_nie_und_sagt_was_nicht_ging(bruecke):
     }
 
 
+def test_die_meldezeile_setzt_die_kennung_eines_unbekannten_geraets_nicht_vor_den_satz(bruecke):
+    """Der Fall: Ein Kind schaltet ein Gerät, das für es nicht freigegeben ist
+    (die Oberfläche zeigt das ganze gezeichnete Haus). Der Hub antwortet mit
+    ``SATZ_NICHT_FREIGEGEBEN`` und lässt die Kennung bewusst aus dem Satz -
+    die Brücke setzte sie als «Name: » wieder davor, denn ``nameVon`` gibt für
+    ein unbekanntes Gerät die Kennung selbst zurück. In der Meldezeile stand
+    «light.demo_light_livingroom: Das lässt sich von hier nicht schalten …»:
+    ein Kind erfuhr so die Kennung eines Geräts, das es nicht sehen darf."""
+    dienst = bruecke["dienst"]
+    einzeln = dienst["unbekanntes_geraet"]["meldung"]
+    assert einzeln == SATZ_NICHT_FREIGEGEBEN
+    # «(und N weitere)» gilt weiter - und auch dort steht keine Kennung.
+    mehrere = dienst["unbekanntes_geraet_und_weitere"]["meldung"]
+    assert mehrere == f"{SATZ_NICHT_FREIGEGEBEN} (und 1 weitere)"
+    for meldung in (einzeln, mehrere):
+        assert "light." not in meldung and "demo_" not in meldung
+    # Ein bekanntes Gerät ohne eigenen Namen heisst auch nicht wie seine Kennung.
+    assert dienst["geraet_ohne_namen"]["meldung"] == "Gerät antwortet nicht"
+    assert dienst["ohne_kennung"]["meldung"] == "Das geht nicht."
+    # Der Name eines bekannten Geräts bleibt vorn - er ist das, was man sieht.
+    assert dienst["fehlerliste"]["meldung"].startswith("Stehlampe: ")
+
+
+def test_die_meldezeile_nennt_den_namen_nicht_doppelt_wenn_der_satz_ihn_schon_nennt(bruecke):
+    """Der Fall: Der Hub sagt bei einem Fernseher, der Wohnzimmer TV heisst,
+    «Wohnzimmer TV» kennt nur lauter und leiser (mit Anführungszeichen, dann
+    der Rest des Satzes). Die Brücke setzte «Wohnzimmer TV: » davor - der
+    Name stand zweimal in einer Zeile, die acht Sekunden hält. Gemeint ist
+    der Name als Wort: «Stehlampen-Gruppe» nennt die «Stehlampe» nicht, und
+    dort bleibt der Vorsatz, sonst wüsste man nicht, welches Gerät nicht
+    antwortet."""
+    dienst = bruecke["dienst"]
+    assert (
+        dienst["satz_nennt_den_namen"]["meldung"]
+        == "«Stehlampe» kennt nur lauter und leiser, keine feste Lautstärke."
+    )
+    assert dienst["satz_nennt_den_namen_klein"]["meldung"] == "Die stehlampe antwortet nicht."
+    assert (
+        dienst["satz_nennt_nur_ein_wortstueck"]["meldung"]
+        == "Stehlampe: Die Stehlampen-Gruppe antwortet nicht."
+    )
+
+
 def test_ein_abgelehnter_befehl_sperrt_nicht_das_ganze_haus(bruecke):
     """Der Hub lehnt mit 403 auch EINEN Befehl ab («Türschloss und
     Alarmanlage schalten die Erwachsenen»). Das ist kein «Kein Zutritt» für
@@ -1614,6 +1679,7 @@ function seite({ imRahmen = false, hash = '' } = {}) {
         adresse: String(adresse),
         methode: wahl.method,
         inhalt: wahl.body === undefined ? null : JSON.parse(wahl.body),
+        keepalive: wahl.keepalive === true,
       });
       if (antwort === null) throw new TypeError('Failed to fetch');
       // Der Körper kommt nicht: Er endet erst, wenn die Anfrage abgebrochen wird.
@@ -1654,7 +1720,7 @@ function seite({ imRahmen = false, hash = '' } = {}) {
 const NAMEN = [
   'start', 'knopf', 'tafelZeigen', 'tafelWeg', 'pause', 'standGekommen', 'fremdesZiel', 'shopZusatz',
   'nachFragen', 'frageZu', 'frageTaste', 'planHinweis', 'callWS', 'callService', 'verbinden',
-  'grundrissHolen', 'ohneSchlusspunkt', 'nachHashwechsel',
+  'grundrissHolen', 'ohneSchlusspunkt', 'nachHashwechsel', 'beimVerlassen', 'passtZumUeberleben',
 ];
 const laden = (welt) =>
   new Function(
@@ -1711,6 +1777,16 @@ const leerStand = { states: {}, entities: {}, devices: {}, areas: {}, config: {}
       github: 'https://github.com/Mastershort/neonplan3d/issues/new/choose',
       aehnlich: 'https://mastershort.de.example.org/',
       angehaengt: 'https://notmastershort.de/',
+      // Dieselben Gegenfälle MIT einem Pfad, auf dem der echte Shop warnt: Die
+      // Warnung hängt am Host UND am Pfad, und ein Host, der bloss so endet
+      // oder so beginnt, ist nicht der Shop - auch nicht unter dem Shop-Pfad.
+      druck_mit_shop_pfad: 'https://print.mastershort.de/neonplan3d/',
+      druck_mit_konto_pfad: 'https://print.mastershort.de/my-account/',
+      umwandler_mit_shop_pfad: 'https://neonplan3d.mastershort.de/neonplan3d/?lang=de',
+      angehaengt_mit_shop_pfad: 'https://notmastershort.de/neonplan3d/',
+      aehnlich_mit_konto_pfad: 'https://mastershort.de.example.org/my-account/',
+      aehnlich_mit_shop_pfad: 'https://mastershort.de.example.org/en/neonplan3d/',
+      www_unter_fremdem_host: 'https://www.notmastershort.de/my-account/',
       // Dieselbe Herkunft, aber nicht jede Seite dort ist der Shop.
       shop_en: 'https://mastershort.de/en/neonplan3d/?lang=en',
       supporter: 'https://mastershort.de/neonplan3d/unterstuetzer/?lang=de',
@@ -1953,6 +2029,80 @@ const leerStand = { states: {}, entities: {}, devices: {}, areas: {}, config: {}
     };
   }
 
+  // ── Eine Änderung der letzten 700 Millisekunden beim Schliessen des Fensters ──
+  // NeonPlan speichert 700 ms nach der letzten Änderung und hört weder auf
+  // pagehide noch auf unload; sichern tut es nur, wenn sein Element aus dem
+  // Dokument genommen wird. Die Brücke nimmt es beim Verlassen heraus -
+  // dort, wo die Seite ohnehin stirbt - und schickt das Speichern mit keepalive.
+  {
+    const gross = (zeichen, anzahl) => ({ floors: [], settings: {}, notiz: zeichen.repeat(anzahl) });
+    // Eine Seite mit einem «Haus», dessen Entfernen tut, was NeonPlan tut:
+    // das Gehaltene sofort (ohne Warten) speichern.
+    const verlassen = async ({ persisted, haelt = gross('a', 10), art = 'neonplan3d/building/save', vorher = null, ohne_haus = false }) => {
+      const s = seite();
+      const b = laden(s.welt);
+      b.start();
+      await warten();
+      const gefragt = [];
+      s.hubSetzen((frage) => {
+        if (frage.adresse.endsWith('/ruf')) gefragt.push({ art: frage.inhalt.msg.type, keepalive: frage.keepalive });
+        return { status: 200, koerper: { ok: true, result: { revision: 8 } } };
+      });
+      let entfernt = 0;
+      let wirt = null;
+      if (!ohne_haus) {
+        wirt = new s.Ding('neonplan3d-panel');
+        s.orte.haus.append(wirt);
+        const echt = wirt.remove.bind(wirt);
+        wirt.remove = () => {
+          entfernt += 1;
+          echt();
+          if (haelt) void b.callWS({ type: art, building: haelt, base_revision: 7 });
+        };
+        b.alsPanel(wirt);
+      }
+      if (vorher) await b.callWS({ type: vorher.art, building: gross('a', 10), base_revision: 6 });
+      const vor = gefragt.length;
+      // Alle, die auf pagehide hören, wie der Browser sie ruft - und OHNE
+      // dazwischen zu warten: Was nach dem Ereignis kommt, erlebt die Seite nicht mehr.
+      for (const tun of s.hoerer.pagehide || []) tun({ persisted });
+      const gleich = gefragt.slice(vor);
+      await warten(3);
+      return {
+        horcher: (s.hoerer.pagehide || []).length,
+        entfernt,
+        noch_im_dokument: wirt ? wirt.isConnected : null,
+        gleich,
+        gefragt_danach: gefragt.slice(vor).length,
+      };
+    };
+    aus.verlassen = {
+      geschlossen: await verlassen({ persisted: false }),
+      // Die Seite kommt in den Zwischenspeicher und wird lebendig zurückgeholt:
+      // Das Haus bleibt stehen, sonst kehrte man in ein leeres Fenster zurück.
+      zwischenspeicher: await verlassen({ persisted: true }),
+      gross: await verlassen({ persisted: false, haelt: gross('a', 70000) }),
+      knapp_darunter: await verlassen({ persisted: false, haelt: gross('a', 50000) }),
+      // Zeichen sind keine Bytes: 40000 Umlaute sind 80000 Bytes.
+      umlaute: await verlassen({ persisted: false, haelt: gross('ä', 40000) }),
+      anderer_befehl: await verlassen({ persisted: false, art: 'neonplan3d/image/set' }),
+      ohne_gehaltenes: await verlassen({ persisted: false, haelt: null }),
+      ohne_haus: await verlassen({ persisted: false, ohne_haus: true }),
+      // Ein Speichern vor dem Schliessen geht nicht mit keepalive hinaus.
+      speichern_vorher: await verlassen({ persisted: true, vorher: { art: 'neonplan3d/building/save' } }),
+    };
+    const s = seite();
+    const b = laden(s.welt);
+    const passt = async (text) => (await versuch(() => b.passtZumUeberleben(text))).wert;
+    aus.ueberleben = {
+      klein: await passt('{"a":1}'),
+      grenze: await passt('a'.repeat(60000)),
+      drueber: await passt('a'.repeat(60001)),
+      umlaute: await passt('ä'.repeat(30001)),
+      kein_text: await passt(undefined),
+    };
+  }
+
   // ── Die Frist gilt bis zum letzten Byte (Befund 12) ──
   {
     const mitFrist = async (s, tun) => {
@@ -2106,9 +2256,30 @@ def test_die_warnung_vor_dem_shop_trifft_nur_den_shop_und_nichts_das_ihm_gleicht
     """Gegenprobe zur Warnung: Der Druckdienst und der Umwandler liegen auf
     Unterdomänen von mastershort.de und verkaufen nichts - eine Warnung dort
     wäre falsch und stumpfte die echte ab. Auch ``mastershort.de.example.org``
-    und ``notmastershort.de`` sind nicht der Shop."""
+    und ``notmastershort.de`` sind nicht der Shop - und das gilt auch dann,
+    wenn ihr Pfad der des Shops ist (``/neonplan3d/``, ``/my-account/``): Seit
+    die Warnung am Host UND am Pfad hängt, wies der Pfad die Fälle mit
+    Wurzelpfad ohnehin ab - der Vergleich des Hosts war nicht mehr festgehalten,
+    ein «endet auf mastershort.de» blieb grün."""
     zusatz = bedienung["zusatz"]
-    for wer in ("druck", "umwandler", "handbuch", "github", "aehnlich", "angehaengt"):
+    for wer in (
+        "druck",
+        "umwandler",
+        "handbuch",
+        "github",
+        "aehnlich",
+        "angehaengt",
+        # Dieselben Hosts, aber mit einem Pfad, auf dem der Shop selbst warnt.
+        # Mit Wurzelpfad allein bliebe ein Vergleich «endet auf mastershort.de»
+        # unbemerkt: Die Pfadprüfung schlösse die Fälle aus, nicht der Host.
+        "druck_mit_shop_pfad",
+        "druck_mit_konto_pfad",
+        "umwandler_mit_shop_pfad",
+        "angehaengt_mit_shop_pfad",
+        "aehnlich_mit_konto_pfad",
+        "aehnlich_mit_shop_pfad",
+        "www_unter_fremdem_host",
+    ):
         assert zusatz[wer]["gut"], wer
         assert zusatz[wer]["wert"] is None, wer
         assert len(bedienung["rueckfrage_texte"][wer]) == 2, wer
@@ -2127,6 +2298,90 @@ def test_die_datenschutzerklaerung_auf_dem_host_des_shops_bekommt_keine_warnung(
         # Frage und Adresse, sonst nichts dazwischen.
         assert len(bedienung["rueckfrage_texte"][wer]) == 2, wer
     assert bedienung["rueckfrage_texte"]["datenschutz"][1] == "https://mastershort.de/datenschutz/"
+
+
+def test_wer_das_fenster_schliesst_verliert_die_aenderung_der_letzten_700_millisekunden_nicht(
+    bedienung,
+):
+    """Der Fall: NeonPlan speichert 700 ms nach der letzten Änderung. Wer
+    in dieser Zeit das Fenster schliesst oder neu lädt, verlor die Änderung -
+    gemessen am laufenden Bild: Name der Etage getippt, Tab, Neuladen: Der Hub
+    hatte den alten Namen. NeonPlan hört weder auf ``pagehide`` noch auf
+    ``unload``; es sichert nur, wenn sein Element aus dem Dokument genommen
+    wird. Das tut die Brücke beim Verlassen der Seite, und das Speichern
+    geht mit ``keepalive`` hinaus: Eine Anfrage ohne überlebt das Neuladen
+    nicht."""
+    v = bedienung["verlassen"]["geschlossen"]
+    assert v["horcher"] >= 1
+    assert v["entfernt"] == 1
+    # SOFORT, ohne dazwischen zu warten: Eine Anfrage, die erst nach dem
+    # Ereignis ausgelöst wird, erlebt die Seite nicht mehr.
+    assert v["gleich"] == [{"art": "neonplan3d/building/save", "keepalive": True}]
+
+
+def test_kommt_die_seite_in_den_zwischenspeicher_bleibt_das_haus_stehen(bedienung):
+    """Gegenprobe: ``pagehide`` kommt auch, wenn der Browser die Seite nur
+    einfriert (Wischen «zurück» am iPad) und später lebendig zurückholt. Das
+    Haus abzubauen hiesse, in ein leeres Fenster zurückzukehren."""
+    v = bedienung["verlassen"]["zwischenspeicher"]
+    assert v["horcher"] >= 1
+    assert v["entfernt"] == 0
+    assert v["noch_im_dokument"] is True
+    assert v["gleich"] == [] and v["gefragt_danach"] == 0
+    # Und ein Speichern von vorher bekam kein keepalive angehängt, das später hängen bliebe.
+    assert bedienung["verlassen"]["speichern_vorher"]["gefragt_danach"] == 0
+
+
+def test_ein_plan_ueber_dem_keepalive_limit_geht_ohne_keepalive_hinaus_statt_gar_nicht(bedienung):
+    """Der Fall: Der Browser lässt allen laufenden keepalive-Anfragen zusammen
+    64 KiB (in Chromium gemessen: eine mit 65 523 Bytes geht, eine mit 65 587
+    nicht, und ``fetch`` wirft). Ein grösserer Plan wird deshalb nicht
+    abgelehnt, bevor er gesendet ist: Er geht als gewöhnliche Anfrage hinaus,
+    die das Neuladen vielleicht nicht überlebt - aber nicht sicher scheitert.
+    Gezählt wird in Bytes: 40000 Umlaute sind 80000."""
+    v = bedienung["verlassen"]
+    assert v["gross"]["gleich"] == [{"art": "neonplan3d/building/save", "keepalive": False}]
+    assert v["umlaute"]["gleich"] == [{"art": "neonplan3d/building/save", "keepalive": False}]
+    assert v["knapp_darunter"]["gleich"] == [{"art": "neonplan3d/building/save", "keepalive": True}]
+    u = bedienung["ueberleben"]
+    assert u == {"klein": True, "grenze": True, "drueber": False, "umlaute": False, "kein_text": False}
+
+
+def test_beim_schliessen_ueberlebt_nur_das_speichern_des_plans(bedienung):
+    """Gegenprobe: Ein Befehl, der gross sein darf (ein Bild bis acht
+    Megabyte), bekommt nie keepalive - er würde abgelehnt. Wo nichts gehalten
+    wird oder das Haus fehlt (das Bündel hat nie geladen), geschieht nichts
+    und nichts bricht."""
+    v = bedienung["verlassen"]
+    assert v["anderer_befehl"]["gleich"] == [{"art": "neonplan3d/image/set", "keepalive": False}]
+    assert v["ohne_gehaltenes"]["entfernt"] == 1 and v["ohne_gehaltenes"]["gleich"] == []
+    assert v["ohne_haus"]["entfernt"] == 0 and v["ohne_haus"]["gleich"] == []
+
+
+def test_neonplan_sichert_von_selbst_nur_wenn_sein_element_aus_dem_dokument_genommen_wird():
+    """Der Fall: Die Brücke rettet die Änderung der letzten 700 ms, indem sie
+    das Haus beim Verlassen der Seite aus dem Dokument nimmt. Das ist der
+    einzige Weg, auf dem NeonPlan von selbst sichert: Der Speicher-Wächter
+    ruft in ``hostDisconnected`` ``flush``. Auf ``unload`` oder
+    ``beforeunload`` hört es nicht, und gesendet wird nichts mit
+    ``keepalive`` oder ``sendBeacon``. Das ist am gebauten Bündel gemessen.
+
+    Wer die Oberfläche auffrischt und daran etwas ändert, wird hier rot - und
+    misst am laufenden Bild neu (Name der Etage tippen, Tab, Neuladen, am
+    Hub nachsehen), bevor er die Brücke anfasst: Sichert NeonPlan künftig
+    selbst, sendete die Brücke dasselbe zweimal."""
+    haupt = (NEONPLAN / "neonplan3d.js").read_text(encoding="utf-8", errors="replace")
+    stelle = haupt.index("hostDisconnected(){this.connected=!1")
+    assert "this.flush()" in haupt[stelle : stelle + 300]
+    # Der Zeitgeber, den die Brücke nicht abwartet: 700 ms nach der letzten Änderung.
+    assert re.search(r"\bvar \w+=700,", haupt)
+    alles = "".join(
+        p.read_text(encoding="utf-8", errors="replace")
+        for n, p in ausgeliefert().items()
+        if n.endswith(".js")
+    )
+    for wort in ("beforeunload", "unload", "sendBeacon", "keepalive"):
+        assert wort not in alles, wort
 
 
 def test_der_hinweis_zum_grundriss_nennt_die_stelle_wie_sie_im_editor_heisst(bedienung):

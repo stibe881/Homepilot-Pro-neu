@@ -91,6 +91,11 @@ const WARTEN_STAND = 30000;
 // Ein Bild darf acht Megabyte haben und geht als eine Anfrage hinaus.
 const WARTEN_RUF = 120000;
 const WARTEN_DIENST = 30000;
+// Was ein Speichern beim Schliessen des Fensters höchstens tragen darf, in
+// Bytes. Ein Browser erlaubt allen laufenden keepalive-Anfragen zusammen 64 KiB
+// (in Chromium gemessen: eine mit 65 523 Bytes geht, eine mit 65 587 nicht -
+// und `fetch` wirft); der Rest ist Spielraum für eine, die schon unterwegs ist.
+const UEBERLEBEN_HOECHSTENS = 60000;
 
 // Schliesscodes des Hubs (hub: api/routes/haus3d.py).
 const CODE_ABGEMELDET = 4401;
@@ -157,6 +162,9 @@ let wartet = null;
 let ungeduldig = false;
 let ende = false;
 let letzteNachricht = 0;
+// Die Seite wird gerade verlassen und stirbt: Was jetzt noch hinausgeht,
+// geht mit keepalive (siehe `beimVerlassen`).
+let schliesst = false;
 
 // ═════════════════════════════════════════════════════════════════════════
 // 1. Zugang finden
@@ -519,14 +527,19 @@ function kopf(mitInhalt = false) {
  * Körper, der bloss kein JSON ist (ein Proxy antwortet mit HTML), lässt
  * `json()` werfen - wie vorher, und erst dort, wo er gebraucht wird.
  */
-async function anfrage(adresse, { inhalt, frist, alsBlob = false }) {
+async function anfrage(adresse, { inhalt, frist, alsBlob = false, ueberleben = false }) {
   const abbruch = new AbortController();
   const uhr = setTimeout(() => abbruch.abort(), frist);
+  const koerper = inhalt === undefined ? undefined : JSON.stringify(inhalt);
   try {
     const antwort = await fetch(adresse, {
       method: inhalt === undefined ? 'GET' : 'POST',
       headers: kopf(inhalt !== undefined),
-      body: inhalt === undefined ? undefined : JSON.stringify(inhalt),
+      body: koerper,
+      // Soll die Anfrage die Seite überleben (sie wird gerade geschlossen),
+      // läuft sie über das Ende des Dokuments hinaus weiter. Die Frist stört
+      // das nicht: Ihr Wecker stirbt mit der Seite, und niemand ruft dann noch abort().
+      keepalive: ueberleben && passtZumUeberleben(koerper),
       cache: 'no-store',
       credentials: 'omit',
       referrerPolicy: 'no-referrer',
@@ -548,6 +561,17 @@ async function anfrage(adresse, { inhalt, frist, alsBlob = false }) {
   } finally {
     clearTimeout(uhr);
   }
+}
+
+/**
+ * Ob ein Körper klein genug ist, um das Schliessen der Seite zu überleben
+ * (rein, testbar). Gezählt wird in Bytes, nicht in Zeichen: Ein Umlaut zählt
+ * zwei. Was darüber liegt, wird vom Browser nicht angenommen (`fetch` wirft
+ * schon beim Aufruf) - ein grosser Plan geht deshalb als gewöhnliche Anfrage
+ * hinaus, die das Neuladen vielleicht nicht überlebt, statt sicher zu scheitern.
+ */
+function passtZumUeberleben(koerper) {
+  return typeof koerper === 'string' && new TextEncoder().encode(koerper).length <= UEBERLEBEN_HOECHSTENS;
 }
 
 /**
@@ -658,6 +682,37 @@ function anhalten() {
   ungeduldig = false;
   lauf += 1;
   wsZu();
+}
+
+/**
+ * Die Seite wird verlassen (Fenster zu, Neuladen, andere Adresse).
+ *
+ * Die Oberfläche speichert eine Änderung erst nach 700 ms Ruhe. Wer in dieser
+ * Zeit das Fenster schliesst oder neu lädt, verliert sie: NeonPlan hört weder
+ * auf `pagehide` noch auf `unload` und legt vorher auch keinen Entwurf im
+ * Browser ab (den gibt es nur nach einem gescheiterten Speichern). Es sichert
+ * genau dann, wenn sein Element aus dem Dokument genommen wird
+ * (`hostDisconnected` ruft `flush`) - also nehmen wir es heraus, hier, wo die
+ * Seite ohnehin stirbt. Das Speichern geht über `callWS` und von dort mit
+ * keepalive hinaus (`schliesst`); ohne überlebt es das Neuladen nicht.
+ *
+ * Nicht bei `persisted`: Dann friert der Browser die Seite nur ein und holt
+ * sie später lebendig zurück (Wischen «zurück» am iPad) - ein abgebautes Haus
+ * wäre dann leer. Dort läuft der Zeitgeber nach der Rückkehr weiter; verwirft
+ * der Browser den Eintrag vorher, ist die Änderung weg.
+ *
+ * Grenzen, die bleiben: Ein Plan über `UEBERLEBEN_HOECHSTENS` Bytes geht ohne
+ * keepalive hinaus und kommt vielleicht nicht an. Läuft gerade ein Speichern,
+ * wartet NeonPlan auf dessen Ende, das die Seite nicht mehr erlebt. Und wo ein
+ * Browser die Seite ohne `pagehide` abräumt (auf Telefonen kann das vorkommen),
+ * geschieht hier nichts.
+ */
+function beimVerlassen(ereignis) {
+  anhalten();
+  if (ereignis && ereignis.persisted) return;
+  if (!panel || !panel.isConnected) return;
+  schliesst = true;
+  panel.remove();
 }
 
 /**
@@ -1192,7 +1247,13 @@ const AENDERT_DEN_PLAN = new Set([
 async function ruf(nachricht) {
   let antwort;
   try {
-    antwort = await anfrage(new URL('ruf', API), { inhalt: { msg: nachricht }, frist: WARTEN_RUF });
+    antwort = await anfrage(new URL('ruf', API), {
+      inhalt: { msg: nachricht },
+      frist: WARTEN_RUF,
+      // Nur das Speichern des Plans: Ein Bild (bis acht Megabyte) passt nie in
+      // eine Anfrage, die das Schliessen überlebt.
+      ueberleben: schliesst && Boolean(nachricht) && nachricht.type === 'neonplan3d/building/save',
+    });
   } catch {
     throw { code: 'not_connected', message: 'Hub nicht erreichbar.' };
   }
@@ -1346,11 +1407,43 @@ function nameVon(entityId) {
   return String((zustand && zustand.attributes.friendly_name) || (eintrag && eintrag.name) || entityId);
 }
 
-/** Aus der Fehlerliste des Hubs ein Satz für die Meldezeile (rein bis auf die Namen). */
+/**
+ * Ob ein Satz den Namen schon als Wort nennt (rein, testbar): gleich in
+ * welcher Schreibweise, aber nicht als Stück eines längeren Worts -
+ * «Stehlampen-Gruppe» nennt die «Stehlampe» nicht.
+ */
+function nenntName(satz, name) {
+  const heu = String(satz).toLowerCase();
+  const nadel = String(name).toLowerCase();
+  if (!nadel) return false;
+  const wortzeichen = /[\p{L}\p{N}]/u;
+  for (let von = heu.indexOf(nadel); von !== -1; von = heu.indexOf(nadel, von + 1)) {
+    const davor = von > 0 ? heu.charAt(von - 1) : '';
+    const danach = heu.charAt(von + nadel.length);
+    if (!wortzeichen.test(davor) && !wortzeichen.test(danach)) return true;
+  }
+  return false;
+}
+
+/**
+ * Aus der Fehlerliste des Hubs ein Satz für die Meldezeile (rein bis auf die
+ * Namen).
+ *
+ * Der Name geht voran, damit man weiss, welches Gerät nicht geantwortet hat -
+ * aber nur ein echter: Für ein Gerät, das die Brücke nicht kennt, gibt
+ * `nameVon` die Kennung zurück. Der Hub lässt sie bei `SATZ_NICHT_FREIGEGEBEN`
+ * bewusst aus dem Satz (die Oberfläche zeigt das ganze gezeichnete Haus, und
+ * ein Kind darf nicht erfahren, was dort steht, wo es nichts zu sehen hat);
+ * sie hier wieder davorzusetzen machte das zunichte. Und nennt der Satz das
+ * Gerät schon («Wohnzimmer TV» kennt nur lauter und leiser), stünde der Name
+ * zweimal da.
+ */
 function fehlerSatz(fehler) {
   const erster = karteAus(fehler[0]);
   const satz = String(erster.message || 'Das hat nicht geklappt.');
-  const wer = typeof erster.entity_id === 'string' && erster.entity_id ? `${nameVon(erster.entity_id)}: ` : '';
+  const kennung = typeof erster.entity_id === 'string' ? erster.entity_id : '';
+  const name = kennung ? nameVon(kennung) : '';
+  const wer = name && name !== kennung && !nenntName(satz, name) ? `${name}: ` : '';
   const rest = fehler.length - 1;
   return `${wer}${satz}${rest > 0 ? ` (und ${rest} weitere)` : ''}`;
 }
@@ -2263,10 +2356,11 @@ function start() {
   };
   document.addEventListener('visibilitychange', wach);
   window.addEventListener('online', wach);
-  // Verlässt jemand die Seite, die Leitung sauber schliessen; holt der
-  // Browser sie aus seinem Zwischenspeicher zurück (Wischen «zurück» am
-  // iPad), ist sie ohne Leitung wieder da - also neu verbinden.
-  window.addEventListener('pagehide', anhalten);
+  // Verlässt jemand die Seite, die Leitung sauber schliessen und sichern, was
+  // die Oberfläche noch hält; holt der Browser sie aus seinem Zwischenspeicher
+  // zurück (Wischen «zurück» am iPad), ist sie ohne Leitung wieder da - also
+  // neu verbinden.
+  window.addEventListener('pagehide', beimVerlassen);
   window.addEventListener('pageshow', (ereignis) => {
     if (ereignis.persisted) sofortVerbinden();
   });
