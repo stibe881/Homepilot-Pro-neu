@@ -13,6 +13,11 @@ declare module 'react-test-renderer' {
     /** Unterhalb dieses Knotens weitersuchen - für «der Chip, in dem
      *  dieses Wort steht». */
     findAll(treffer: (knoten: TestKnoten) => boolean): TestKnoten[];
+    /** Unterhalb dieses Knotens nach dem Bauteiltyp suchen - für «die
+     *  Texte, die in diesem Knopf stehen» (screens/SettingsScreen.test.tsx):
+     *  Ein Knopf ohne Beschriftung als Eigenschaft ist nur an seinem
+     *  Text zu erkennen. */
+    findAllByType(typ: unknown): TestKnoten[];
   }
 
   export interface ReactTestRenderer {

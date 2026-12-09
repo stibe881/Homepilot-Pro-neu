@@ -223,6 +223,33 @@ def test_ein_punkt_oder_bild_das_sich_nicht_lesen_laesst_haelt_das_haus_nicht_au
     assert neu.bild_lesen("img_a") is None
 
 
+def test_ein_plan_und_ein_punkt_die_ueber_der_annahmegrenze_liegen_lassen_sich_laden(
+    ordner, monkeypatch
+):
+    """Der Umzug einer Kennung schreibt Plan und Punkte ohne Prüfung; ein
+    Plan an der Grenze wächst dabei darüber. Beim Laden gälte sonst die
+    Grenze für das, was von aussen kommt: leeres Haus, und die Punkte
+    fehlten in der Liste."""
+    monkeypatch.setattr(p, "MAX_PLAN_ZEICHEN", 800)
+    gewachsen = haus()
+    gewachsen["floors"][0]["notiz"] = "x" * 1000
+    assert p.plan_brauchbar(gewachsen) is False
+    ablage = a.Ablage(ordner)
+    ablage.plan_schreiben(2, gewachsen)
+    ablage.punkt_schreiben(punkt("aaaaaaaaaaaa", 100.0, gewachsen))
+    neu = a.Ablage(ordner)
+    geladen = neu.laden()
+    assert (geladen.revision, geladen.building, geladen.vollstaendig) == (2, gewachsen, True)
+    assert [q.id for q in geladen.verlauf] == ["aaaaaaaaaaaa"]
+    assert neu.punkt_lesen("aaaaaaaaaaaa") == gewachsen
+    # Doppelt so gross ist die Decke - was darüber liegt, gilt als unlesbar.
+    zu_gross = haus()
+    zu_gross["floors"][0]["notiz"] = "x" * 2000
+    ablage.plan_schreiben(3, zu_gross)
+    geladen = a.Ablage(ordner).laden()
+    assert (geladen.building, geladen.vollstaendig) == (p.leerer_plan(), False)
+
+
 def test_die_revision_gilt_auch_ueber_einem_plan_der_nicht_stimmt(ordner):
     """Ein Tablet mit dem alten Stand soll merken, dass sich etwas geändert hat."""
     ordner.mkdir()

@@ -235,7 +235,7 @@ describe('«Mit dem 3D-Haus öffnen» (Punkt 782)', () => {
           .some((text) => [text.props.children].flat().join('') === 'Speichern & verbinden')
     )[0];
     await act(async () => {
-      await speichern.props.onPress();
+      await (speichern.props as { onPress: () => void | Promise<void> }).onPress();
     });
     // `appSymbol` und `kindPanel` schreibt die Seite immer aus (leer heisst
     // «keins»); alles Übrige muss genau so wieder herauskommen.

@@ -926,6 +926,34 @@ async def test_eine_sicherung_ohne_brauchbaren_plan_aendert_nichts(zuhause):
     assert await punkte(zuhause) == []
 
 
+async def test_eine_abgelehnte_sicherung_hinterlaesst_keinen_wiederherstellungspunkt(
+    zuhause, ordner
+):
+    """Ein Name, den die Oberfläche mit ``slice(0, 60)`` mitten im Emoji
+    gekappt hat, ist als Text ein Plan und als UTF-8 keiner. Früher wurde
+    er erst beim Schreiben abgewiesen - mit einer rohen Ausnahme («der Hub
+    hat sich verschluckt»), und vorher legte jeder Versuch einen
+    Wiederherstellungspunkt an: Wer es dreimal probierte, hatte drei
+    echte Punkte verdrängt."""
+    await speichern(zuhause, haus(raeume=1))
+    vorher = abbild(ordner)
+    halb = json.loads('"Pool \\ud83d"')
+    kaputt = haus(raeume=2)
+    kaputt["floors"][0]["name"] = halb
+    for _ in range(3):
+        fehler = await absage(zuhause, "backup/import", building=kaputt)
+        assert fehler.code == "invalid_format"
+        assert "unvollständiges Zeichen" in fehler.message
+    # Auch die Speicherung nennt den Grund statt «verschluckt» - mit und
+    # ohne Revision, wie die 3D-Ansicht sie schickt.
+    for felder in ({}, {"base_revision": 1}):
+        fehler = await absage(zuhause, "building/save", building=kaputt, **felder)
+        assert fehler.code == "invalid_format"
+    assert await punkte(zuhause) == []
+    assert (await ruf(zuhause, "building/get"))["revision"] == 1
+    assert abbild(ordner) == vorher
+
+
 async def test_die_liste_der_plaene_nennt_den_einen_hauptplan(zuhause):
     await speichern(zuhause, haus(raeume=3))
     assert await ruf(zuhause, "plans/list") == {
@@ -1483,6 +1511,39 @@ async def test_der_artwechsel_uebersteht_einen_neustart_ohne_zweiten_umzug(tmp_p
         stand = await ruf(hub, "building/get")
         assert (stand["revision"], geraete_im_plan(stand["building"])) == (2, [KAFFEE_LICHT])
         assert buch(ordner)[KAFFEE] == KAFFEE_LICHT
+
+
+async def test_ein_plan_den_ein_umzug_ueber_die_grenze_hebt_ist_nach_dem_neustart_noch_da(
+    tmp_path, ordner, monkeypatch
+):
+    """``light.x`` → ``switch.x`` kostet ein Zeichen je Stelle, und der
+    Umzug schreibt Plan und Punkte ohne Prüfung. Ein Plan, der knapp unter
+    der Grenze lag, kam so darüber - und galt beim nächsten Start als
+    unlesbar: leeres Haus, und seine Punkte fehlten in der Liste."""
+    monkeypatch.setattr(p, "MAX_PLAN_ZEICHEN", 3000)
+    plan = haus(*[KAFFEE_LICHT] * 8, STUBE)
+    plan["floors"][0]["notiz"] = ""
+    leer = len(json.dumps(plan, ensure_ascii=False, separators=(",", ":")))
+    plan["floors"][0]["notiz"] = "x" * (p.MAX_PLAN_ZEICHEN - leer)
+    assert len(json.dumps(plan, ensure_ascii=False, separators=(",", ":"))) == p.MAX_PLAN_ZEICHEN
+    async with laufend(tmp_path) as hub:
+        await art_setzen(hub, KAFFEE, "licht")
+        await speichern(hub, plan)
+        await ruf(hub, "history/snapshot")
+        # Die Wahl zurücknehmen: acht Mal ein Zeichen mehr.
+        await art_setzen(hub, KAFFEE, None)
+        gewachsen = (await ruf(hub, "building/get"))["building"]
+        assert geraete_im_plan(gewachsen)[:2] == [KAFFEE_SCHALTER] * 2
+        assert not p.plan_brauchbar(gewachsen)
+        assert len(json.dumps(gewachsen, ensure_ascii=False, separators=(",", ":"))) > p.MAX_PLAN_ZEICHEN
+    async with laufend(tmp_path) as hub:
+        stand = await ruf(hub, "building/get")
+        assert (stand["revision"], stand["building"]) == (2, gewachsen)
+        assert [(q["revision"], q["floors"]) for q in await punkte(hub)] == [(1, 1)]
+        # Von aussen gilt die Grenze weiter - und sagt es mit ihrem Satz.
+        fehler = await absage(hub, "building/save", building=gewachsen, base_revision=2)
+        assert fehler.code == "too_large"
+        assert "zu gross" in fehler.message
 
 
 async def test_beim_start_zieht_um_was_sich_geaendert_hat_waehrend_der_hub_stand(tmp_path, ordner):

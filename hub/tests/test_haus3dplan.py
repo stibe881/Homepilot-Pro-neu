@@ -131,11 +131,57 @@ def test_ein_plan_ueber_vier_megabyte_ist_zu_gross():
     p.pruefen(plan(stockwerk(notiz="x" * 1000)))
 
 
+def test_von_der_platte_gilt_eine_grosszuegigere_groessengrenze_als_von_aussen(monkeypatch):
+    """Ein Umzug der Kennungen kann einen Plan wachsen lassen (``light.x``
+    → ``switch.x``: ein Zeichen je Stelle), und der Hub schreibt ihn ohne
+    Prüfung. Läse er seine eigene Datei danach mit der Grenze, die für das
+    gilt, was von aussen kommt, wäre sie beim nächsten Start unlesbar -
+    und das ganze Haus leer."""
+    monkeypatch.setattr(p, "MAX_PLAN_ZEICHEN", 500)
+    gewachsen = plan(stockwerk(notiz="x" * 700))
+    assert absage(gewachsen).code == "too_large"
+    assert p.pruefen_von_platte(gewachsen) is gewachsen
+    # Eine Decke bleibt auch dort: Nach «Sicherung zurückspielen» kann eine
+    # hochgeladene Datei im Ordner liegen.
+    with pytest.raises(p.PlanFehler) as fehler:
+        p.pruefen_von_platte(plan(stockwerk(notiz="x" * 1200)))
+    assert fehler.value.code == "too_large"
+    # Alles andere gilt beim Laden unverändert.
+    for kaputt in (None, {"floors": "x"}, plan(stockwerk(rooms=[None])), plan(stockwerk(height=math.nan))):
+        with pytest.raises(p.PlanFehler) as fehler:
+            p.pruefen_von_platte(kaputt)
+        assert fehler.value.code == "invalid_format"
+    with pytest.raises(p.PlanFehler) as fehler:
+        p.pruefen_von_platte(plan(*[stockwerk() for _ in range(30)]))
+    assert fehler.value.code == "too_large"
+
+
 @pytest.mark.parametrize("unzahl", [math.nan, math.inf, -math.inf])
 def test_eine_zahl_die_keine_ist_wird_abgewiesen(unzahl):
     """Python schriebe «NaN» in die Datei - und kein Browser könnte den
     Plan danach wieder lesen."""
     assert absage(plan(stockwerk(height=unzahl))).code == "invalid_format"
+
+
+def test_ein_halbes_emoji_im_plan_wird_mit_einem_satz_abgelehnt():
+    """``trim().slice(0, 60)`` der Oberfläche kappt ein Emoji auf der
+    Grenze mittendrin; ``JSON.stringify`` schreibt die Hälfte als
+    ``\\ud83d``, und ``json.loads`` macht daraus ein einzelnes Surrogat.
+    Als Text lässt sich das ablegen, als UTF-8 nicht - das Schreiben
+    schlüge mit einer rohen Ausnahme fehl, und jede weitere Speicherung
+    desselben Plans ebenso, ohne dass jemand sagt, woran."""
+    halb = json.loads('"Pool \\ud83d"')
+    fehler = absage(plan(stockwerk(name=halb)))
+    assert fehler.code == "invalid_format"
+    assert "unvollständiges Zeichen" in fehler.message
+    assert "Emoji" in fehler.message
+    # Auch als Schlüssel und tief im Plan.
+    assert absage(plan(stockwerk(mods={"a": [{halb: 1}]}))).code == "invalid_format"
+    # Ein ganzes Emoji, Umlaute und ein Paar aus zwei Hälften bestehen.
+    ganz = json.loads('"Pool \\ud83d\\udca7 Küche"')
+    assert ganz == "Pool \U0001f4a7 Küche"
+    haus = plan(stockwerk(name=ganz))
+    assert p.pruefen(haus) is haus
 
 
 def test_ein_zu_tief_verschachtelter_plan_wird_abgewiesen():

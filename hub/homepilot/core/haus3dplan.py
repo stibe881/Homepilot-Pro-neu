@@ -191,6 +191,20 @@ def pruefen(building: Any) -> dict[str, Any]:
             f"Der Plan ist zu gross ({len(text) // 1000} kB - "
             f"erlaubt sind {MAX_PLAN_ZEICHEN // 1000} kB).",
         )
+    try:
+        # Als Text lässt sich ein einzelnes Surrogat noch ablegen, als
+        # UTF-8 nicht. Die Oberfläche kürzt Namen mit ``slice(0, 60)`` und
+        # kappt dabei ein Emoji mittendrin; ``JSON.stringify`` schreibt die
+        # Hälfte als ``\ud83d``. Liesse die Prüfung das durch, scheiterte
+        # erst das Schreiben - mit einer rohen Ausnahme, bei jeder
+        # weiteren Speicherung wieder, und ohne dass jemand sagt, woran.
+        text.encode("utf-8")
+    except UnicodeEncodeError as err:
+        raise PlanFehler(
+            "invalid_format",
+            "Im Plan steht ein unvollständiges Zeichen - meist ein abgeschnittenes "
+            "Emoji in einem Namen.",
+        ) from err
     return building
 
 
