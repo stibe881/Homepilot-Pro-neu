@@ -202,6 +202,29 @@ def nicht_auflistbar(monkeypatch, *ordner_):
     monkeypatch.setattr(Path, "glob", glob)
 
 
+def nicht_durchsuchbar(monkeypatch, *ordner_):
+    """Diese Ordner lassen sich auflisten, aber nicht durchsuchen (0444, EACCES).
+
+    Die Namen sind da, jedes ``stat`` auf einen Eintrag scheitert - und mit
+    ihm ``is_file()``, das unter Python 3.12 (das Abbild) ``PermissionError``
+    wirft. Über ``Path`` statt über die Rechte, weil root an jedem Modus
+    vorbeiliest.
+    """
+    echt = {name: getattr(Path, name) for name in ("is_file", "stat", "unlink")}
+    gesperrt = {Path(ordner_) for ordner_ in ordner_}
+
+    def nachgeahmt(name):
+        def ersatz(self, *args, **kwargs):
+            if self.parent in gesperrt:
+                raise PermissionError(13, "Permission denied", str(self))
+            return echt[name](self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, name, ersatz)
+
+    for name in echt:
+        nachgeahmt(name)
+
+
 def geraete_im_plan(building):
     return [g["entity_id"] for g in building["floors"][0]["placements"]]
 
@@ -888,6 +911,35 @@ async def test_ein_ordner_der_sich_nicht_auflisten_laesst_haelt_den_start_nicht_
         assert (ordner / "verlauf" / f"{punkt}.json").is_file()
 
 
+async def test_ein_ordner_der_sich_nicht_durchsuchen_laesst_haelt_den_start_nicht_an(
+    tmp_path, ordner, monkeypatch
+):
+    """Derselbe Ordner von root, nur auflistbar (0444): ``is_file()`` wirft
+    beim Wegräumen der Reste (``verlauf/``) und beim Aufräumen der Bilder
+    (``bilder/``) ``PermissionError``. Der Start bräche ab, bevor er die
+    vorgemerkte Raumumbenennung vollzieht."""
+    async with laufend(tmp_path, rooms={"Küche": ["demo.light_livingroom"]}) as hub:
+        await speichern(hub, haus(STUBE, bereich=KUECHE))
+        await ruf(hub, "history/snapshot")
+        punkt = (await punkte(hub))[0]["id"]
+        await ruf(hub, "image/set", image_id="img_alt", data=BILD)
+        await hub.haus3d.raum_umbenannt("Küche", "Kochen")
+    altern(ordner / "bilder" / "img_alt.json", 3)
+    rest = ordner / "verlauf" / f"{punkt}.jsonabc.tmp"
+    rest.write_text('{"revision": 2, "building": {"floo', "utf-8")
+    with monkeypatch.context() as gesperrt:
+        nicht_durchsuchbar(gesperrt, ordner / "verlauf", ordner / "bilder")
+        async with laufend(tmp_path, rooms={"Kochen": ["demo.light_livingroom"]}) as hub:
+            stockwerk = (await ruf(hub, "building/get"))["building"]["floors"][0]
+            assert stockwerk["rooms"][0]["area_id"] == KOCHEN
+            assert lesen(ordner / "kennungen.json")["raeume_offen"] == {}
+    # Nichts ging weg, was sich nicht prüfen liess - beim nächsten Start wie gewohnt.
+    assert rest.exists() and (ordner / "bilder" / "img_alt.json").is_file()
+    async with laufend(tmp_path, rooms={"Kochen": ["demo.light_livingroom"]}) as hub:
+        assert not rest.exists()
+        assert not (ordner / "bilder" / "img_alt.json").exists()
+
+
 async def test_laesst_sich_der_verlauf_nicht_auflisten_raeumt_dieser_start_nicht_auf(
     tmp_path, ordner, monkeypatch
 ):
@@ -1149,6 +1201,13 @@ async def test_die_verlaufskurven_von_home_assistant_bekommen_keine_daten(zuhaus
         ("license/refresh", "no_key"),
         ("packs/install", "no_key"),
         ("timetravel/history", "not_unlocked"),
+        ("locate/config", "not_supported"),
+        ("locate/configure", "not_supported"),
+        ("locate/nearby", "not_supported"),
+        ("locate/calibrate", "not_supported"),
+        ("locate/quality", "not_supported"),
+        ("locate/subscribe", "not_supported"),
+        ("locate/rec", "not_supported"),
     ],
 )
 async def test_was_es_hier_nicht_gibt_sagt_der_hub_ehrlich_ab(zuhause, ordner, befehl, code):

@@ -113,10 +113,6 @@ export const makeStyles = (colors: Colors, typ: Typmass = type) =>
     lockConfirmText: { color: colors.onAccent, fontSize: 15, fontWeight: '700' },
     frame: { flex: 1, flexDirection: 'row' },
     scroll: { flex: 1, minWidth: 0 },
-    // Ein Abschnitt, der geladen bleibt, ohne zu stehen (das 3D-Haus im
-    // Rahmen): kein Platz, keine Lücke im Abstand, und der Browser hält
-    // seine Bilder an.
-    verborgen: { display: 'none' },
     content: {
       paddingHorizontal: space.page,
       paddingTop: 14,

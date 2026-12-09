@@ -36,7 +36,14 @@ declare module 'react-test-renderer' {
 
   export function act(callback: () => void | Promise<void>): void;
 
-  function create(element: ReactElement): ReactTestRenderer;
+  /** Was `create` sonst noch annimmt - bisher nur, womit eine Referenz auf
+   *  ein Bauteil des Browsers gefüllt wird (`ref` an einem `iframe`):
+   *  ohne das ist sie im Test leer (screens/Haus3dScreen.web.test.tsx). */
+  export interface TestOptionen {
+    createNodeMock?: (element: { type: string }) => unknown;
+  }
+
+  function create(element: ReactElement, optionen?: TestOptionen): ReactTestRenderer;
 
   const renderer: { create: typeof create; act: typeof act };
   export { create };

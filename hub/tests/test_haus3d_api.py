@@ -551,11 +551,34 @@ def test_der_stand_zeigt_nur_was_der_benutzer_sehen_darf(haus):
     assert "Kino" not in json.dumps(haus_, ensure_ascii=False)
 
 
+_FEST = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
+
+
+class _FesteUhr(datetime):
+    """Eine Uhr, die um 12 Uhr UTC stehen bleibt: Mittags in Zell, mitten in
+    der Nacht in Wellington - die Sonne steht dort um gut 45 Grad anders.
+
+    Dieselbe Zeit auch in einer anderen Zone (derselbe Augenblick, nur
+    anders beschriftet) - sonst stünde die Uhr dort um Stunden daneben."""
+
+    @classmethod
+    def now(cls, tz=None):
+        return _FEST.astimezone(tz) if tz is not None else _FEST.replace(tzinfo=None)
+
+
 def test_der_stand_verraet_nicht_wo_das_haus_steht(tmp_path, monkeypatch):
     """Stünden die Koordinaten in hass.config, schickte «Umgebung laden»
     sie an einen fremden Kartendienst. Die Sonne rechnet der Hub selbst -
     mit dem Standort aus der config.yaml, wie die Beschattung."""
     monkeypatch.setenv("TZ", "Europe/Zurich")
+    # Mit der echten Uhr stand der Test zweimal am Tag rot da, je fünf bis
+    # sieben Minuten lang (am 9. Dezember um 07:25 und 16:10 UTC; die Zeiten
+    # wandern übers Jahr): Die Sonne steht dann in Zell und in Wellington
+    # zufällig gleich hoch, und «sie unterscheiden sich» liess sich nicht
+    # mehr belegen - obwohl der Hub richtig rechnete. Die Prüfung auf
+    # GitHub wäre irgendwann daran gescheitert, ohne dass jemand etwas
+    # geändert hätte.
+    monkeypatch.setattr(routen, "datetime", _FesteUhr)
     ort = {"latitude": -41.28664, "longitude": 174.77557}
     with laufend(tmp_path, location=ort) as (_, client):
         haus_ = stand(client)
@@ -867,6 +890,25 @@ def test_mehrere_geraete_in_einem_aufruf_und_eines_davon_gibt_es_nicht(haus):
     assert [f["entity_id"] for f in antwort["fehler"]] == ["light.gibt_es_nicht"]
     assert zustand_im_hub(hub, STUBE)["state"] == "on"
     assert zustand_im_hub(hub, ZIMMER)["state"] == "on"
+
+
+def test_tippt_ein_kind_auf_ein_gezeichnetes_geraet_das_nicht_seines_ist_steht_keine_kennung_in_der_meldung(
+    haus, monkeypatch
+):
+    """Die Oberfläche zeichnet das ganze Haus; das Kind mit Raumschranke
+    bekommt aber nur sein Zimmer als Gerät. Tippt es die Lampe im Wohnzimmer
+    an, las es «light.demo_light_livingroom gibt es im 3D-Haus nicht» - roh
+    und falsch zugleich. Geschaltet wird auch jetzt nichts."""
+    hub, client = haus
+    befehle = mitschreiben(hub, monkeypatch)
+    assert STUBE_HA not in stand(client, KIND_ZIMMER)["states"]
+    antwort = dienst(client, "light", "toggle", {"entity_id": STUBE_HA}, KIND_ZIMMER)
+    assert antwort["ok"] is False and antwort["ausgefuehrt"] == 0
+    satz = antwort["fehler"][0]["message"]
+    assert "light." not in satz and "demo_light" not in satz
+    assert antwort["fehler"] == [{"entity_id": STUBE_HA, "message": haus3d.SATZ_NICHT_FREIGEGEBEN}]
+    assert befehle == []
+    assert zustand_im_hub(hub, STUBE)["state"] == "off"
 
 
 def test_der_stand_kommt_auch_wenn_ein_geraet_eine_unmoegliche_zahl_meldet(haus):
@@ -1946,7 +1988,7 @@ def test_bei_doppelter_kennung_laeuft_aus_dem_3d_haus_nie_die_szene_mit_dem_schl
         # Der Besitzer liest, woran es liegt; für das Kind gibt es die
         # Szene nicht - es sieht das Schloss nicht einmal.
         assert saetze[BESITZER] == haus3d.SATZ_SCHLOSS
-        assert saetze[KIND_ZIMMER] != haus3d.SATZ_SCHLOSS and "gibt es" in saetze[KIND_ZIMMER]
+        assert saetze[KIND_ZIMMER] == haus3d.SATZ_NICHT_FREIGEGEBEN
         assert befehle == []
         assert zustand_im_hub(hub, TUER)["state"] == "locked"
         assert zustand_im_hub(hub, STUBE)["state"] == "off"

@@ -1730,12 +1730,36 @@ def test_no_translated_service_ever_yields_a_step_for_lock_alarm_or_fire_panel()
 
 def test_an_id_the_house_does_not_know_is_not_found():
     fehler = absage("light", "turn_on", {"entity_id": "light.gibt_es_nicht"})
-    assert fehler.code == "not_found" and fehler.message == "«light.gibt_es_nicht» gibt es im 3D-Haus nicht."
+    assert fehler.code == "not_found" and fehler.message == h.SATZ_NICHT_FREIGEGEBEN
 
 
 def test_a_device_the_user_can_not_see_is_not_found_for_him():
     fehler = absage("light", "turn_on", {"entity_id": "light.demo_light_bedroom"}, KIND_SIEHT)
     assert fehler.code == "not_found"
+
+
+def test_ein_geraet_das_der_benutzer_nicht_sieht_bekommt_einen_satz_ohne_kennung():
+    """Ein Kind mit Zimmerliste sieht das ganze gezeichnete Haus - auch die
+    Lampe in einem Zimmer, das nicht seines ist - und tippt sie an. Die
+    Oberfläche zeigt die Absage als Meldung, und die lautete «light.demo_…
+    gibt es im 3D-Haus nicht»: eine rohe Kennung, und sachlich falsch, denn
+    die Lampe steht ja da. Der Satz sagt nun, was gilt - und ist für ein
+    Gerät, das es nicht gibt, derselbe wie für eines, das der Benutzer nicht
+    sehen darf: Sonst verriete er dem Kind, was im Haus steht."""
+    ziele = [
+        ("light", "toggle", "light.demo_light_bedroom"),  # ausserhalb der Zimmer des Kindes
+        ("light", "toggle", "light.gibt_es_nicht"),
+        ("scene", "turn_on", "scene.szene_gehen"),  # nennt Geräte, die es nicht sieht
+    ]
+    fehler = [absage(art, dienst, {"entity_id": kennung}, KIND_SIEHT) for art, dienst, kennung in ziele]
+    assert {f.code for f in fehler} == {"not_found"}
+    assert len({f.message for f in fehler}) == 1
+    satz = fehler[0].message
+    for _, _, kennung in ziele:
+        assert kennung not in satz and kennung.partition(".")[2] not in satz
+    # Und er behauptet nicht, das Gerät gebe es nicht: Es steht ja gezeichnet da.
+    assert "gibt es im 3D-Haus nicht" not in satz
+    assert satz == h.SATZ_NICHT_FREIGEGEBEN
 
 
 def test_the_hub_id_is_not_accepted_in_place_of_the_home_assistant_id():

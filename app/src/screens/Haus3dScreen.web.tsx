@@ -173,11 +173,14 @@ function rollflaeche(element: HTMLElement): HTMLElement | null {
 /**
  * Im Rahmen das Feld verlassen, in dem noch der Cursor steht.
  *
- * Ein Textfeld meldet seinen Inhalt erst beim Verlassen. Wer beim Tippen
- * den Reiter wechselt, hat das Feld nie verlassen: Der Klick auf die Leiste
- * der App nimmt dem Fenster des Rahmens den Fokus, und das Feld bekommt nur
- * ein «blur» - kein «change», und die Oberfläche erfährt nichts. Hier
- * geschieht es von der App aus, solange der Rahmen noch steht.
+ * Ein Textfeld meldet seinen Inhalt erst beim Verlassen («change»), und
+ * erst dann stellt die Oberfläche das Speichern in Auftrag. Wer den Reiter
+ * mit einem Klick auf die Leiste wechselt, hat das Feld damit schon
+ * verlassen - wer aber ohne Klick weggeführt wird (die Rückkehr des
+ * Wandpanels, eine Wischgeste), lässt den Fokus im Rahmen liegen, und der
+ * Inhalt bliebe ungemeldet. Chrome nimmt ihn beim Verbergen von selbst weg
+ * (gemessen); in anderen Browsern ist das nicht gesichert, und die App
+ * verlässt sich darauf nicht.
  *
  * Die Oberfläche besteht aus Webkomponenten; den Fokus hält ein Feld
  * mehrere Schattenbäume tief (lib/haus3d.ts, `innersterFokus`). Gleiche

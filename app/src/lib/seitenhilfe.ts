@@ -182,11 +182,16 @@ export const SEITENHILFE: Partial<Record<Section, Seitenhilfe>> = {
   // Stellen, die man früh sieht. Erklären lässt sich das nur davor, also
   // hier; dieselben drei Sätze stehen auf der Karte, die auf iPhone und
   // iPad an der Stelle des Hauses liegt (screens/Haus3dScreen.tsx).
+  //
+  // Nicht «Gemeint ist immer dein HomePilot»: Wo die Oberfläche auf
+  // Einstellungen von Home Assistant verweist (Standort, Energie-Dashboard,
+  // Sprachassistent), gibt es sie hier nicht - wer dem «immer» glaubt,
+  // sucht sie vergebens.
   haus3d: {
     wofuer: 'Das Haus als Modell: ansehen, drehen und im Bild schalten.',
     punkte: [
       { text: 'Das 3D-Haus ist eine fremde Oberfläche (NeonPlan 3D), die der Hub mitliefert - sie sieht anders aus als der Rest der App.' },
-      { text: 'Der Hub heisst dort «Home Assistant» und ein Raum «Bereich». Gemeint ist immer dein HomePilot.' },
+      { text: 'Der Hub heisst dort «Home Assistant» und ein Raum «Bereich». Gemeint ist dein HomePilot - Einstellungen von Home Assistant (Standort, Energie-Dashboard, Sprachassistent) gibt es hier nicht.' },
       { text: 'Gezeichnet wird am PC oder Tablet; auf dem Telefon sieht man das Haus an und schaltet darin.' },
     ],
   },

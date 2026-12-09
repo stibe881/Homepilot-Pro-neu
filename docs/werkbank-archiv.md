@@ -9935,6 +9935,35 @@ für Home Assistant gebaut; hier gibt es keinen.
 - **Wo es steht:** als Reiter «3D-Haus», wo die senkrechte Leiste steht,
   sonst als Punkt unter «Haus bedienen». Im Browser im Rahmen; ein Tipp
   darin hält das Wandpanel wach.
+- **Zwei Schalter, die alte Ansicht bleibt.** «3D-Haus anzeigen» (je
+  Person, beim Hub: `haus3dAus` in `/api/prefs`; Einstellungen → Konto →
+  «Kacheln») nimmt den Reiter weg, ohne den Plan anzufassen. «Mit dem
+  3D-Haus öffnen» (je Gerät: `HubSettings.hausStart`; unter «Fest
+  montiert») lässt das Wandtablet im Haus aufmachen und dorthin
+  zurückkehren - nur wo das Haus in der App selbst steht (Browser), nie
+  im Kindermodus, nie bei ausgeblendetem Haus. Die Entscheidungen sind
+  rein und stehen in `app/src/lib/haus3d.ts` (`hausOrt`, `hausHeimat`,
+  `hausStartAngebot`), die Reihenfolge der Reiter in
+  `lib/reiterordnung.ts`. Wer am Telefon umordnet, wirft das Haus nicht
+  aus der Reihenfolge des iPads.
+- **Was die Gegenprüfung fand und behoben ist:** Eine Leuchten-Gruppe, in
+  der eine Alarmanlage oder ein Schloss steckte, reichte «Ein/Aus» an sie
+  weiter - mit dem Haus hätte sich die Anlage aus der Oberfläche scharf
+  stellen lassen. Gruppen lassen beide seither aus (`never_switched`,
+  `integrations/group.py`) und nehmen sie nicht mehr als Mitglied an. Eine
+  Plandatei, die sich nicht lesen liess, galt als «leer» und wurde bei der
+  nächsten Speicherung überschrieben; Revisionen liefen nach einer
+  zurückgespielten Sicherung rückwärts. Ein schweigendes Gerät hielt alle
+  anderen in einem Aufruf auf. Dazu kleinere Dinge: doppelte
+  Szenenkennungen, Overkiz-Storen, die als abwesend gemeldet wurden,
+  Personen ohne Zustand, ein Weisston, der erst beim zweiten Befehl kam.
+  **Nicht nur das Haus betrifft:** Wer die Alarmanlage bisher über eine
+  Leuchte «Gehen» scharf schaltete, bemerkt die neue Regel nur über eine
+  Warnzeile im Log.
+- **Offen geblieben, ausserhalb des 3D-Hauses:** Eine unmögliche Zahl von
+  einem Gerät (zum Beispiel 10^401) wirft ausserhalb des Hauses einen
+  `OverflowError` (Wächterrunde, Kurzverlauf, Ereignisprotokoll,
+  Storenposition) - das braucht ein eigenes Paket am Eingang der Zustände.
 - **Was erst die Probe im Browser zeigte:** Im Rahmen galt ein im Reiter
   gemerkter Link vor der Anmeldung der App - nach einem Benutzerwechsel
   lief das Haus als die vorige Person weiter. «Da weitermachen, wo man
@@ -9949,4 +9978,4 @@ für Home Assistant gebaut; hier gibt es keinen.
   Safari, nicht mit den Geräten im Haus. Zeichnen muss man das Haus
   selbst.
 
-Stellen: `hub/homepilot/core/haus3d.py`, `core/haus3dplan.py`, `core/haus3dablage.py`, `core/haus3ddienst.py`, `hub/homepilot/api/routes/haus3d.py`, `hub/homepilot/haus3d/` (`bruecke.js`, `seite.html`, `neonplan/`, `HERKUNFT.md`), `scripts/neonplan_holen.py`, `app/src/screens/Haus3dScreen.tsx`, `app/src/screens/Haus3dScreen.web.tsx`, `app/src/lib/haus3d.ts`, `app/src/components/Rail.tsx`; Übersicht in `docs/haus3d.md`
+Stellen: `hub/homepilot/core/haus3d.py`, `core/haus3dplan.py`, `core/haus3dablage.py`, `core/haus3ddienst.py`, `hub/homepilot/api/routes/haus3d.py`, `hub/homepilot/haus3d/` (`bruecke.js`, `seite.html`, `neonplan/`, `HERKUNFT.md`), `scripts/neonplan_holen.py`, `app/src/screens/Haus3dScreen.tsx`, `app/src/screens/Haus3dScreen.web.tsx`, `app/src/lib/haus3d.ts`, `app/src/lib/reiterordnung.ts`, `app/src/components/Rail.tsx`, `hub/homepilot/integrations/group.py`; Übersicht in `docs/haus3d.md`

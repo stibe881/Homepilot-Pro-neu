@@ -53,6 +53,17 @@ SATZ_SCHLOSS = (
     "Schlösser und die Alarmanlage schaltet das 3D-Haus nicht - das geht in der App."
 )
 
+# Wofür es keine Kennung im Haus dieses Benutzers gibt. Der Satz steht in der
+# Oberfläche als Fehlermeldung - und die Oberfläche zeigt das ganze gezeichnete
+# Haus, auch Geräte, die für ein Kind mit Zimmerliste nicht freigegeben sind.
+# Deshalb **ohne** Kennung (die liest niemand) und derselbe Satz für «gibt es
+# nicht» wie für «darf er nicht sehen»: Eine Absage, die beides unterscheidet,
+# verriete, was im Haus steht. Der Code bleibt ``not_found``.
+SATZ_NICHT_FREIGEGEBEN = (
+    "Das lässt sich von hier nicht schalten - es ist für dich nicht freigegeben, "
+    "oder es ist nicht mehr da."
+)
+
 # Welche Art des Hubs als welche Domäne erscheint. Was hier fehlt
 # (Wetter, Grill, Taster, Kalender, Warnungen, Timer), bleibt draussen:
 # NeonPlan hätte dafür Kacheln, aber keine, die zu dem passt, was der Hub
@@ -1632,7 +1643,7 @@ def _ziel_schritte(
         # Benutzer nicht sieht - gibt es für ihn schlicht nicht.
         if ha_id in gesperrte_szenen:
             raise Abgelehnt("not_allowed", SATZ_SCHLOSS)
-        raise Abgelehnt("not_found", f"«{ha_id}» gibt es im 3D-Haus nicht.")
+        raise Abgelehnt("not_found", SATZ_NICHT_FREIGEGEBEN)
     if ziel.art == "geraet":
         return _geraete_schritte(domain, service, data, _Geraet(ziel.daten, ha_id))
     allgemein = domain == "homeassistant"

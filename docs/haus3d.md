@@ -27,12 +27,57 @@ Besitzer dort war und sich als Gast anmeldet, landet auf der Startseite,
 nicht im Haus («Da weitermachen, wo man war» merkt sich den Abschnitt am
 Gerät, nicht an der Person - `hausAusweg` in `app/src/lib/haus3d.ts`).
 
+## Anzeigen und Öffnen: zwei Schalter
+
+Das 3D-Haus ersetzt nichts: Start, Räume, Licht und die übrigen Ansichten
+sind unverändert da, das Haus ist ein Reiter daneben. Zwei Schalter legen
+fest, wie sehr man es sieht. Ab Werk ist «anzeigen» **an** und «damit
+öffnen» **aus**: Das Haus ist ein Reiter, aber nichts öffnet darin. Mit
+«anzeigen» aus und «damit öffnen» aus ist die App wieder genau so, wie sie
+vor dem Haus war.
+
+| Schalter | Gilt für | Wo | Was er tut |
+| --- | --- | --- | --- |
+| **3D-Haus anzeigen** | die Person, auf allen ihren Geräten | Einstellungen → Konto → Karte «Kacheln», bei der Reihenfolge der Reiter | Ausgeschaltet verschwindet der Reiter (und der Punkt auf dem Telefon) für diese Person; das Haus und sein Plan bleiben, den anderen ändert sich nichts. Der Schalter steht immer da, wo man ihn wieder findet, auch bei ausgeblendetem Haus. Er liegt beim Hub (`/api/prefs`, `haus3dAus`) |
+| **Mit dem 3D-Haus öffnen** | dieses Gerät | Einstellungen → Konto → Karte «Fest montiert», unter «Grundriss-Ansicht» | Das Gerät macht im 3D-Haus statt auf der Startseite auf, und das Wandpanel kehrt nach drei Minuten Ruhe dorthin zurück. Der Reiter «Start» bleibt. Er liegt am Gerät (`HubSettings.hausStart`) und wirkt sofort |
+
+«Mit dem 3D-Haus öffnen» gibt es nur, wo das Haus in der App selbst steht
+- im **Browser**, wenn die App vom Hub ausgeliefert wird. Auf iPhone und
+iPad, wo das Haus erst im Browser aufgeht, wird er gar nicht angeboten:
+Dort in einer Karte zu starten, die einen anderen Browser aufmacht, hätte
+keinen Sinn. Hat die Person das Haus ausgeblendet, steht der Schalter
+ausgegraut da und das Panel bleibt auf der Startseite; im Kindermodus
+gilt immer die Kinderseite (`hausHeimat` in `app/src/lib/haus3d.ts`).
+
+Einen Haken gibt es: Wer das Haus ausgeblendet hat, sieht den Reiter beim
+Kaltstart für eine bis anderthalb Sekunden, bis der Hub die Einstellung
+liefert. Ein Zwischenspeicher am Gerät würde das verdecken - und damit
+etwas, das der Person gehört, doch nur im Telefon ablegen
+(`docs/einstellungen.md`). Das bleibt so.
+
+Die Reihenfolge der Reiter gehört ebenfalls der Person. Das Blatt «Reiter
+ordnen» zeigt nur, was am Gerät zu sehen ist; beim Speichern behalten die
+nicht sichtbaren Reiter ihre Stelle (`reiterOrdnungMerken` in
+`app/src/lib/reiterordnung.ts`). Wer am Telefon umordnet, wirft das
+3D-Haus nicht aus der Reihenfolge, die er am iPad hat.
+
 Im Browser steht das Haus in einem Rahmen. Er erscheint erst, wenn die
 App mit dem Hub verbunden ist und der Hub gesagt hat, wer da ist; bei
 einem Wackler der Verbindung bleibt er stehen, beim Abmelden geht er weg
-(`rahmenFrei`). Beim Verlassen des Reiters hängt die App ihn aus - das
-Haus lädt beim nächsten Besuch neu. Der Editor speichert von selbst,
-oben rechts steht dann «Gespeichert».
+(`rahmenFrei`). Der Editor speichert von selbst, oben rechts steht dann
+«Gespeichert» - und zwar nach 700 Millisekunden Ruhe. Damit ein Wechsel
+des Reiters in dieser Zeit nichts verschluckt, bleibt der Rahmen nach dem
+**ersten** Besuch verborgen geladen (`screens/dashboard/Haus3dBleibt.tsx`,
+`rahmenBleibt` in `lib/haus3d.ts`) und das Haus steht beim Zurückkehren
+unverändert da; beim Verlassen gibt die App ein eben getipptes Feld ab,
+damit auch dessen Eingabe zählt. Er verschwindet, sobald sich der Zugang
+ändert (Abmelden, Benutzerwechsel), die Person das Haus ausblendet oder
+es sie gar nicht gibt (Gast, Kindermodus); bis zum ersten Besuch lädt
+nichts. Der verborgene Rahmen kostet Speicher und eine Leitung zum Hub,
+aber keine Rechenzeit: gemessen null bis 0,3 Bilder je Sekunde.
+
+Liegt der Hub hinter einem Proxy unter einem Pfad (`https://…/hub`), lädt
+der Rahmen `<pfad>/haus3d/` (`hausRahmenAdresse`), nicht die Wurzel.
 
 ## Einrichten
 
@@ -74,8 +119,12 @@ was dort von Home Assistant handelt, gilt sinngemäss für den Hub.
 Der Hub entscheidet, nicht die Oberfläche:
 
 - **Gäste** bekommen das 3D-Haus nicht (403, und der Reiter fehlt).
-- **Alle anderen** sehen genau die Geräte, die sie auch in der App sehen.
-  Ein Kind mit Raumschranke sieht seine Zimmer.
+- **Alle anderen** haben das Haus. Der **Plan** gehört dem ganzen Haus:
+  Was darin platziert und benannt ist - Zimmer, Möbel, der Platz der
+  Geräte -, sehen alle, die das 3D-Haus haben, auch wenn jemand ein Gerät
+  in der App nicht bedienen darf. **Bedient** wird nur, was der Person
+  gehört: Der Hub schaltet auch hier nichts, was ihr die Kindersperre oder
+  die Raumschranke verwehrt.
 - **Zeichnen** darf, wer Geräte bearbeiten darf und kein Probierkonto ist.
   Alle anderen sehen den Editor gar nicht, und speichern kann für sie
   auch die Schnittstelle nicht.
@@ -85,6 +134,13 @@ Der Hub entscheidet, nicht die Oberfläche:
   schaltet sie nie: «Schlösser und die Alarmanlage schaltet das 3D-Haus
   nicht - das geht in der App.» Eine Szene des Hubs, in der ein Schloss
   steckt, steht deshalb auch nicht zur Wahl.
+- **Leuchten-Gruppen schalten Schloss und Alarmanlage nie mit.** Eine
+  Gruppe, in der eines davon steckt, gab den Befehl vorher an alle
+  Mitglieder weiter - und mit ihr hätte sich die Anlage aus dem 3D-Haus
+  scharf stellen lassen. Das gilt hubweit, nicht nur hier
+  (`never_switched` in `integrations/group.py`): Die Gruppe lässt Schloss
+  und Anlage aus und schreibt eine Warnzeile ins Log; neu angelegte
+  Gruppen lehnen sie als Mitglied ab (`api/routes/lightgroups.py`).
 
 ## Was gesperrt bleibt
 
@@ -112,6 +168,26 @@ angemeldeten Benutzers. Zwei Dinge machen das verantwortbar:
   Hub selbst. Verweise nach aussen (Shop, Handbuch, GitHub) öffnen erst
   nach einer Rückfrage, am Wandpanel gar nicht.
 
+Die **Rückfrage** vor einem Verweis nach aussen ist ein benannter Dialog
+(die Frage als Name, die Adresse als Beschreibung): Er sperrt das Haus
+dahinter, hält die Tab-Taste im Dialog und gibt den Fokus beim Schliessen
+zurück. Führt der Verweis auf eine **Kaufseite** von mastershort.de (Shop,
+Supporter-Pass, Konto), steht zusätzlich: «Achtung: Was man dort kauft
+oder gratis holt, lässt sich in HomePilot nicht einspielen.» Die Pfade
+stehen in `SHOP_PFAD` in `bruecke.js`; Datenschutzerklärung, Handbuch und
+die Unterdomänen (`print.`, `neonplan3d.`) bekommen den Satz nicht. Wer
+NeonPlan auffrischt und einen neuen Kauf-Verweis findet, trägt seinen
+Pfad dort ein - sonst bleibt die Warnung aus.
+
+Eine **Tafel** über dem Haus («Pause», «Hub nicht erreichbar», «Anmeldung
+abgelaufen») sperrt das Haus darunter und nimmt den Fokus auf ihren Knopf;
+im Rahmen der App sperrt sie nur und zieht nie Fokus aus der App. Tafel
+und Rückfrage teilen sich einen Merker (`fokusMerken`, `fokusZurueck`):
+Die Brücke gibt den Fokus zurück, sobald das Letzte über dem Haus weg ist.
+Neue Schichten über dem Haus gehören in dieselbe Rechnung
+(`sperrenSetzen`). Mit Tastatur und Chromium gemessen, nicht mit einem
+Bildschirmleser auf iPhone oder iPad.
+
 Das Token steht nie in einer Adresse: Die Seite schickt es im Kopf der
 Anfrage und am WebSocket in der ersten Nachricht. Die App übergibt den
 Zugang hinter dem `#` - dieser Teil einer Adresse geht nicht an den
@@ -128,6 +204,10 @@ Server und steht in keinem Protokoll.
 | «Schlösser und die Alarmanlage schaltet das 3D-Haus nicht - das geht in der App.» | So gewollt, siehe oben. |
 | Das Bild bleibt leer, ein Hinweis nennt WebGL | Der Browser zeichnet kein 3D (sehr altes Gerät oder abgeschaltete Grafikbeschleunigung). |
 | Ein Knopf fragt «… führt zu neonplan.app, ausserhalb des Hauses. Öffnen?» | Ein Verweis zum Handbuch oder Shop von NeonPlan. Nichts wird geladen, bevor man zustimmt. |
+| «Das lässt sich von hier nicht schalten - es ist für dich nicht freigegeben, oder es ist nicht mehr da.» | Das Gerät gehört nicht zu den Zimmern der Person oder gibt es nicht mehr. Der Satz nennt es absichtlich nicht. |
+| «Antwortet noch nicht - der Hub versucht es weiter.» | Das Gerät schweigt. Der Befehl bleibt unterwegs, die übrigen Geräte im selben Aufruf laufen. |
+| «Die Ortung von Personen gibt es in HomePilot nicht.» | «Ortung einrichten» im Editor: Das braucht Home Assistant. |
+| Unter dem leeren Haus: «Noch nichts gezeichnet - das kann, wer Geräte einrichten darf (im Testmodus nicht).» | Wer kein Gerät bearbeiten darf oder im Probierkonto ist, sieht den Editor nicht. |
 
 ## Grenzen
 
@@ -136,6 +216,23 @@ Server und steht in keinem Protokoll.
   Modul (WebView) - das hiesse `runtimeVersion` hoch und ein
   TestFlight-Build. Bewusst nicht in dieser Runde.
 - **Ein Plan.** Mehrere Gebäude («Grundrisse») nimmt der Hub nicht an.
+- **Fenster schliessen oder neu laden.** Wer das Fenster schliesst oder
+  die Seite neu lädt, bevor die letzte Änderung gesendet ist (die
+  letzten 700 Millisekunden), verliert sie. Reiterwechsel, Benutzerwechsel,
+  Abmelden und ein Neustart des Hubs verlieren nichts mehr. Ist der Hub
+  beim Speichern nicht erreichbar, meldet die Oberfläche «Speichern
+  fehlgeschlagen» und legt einen Entwurf im Browser an.
+- **Gerichtete Kennung erst nach dem Neuladen.** Richtet der Hub beim
+  Speichern eine Kennung (etwa «Entwurf übernehmen» mit einem Gerät, das
+  inzwischen eine andere Art hat), stimmt der Plan beim Hub und auf der
+  Platte - das Fenster, das gespeichert hat, behält aber bis zum Neuladen
+  seine eigene Fassung: Die Brücke nimmt beim Speichern den eigenen Plan
+  als gelesen und sagt die eigene Revision nicht weiter. Beheben liesse
+  es sich nur mit einem Zusatzfeld in der Antwort des Hubs **und** einem
+  Abnehmer in der Brücke - ohne den zweiten wäre das Feld toter Code.
+- **Zeichen am Rand der Ablage.** Ein unlesbarer Wiederherstellungspunkt
+  oder Ordner steht als `punkt_unlesbar`, `verlauf_unlesbar` oder
+  `ordner_unlesbar` im Log; das Haus selbst läuft weiter.
 - **Braucht Home Assistant und fehlt deshalb:** Sprachsteuerung,
   Zeitreise und Verläufe, Ortung von Personen, Übernahme aus dem
   Energie-Dashboard, Dashboard-Karten.
@@ -153,12 +250,30 @@ Server und steht in keinem Protokoll.
 | Routen und WebSocket | `hub/homepilot/api/routes/haus3d.py` |
 | Seite und Brücke (von uns) | `hub/homepilot/haus3d/seite.html`, `bruecke.js`, `bruecke.css` |
 | NeonPlan 3D (fremd, unverändert) | `hub/homepilot/haus3d/neonplan/` - Herkunft und Auffrischen in `HERKUNFT.md` daneben |
-| App | `app/src/screens/Haus3dScreen.tsx` / `.web.tsx`, `app/src/lib/haus3d.ts` |
+| App | `app/src/screens/Haus3dScreen.tsx` / `.web.tsx`, `app/src/screens/dashboard/Haus3dBleibt.tsx` (der Rahmen, der nach dem ersten Besuch bleibt), `app/src/lib/haus3d.ts`, `app/src/lib/reiterordnung.ts` |
 
 Die Daten liegen im Ordner `haus3d` neben der Datendatei des Hubs:
 `plan-main.json`, `verlauf/` (höchstens 20 Wiederherstellungspunkte),
 `bilder/` und `kennungen.json`. Der Ordner reist in der Sicherung des
 Hubs mit. Grenzen: ein Bild höchstens 8 MiB, 200 Bilder, zusammen 64 MiB.
+
+Zwei Regeln schützen den Plan vor sich selbst:
+
+- **Lesefehler sind nicht «leer».** Eine Plandatei, die da ist und sich
+  nicht lesen lässt (Rechte, Platte), gilt nicht als «kein Plan»: Der
+  Dienst meldet «nicht geladen», und das Haus wird nicht überschrieben.
+  Früher hätte die nächste Speicherung den Plan ersetzt. Ist der *Inhalt*
+  kaputt (er besteht die Prüfung nicht), führt der Hub das Haus leer, die
+  Datei bleibt liegen (`plan_unlesbar` im Log), und erst ein neuer Plan
+  legt die alte beiseite: `plan-main.unlesbar.json`. Solange diese
+  Beiseite-Datei kein gültiges JSON ist, räumt der Hub keine Bilder weg
+  und schreibt bei jedem Start `beiseite_kein_json` - ansehen, richten
+  oder entfernen.
+- **Revisionen laufen nie zurück.** Neben dem Plan liegt eine leere Datei
+  `hoechststand-<n>` mit der höchsten Nummer, die je vergeben wurde. Wer
+  eine ältere Sicherung zurückspielt, bekommt trotzdem eine Nummer, die
+  jedes offene Tablet als neuer erkennt (`revision_nach_hoechststand`).
+  Der Plan selbst ist danach der zurückgespielte.
 
 ### Kennungen
 
@@ -169,6 +284,49 @@ der Art des Geräts: `<art>.<integration>_<name>`. Wer einem Gerät unter
 Punkt - der Dienst merkt das und zieht den Plan und seine
 Wiederherstellungspunkte nach. Ein umbenanntes Zimmer zieht beim nächsten
 Start des Hubs mit.
+
+### Wie der Hub Geräte übersetzt - und wo er abweicht
+
+Die Übersetzung (`core/haus3d.py`) ist an den Befehlen der Integrationen
+ausgerichtet. Einige Eigenheiten, die sonst überraschen:
+
+- **Storen von Overkiz** bleiben fahrbar, auch wenn das Gateway sie als
+  abwesend meldet; Stellung und Zustand kommen aus `_store`.
+- **Der Weisston reist mit dem Einschalten**: «Ein» mit Farbtemperatur geht
+  als ein Befehl (`turn_on` mit `color_temp`). Helligkeit und Weisston in
+  einem Aufruf an eine ausgeschaltete Hue-Lampe gehen weiterhin als zwei
+  Befehle.
+- **Personen** (Klasse `presence`) stehen auf «an», wenn sie «home» sind.
+- **Szenen:** Tragen zwei Szenen dieselbe Kennung, zählt die erste. Eine
+  Szene mit einem Schloss darin steht nicht zur Wahl.
+- **Hängt ein Gerät,** halten die übrigen nicht an: Auf ein schweigendes
+  Gerät warten die anderen im selben Aufruf nur zwei Sekunden, der ganze
+  Aufruf endet nach zwanzig. Die Antwort lautet «Antwortet noch nicht -
+  der Hub versucht es weiter.»; der Befehl bleibt unterwegs. Die Zahl der
+  Ziele je Aufruf ist begrenzt.
+
+### Wer an der Brücke oder an NeonPlan arbeitet
+
+- **Anfragen der Brücke an den Hub** laufen über `anfrage()`: Die Frist gilt
+  bis zum letzten Byte des Körpers. Nie `fetch()` auf eigene Faust - eine
+  stockende Antwort hinge sonst ewig.
+- **Ein zweiter Link mit `#zugang=`** in einem schon offenen Reiter wird wie
+  beim Start behandelt: Fragment sofort tilgen, Zugang nur im Reiter
+  merken, Seite neu laden (`fragmentNehmen`, `nachHashwechsel`). Ein
+  kaputter Link ändert nichts; im Rahmen der App gilt nie ein Link.
+- **Beim Speichern** entfernt die Brücke den Schlusspunkt des Fehlersatzes,
+  weil die Oberfläche ihn in ihren eigenen Satz setzt («Speichern
+  fehlgeschlagen: … Deine Änderungen …»). In der Brücke stehen keine
+  regulären Ausdrücke mit Rückschau - ältere Safari-Fassungen verwerfen
+  sonst die ganze Datei; ein Test hält das fest.
+- **Im Paket steht kein Verweis (Symlink):** `setuptools` folgt ihm beim
+  Packen, der Prüfsummen-Test nicht (`test_im_paket_steht_kein_verweis`).
+- **Neue Ortungsbefehle** in einer aufgefrischten NeonPlan-Fassung macht ein
+  Test sofort rot: Er liest die mitgelieferte Oberfläche und verlangt für
+  jeden gerufenen `neonplan3d/locate/…` eine feste Antwort oder Absage.
+- **Der Hinweis unter dem leeren Haus** nennt die Stelle im Editor so,
+  wie sie heisst («Vorlage (Grundriss-Bild)» im Fenster einer Etage, die
+  man vorher anlegt); ein Test hält die Beschriftung gegen das Bündel.
 
 ## Im Browser geprüft
 

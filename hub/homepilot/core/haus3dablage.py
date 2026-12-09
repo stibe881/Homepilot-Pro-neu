@@ -49,6 +49,7 @@ import os
 import re
 import tempfile
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -266,6 +267,37 @@ def _eintraege(ordner_: Path) -> list[Path]:
     except OSError as err:
         log.warning("haus3d ereignis=ordner_unlesbar ordner=%s fehler=%s", ordner_.name, err)
         return []
+
+
+def _dateien(ordner_: Path, name_passt: Callable[[str], bool] | None = None) -> list[Path]:
+    """Die Dateien in einem Ordner, deren Name passt - und nie ein Fehler.
+
+    Wie ``_eintraege`` für Aufräumen und Wegräumen, die beide Zugabe sind.
+    Auch die Frage «ist das eine Datei?» kann scheitern: Ein Ordner, der
+    sich auflisten, aber nicht durchsuchen lässt (Modus 0444, von root
+    angelegt), zeigt seine Namen, und jedes ``stat`` darauf endet in
+    ``EACCES``. ``is_file()`` reicht das als ``PermissionError`` weiter -
+    gemessen unter Python 3.12.3 (das Abbild) und unter 3.13.18; still «nein»
+    sagt es dort nicht. Ohne diesen Schutz bräche der Start ab, bevor er die
+    vorgemerkte Raumumbenennung vollzieht, und bei jedem Start von neuem.
+
+    Was sich nicht prüfen lässt, bleibt liegen. Gemeldet wird einmal je
+    Ordner: Der Fehler trifft meist alle Einträge, und hundert Zeilen im Log
+    sagten nichts, was eine nicht sagt.
+    """
+    gefunden: list[Path] = []
+    fehler: OSError | None = None
+    for eintrag in _eintraege(ordner_):
+        if name_passt is not None and not name_passt(eintrag.name):
+            continue
+        try:
+            if eintrag.is_file():
+                gefunden.append(eintrag)
+        except OSError as err:
+            fehler = fehler or err
+    if fehler is not None:
+        log.warning("haus3d ereignis=ordner_unlesbar ordner=%s fehler=%s", ordner_.name, fehler)
+    return gefunden
 
 
 def _punkt_aus(roh: Any, erwartet: str) -> tuple[Punkt, dict[str, Any]] | None:
@@ -633,9 +665,7 @@ class Ablage:
                     self._bildgroessen.pop(name, None)
                     weg += 1
             return weg
-        for datei in _eintraege(self.folder / _BILDER):
-            if not datei.is_file():
-                continue
+        for datei in _dateien(self.folder / _BILDER):
             ist_bild = datei.suffix == ".json" and haus3dplan.bild_id_gueltig(datei.stem)
             if ist_bild and datei.stem in behalten:
                 continue
@@ -670,8 +700,8 @@ class Ablage:
             return 0
         weg = 0
         for ordner_ in (self.folder, self.folder / _VERLAUF):
-            for datei in _eintraege(ordner_):
-                if _ist_zwischendatei(datei.name) and datei.is_file() and _still_weg(datei):
+            for datei in _dateien(ordner_, _ist_zwischendatei):
+                if _still_weg(datei):
                     weg += 1
         return weg
 

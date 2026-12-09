@@ -220,21 +220,60 @@ function zugangDerApp() {
   };
 }
 
-function zugangFinden() {
-  // (a) Aus dem Fragment - so übergibt die App das Token. Das Fragment geht
-  // nie an den Server; trotzdem wird es sofort aus der Adresszeile getilgt,
-  // bevor irgendetwas anderes geschieht: Der Verlauf des Browsers soll den
-  // Zugang nicht ein zweites Mal hergeben. Getilgt wird auch ein kaputtes -
-  // ein halbes Token ist immer noch eines.
+/**
+ * Der Zugang aus dem Fragment der Adresse - oder `null`, wenn keiner darin
+ * steht, er kaputt ist oder die Seite in einem Rahmen steckt. Das Fragment
+ * geht nie an den Server; trotzdem wird es sofort aus der Adresszeile
+ * getilgt, bevor irgendetwas anderes geschieht: Der Verlauf des Browsers
+ * soll den Zugang nicht ein zweites Mal hergeben. Getilgt wird auch ein
+ * kaputtes - ein halbes Token ist immer noch eines. Was gilt, merkt sich der
+ * Reiter.
+ *
+ * Es gibt genau diesen einen Weg, auf dem ein Zugang aus einer Adresse
+ * übernommen wird: Beim Start nimmt ihn `zugangFinden`, bei einem Link, der
+ * später in den offenen Reiter kommt, `nachHashwechsel`.
+ */
+function fragmentNehmen() {
   const fragment = location.hash;
-  const mitMarke = fragment.includes(`${MARKE}=`);
-  if (mitMarke) {
-    try {
-      history.replaceState(null, '', location.pathname + location.search);
-    } catch {
-      // In einem eingeschränkten Rahmen verboten - dann bleibt es stehen.
-    }
+  if (!fragment.includes(`${MARKE}=`)) return null;
+  try {
+    history.replaceState(null, '', location.pathname + location.search);
+  } catch {
+    // In einem eingeschränkten Rahmen verboten - dann bleibt es stehen.
   }
+  // Im Rahmen führt die App, und ihr Fragment gilt nie (sie gibt dem Rahmen
+  // keines mit) - getilgt ist es trotzdem.
+  if (IM_RAHMEN) return null;
+  const ausLink = zugangAusFragment(fragment);
+  if (!ausLink) return null;
+  try {
+    sessionStorage.setItem(MERKER, JSON.stringify({ token: ausLink.token }));
+  } catch {
+    // Ohne Speicher gilt der Zugang bis zum Neuladen.
+  }
+  return ausLink;
+}
+
+/**
+ * Ein Link mit Zugang, der NACH dem Start im offenen Reiter ankommt (in die
+ * Adresszeile eingefügt, aus dem Verlauf geholt): Ändert sich nur das
+ * Fragment, lädt der Browser nicht neu. Ohne diesen Zuhörer stünde das Token
+ * offen in der Adresszeile und im Verlauf, und das Haus liefe als die vorige
+ * Person weiter - auch eine Tafel «Anmeldung abgelaufen» bliebe stehen,
+ * obwohl man genau das getan hat, was sie verlangt.
+ *
+ * Also wie beim Start: tilgen, im Reiter merken - und neu laden, denn das
+ * Haus samt Entwürfen und Abonnements gehört der vorigen Person. Nur wenn
+ * wirklich ein gültiger Zugang im Link stand: Ein kaputtes Fragment oder
+ * ein Sprung der Oberfläche (ohne Marke) lässt alles, wie es ist.
+ */
+function nachHashwechsel() {
+  if (fragmentNehmen()) location.reload();
+}
+
+function zugangFinden() {
+  // (a) Aus dem Fragment - so übergibt die App das Token.
+  const ausLink = fragmentNehmen();
   // Im Rahmen führt die App, und nur ihre Anmeldung gilt - weder ein
   // Fragment (die App gibt dem Rahmen keines mit) noch ein im Reiter
   // gemerkter Zugang. Rahmen und App teilen sich bei gleicher Herkunft den
@@ -243,17 +282,7 @@ function zugangFinden() {
   // alten Zugang - auch nachdem sich in der App jemand anderes angemeldet
   // hat. Das Haus liefe als die vorige Person weiter, mit ihren Rechten.
   if (IM_RAHMEN) return zugangDerApp() ?? { token: '', quelle: 'offen', panel: false };
-  if (mitMarke) {
-    const ausLink = zugangAusFragment(fragment);
-    if (ausLink) {
-      try {
-        sessionStorage.setItem(MERKER, JSON.stringify({ token: ausLink.token }));
-      } catch {
-        // Ohne Speicher gilt der Zugang bis zum Neuladen.
-      }
-      return { token: ausLink.token, quelle: 'link', panel: false };
-    }
-  }
+  if (ausLink) return { token: ausLink.token, quelle: 'link', panel: false };
   // (b) Im selben Reiter schon einmal aus dem Fragment übernommen.
   const gemerkt = ausSpeicher(sessionStorage, MERKER);
   if (gemerkt && typeof gemerkt.token === 'string' && gemerkt.token) {
@@ -285,16 +314,126 @@ function knopf(text, tun, haupt = false) {
   return element;
 }
 
-/** Die Tafel verdeckt das Haus ganz: Laden, abgemeldet, kein Zutritt. */
+/**
+ * Was gerade über dem Haus liegt: `tafel` und `frage` (die Rückfrage vor
+ * einem Verweis). Beide führen EINE Rechnung: Geht die Rückfrage zu, während
+ * die Tafel steht, darf das Haus darunter nicht frei werden.
+ */
+const sperren = new Set();
+
+/**
+ * Meldet an, dass etwas über dem Haus liegt (`an`) oder nicht mehr, und
+ * sperrt danach, was darunter liegt: das Haus und die Meldungen; unter der
+ * Rückfrage auch die Tafel.
+ *
+ * Nur für Auge und Zeiger zu decken genügt nicht - die Tafel und die
+ * Rückfrage liegen zwar obenauf, aber hinter dem Haus in der Reihenfolge der
+ * Tab-Taste: Der Fokus blieb auf einem Knopf, den niemand mehr sah, Enter
+ * bediente das verdeckte Haus, und ein Vorleser las es weiter vor. `inert`
+ * nimmt das Verdeckte aus Tab-Reihenfolge und Zugänglichkeitsbaum.
+ */
+function sperrenSetzen(wer, an) {
+  if (an) sperren.add(wer);
+  else sperren.delete(wer);
+  const verdeckt = sperren.size > 0;
+  document.getElementById('haus').inert = verdeckt;
+  document.getElementById('meldungen').inert = verdeckt;
+  document.getElementById('tafel').inert = sperren.has('frage');
+}
+
+/** Das Element mit dem Fokus - auch tief in den Schatten-Wurzeln der Oberfläche. */
+function fokusElement() {
+  let element = document.activeElement;
+  while (element && element.shadowRoot && element.shadowRoot.activeElement) {
+    element = element.shadowRoot.activeElement;
+  }
+  return element;
+}
+
+/**
+ * Den Fokus setzen - aber nur, wo dieses Dokument ihn überhaupt hat. Im
+ * Rahmen der App ist das nur der Fall, solange jemand im Haus bedient; liegt
+ * der Fokus bei der App, zöge ein Aufruf von hier die Tastatur aus ihr
+ * heraus.
+ */
+function fokusSetzen(element) {
+  if (document.hasFocus()) element.focus();
+}
+
+// Wohin der Fokus zurückgeht, wenn das Letzte, was über dem Haus lag (Tafel
+// oder Rückfrage), wieder weg ist: dorthin, wo er war, BEVOR das Erste
+// aufging. Beide teilen sich diesen einen Merker, wie sie sich `sperren`
+// teilen - sonst fände der Fokus nach einer Tafel unter einer Rückfrage (oder
+// umgekehrt) nie mehr ins Haus.
+let fokusVorher = null;
+
+/**
+ * Merkt sich, wo der Fokus liegt - aber nur für das Erste, was über das Haus
+ * kommt. Liegt schon etwas darüber, steht der Fokus längst woanders (auf dem
+ * Knopf der Tafel, in der Rückfrage), und das Haus hat ihn beim Sperren
+ * verloren. Also VOR `sperrenSetzen` aufrufen.
+ */
+function fokusMerken() {
+  if (sperren.size === 0) fokusVorher = fokusElement();
+}
+
+/**
+ * Alles, was über dem Haus lag, ist weg: der Fokus geht dorthin zurück, wo er
+ * vorher war. Sonst fiele er auf <body>, und die nächste Tab-Taste finge im
+ * Editor wieder ganz oben an - der Browser nimmt dem Haus den Fokus, sobald es
+ * gesperrt wird. Erst nach dem Freigeben aufrufen: Ein gesperrtes Element
+ * nimmt keinen. Hat ein neuer Stand das Element inzwischen ersetzt, hängt es
+ * nicht mehr am Dokument - dann fängt die Tab-Taste eben oben an.
+ */
+function fokusZurueck() {
+  const zurueck = fokusVorher;
+  fokusVorher = null;
+  if (zurueck && zurueck.isConnected && zurueck !== document.body) fokusSetzen(zurueck);
+}
+
+/**
+ * Der Fokus auf die Tafel: auf ihren ersten Knopf, und hat sie keinen, auf
+ * sich selbst. Der erste Knopf wird im Dokument gelesen und nicht
+ * mitgegeben, weil auch das Schliessen einer Rückfrage ihn braucht, und dann
+ * hat niemand die Knöpfe zur Hand.
+ */
+function tafelFokus() {
+  const tafel = document.getElementById('tafel');
+  const erster = document.getElementById('tafel-knoepfe').firstElementChild;
+  // Ohne diese Angabe nähme ein <div> keinen Fokus.
+  if (!erster) tafel.setAttribute('tabindex', '-1');
+  fokusSetzen(erster ?? tafel);
+}
+
+/**
+ * Die Tafel verdeckt das Haus ganz: Laden, abgemeldet, kein Zutritt.
+ *
+ * Steht das Haus schon, sperrt sie es (`sperrenSetzen`) und nimmt den Fokus
+ * (`tafelFokus`). Ersetzt ein neuer Versuch den Knopf («Jetzt versuchen»),
+ * liegt der Fokus danach auf dem neuen und nicht auf <body>. Über einer
+ * Rückfrage bleibt er bei dieser - und geht an die Tafel, sobald sie zugeht.
+ */
 function tafelZeigen(titel, text, knoepfe = []) {
+  const tafel = document.getElementById('tafel');
+  // Zuerst: Das Sperren nimmt dem Haus den Fokus.
+  fokusMerken();
   document.getElementById('tafel-titel').textContent = titel;
   document.getElementById('tafel-text').textContent = text;
   document.getElementById('tafel-knoepfe').replaceChildren(...knoepfe);
-  document.getElementById('tafel').hidden = false;
+  tafel.hidden = false;
+  sperrenSetzen('tafel', true);
+  if (sperren.has('frage')) return;
+  tafelFokus();
 }
 
 function tafelWeg() {
   document.getElementById('tafel').hidden = true;
+  sperrenSetzen('tafel', false);
+  // Liegt noch eine Rückfrage darüber, hat sie den Fokus; er geht beim
+  // Schliessen zurück. Und jeder neue Stand ruft das hier auch auf, wenn gar
+  // keine Tafel stand: Dann ist der Merker leer (`fokusZurueck` leert ihn),
+  // und der Fokus bleibt, wo er ist.
+  if (sperren.size === 0) fokusZurueck();
 }
 
 /** Der Knopf zurück zur App - im Rahmen gibt es ihn nicht, dort führt die App. */
@@ -365,12 +504,26 @@ function kopf(mitInhalt = false) {
   return zeilen;
 }
 
-/** Eine Anfrage an den Hub, mit Frist. Wirft bei Netzfehler und Fristablauf. */
-async function anfrage(adresse, { inhalt, frist }) {
+/**
+ * Eine Anfrage an den Hub, mit Frist. Wirft bei Netzfehler und Fristablauf.
+ *
+ * Die Frist gilt bis zum letzten Byte: Der Körper wird hier gelesen, nicht
+ * erst vom Aufrufer. `fetch` löst schon auf, wenn die Kopfzeilen da sind - ein
+ * Wecker, der dort endete, liesse eine Antwort hängen, die nach den
+ * Kopfzeilen stockt (halboffene Verbindung am Rand der WLAN-Reichweite). Dann
+ * gäbe es für immer keinen neuen Versuch, `callWS` bliebe offen und
+ * `callService` ohne Meldung.
+ *
+ * Zurück kommt, was die Aufrufer brauchen: `status`, `headers` und den
+ * schon gelesenen Körper über `json()` (oder `blob()`, mit `alsBlob`). Ein
+ * Körper, der bloss kein JSON ist (ein Proxy antwortet mit HTML), lässt
+ * `json()` werfen - wie vorher, und erst dort, wo er gebraucht wird.
+ */
+async function anfrage(adresse, { inhalt, frist, alsBlob = false }) {
   const abbruch = new AbortController();
   const uhr = setTimeout(() => abbruch.abort(), frist);
   try {
-    return await fetch(adresse, {
+    const antwort = await fetch(adresse, {
       method: inhalt === undefined ? 'GET' : 'POST',
       headers: kopf(inhalt !== undefined),
       body: inhalt === undefined ? undefined : JSON.stringify(inhalt),
@@ -379,6 +532,19 @@ async function anfrage(adresse, { inhalt, frist }) {
       referrerPolicy: 'no-referrer',
       signal: abbruch.signal,
     });
+    let gelesen;
+    try {
+      gelesen = { wert: alsBlob ? await antwort.blob() : await antwort.json() };
+    } catch (fehler) {
+      // Hat die Frist abgebrochen, ist das ein Netzfehler wie jeder andere.
+      if (abbruch.signal.aborted) throw fehler;
+      gelesen = { fehler };
+    }
+    const lesen = async () => {
+      if ('fehler' in gelesen) throw gelesen.fehler;
+      return gelesen.wert;
+    };
+    return { status: antwort.status, headers: antwort.headers, json: lesen, blob: lesen };
   } finally {
     clearTimeout(uhr);
   }
@@ -1057,9 +1223,45 @@ async function ruf(nachricht) {
   return koerper.result ?? null;
 }
 
+/**
+ * Der Satz ohne seinen Punkt am Ende (rein, testbar). Ein Auslassungszeichen
+ * («…», «...») bleibt, wie es ist. Bewusst ohne «Rückschau» in einem
+ * regulären Ausdruck: Ältere Safari-Fassungen auf dem iPad lesen sie nicht,
+ * und ein Ausdruck, den der Leser nicht versteht, bricht nicht diese Stelle,
+ * sondern die ganze Brücke ab (ein Test hält das fest).
+ */
+function ohneSchlusspunkt(satz) {
+  const roh = String(satz);
+  const ende = roh.trimEnd();
+  if (!ende.endsWith('.') || ende.endsWith('..')) return roh;
+  return ende.slice(0, -1) || roh;
+}
+
+/**
+ * Der Fehler eines gescheiterten Speicherns, wie die Oberfläche ihn in IHREN
+ * Satz setzt (rein, testbar): «Speichern fehlgeschlagen: {error}. Deine
+ * Änderungen bleiben in diesem Browser erhalten.» - der Punkt nach dem
+ * Fehler ist ihrer. Alle unsere Sätze enden mit einem, und im Band stünden
+ * zwei. Der Code bleibt, wie er ist. `stale_plan` zeigt die Oberfläche gar
+ * nicht (sie lädt den neueren Plan und hebt die eigene Änderung als Entwurf
+ * auf); er behält seinen Satz.
+ */
+function speicherFehler(fehler) {
+  if (!fehler || typeof fehler !== 'object' || typeof fehler.message !== 'string') return fehler;
+  if (fehler.code === 'stale_plan') return fehler;
+  return { ...fehler, message: ohneSchlusspunkt(fehler.message) };
+}
+
 async function callWS(nachricht) {
   const art = nachricht && typeof nachricht === 'object' ? nachricht.type : '';
-  const ergebnis = await ruf(nachricht);
+  let ergebnis;
+  try {
+    ergebnis = await ruf(nachricht);
+  } catch (fehler) {
+    // Nur hier setzt die Oberfläche den Fehler in einen eigenen Satz; bei
+    // allen anderen Befehlen (und bei subscribeMessage) bleibt der Punkt.
+    throw art === 'neonplan3d/building/save' ? speicherFehler(fehler) : fehler;
+  }
   if (art === 'neonplan3d/packs/list') {
     // Regel 4: Bezahltes hängt in der Oberfläche allein an den Paketen
     // dieser Liste. Was der Hub auch schickt - hier kommt keines durch.
@@ -1518,16 +1720,90 @@ function fremdesZiel(adresse, herkunft) {
   return ziel.origin === new URL(herkunft).origin ? null : ziel;
 }
 
-function frageZu() {
+// Die beiden Knöpfe der Rückfrage, zwischen denen die Tab-Taste kreist.
+let frageKnoepfe = [];
+
+/** Die Rückfrage abräumen, ohne etwas freizugeben - für den Fall, dass gleich eine neue kommt. */
+function frageWeg() {
   document.getElementById('frage')?.remove();
   window.removeEventListener('keydown', frageTaste, true);
 }
 
+/**
+ * Die Rückfrage schliessen: Das Haus wird frei (steht die Tafel noch
+ * darüber, bleibt es gesperrt), und der Fokus geht dorthin zurück, wo er vor
+ * der Rückfrage war. Sonst fiele er auf <body>, und die nächste Tab-Taste
+ * finge im Editor wieder ganz oben an.
+ *
+ * Steht die Tafel noch, gehört der Fokus ihr: Das Element im Haus ist unter
+ * ihr gesperrt und nähme ihn nicht - er läge auf <body>, und wer mit der
+ * Tastatur arbeitet, hörte den Titel der Tafel nie.
+ */
+function frageZu() {
+  const war = document.getElementById('frage');
+  frageWeg();
+  sperrenSetzen('frage', false);
+  if (!war) return;
+  if (sperren.size === 0) fokusZurueck();
+  else if (sperren.has('tafel')) tafelFokus();
+}
+
 function frageTaste(ereignis) {
-  if (ereignis.key !== 'Escape') return;
-  // Die Oberfläche hört selbst auf Escape und ginge eine Ebene zurück.
-  ereignis.stopPropagation();
-  frageZu();
+  if (ereignis.key === 'Escape') {
+    // Die Oberfläche hört selbst auf Escape und ginge eine Ebene zurück.
+    ereignis.stopPropagation();
+    frageZu();
+    return;
+  }
+  if (ereignis.key !== 'Tab') return;
+  // Tab bleibt in der Rückfrage: Am letzten Knopf geht es zum ersten, am
+  // ersten mit Umschalt zum letzten - und wer ausserhalb steht (ein Tipp auf
+  // den Schleier hat den Fokus mitgenommen), kommt hinein. Ohne das liefe
+  // der Fokus in Browsern ohne `inert` ins verdeckte Haus.
+  const frage = document.getElementById('frage');
+  if (!frage || frageKnoepfe.length < 2) return;
+  const [erster, letzter] = frageKnoepfe;
+  const aktiv = document.activeElement;
+  const amRand = ereignis.shiftKey ? aktiv === erster : aktiv === letzter;
+  if (frage.contains(aktiv) && !amRand) return;
+  ereignis.preventDefault();
+  (ereignis.shiftKey ? letzter : erster).focus();
+}
+
+// Der Shop und das Konto von NeonPlan: Was dort gekauft oder gratis geholt
+// wird, sind Erweiterungen - und die lassen sich in HomePilot nicht
+// einspielen (der Hub sagt es erst nach dem Kauf: «Erweiterungen aus dem
+// Shop gibt es in HomePilot nicht.»). Nur dieser Host, nicht seine
+// Unterdomänen: Unter print.mastershort.de lädt man eine Datei hoch, unter
+// neonplan3d.mastershort.de wandelt man einen fremden Plan um - das geht hier
+// durchaus, und der Satz stimmte dort nicht.
+//
+// Und auch auf dem Host nicht jede Seite: Die Datenschutzerklärung liegt auf
+// demselben Host (sie hängt in der Oberfläche unter «Hilf mit»), und dort
+// wird nichts verkauft. Eine Warnung, die nicht stimmt, stumpft die ab, die
+// stimmt. Also nur die Wurzeln, auf denen gekauft wird: der Shop (dazu die
+// Seite zum Supporter-Pass, sie liegt darunter), die englische Fassung davon
+// und das Konto.
+const SHOP_HOST = 'mastershort.de';
+const SHOP_PFAD = /^\/(en\/)?(neonplan3d|my-account)(\/|$)/;
+const SATZ_SHOP = 'Achtung: Was man dort kauft oder gratis holt, lässt sich in HomePilot nicht einspielen.';
+
+/**
+ * Der zweite Satz der Rückfrage für Verweise zum Shop - sonst `null` (rein,
+ * testbar). Die Bezahl-Fenster der Oberfläche («🔒 Zeitreise», «Durch die
+ * Kamera schauen», der Reiter «Erweiterungen») führen alle dorthin und
+ * versprechen, dass sich das Gekaufte danach hier installieren lässt. Wer
+ * erst nach dem Kauf erfährt, dass es nicht geht, hat Geld für etwas
+ * ausgegeben, das hier nie läuft.
+ */
+function shopZusatz(ziel) {
+  const host = String((ziel && ziel.hostname) ?? '').toLowerCase();
+  if (host !== SHOP_HOST && host !== `www.${SHOP_HOST}`) return null;
+  // Schreibweise und doppelte Schrägstriche sollen die Warnung nicht
+  // umgehen: Eine Adresse, die bloss anders geschrieben ist, bleibt der Shop.
+  // Im Zweifel wird gewarnt - das kostet weniger als ein Kauf, der hier nie läuft.
+  const pfad = String((ziel && ziel.pathname) ?? '').toLowerCase().replace(/\/{2,}/g, '/');
+  return SHOP_PFAD.test(pfad) ? SATZ_SHOP : null;
 }
 
 /**
@@ -1536,24 +1812,47 @@ function frageTaste(ereignis) {
  * Content-Security-Policy hält nur Abrufe zurück, keine Verweise. Am
  * Wandpanel öffnet gar nichts: Dort führte ein Tipp aus der Vollbild-
  * Fassung hinaus, und niemand holte das Tablet zurück.
+ *
+ * Die Rückfrage trägt ihre Frage als Namen (ein Vorleser sagt sonst nur
+ * «Dialog, Abbrechen»), sperrt das Haus dahinter und gibt den Fokus beim
+ * Schliessen zurück.
  */
 function nachFragen(ziel) {
   if (zugang.panel) {
     melden('Verweise nach aussen öffnet das Wandpanel nicht.');
     return;
   }
-  frageZu();
+  // Wohin der Fokus zurückgeht: dorthin, wo er war, BEVOR die erste Rückfrage
+  // (oder die Tafel) aufging. Liegt schon eine darüber, hat sie sich das
+  // gemerkt - jetzt hätte ihr Knopf den Fokus.
+  fokusMerken();
+  frageWeg();
   const frage = document.createElement('div');
   frage.id = 'frage';
   frage.setAttribute('role', 'dialog');
   frage.setAttribute('aria-modal', 'true');
+  frage.setAttribute('aria-labelledby', 'frage-satz');
   const kasten = document.createElement('div');
   kasten.className = 'frage-kasten';
   const satz = document.createElement('p');
+  satz.id = 'frage-satz';
   satz.textContent = `Dieser Verweis führt zu ${ziel.host}, ausserhalb des Hauses. Öffnen?`;
   const wohin = document.createElement('p');
+  wohin.id = 'frage-ziel';
   wohin.className = 'ziel';
   wohin.textContent = ziel.href;
+  const beschreibung = ['frage-ziel'];
+  const absaetze = [satz, wohin];
+  const zusatz = shopZusatz(ziel);
+  if (zusatz) {
+    const warnung = document.createElement('p');
+    warnung.id = 'frage-warnung';
+    warnung.className = 'warnung';
+    warnung.textContent = zusatz;
+    absaetze.splice(1, 0, warnung);
+    beschreibung.unshift('frage-warnung');
+  }
+  frage.setAttribute('aria-describedby', beschreibung.join(' '));
   const knoepfe = document.createElement('div');
   knoepfe.className = 'knoepfe';
   const nein = knopf('Abbrechen', frageZu);
@@ -1568,14 +1867,16 @@ function nachFragen(ziel) {
     true,
   );
   knoepfe.append(nein, ja);
-  kasten.append(satz, wohin, knoepfe);
+  frageKnoepfe = [nein, ja];
+  kasten.append(...absaetze, knoepfe);
   frage.append(kasten);
   frage.addEventListener('click', (ereignis) => {
     if (ereignis.target === frage) frageZu();
   });
   document.body.append(frage);
+  sperrenSetzen('frage', true);
   window.addEventListener('keydown', frageTaste, true);
-  nein.focus();
+  fokusSetzen(nein);
 }
 
 /** In der Einfangphase am Dokument: vor allem, was die Oberfläche selbst mit dem Klick tut. */
@@ -1706,7 +2007,7 @@ async function grundrissHolen() {
     const stand = karteAus(await auskunft.json());
     // `bild` ist die Adresse des Bilds - oder null, wenn keines hinterlegt ist.
     if (typeof stand.bild !== 'string' || !stand.bild) return;
-    const antwort = await anfrage(GRUNDRISS_BILD, { frist: WARTEN_STAND });
+    const antwort = await anfrage(GRUNDRISS_BILD, { frist: WARTEN_STAND, alsBlob: true });
     if (antwort.status !== 200) return;
     const bild = await antwort.blob();
     if (bild.size > 0 && bild.type.startsWith('image/')) grundriss = bild;
@@ -1733,7 +2034,9 @@ function planHinweis() {
     dauerMeldung('plan', null);
   };
   if (!kern.user.is_admin) {
-    dauerMeldung('plan', 'Noch nichts gezeichnet - das kann, wer Geräte einrichten darf.', { zu });
+    // Auch das Probierkonto landet hier: Es hat das Recht, aber der Hub lässt
+    // es nichts speichern - und das Wort «Testmodus» kennt es aus der App.
+    dauerMeldung('plan', 'Noch nichts gezeichnet - das kann, wer Geräte einrichten darf (im Testmodus nicht).', { zu });
     return;
   }
   if (grundriss === null) {
@@ -1744,7 +2047,11 @@ function planHinweis() {
     dauerMeldung('plan', null);
     return;
   }
-  dauerMeldung('plan', 'Zum Nachzeichnen: im Editor als Hintergrundbild wählen.', {
+  // Die Stelle heisst im Editor «Vorlage (Grundriss-Bild)», liegt im Fenster
+  // der Etage und erscheint erst, wenn eine angelegt ist; ein «Hintergrundbild»
+  // gibt es dort nicht (die Einstellung «Hintergrund» ist das Bild hinter dem
+  // Haus). Ein Test hält die Beschriftung gegen das mitgelieferte Bündel.
+  dauerMeldung('plan', 'Zum Nachzeichnen: Bild herunterladen, im Editor eine Etage anlegen und es dort unter «Vorlage (Grundriss-Bild)» wählen.', {
     aktion: { text: '2D-Grundriss als Vorlage herunterladen', tun: grundrissSpeichern },
     zu,
   });
@@ -1933,6 +2240,8 @@ function start() {
     melden(ereignis.detail && ereignis.detail.message, 'fehler');
   });
   window.addEventListener('location-changed', ortGewechselt);
+  // Ein Link mit Zugang, der in den schon offenen Reiter kommt.
+  window.addEventListener('hashchange', nachHashwechsel);
 
   document.addEventListener('click', verweisFangen, true);
   document.addEventListener('auxclick', verweisFangen, true);

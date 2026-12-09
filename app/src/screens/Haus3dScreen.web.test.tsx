@@ -161,3 +161,135 @@ describe('der Rahmen um das 3D-Haus (Punkt 782)', () => {
     expect(texte(baum)).toContain('3D-Haus öffnen');
   });
 });
+
+describe('die Adresse des Rahmens (Punkt 782)', () => {
+  it('lädt das Haus unter dem Pfad der Hub-Adresse, nicht an der Wurzel', async () => {
+    // Der Hub hinter einem Umlenker unter /hub, dieselbe Herkunft wie die
+    // Web-Fassung: Die Karte hätte /hub/haus3d/ geöffnet, der Rahmen lud
+    // /haus3d/ - und dort steht der Hub nicht.
+    const baum = await zeigen('connected', { url: `${HUB}/hub`, token: 't-stefan' } as HubSettings);
+    const [einer] = rahmen(baum);
+    expect(einer.props.src).toBe('/hub/haus3d/');
+    expect(String(einer.props.src)).not.toContain('t-stefan');
+  });
+
+  it('lädt ohne Pfad in der Hub-Adresse wie bisher die Wurzel', async () => {
+    const baum = await zeigen('connected', { url: `${HUB}/`, token: 't-stefan' } as HubSettings);
+    expect(rahmen(baum)[0].props.src).toBe('/haus3d/');
+  });
+});
+
+describe('der Rahmen beim Verlassen des Reiters (Punkt 782)', () => {
+  // Ein Rahmen, dessen Dokument man belauschen kann: Die Oberfläche darin
+  // hält den Fokus ein paar Schattenbäume tief in einem Feld.
+  function rahmenMitFeld(fokus: 'feld' | 'rumpf' | 'nichts') {
+    const feld = { blur: jest.fn() };
+    const rumpf = { blur: jest.fn() };
+    const dokument = {
+      body: rumpf,
+      documentElement: {},
+      activeElement:
+        fokus === 'feld'
+          ? { shadowRoot: { activeElement: { shadowRoot: { activeElement: feld } } } }
+          : fokus === 'rumpf'
+            ? rumpf
+            : null,
+    };
+    return { feld, rumpf, attrappe: { contentDocument: dokument, contentWindow: null } };
+  }
+
+  async function mitRahmen(attrappe: object, aktiv: boolean) {
+    let baum!: ReactTestRenderer;
+    await act(async () => {
+      baum = create(<Haus3dScreen settings={settings} verbindung="connected" aktiv={aktiv} />, {
+        createNodeMock: (element) => (element.type === 'iframe' ? attrappe : null),
+      });
+    });
+    return baum;
+  }
+
+  async function aktivSetzen(baum: ReactTestRenderer, aktiv: boolean) {
+    await act(async () => {
+      baum.update(<Haus3dScreen settings={settings} verbindung="connected" aktiv={aktiv} />);
+    });
+  }
+
+  it('bleibt derselbe Rahmen: Wer den Reiter verlässt und zurückkommt, lädt nichts neu', async () => {
+    // Die Oberfläche speichert eine Änderung erst 700 ms später. Hinge die
+    // App den Rahmen beim Verlassen aus, wäre das Dokument samt der
+    // letzten Änderung weg.
+    const { attrappe } = rahmenMitFeld('nichts');
+    const baum = await mitRahmen(attrappe, true);
+    const vorher = rahmen(baum)[0];
+    await aktivSetzen(baum, false);
+    expect(rahmen(baum)).toHaveLength(1);
+    expect(rahmen(baum)[0]).toBe(vorher);
+    await aktivSetzen(baum, true);
+    expect(rahmen(baum)[0]).toBe(vorher);
+  });
+
+  it('gibt beim Verlassen das Feld frei, in dem noch der Cursor steht - durch die Schattenbäume hindurch', async () => {
+    const { feld, attrappe } = rahmenMitFeld('feld');
+    const baum = await mitRahmen(attrappe, true);
+    expect(feld.blur).not.toHaveBeenCalled();
+    await aktivSetzen(baum, false);
+    expect(feld.blur).toHaveBeenCalledTimes(1);
+  });
+
+  it('tut beim Zurückkommen nichts mit dem Feld - und beim Verlassen nur einmal', async () => {
+    const { feld, attrappe } = rahmenMitFeld('feld');
+    const baum = await mitRahmen(attrappe, true);
+    await aktivSetzen(baum, false);
+    await aktivSetzen(baum, false);
+    await aktivSetzen(baum, true);
+    expect(feld.blur).toHaveBeenCalledTimes(1);
+    await aktivSetzen(baum, false);
+    expect(feld.blur).toHaveBeenCalledTimes(2);
+  });
+
+  it('lässt den Rumpf in Ruhe, wenn dort der Fokus liegt - es gibt nichts zu verlassen', async () => {
+    const { rumpf, attrappe } = rahmenMitFeld('rumpf');
+    const baum = await mitRahmen(attrappe, true);
+    await aktivSetzen(baum, false);
+    expect(rumpf.blur).not.toHaveBeenCalled();
+  });
+
+  it('übersteht einen Rahmen, in dessen Dokument man nicht hineinsieht', async () => {
+    // Fremde Herkunft: Schon das Lesen des Dokuments wirft.
+    const fremd = {
+      get contentDocument(): never {
+        throw new Error('SecurityError');
+      },
+    };
+    const baum = await mitRahmen(fremd, true);
+    await expect(aktivSetzen(baum, false)).resolves.toBeUndefined();
+    expect(rahmen(baum)).toHaveLength(1);
+  });
+
+  it('kommt auch verborgen nicht zurück, wenn das Gerät abgemeldet wird', async () => {
+    // Der Rahmen bleibt stehen - aber nicht über das Abmelden hinaus.
+    const { attrappe } = rahmenMitFeld('nichts');
+    const baum = await mitRahmen(attrappe, true);
+    await aktivSetzen(baum, false);
+    await act(async () => {
+      baum.update(<Haus3dScreen settings={settings} verbindung="signed_out" aktiv={false} />);
+    });
+    expect(rahmen(baum)).toHaveLength(0);
+  });
+
+  it('wechselt mit dem Zugang, auch verborgen: Ein neuer Benutzer bekommt einen neuen Rahmen', async () => {
+    const { attrappe } = rahmenMitFeld('nichts');
+    const baum = await mitRahmen(attrappe, true);
+    await aktivSetzen(baum, false);
+    const vorher = rahmen(baum)[0];
+    const lina = { url: HUB, token: 't-lina' } as HubSettings;
+    await act(async () => {
+      baum.update(<Haus3dScreen settings={lina} verbindung="connected" aktiv={false} />);
+    });
+    // Ein anderer Knoten: Das alte Dokument mit dem Zugang der Person davor
+    // ist weg (und dass der neue erst nach der Antwort des Hubs steht, hält
+    // der Test weiter oben fest).
+    expect(rahmen(baum)).toHaveLength(1);
+    expect(rahmen(baum)[0]).not.toBe(vorher);
+  });
+});

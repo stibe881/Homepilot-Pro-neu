@@ -1471,6 +1471,966 @@ def test_jede_anfrage_geht_an_die_eigene_herkunft_und_traegt_das_token_im_kopf(b
     assert anfragen["ohne_token"] == ["Content-Type"]
 
 
+# ── Bedienung, Frist und Zugang: die Brücke mit nachgestellter Tastatur und Uhr ──
+#
+# Die erste Probe stellt eine Seite nach, die nur mitschreibt. Was hier folgt,
+# braucht mehr: wo der Fokus steht, was gesperrt ist (``inert``), welche Wecker
+# gestellt sind und was ein Wechsel des Fragments auslöst. Also eine zweite
+# Probe mit einer Seite, die das weiss - und einer Uhr, die nur läuft, wenn
+# die Probe sie auslöst. Ein Name, den die Brücke (noch) nicht hat, ist dort
+# ``undefined`` und lässt nur den Fall scheitern, der ihn braucht.
+#
+# Den Weg der Tab-Taste durch die echte Oberfläche misst nur ein Browser
+# (scripts/probe.mjs); hier steht, was die Brücke dafür tut.
+
+BEDIENUNGS_PROBE = r"""
+const fs = require('fs');
+const quelle = fs.readFileSync(process.argv[2], 'utf8');
+const schnitt = quelle.lastIndexOf('\nstart();');
+if (schnitt < 0) throw new Error('Der Anlauf «start();» fehlt am Ende der Brücke');
+
+const HIER = 'http://hub.test:8080';
+const BASIS = HIER + '/haus3d/';
+
+// ── eine frische, nachgestellte Seite ──
+// Anders als die erste Probe weiss sie, wo der Fokus steht, was gesperrt ist
+// (inert), welche Wecker gestellt sind und was ein Fragment-Wechsel auslöst.
+function seite({ imRahmen = false, hash = '' } = {}) {
+  const gewesen = { fokus: [], versucht: 0, neuGeladen: 0, getilgt: [] };
+  const zustand = { hatFokus: true };
+  const wecker = [];
+  const hoerer = {};
+  const dok = {};
+  let hub = () => null;
+  const enthaelt = (wurzel, k) => {
+    for (let x = k; x; x = x.eltern) if (x === wurzel) return true;
+    return false;
+  };
+  const gesperrt = (k) => {
+    for (let x = k; x; x = x.eltern) if (x.inert) return true;
+    return false;
+  };
+  class Ding {
+    constructor(tag = 'div') {
+      this.tag = tag; this.kinder = []; this.eltern = null; this.textContent = '';
+      this.attribute = {}; this.id = ''; this.className = ''; this.hoerer = {};
+      this.entfernt = false; this._inert = false; this._hidden = false; this.gezeigt = false;
+    }
+    set hidden(wert) { this._hidden = Boolean(wert); if (!wert) this.gezeigt = true; }
+    get hidden() { return this._hidden; }
+    // Ein Browser nimmt dem Fokus, was er gesperrt hat.
+    set inert(wert) {
+      this._inert = Boolean(wert);
+      if (this._inert && enthaelt(this, dok.activeElement)) dok.activeElement = dok.body;
+    }
+    get inert() { return this._inert; }
+    get isConnected() { return !this.entfernt; }
+    append(...neue) { for (const k of neue) { k.eltern = this; k.entfernt = false; this.kinder.push(k); } }
+    prepend(...neue) { for (const k of neue) { k.eltern = this; k.entfernt = false; this.kinder.unshift(k); } }
+    replaceChildren(...neue) { for (const k of [...this.kinder]) k.remove(); this.append(...neue); }
+    remove() {
+      if (enthaelt(this, dok.activeElement)) dok.activeElement = dok.body;
+      if (this.eltern) this.eltern.kinder = this.eltern.kinder.filter((k) => k !== this);
+      this.eltern = null; this.entfernt = true;
+    }
+    setAttribute(name, wert) { this.attribute[name] = String(wert); }
+    getAttribute(name) { return name in this.attribute ? this.attribute[name] : null; }
+    hasAttribute(name) { return name in this.attribute; }
+    removeAttribute(name) { delete this.attribute[name]; }
+    addEventListener(art, tun) { (this.hoerer[art] ||= []).push(tun); }
+    removeEventListener() {}
+    contains(k) { return enthaelt(this, k); }
+    get firstElementChild() { return this.kinder[0] ?? null; }
+    // Ein gesperrtes oder abgehängtes Element nimmt keinen Fokus - wie im Browser.
+    focus() {
+      gewesen.versucht += 1;
+      if (gesperrt(this) || this.entfernt) return;
+      gewesen.fokus.push(this);
+      dok.activeElement = this;
+    }
+  }
+  const suche = (wurzel, id) => {
+    if (wurzel.id === id && !wurzel.entfernt) return wurzel;
+    for (const k of wurzel.kinder) { const f = suche(k, id); if (f) return f; }
+    return null;
+  };
+  const baue = (tag, id, ...kinder) => { const d = new Ding(tag); d.id = id; d.append(...kinder); return d; };
+  const titel = baue('h1', 'tafel-titel'); titel.textContent = '3D-Haus';
+  const text = baue('p', 'tafel-text'); text.textContent = 'Wird geladen …';
+  const haus = baue('main', 'haus');
+  const tafel = baue('div', 'tafel', baue('div', '', titel, text, baue('div', 'tafel-knoepfe')));
+  const meldungen = baue('div', 'meldungen');
+  dok.body = baue('body', '', haus, tafel, meldungen);
+  dok.activeElement = dok.body;
+  dok.getElementById = (id) => suche(dok.body, id);
+  dok.createElement = (tag) => new Ding(tag);
+  dok.addEventListener = (art, tun) => { (dok.hoerer ||= {})[art] = [...((dok.hoerer || {})[art] || []), tun]; };
+  dok.hasFocus = () => zustand.hatFokus;
+  dok.visibilityState = 'visible';
+
+  const speicher = () => {
+    const karte = new Map();
+    return {
+      getItem: (k) => (karte.has(k) ? karte.get(k) : null),
+      setItem: (k, w) => void karte.set(k, String(w)),
+      removeItem: (k) => void karte.delete(k),
+      alles: () => Object.fromEntries(karte),
+    };
+  };
+  const location = { href: BASIS + hash, origin: HIER, pathname: '/haus3d/', search: '', hash, reload: () => { gewesen.neuGeladen += 1; } };
+  const fenster = {
+    open: () => null,
+    addEventListener: (art, tun) => { (hoerer[art] ||= []).push(tun); },
+    removeEventListener() {},
+    matchMedia: () => ({ matches: false, addEventListener() {} }),
+  };
+  fenster.self = fenster;
+  fenster.top = imRahmen ? {} : fenster;
+  const welt = {
+    window: fenster,
+    location,
+    document: dok,
+    navigator: { maxTouchPoints: 0 },
+    history: {
+      replaceState: (_z, _t, adresse) => {
+        gewesen.getilgt.push(adresse);
+        const i = String(adresse).indexOf('#');
+        location.hash = i < 0 ? '' : String(adresse).slice(i);
+      },
+    },
+    sessionStorage: speicher(),
+    localStorage: speicher(),
+    customElements: { define() {}, get() {} },
+    HTMLElement: class {},
+    HTMLAnchorElement: class {},
+    WebSocket: class {},
+    requestAnimationFrame: (tun) => tun(),
+    // Keine Uhr läuft wirklich: Die Probe löst gestellte Wecker selbst aus.
+    setTimeout: (tun, frist) => { const w = { tun, frist, weg: false }; wecker.push(w); return w; },
+    clearTimeout: (w) => { if (w) w.weg = true; },
+    setInterval: () => 0,
+    fetch: async (adresse, wahl) => {
+      const antwort = hub({
+        adresse: String(adresse),
+        methode: wahl.method,
+        inhalt: wahl.body === undefined ? null : JSON.parse(wahl.body),
+      });
+      if (antwort === null) throw new TypeError('Failed to fetch');
+      // Der Körper kommt nicht: Er endet erst, wenn die Anfrage abgebrochen wird.
+      const haengt = () =>
+        new Promise((_, nein) =>
+          wahl.signal.addEventListener('abort', () =>
+            nein(Object.assign(new Error('The operation was aborted.'), { name: 'AbortError' })),
+          ),
+        );
+      return {
+        status: antwort.status,
+        headers: { get: () => null },
+        json: async () => {
+          if (antwort.haengt) return haengt();
+          if (antwort.koerper === undefined) throw new SyntaxError('kein JSON');
+          return antwort.koerper;
+        },
+        blob: async () => (antwort.haengt ? haengt() : antwort.bild ?? { size: 0, type: '' }),
+      };
+    },
+  };
+  return {
+    welt, Ding, dok, location, gewesen, zustand, wecker, hoerer,
+    orte: { haus, tafel, meldungen },
+    finde: (id) => dok.getElementById(id),
+    hubSetzen: (neu) => { hub = neu; },
+    // Die Texte der Elemente, auf die eine Liste von Kennungen zeigt.
+    texte: (kennungen) =>
+      String(kennungen ?? '').split(/\s+/).filter(Boolean).map((id) => { const d = dok.getElementById(id); return d ? d.textContent : null; }),
+    // Die Zeilen unten: Text und Knöpfe je Zeile.
+    zeilen: () => meldungen.kinder.map((z) => ({ text: z.kinder[0].textContent, knoepfe: z.kinder.filter((k) => k.tag === 'button').map((k) => k.textContent) })),
+  };
+}
+
+// Die Namen, die die Probe aus der Brücke braucht. Ein Name, den es (noch)
+// nicht gibt, ist hier `undefined` und lässt nur den Fall scheitern, der ihn
+// braucht - nicht die ganze Probe.
+const NAMEN = [
+  'start', 'knopf', 'tafelZeigen', 'tafelWeg', 'pause', 'standGekommen', 'fremdesZiel', 'shopZusatz',
+  'nachFragen', 'frageZu', 'frageTaste', 'planHinweis', 'callWS', 'callService', 'verbinden',
+  'grundrissHolen', 'ohneSchlusspunkt', 'nachHashwechsel',
+];
+const laden = (welt) =>
+  new Function(
+    ...Object.keys(welt),
+    `${quelle.slice(0, schnitt)}
+return {
+  ${NAMEN.map((name) => `${name}: typeof ${name} === 'undefined' ? undefined : ${name}`).join(',\n  ')},
+  alsPanel: (neu) => { panel = neu; },
+  alsPlanLeer: (wert) => { planLeer = wert; },
+  alsNutzer: (neu) => { kern.user = neu; },
+  alsGrundriss: (neu) => { grundriss = neu; },
+  grundrissJetzt: () => grundriss,
+};`,
+  )(...Object.values(welt));
+
+const versuch = async (tun) => {
+  try {
+    return { gut: true, wert: (await tun()) ?? null };
+  } catch (fehler) {
+    return { gut: false, fehler: fehler instanceof Error ? { name: fehler.name, text: fehler.message } : fehler };
+  }
+};
+const weiter = () => new Promise((fertig) => setImmediate(fertig));
+const warten = async (mal = 2) => { for (let i = 0; i < mal; i += 1) await weiter(); };
+const marke = (zugang) => '#zugang=' + encodeURIComponent(JSON.stringify(zugang));
+
+// Das Haus steht: ein Wirt mit einem Knopf im Schatten, auf dem der Fokus sitzt.
+const hausStellen = (s, b) => {
+  const wirt = new s.Ding('neonplan3d-panel');
+  s.orte.haus.append(wirt);
+  const imHaus = new s.Ding('a');
+  imHaus.textContent = 'Problem melden';
+  wirt.shadowRoot = { activeElement: imHaus };
+  s.dok.activeElement = wirt;
+  b.alsPanel(wirt);
+  return { wirt, imHaus };
+};
+const leerStand = { states: {}, entities: {}, devices: {}, areas: {}, config: {}, user: { name: 'Probe', is_admin: false }, plan: { revision: 1, leer: false } };
+
+(async () => {
+  const aus = {};
+
+  // ── Verweise nach aussen: wer bekommt welchen Satz (Befund 3) ──
+  {
+    const s = seite();
+    const b = laden(s.welt);
+    const ziele = {
+      shop: 'https://mastershort.de/neonplan3d/?lang=de',
+      konto: 'https://mastershort.de/my-account/?lang=de&src=neonplan-app',
+      www: 'https://www.mastershort.de/neonplan3d/',
+      druck: 'https://print.mastershort.de/',
+      umwandler: 'https://neonplan3d.mastershort.de/import/?lang=de',
+      handbuch: 'https://neonplan.app/docs/',
+      github: 'https://github.com/Mastershort/neonplan3d/issues/new/choose',
+      aehnlich: 'https://mastershort.de.example.org/',
+      angehaengt: 'https://notmastershort.de/',
+      // Dieselbe Herkunft, aber nicht jede Seite dort ist der Shop.
+      shop_en: 'https://mastershort.de/en/neonplan3d/?lang=en',
+      supporter: 'https://mastershort.de/neonplan3d/unterstuetzer/?lang=de',
+      supporter_en: 'https://mastershort.de/en/neonplan3d/supporters/?lang=en',
+      konto_unter: 'https://mastershort.de/my-account/orders/',
+      datenschutz: 'https://mastershort.de/datenschutz/',
+      datenschutz_www: 'https://www.mastershort.de/datenschutz/',
+      aehnlicher_pfad: 'https://mastershort.de/neonplan3d-spiel/',
+      gross: 'https://MASTERSHORT.de//Neonplan3D/',
+    };
+    aus.zusatz = {};
+    aus.rueckfrage_texte = {};
+    for (const [name, adresse] of Object.entries(ziele)) {
+      const ziel = b.fremdesZiel(adresse, BASIS);
+      aus.zusatz[name] = await versuch(() => b.shopZusatz(ziel));
+      b.nachFragen(ziel);
+      const frage = s.finde('frage');
+      aus.rueckfrage_texte[name] = frage.kinder[0].kinder.filter((k) => k.tag === 'p').map((k) => k.textContent);
+      b.frageZu();
+    }
+  }
+
+  // ── Die Rückfrage: Name, Sperre, Fokus (Befund 13) ──
+  {
+    const s = seite();
+    const b = laden(s.welt);
+    const { imHaus } = hausStellen(s, b);
+    const ziel = b.fremdesZiel('https://github.com/Mastershort/neonplan3d/issues/new/choose', BASIS);
+    b.nachFragen(ziel);
+    const frage = s.finde('frage');
+    const knoepfe = frage.kinder[0].kinder.find((k) => k.tag === 'div' && k.className === 'knoepfe').kinder;
+    const [nein, ja] = knoepfe;
+    aus.frage_offen = {
+      rolle: frage.getAttribute('role'),
+      modal: frage.getAttribute('aria-modal'),
+      name: s.texte(frage.getAttribute('aria-labelledby')),
+      beschreibung: s.texte(frage.getAttribute('aria-describedby')),
+      haus_gesperrt: s.orte.haus.inert,
+      meldungen_gesperrt: s.orte.meldungen.inert,
+      fokus: s.dok.activeElement.textContent,
+    };
+    // Tab am Ende der Rückfrage geht zum Anfang, Umschalt+Tab am Anfang zum Ende.
+    const taste = (key, shiftKey, aktiv) => {
+      aktiv.focus();
+      const merk = { verhindert: 0, angehalten: 0 };
+      b.frageTaste({ key, shiftKey, preventDefault: () => { merk.verhindert += 1; }, stopPropagation: () => { merk.angehalten += 1; } });
+      return { fokus: s.dok.activeElement.textContent, ...merk };
+    };
+    aus.frage_tab = {
+      von_oeffnen_vor: taste('Tab', false, ja),
+      von_abbrechen_zurueck: taste('Tab', true, nein),
+      von_abbrechen_vor: taste('Tab', false, nein),
+    };
+    // Eine zweite Rückfrage über der ersten: Der Fokus kehrt dorthin zurück, wo er VOR der ersten war.
+    b.nachFragen(b.fremdesZiel('https://discord.gg/SSdVVFsev7', BASIS));
+    aus.frage_ersetzt = { offen: s.finde('frage') !== null, haus_gesperrt: s.orte.haus.inert };
+    const escape = taste('Escape', false, s.finde('frage').kinder[0].kinder.find((k) => k.className === 'knoepfe').kinder[0]);
+    aus.frage_zu = {
+      weg: s.finde('frage') === null,
+      haus_gesperrt: s.orte.haus.inert,
+      meldungen_gesperrt: s.orte.meldungen.inert,
+      fokus_wieder_im_haus: s.dok.activeElement === imHaus,
+      escape_angehalten: escape.angehalten,
+    };
+    // Steht die Tafel über dem Haus, gibt das Schliessen der Rückfrage es nicht frei.
+    b.tafelZeigen('Pause', 'Dein Zugang gilt ab 07:00 wieder.', []);
+    b.nachFragen(ziel);
+    aus.frage_ueber_tafel = { tafel_gesperrt: s.orte.tafel.inert, haus_gesperrt: s.orte.haus.inert };
+    b.frageZu();
+    aus.frage_ueber_tafel_zu = { tafel_gesperrt: s.orte.tafel.inert, haus_gesperrt: s.orte.haus.inert };
+    b.tafelWeg();
+    aus.frage_ueber_tafel_weg = { haus_gesperrt: s.orte.haus.inert, meldungen_gesperrt: s.orte.meldungen.inert };
+  }
+
+  // ── Wohin der Fokus geht, wenn die Rückfrage oder die Tafel zugeht (Nachlese zu 13 und 14) ──
+  {
+    const taste = (s, b, key) => b.frageTaste({ key, shiftKey: false, preventDefault() {}, stopPropagation() {} });
+    const ziel = (b) => b.fremdesZiel('https://github.com/Mastershort/neonplan3d/issues/new/choose', BASIS);
+    // Die Rückfrage steht, dann kommt die Pause darüber: Escape gibt die Rückfrage frei,
+    // die Tafel steht noch - der Fokus gehört ihr, nicht dem gesperrten Haus.
+    {
+      const s = seite();
+      const b = laden(s.welt);
+      const { imHaus } = hausStellen(s, b);
+      b.nachFragen(ziel(b));
+      const zurueck = b.knopf('Zurück zu HomePilot', () => {}, true);
+      b.tafelZeigen('Pause', 'Dein Zugang gilt ab 07:00 wieder.', [zurueck]);
+      const waehrend = { in_frage: s.finde('frage').contains(s.dok.activeElement) };
+      taste(s, b, 'Escape');
+      aus.fokus_frage_ueber_tafel = {
+        waehrend_offen: waehrend,
+        nach_escape_auf_tafelknopf: s.dok.activeElement === zurueck,
+        haus_gesperrt: s.orte.haus.inert,
+        tafel_gesperrt: s.orte.tafel.inert,
+      };
+      // Und erst wenn die Tafel geht, kehrt er dorthin zurück, wo er vor allem war.
+      b.tafelWeg();
+      aus.fokus_frage_ueber_tafel.nach_tafel_wieder_im_haus = s.dok.activeElement === imHaus;
+    }
+    // Dieselbe Rückfrage über einer Tafel ohne Knopf: der Fokus geht auf die Tafel selbst.
+    {
+      const s = seite();
+      const b = laden(s.welt);
+      hausStellen(s, b);
+      b.nachFragen(ziel(b));
+      b.tafelZeigen('Kein Zutritt', 'Gäste sehen das 3D-Haus nicht.', []);
+      taste(s, b, 'Escape');
+      aus.fokus_frage_ueber_tafel_ohne_knopf = {
+        auf_tafel: s.dok.activeElement === s.orte.tafel,
+        tabindex: s.orte.tafel.getAttribute('tabindex'),
+      };
+    }
+    // Die Tafel geht, während die Rückfrage noch offen ist: Der Fokus bleibt in der Rückfrage
+    // und kehrt erst mit ihr ins Haus zurück.
+    {
+      const s = seite();
+      const b = laden(s.welt);
+      const { imHaus } = hausStellen(s, b);
+      b.nachFragen(ziel(b));
+      b.tafelZeigen('Pause', 'Dein Zugang gilt ab 07:00 wieder.', [b.knopf('Zurück zu HomePilot', () => {}, true)]);
+      b.tafelWeg();
+      const waehrend = { in_frage: s.finde('frage').contains(s.dok.activeElement), haus_gesperrt: s.orte.haus.inert };
+      taste(s, b, 'Escape');
+      aus.fokus_tafel_geht_unter_frage = { waehrend_offen: waehrend, danach_im_haus: s.dok.activeElement === imHaus };
+    }
+    // Die Tafel kommt und geht: Der Fokus ist danach wieder im Haus, auch nach mehreren Tafeln hintereinander.
+    {
+      const s = seite();
+      const b = laden(s.welt);
+      const { imHaus } = hausStellen(s, b);
+      b.tafelZeigen('Hub nicht erreichbar', 'Der nächste Versuch läuft von selbst.', [b.knopf('Jetzt versuchen', () => {})]);
+      b.tafelZeigen('Hub nicht erreichbar', 'Der nächste Versuch läuft von selbst.', [b.knopf('Jetzt versuchen', () => {})]);
+      b.pause('2099-01-01T07:00:00', '');
+      const auf_tafel = s.orte.tafel.contains(s.dok.activeElement);
+      b.standGekommen(leerStand, false);
+      aus.fokus_nach_tafel = {
+        auf_tafel_gewesen: auf_tafel,
+        wieder_im_haus: s.dok.activeElement === imHaus,
+        haus_gesperrt: s.orte.haus.inert,
+      };
+      // Jeder weitere Stand ruft tafelWeg() auf - ohne Tafel nimmt das niemandem den Fokus.
+      const anderer = new s.Ding('button');
+      s.orte.haus.append(anderer);
+      anderer.focus();
+      const vorher = s.gewesen.versucht;
+      b.tafelWeg();
+      b.standGekommen(leerStand, false);
+      aus.fokus_ohne_tafel = { aufrufe: s.gewesen.versucht - vorher, bei_anderem: s.dok.activeElement === anderer };
+    }
+    // Hat der Stand das Element inzwischen ersetzt, bleibt es beim Fokus-Ziel ohne Fehler: kein Aufruf ins Leere.
+    {
+      const s = seite();
+      const b = laden(s.welt);
+      const { imHaus } = hausStellen(s, b);
+      b.pause('2099-01-01T07:00:00', '');
+      imHaus.remove();
+      const vorher = s.gewesen.versucht;
+      b.standGekommen(leerStand, false);
+      aus.fokus_nach_tafel_element_weg = { aufrufe: s.gewesen.versucht - vorher, haus_gesperrt: s.orte.haus.inert };
+    }
+  }
+
+  // ── Die Tafel über einem stehenden Haus (Befund 14) ──
+  {
+    const s = seite();
+    const b = laden(s.welt);
+    hausStellen(s, b);
+    const tafel = s.orte.tafel;
+    b.pause('2099-01-01T07:00:00', '');
+    aus.tafel_ueber_haus = {
+      titel: s.finde('tafel-titel').textContent,
+      sichtbar: !tafel.hidden,
+      haus_gesperrt: s.orte.haus.inert,
+      meldungen_gesperrt: s.orte.meldungen.inert,
+      fokus: s.dok.activeElement.textContent,
+      fokus_in_tafel: tafel.contains(s.dok.activeElement),
+    };
+    b.standGekommen(leerStand, false);
+    aus.tafel_weg = { sichtbar: !tafel.hidden, haus_gesperrt: s.orte.haus.inert, meldungen_gesperrt: s.orte.meldungen.inert };
+    // Ohne Knopf bekommt die Tafel selbst den Fokus.
+    b.tafelZeigen('Kein Zutritt', 'Gäste sehen das 3D-Haus nicht.', []);
+    aus.tafel_ohne_knopf = { fokus_auf_tafel: s.dok.activeElement === tafel, tabindex: tafel.getAttribute('tabindex') };
+    // Wird der Knopf ersetzt (jeder neue Versuch tut das), liegt der Fokus auf dem neuen.
+    const erster = b.knopf('Jetzt versuchen', () => {});
+    b.tafelZeigen('Hub nicht erreichbar', 'Der nächste Versuch läuft von selbst.', [erster]);
+    const zweiter = b.knopf('Jetzt versuchen', () => {});
+    b.tafelZeigen('Hub nicht erreichbar', 'Der nächste Versuch läuft von selbst.', [zweiter]);
+    aus.tafel_neuer_knopf = { fokus_auf_neuem: s.dok.activeElement === zweiter, alter_ist_weg: erster.entfernt };
+  }
+  // Im Rahmen der App: gesperrt wird, aber der Fokus wird nicht aus der App gezogen.
+  {
+    const bild = {};
+    for (const hatFokus of [false, true]) {
+      const s = seite({ imRahmen: true });
+      s.zustand.hatFokus = hatFokus;
+      const b = laden(s.welt);
+      hausStellen(s, b);
+      b.tafelZeigen('Hub nicht erreichbar', 'Der nächste Versuch läuft von selbst.', [b.knopf('Jetzt versuchen', () => {})]);
+      bild[hatFokus ? 'mit_fokus' : 'ohne_fokus'] = {
+        fokus_aufrufe: s.gewesen.fokus.length,
+        haus_gesperrt: s.orte.haus.inert,
+        fokus_auf_knopf: s.dok.activeElement.textContent === 'Jetzt versuchen',
+      };
+      // Auch der Weg zurück zieht den Fokus nicht aus der App.
+      b.tafelWeg();
+      bild[hatFokus ? 'mit_fokus' : 'ohne_fokus'].fokus_aufrufe_nach_weg = s.gewesen.fokus.length;
+    }
+    aus.tafel_im_rahmen = bild;
+  }
+
+  // ── Zweiter Link im selben Reiter (Befunde 10 und 15) ──
+  {
+    const wechsel = async ({ imRahmen = false, vorher = null, hash }) => {
+      const s = seite({ imRahmen });
+      if (vorher) s.welt.sessionStorage.setItem('homepilot.haus3d.zugang', JSON.stringify({ token: vorher }));
+      if (imRahmen) s.welt.localStorage.setItem('homepilot.settings', JSON.stringify({ url: HIER, token: 'aus-der-app' }));
+      const b = laden(s.welt);
+      b.start();
+      await warten();
+      const horcher = [...(s.hoerer.hashchange || [])];
+      s.location.hash = hash;
+      s.gewesen.getilgt.length = 0;
+      for (const tun of horcher) tun({});
+      await warten();
+      return {
+        horcher: horcher.length,
+        getilgt: [...s.gewesen.getilgt],
+        hash: s.location.hash,
+        sitzung: s.welt.sessionStorage.alles(),
+        neu_geladen: s.gewesen.neuGeladen,
+      };
+    };
+    const gueltig = marke({ url: HIER, token: 'neues-token' });
+    aus.hashchange = {
+      zweiter_link: await wechsel({ vorher: 'altes-token', hash: gueltig }),
+      erster_link_im_leeren_reiter: await wechsel({ hash: gueltig }),
+      kaputt: await wechsel({ vorher: 'altes-token', hash: '#zugang=%7Bhalb' }),
+      ohne_marke: await wechsel({ vorher: 'altes-token', hash: '#irgendwas' }),
+      im_rahmen: await wechsel({ imRahmen: true, hash: gueltig }),
+    };
+  }
+
+  // ── Die Frist gilt bis zum letzten Byte (Befund 12) ──
+  {
+    const mitFrist = async (s, tun) => {
+      const vor = s.wecker.length;
+      let ergebnis = 'haengt';
+      tun().then(
+        (wert) => { ergebnis = { gut: true, wert: wert ?? null }; },
+        (fehler) => { ergebnis = { gut: false, fehler }; },
+      );
+      // Die Kopfzeilen sind da, der Körper kommt nicht.
+      await warten();
+      const noch = s.wecker.slice(vor).filter((w) => !w.weg);
+      // Die Uhr der Brücke läuft ab: Jeder Wecker, der jetzt noch steht, geht los.
+      for (const w of noch) { w.weg = true; w.tun(); }
+      await warten(4);
+      return { noch_gestellt: noch.length, ergebnis };
+    };
+    const haengend = () => ({ status: 200, haengt: true });
+    const frisch = () => {
+      const s = seite();
+      const b = laden(s.welt);
+      s.hubSetzen(haengend);
+      return { s, b };
+    };
+    aus.frist = {};
+    {
+      const { s, b } = frisch();
+      aus.frist.ruf = await mitFrist(s, () => b.callWS({ type: 'neonplan3d/building/get' }));
+    }
+    {
+      const { s, b } = frisch();
+      const r = await mitFrist(s, () => b.callService('light', 'turn_on', {}));
+      aus.frist.dienst = { ...r, zeilen: s.zeilen().map((z) => z.text) };
+    }
+    {
+      const { s, b } = frisch();
+      const r = await mitFrist(s, () => b.verbinden());
+      aus.frist.verbinden = {
+        ...r,
+        tafel: s.finde('tafel-titel').textContent,
+        naechster_versuch: s.wecker.some((w) => w.frist === 1000 && !w.weg),
+      };
+    }
+    {
+      const { s, b } = frisch();
+      s.hubSetzen((frage) => (frage.adresse.endsWith('/api/grundriss') ? { status: 200, koerper: { bild: '/api/grundriss/bild' } } : { status: 200, haengt: true }));
+      const r = await mitFrist(s, () => b.grundrissHolen());
+      aus.frist.grundriss = { ...r, bild: b.grundrissJetzt() };
+    }
+    // Gegenprobe: Kommt alles an, bleibt kein Wecker stehen - sonst bräche er später eine fremde Anfrage ab.
+    {
+      const s = seite();
+      const b = laden(s.welt);
+      s.hubSetzen(() => ({ status: 200, koerper: { ok: true, result: { x: 1 } } }));
+      const r = await versuch(() => b.callWS({ type: 'neonplan3d/building/get' }));
+      s.hubSetzen(() => ({ status: 200, koerper: { ok: true, ausgefuehrt: 1, fehler: [] } }));
+      await b.callService('light', 'turn_on', {});
+      aus.frist.gegenprobe = { ruf: r, stehen_geblieben: s.wecker.filter((w) => !w.weg && [30000, 120000].includes(w.frist)).length };
+    }
+  }
+
+  // ── Der Hinweis unter dem leeren Haus (Befunde 5 und 7) ──
+  {
+    const s = seite();
+    const b = laden(s.welt);
+    b.alsPanel(new s.Ding('neonplan3d-panel'));
+    b.alsPlanLeer(true);
+    b.alsNutzer({ name: 'Probe', is_admin: false });
+    b.planHinweis();
+    const ohne_recht = s.zeilen();
+    b.alsNutzer({ name: 'Stefan', is_admin: true });
+    b.alsGrundriss({ size: 5, type: 'image/png' });
+    b.planHinweis();
+    aus.leerer_plan = { ohne_recht, mit_grundriss: s.zeilen() };
+  }
+
+  // ── Der Fehlersatz beim Speichern (Befund 9) ──
+  {
+    const s = seite();
+    const b = laden(s.welt);
+    const ruf = async (antwort, art) => {
+      s.hubSetzen(() => antwort);
+      return versuch(() => b.callWS({ type: art, building: { floors: [] }, base_revision: 1 }));
+    };
+    const speichern = 'neonplan3d/building/save';
+    aus.speichern = {
+      netz_weg: await ruf(null, speichern),
+      kaputt: await ruf({ status: 500 }, speichern),
+      platte: await ruf({ status: 200, koerper: { ok: false, error: { code: 'write_failed', message: 'Der Hub konnte das nicht ablegen - die Platte nimmt nichts an.' } } }, speichern),
+      zu_gross: await ruf({ status: 413, koerper: { detail: 'Das ist zu gross für den Hub: höchstens 12 MB je Anfrage.' } }, speichern),
+      ohne_punkt: await ruf({ status: 200, koerper: { ok: false, error: { code: 'x', message: 'Ohne Punkt am Ende' } } }, speichern),
+      veraltet: await ruf({ status: 200, koerper: { ok: false, error: { code: 'stale_plan', message: 'Inzwischen anders gespeichert.' } } }, speichern),
+      anderer_befehl_netz_weg: await ruf(null, 'neonplan3d/history/restore'),
+      anderer_befehl_abgelehnt: await ruf({ status: 200, koerper: { ok: false, error: { code: 'x', message: 'Das ging nicht.' } } }, 'neonplan3d/backup/import'),
+    };
+    aus.schlusspunkt = Object.fromEntries(
+      ['Hub nicht erreichbar.', 'Hub nicht erreichbar. ', 'Ohne Punkt', 'Wird fortgesetzt...', 'Wie bitte…', '', '.'].map((satz) => [satz, b.ohneSchlusspunkt ? b.ohneSchlusspunkt(satz) : undefined]),
+    );
+  }
+
+  console.log(JSON.stringify(aus));
+})().catch((fehler) => {
+  console.error(fehler && fehler.stack ? fehler.stack : fehler);
+  process.exit(1);
+});
+"""
+
+
+@pytest.fixture(scope="module")
+def bedienung() -> dict[str, Any]:
+    """Was die Brücke in der Seite mit Fokus, Sperre und Uhr getan hat (ein Lauf für alle)."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node ist nicht installiert")
+    lauf = subprocess.run(
+        [node, "-", str(PAKET / "bruecke.js")],
+        input=BEDIENUNGS_PROBE,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=60,
+        check=False,
+    )
+    assert lauf.returncode == 0, lauf.stderr
+    ergebnis: dict[str, Any] = json.loads(lauf.stdout)
+    return ergebnis
+
+
+def test_vor_dem_shop_steht_dass_sich_gekauftes_hier_nicht_einspielen_laesst(bedienung):
+    """Der Fall: Die Oberfläche hat Verweise zum Shop von mastershort.de
+    (Konto, Packs). Die Rückfrage nannte nur «führt nach draussen» - wer dort
+    ein Pack kauft, bekommt es nie ins Haus (``packs/list`` bleibt leer, die
+    Lizenzauskunft ehrlich). Das erfährt er besser vorher als nach dem
+    Bezahlen: ein Satz zwischen der Frage und der Adresse."""
+    zusatz = bedienung["zusatz"]
+    # Auch die englischen Seiten, die Konto-Unterseiten und die Seite zum
+    # Supporter-Pass: Dort wird gekauft (der Pass gibt eine Beta-Erweiterung).
+    for wer in ("shop", "konto", "www", "shop_en", "supporter", "supporter_en", "konto_unter", "gross"):
+        assert zusatz[wer]["gut"], wer
+        assert zusatz[wer]["wert"] == (
+            "Achtung: Was man dort kauft oder gratis holt, lässt sich in HomePilot nicht einspielen."
+        ), wer
+    texte = bedienung["rueckfrage_texte"]
+    # Frage, Warnung, Adresse - in dieser Reihenfolge, die Adresse bleibt zuletzt.
+    assert texte["shop"][0].startswith("Dieser Verweis führt zu mastershort.de,")
+    assert texte["shop"][1].startswith("Achtung:")
+    assert texte["shop"][2] == "https://mastershort.de/neonplan3d/?lang=de"
+
+
+def test_die_warnung_vor_dem_shop_trifft_nur_den_shop_und_nichts_das_ihm_gleicht(bedienung):
+    """Gegenprobe zur Warnung: Der Druckdienst und der Umwandler liegen auf
+    Unterdomänen von mastershort.de und verkaufen nichts - eine Warnung dort
+    wäre falsch und stumpfte die echte ab. Auch ``mastershort.de.example.org``
+    und ``notmastershort.de`` sind nicht der Shop."""
+    zusatz = bedienung["zusatz"]
+    for wer in ("druck", "umwandler", "handbuch", "github", "aehnlich", "angehaengt"):
+        assert zusatz[wer]["gut"], wer
+        assert zusatz[wer]["wert"] is None, wer
+        assert len(bedienung["rueckfrage_texte"][wer]) == 2, wer
+
+
+def test_die_datenschutzerklaerung_auf_dem_host_des_shops_bekommt_keine_warnung(bedienung):
+    """Der Fall: Unter «Hilf mit» führt die «Datenschutzerklärung» der
+    Oberfläche nach ``mastershort.de/datenschutz/``. Die Warnung hing am
+    ganzen Host und stand auch dort - wo nichts verkauft wird. Eine Warnung,
+    die nicht stimmt, stumpft die ab, die stimmt. Sie gilt den Seiten, auf
+    denen man kauft (Shop, Konto, Supporter-Pass), und nur dort."""
+    zusatz = bedienung["zusatz"]
+    for wer in ("datenschutz", "datenschutz_www", "aehnlicher_pfad"):
+        assert zusatz[wer]["gut"], wer
+        assert zusatz[wer]["wert"] is None, wer
+        # Frage und Adresse, sonst nichts dazwischen.
+        assert len(bedienung["rueckfrage_texte"][wer]) == 2, wer
+    assert bedienung["rueckfrage_texte"]["datenschutz"][1] == "https://mastershort.de/datenschutz/"
+
+
+def test_der_hinweis_zum_grundriss_nennt_die_stelle_wie_sie_im_editor_heisst(bedienung):
+    """Der Fall: Der Satz schickte Leute zum «Hintergrundbild» - so heisst
+    nichts im Editor. Die Stelle heisst «Vorlage (Grundriss-Bild)» und gehört
+    zu einer Etage, die man vorher anlegt. Die Namen kommen aus dem fremden
+    Bündel; wer es auffrischt und sie ändert, wird hier rot."""
+    editor = (NEONPLAN / "neonplan3d-editor.js").read_text(encoding="utf-8", errors="replace")
+    assert "Vorlage (Grundriss-Bild)" in editor
+    assert "Etage hinzuf" in editor
+    hinweis = bedienung["leerer_plan"]["mit_grundriss"][0]
+    assert "Vorlage (Grundriss-Bild)" in hinweis["text"]
+    assert "Etage" in hinweis["text"]
+    assert "Hintergrundbild" not in hinweis["text"]
+    assert "2D-Grundriss als Vorlage herunterladen" in hinweis["knoepfe"]
+
+
+def test_der_hinweis_unter_dem_leeren_haus_nennt_auch_den_testmodus(bedienung):
+    """Der Fall: Wer im Probierkonto (Testmodus) angemeldet ist, darf
+    Geräte nicht einrichten - und damit den Plan nicht zeichnen. Der Satz
+    «das kann, wer Geräte einrichten darf» liess ihn raten, ob er nur falsch
+    angemeldet ist. Der Hub sagt dasselbe in ``SATZ_KEIN_RECHT``; beide
+    Sätze enden gleich (der Test dazu steht in test_haus3dplan.py)."""
+    hinweis = bedienung["leerer_plan"]["ohne_recht"][0]
+    assert hinweis["text"] == (
+        "Noch nichts gezeichnet - das kann, wer Geräte einrichten darf (im Testmodus nicht)."
+    )
+
+
+def test_ein_gescheitertes_speichern_endet_im_band_nicht_mit_zwei_punkten(bedienung):
+    """Der Fall: Die Oberfläche packt den Grund in ihren eigenen Satz
+    «Speichern fehlgeschlagen: {error}. Deine Änderungen bleiben …». Endet
+    der Grund schon auf einen Punkt (unsere Absagen tun es), stehen dort
+    zwei. Die Brücke nimmt ihn beim Speichern weg - nur dort, nur den
+    einen am Ende, und nicht bei «stale_plan» (den behandelt die
+    Oberfläche selbst und zeigt ihn nicht)."""
+    buendel = (NEONPLAN / "neonplan3d.js").read_text(encoding="utf-8", errors="replace")
+    assert "Speichern fehlgeschlagen: {error}. Deine" in buendel
+    speichern = bedienung["speichern"]
+    for fall in ("netz_weg", "kaputt", "platte", "zu_gross", "ohne_punkt"):
+        assert not speichern[fall]["fehler"]["message"].endswith("."), fall
+    assert speichern["netz_weg"]["fehler"] == {
+        "code": "not_connected",
+        "message": "Hub nicht erreichbar",
+    }
+    # Der Code bleibt, wie er war - die Oberfläche entscheidet danach.
+    assert speichern["veraltet"]["fehler"] == {
+        "code": "stale_plan",
+        "message": "Inzwischen anders gespeichert.",
+    }
+    # Andere Befehle gehen unverändert durch: Ihr Satz steht nirgends in einem Satz.
+    assert speichern["anderer_befehl_netz_weg"]["fehler"]["message"] == "Hub nicht erreichbar."
+    assert speichern["anderer_befehl_abgelehnt"]["fehler"]["message"] == "Das ging nicht."
+    # Nur ein einzelner Punkt am Ende fällt weg; Auslassungspunkte und ein
+    # nackter Punkt bleiben stehen.
+    assert bedienung["schlusspunkt"] == {
+        "Hub nicht erreichbar.": "Hub nicht erreichbar",
+        "Hub nicht erreichbar. ": "Hub nicht erreichbar",
+        "Ohne Punkt": "Ohne Punkt",
+        "Wird fortgesetzt...": "Wird fortgesetzt...",
+        "Wie bitte…": "Wie bitte…",
+        "": "",
+        ".": ".",
+    }
+
+
+def test_ein_zweiter_link_im_selben_reiter_wird_getilgt_und_gilt(bedienung):
+    """Der Fall: Der Reiter ist schon im 3D-Haus, jemand öffnet denselben
+    Link mit einem anderen ``#zugang=`` (Hash-Wechsel, die Seite lädt nicht
+    neu). Vorher blieb das Token in der Adresszeile stehen und galt nicht:
+    Die Seite lief als die vorige Person weiter. Jetzt wird das Fragment
+    getilgt, das neue Token gemerkt und die Seite neu geladen - und nur bei
+    einem brauchbaren Link, sonst bliebe sie in einer Schleife."""
+    wechsel = bedienung["hashchange"]
+    for fall in ("zweiter_link", "erster_link_im_leeren_reiter"):
+        w = wechsel[fall]
+        assert w["horcher"] == 1, fall
+        assert w["getilgt"] == ["/haus3d/"], fall
+        assert w["hash"] == "", fall
+        assert w["sitzung"] == {"homepilot.haus3d.zugang": '{"token":"neues-token"}'}, fall
+        assert w["neu_geladen"] == 1, fall
+    # Ein kaputter Link verschwindet aus der Adresse - und ändert nichts.
+    kaputt = wechsel["kaputt"]
+    assert kaputt["getilgt"] == ["/haus3d/"]
+    assert kaputt["hash"] == ""
+    assert kaputt["sitzung"] == {"homepilot.haus3d.zugang": '{"token":"altes-token"}'}
+    assert kaputt["neu_geladen"] == 0
+    # Ein Fragment ohne unsere Marke gehört jemand anderem: unberührt.
+    fremd = wechsel["ohne_marke"]
+    assert fremd["getilgt"] == []
+    assert fremd["hash"] == "#irgendwas"
+    assert fremd["neu_geladen"] == 0
+    # Im Rahmen der App gilt nie ein Link: getilgt, nicht gemerkt, nicht neu geladen.
+    rahmen = wechsel["im_rahmen"]
+    assert rahmen["getilgt"] == ["/haus3d/"]
+    assert rahmen["sitzung"] == {}
+    assert rahmen["neu_geladen"] == 0
+
+
+def test_die_frist_einer_anfrage_gilt_bis_der_koerper_gelesen_ist(bedienung):
+    """Der Fall: Der Hub schickt die Kopfzeilen und dann nichts mehr. Die
+    Frist (``AbortController``) endete mit den Kopfzeilen - der Körper blieb
+    ohne Uhr, ``await`` hing für immer: der Plan lud nicht, ein Schalter
+    drehte ohne Ende, die Verbindung kam nie wieder. Jetzt läuft die Uhr, bis
+    der Körper da ist; läuft sie ab, gilt das wie jede andere Absage."""
+    frist = bedienung["frist"]
+    # Der Wecker steht noch, wenn der Körper aussteht - und sein Ablauf löst es.
+    for ort in ("ruf", "dienst", "verbinden", "grundriss"):
+        assert frist[ort]["noch_gestellt"] == 1, ort
+        assert frist[ort]["ergebnis"] != "haengt", ort
+    assert frist["ruf"]["ergebnis"] == {
+        "gut": False,
+        "fehler": {"code": "not_connected", "message": "Hub nicht erreichbar."},
+    }
+    assert frist["dienst"]["zeilen"] == ["Hub nicht erreichbar - nichts geschaltet."]
+    assert frist["verbinden"]["tafel"] == "Hub nicht erreichbar"
+    assert frist["verbinden"]["naechster_versuch"] is True
+    assert frist["grundriss"]["bild"] is False
+    # Gegenprobe: Kommt alles an, bleibt kein Wecker stehen - er bräche sonst
+    # später eine fremde Anfrage ab.
+    assert frist["gegenprobe"]["ruf"] == {"gut": True, "wert": {"x": 1}}
+    assert frist["gegenprobe"]["stehen_geblieben"] == 0
+
+
+def test_die_rueckfrage_traegt_ihre_frage_als_namen_und_gibt_den_fokus_zurueck(bedienung):
+    """Der Fall: Die Rückfrage vor einem Verweis nach aussen war ein Kasten
+    ohne Namen - ein Screenreader las nur «Öffnen, Abbrechen». Und der
+    Fokus lief in das Haus dahinter (``Tab`` nahm ihr den Knopf), nach dem
+    Schliessen stand er im Nichts. Jetzt: ``role=dialog``, ``aria-modal``,
+    die Frage als Name, die Adresse als Beschreibung; das Haus ist solange
+    ``inert``; der Fokus geht auf «Abbrechen» (der sichere Knopf) und nach
+    dem Schliessen dorthin zurück, wo er war."""
+    offen = bedienung["frage_offen"]
+    assert offen["rolle"] == "dialog"
+    assert offen["modal"] == "true"
+    assert offen["name"] == ["Dieser Verweis führt zu github.com, ausserhalb des Hauses. Öffnen?"]
+    assert offen["beschreibung"] == ["https://github.com/Mastershort/neonplan3d/issues/new/choose"]
+    assert offen["haus_gesperrt"] is True
+    assert offen["meldungen_gesperrt"] is True
+    assert offen["fokus"] == "Abbrechen"
+    zu = bedienung["frage_zu"]
+    assert zu["weg"] is True
+    assert zu["haus_gesperrt"] is False
+    assert zu["meldungen_gesperrt"] is False
+    assert zu["fokus_wieder_im_haus"] is True
+    # Escape schliesst - und geht nicht weiter an die Oberfläche dahinter,
+    # sonst schlösse es mit dem Dialog auch deren Blatt.
+    assert zu["escape_angehalten"] == 1
+
+
+def test_in_der_rueckfrage_bleibt_die_tab_taste_im_dialog_und_eine_zweite_ersetzt_die_erste(
+    bedienung,
+):
+    """Zweiter Teil desselben Falls: Die Tab-Taste läuft zwischen «Abbrechen»
+    und «Öffnen» im Kreis, statt hinter den Dialog zu springen. Und zwei
+    Rückfragen übereinander gibt es nicht - die zweite ersetzt die erste, das
+    Haus bleibt gesperrt (nicht doppelt gezählt und beim Schliessen frei)."""
+    tab = bedienung["frage_tab"]
+    assert tab["von_oeffnen_vor"] == {"fokus": "Abbrechen", "verhindert": 1, "angehalten": 0}
+    assert tab["von_abbrechen_zurueck"] == {"fokus": "Öffnen", "verhindert": 1, "angehalten": 0}
+    # Von «Abbrechen» vor zu «Öffnen» ist der Lauf des Browsers selbst.
+    assert tab["von_abbrechen_vor"]["verhindert"] == 0
+    assert bedienung["frage_ersetzt"] == {"offen": True, "haus_gesperrt": True}
+
+
+def test_die_rueckfrage_ueber_der_tafel_gibt_die_tafel_und_das_haus_in_der_richtigen_reihenfolge_frei(
+    bedienung,
+):
+    """Die Rückfrage kann über einer Tafel aufgehen (etwa bei einer Pause).
+    Dann ist die Tafel mit gesperrt - und kommt nach dem Schliessen der
+    Frage wieder dran; das Haus bleibt gesperrt, solange die Tafel steht.
+    Verschwindet die Tafel hinter der offenen Frage, wird erst mit der Frage
+    alles frei."""
+    assert bedienung["frage_ueber_tafel"] == {"tafel_gesperrt": True, "haus_gesperrt": True}
+    assert bedienung["frage_ueber_tafel_zu"] == {"tafel_gesperrt": False, "haus_gesperrt": True}
+    assert bedienung["frage_ueber_tafel_weg"] == {"haus_gesperrt": False, "meldungen_gesperrt": False}
+
+
+def test_schliesst_man_die_rueckfrage_ueber_einer_stehenden_tafel_bekommt_die_tafel_den_fokus(
+    bedienung,
+):
+    """Der Fall: Die Rückfrage steht, darunter geht die Pause auf. Escape gab
+    den Fokus an das Element im Haus zurück - und das ist unter der Tafel
+    gesperrt, ``focus()`` bleibt wirkungslos: Der Fokus lag auf ``<body>``,
+    ein Tastaturnutzer hörte den Titel der Tafel nicht, und erst die
+    nächste Tab-Taste fand ihren Knopf. Jetzt gehört der Fokus der Tafel
+    (ihrem Knopf, ohne Knopf ihr selbst); ins Haus kehrt er erst zurück, wenn
+    auch sie geht."""
+    fall = bedienung["fokus_frage_ueber_tafel"]
+    assert fall["waehrend_offen"] == {"in_frage": True}
+    assert fall["nach_escape_auf_tafelknopf"] is True
+    assert fall["haus_gesperrt"] is True
+    assert fall["tafel_gesperrt"] is False
+    assert fall["nach_tafel_wieder_im_haus"] is True
+    ohne = bedienung["fokus_frage_ueber_tafel_ohne_knopf"]
+    assert ohne == {"auf_tafel": True, "tabindex": "-1"}
+
+
+def test_nach_dem_wegfall_der_tafel_steht_der_fokus_wieder_im_haus(bedienung):
+    """Der Fall: Die Tafel sperrt das Haus (``inert``), und der Browser nimmt
+    dem Element darin den Fokus. Ging die Tafel (ein Wackler der Leitung,
+    «Zu viele Fehlversuche»), blieb er auf ``<body>``: Wer im Editor an einem
+    Knopf stand, fing mit der nächsten Tab-Taste wieder ganz oben an. Jetzt
+    merkt sich die erste Tafel, wo er war, und gibt ihn zurück - nach
+    mehreren Tafeln hintereinander auch, denn nur die erste merkt sich etwas
+    (die zweite fände ihren eigenen Knopf)."""
+    fall = bedienung["fokus_nach_tafel"]
+    assert fall["auf_tafel_gewesen"] is True
+    assert fall["wieder_im_haus"] is True
+    assert fall["haus_gesperrt"] is False
+
+
+def test_geht_die_tafel_unter_einer_offenen_rueckfrage_kehrt_der_fokus_erst_mit_dieser_ins_haus_zurueck(
+    bedienung,
+):
+    """Gegenstück zum Vorletzten: Verschwindet die Tafel hinter der offenen
+    Rückfrage, hat die Rückfrage den Fokus und behält ihn - das Haus ist
+    unter ihr noch gesperrt. Gäbe die Tafel ihn jetzt zurück, wäre der Merker
+    verbraucht, und nach dem Schliessen der Rückfrage läge er auf ``<body>``."""
+    fall = bedienung["fokus_tafel_geht_unter_frage"]
+    assert fall["waehrend_offen"] == {"in_frage": True, "haus_gesperrt": True}
+    assert fall["danach_im_haus"] is True
+
+
+def test_tafelweg_ohne_tafel_nimmt_dem_fokus_nichts_und_zielt_nie_ins_leere(bedienung):
+    """Gegenprobe zum Vorigen: Jeder Stand ruft ``tafelWeg`` auf, auch wenn
+    gar keine Tafel stand - da darf der Fokus nirgends hingezogen werden. Und
+    ein Element, das der neue Stand inzwischen ersetzt hat, bekommt gar keinen
+    Aufruf."""
+    assert bedienung["fokus_ohne_tafel"] == {"aufrufe": 0, "bei_anderem": True}
+    weg = bedienung["fokus_nach_tafel_element_weg"]
+    assert weg == {"aufrufe": 0, "haus_gesperrt": False}
+
+
+def test_die_tafel_sperrt_das_verdeckte_haus_und_nimmt_den_fokus(bedienung):
+    """Der Fall: Die Tafel («Pause», «Hub nicht erreichbar») liegt nur
+    optisch über dem Haus. Mit der Tastatur kam man weiter in das verdeckte
+    Haus und schaltete dort blind; ein Bildschirmleser las es vor. Jetzt ist
+    das Haus mit ``inert`` gesperrt, solange die Tafel steht, und der Fokus
+    liegt auf ihrem Knopf - oder, ohne Knopf, auf der Tafel selbst."""
+    tafel = bedienung["tafel_ueber_haus"]
+    assert tafel["sichtbar"] is True
+    assert tafel["haus_gesperrt"] is True
+    assert tafel["meldungen_gesperrt"] is True
+    assert tafel["fokus"] == "Zurück zu HomePilot"
+    assert tafel["fokus_in_tafel"] is True
+    ohne = bedienung["tafel_ohne_knopf"]
+    assert ohne["fokus_auf_tafel"] is True
+    assert ohne["tabindex"] == "-1"
+    # Ein neuer Knopf (neue Tafel) bekommt den Fokus; der alte ist weg.
+    assert bedienung["tafel_neuer_knopf"] == {"fokus_auf_neuem": True, "alter_ist_weg": True}
+
+
+def test_die_tafel_gibt_das_haus_mit_dem_naechsten_stand_wieder_frei(bedienung):
+    """Gegenstück: Sobald wieder ein Stand da ist, verschwindet die Tafel -
+    und mit ihr die Sperre. Ein Haus, das gesperrt bliebe, wäre schlimmer als
+    eines ohne Sperre: Man käme nicht mehr hinein."""
+    weg = bedienung["tafel_weg"]
+    assert weg == {"sichtbar": False, "haus_gesperrt": False, "meldungen_gesperrt": False}
+
+
+def test_im_rahmen_der_app_zieht_die_tafel_den_fokus_nicht_aus_der_app(bedienung):
+    """Der Fall: Das 3D-Haus steckt als Rahmen in der App. Ein ``focus()``
+    der Tafel im Rahmen reisst den Fokus aus der App heraus - mitten in der
+    Eingabe, ohne dass jemand etwas gedrückt hätte. Ein Rahmen ohne Fokus
+    (``document.hasFocus()`` falsch) sperrt das Haus trotzdem, ruft aber
+    ``focus()`` nie. Hat der Rahmen den Fokus schon, darf die Tafel ihn
+    verwalten."""
+    rahmen = bedienung["tafel_im_rahmen"]
+    assert rahmen["ohne_fokus"]["fokus_aufrufe"] == 0
+    assert rahmen["ohne_fokus"]["haus_gesperrt"] is True
+    assert rahmen["ohne_fokus"]["fokus_auf_knopf"] is False
+    # Auch der Weg zurück ins Haus zieht ihn nicht aus der App heraus.
+    assert rahmen["ohne_fokus"]["fokus_aufrufe_nach_weg"] == 0
+    assert rahmen["mit_fokus"]["fokus_aufrufe"] == 1
+    assert rahmen["mit_fokus"]["fokus_aufrufe_nach_weg"] == 2
+    assert rahmen["mit_fokus"]["haus_gesperrt"] is True
+    assert rahmen["mit_fokus"]["fokus_auf_knopf"] is True
+
+
+def test_die_bruecke_braucht_keine_rueckschau_in_regulaeren_ausdruecken():
+    """Der Fall: ``(?<!…)`` ist in Safari erst seit 16.4 gültig. Ein Ausdruck,
+    den der Leser nicht versteht, ist dort kein Fehler an einer Stelle,
+    sondern ein Syntaxfehler der ganzen Datei - die Brücke käme auf einem
+    älteren iPad gar nicht erst an. Dieselbe Prüfung wie «keine Rückschau»
+    gilt für benannte Gruppen nicht: Die sind seit Safari 11.1 da."""
+    assert "(?<=" not in BRUECKE
+    assert not re.search(r"\(\?<!", BRUECKE)
+
+
+def test_im_paket_steht_kein_verweis():
+    """Der Fall: ``setuptools`` löst einen Verweis (Symlink) beim Bau auf -
+    oder lässt ihn weg, je nach Fassung. Der Test der Prüfsummen und der
+    Wohlgeformtheit liest den Ordner mit ``is_file()``, und das folgt einem
+    Verweis: Er sähe die Datei dahinter und meldete sie als in Ordnung, während
+    das Rad etwas anderes (oder nichts) enthält. Also darf im ganzen Paket
+    keiner stehen - nicht im fremden Bündel, nicht daneben."""
+    verweise = sorted(str(p.relative_to(PAKET)) for p in PAKET.rglob("*") if p.is_symlink())
+    assert verweise == [], (
+        f"Im Paket {PAKET} liegen Verweise: {verweise} - der Bau löst sie auf (oder lässt sie weg), "
+        "und die Prüfsummen sähen die Datei dahinter."
+    )
+
+
 # ── Das Skript, das holt ────────────────────────────────────────────────────
 
 

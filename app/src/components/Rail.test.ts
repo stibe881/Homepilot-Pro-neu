@@ -96,6 +96,37 @@ describe('sichtbareBereiche', () => {
       expect(sichtbareBereiche([], [], alle)).toEqual(alle);
     });
 
+    it('Wer die Einstellungen nach vorn oder in die Mitte gezogen hat, bekommt einen neuen Reiter ans Ende und nicht vor die Einstellungen', () => {
+      // «Vor den Einstellungen» heisst «hinten» nur dort, wo die Einstellungen
+      // hinten stehen. Wer sie nach vorn gelegt hat, bekäme das 3D-Haus
+      // sonst an erster Stelle - mitten in seine eigene Ordnung.
+      const vorn = ['settings', 'start', 'home', 'light', 'covers', 'cameras', 'family', 'beamer'];
+      expect(sichtbareBereiche([], [], vorn)).toEqual([...vorn, 'haus3d']);
+      const mitte = ['start', 'home', 'settings', 'light', 'covers', 'cameras', 'family', 'beamer'];
+      expect(sichtbareBereiche([], [], mitte)).toEqual([...mitte, 'haus3d']);
+    });
+
+    it('reiht mehrere Neue ans Ende, wenn die Einstellungen nicht zuletzt stehen - in ihrer festen Abfolge', () => {
+      expect(sichtbareBereiche([], [], ['settings', 'start', 'home'])).toEqual([
+        'settings',
+        'start',
+        'home',
+        'light',
+        'covers',
+        'cameras',
+        'family',
+        'haus3d',
+        'beamer',
+      ]);
+    });
+
+    it('lässt die Einstellungen am Schluss, wo sie stehen, auch wenn davor Neue dazukommen', () => {
+      // Der gewöhnliche Fall bleibt, wie er war.
+      expect(
+        sichtbareBereiche([], [], ['light', 'start', 'home', 'covers', 'cameras', 'family', 'beamer', 'settings'])
+      ).toEqual(['light', 'start', 'home', 'covers', 'cameras', 'family', 'beamer', 'haus3d', 'settings']);
+    });
+
     describe('ausgeblendet («3D-Haus anzeigen» aus)', () => {
       const ausgeblendet = verborgen({
         gast: false,
