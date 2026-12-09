@@ -64,9 +64,20 @@ nicht sichtbaren Reiter ihre Stelle (`reiterOrdnungMerken` in
 Im Browser steht das Haus in einem Rahmen. Er erscheint erst, wenn die
 App mit dem Hub verbunden ist und der Hub gesagt hat, wer da ist; bei
 einem Wackler der Verbindung bleibt er stehen, beim Abmelden geht er weg
-(`rahmenFrei`). Beim Verlassen des Reiters hängt die App ihn aus - das
-Haus lädt beim nächsten Besuch neu. Der Editor speichert von selbst,
-oben rechts steht dann «Gespeichert».
+(`rahmenFrei`). Der Editor speichert von selbst, oben rechts steht dann
+«Gespeichert» - und zwar nach 700 Millisekunden Ruhe. Damit ein Wechsel
+des Reiters in dieser Zeit nichts verschluckt, bleibt der Rahmen nach dem
+**ersten** Besuch verborgen geladen (`screens/dashboard/Haus3dBleibt.tsx`,
+`rahmenBleibt` in `lib/haus3d.ts`) und das Haus steht beim Zurückkehren
+unverändert da; beim Verlassen gibt die App ein eben getipptes Feld ab,
+damit auch dessen Eingabe zählt. Er verschwindet, sobald sich der Zugang
+ändert (Abmelden, Benutzerwechsel), die Person das Haus ausblendet oder
+es sie gar nicht gibt (Gast, Kindermodus); bis zum ersten Besuch lädt
+nichts. Der verborgene Rahmen kostet Speicher und eine Leitung zum Hub,
+aber keine Rechenzeit: gemessen null bis 0,3 Bilder je Sekunde.
+
+Liegt der Hub hinter einem Proxy unter einem Pfad (`https://…/hub`), lädt
+der Rahmen `<pfad>/haus3d/` (`hausRahmenAdresse`), nicht die Wurzel.
 
 ## Einrichten
 
@@ -181,6 +192,12 @@ Server und steht in keinem Protokoll.
   Modul (WebView) - das hiesse `runtimeVersion` hoch und ein
   TestFlight-Build. Bewusst nicht in dieser Runde.
 - **Ein Plan.** Mehrere Gebäude («Grundrisse») nimmt der Hub nicht an.
+- **Fenster schliessen oder neu laden.** Wer das Fenster schliesst oder
+  die Seite neu lädt, bevor die letzte Änderung gesendet ist (die
+  letzten 700 Millisekunden), verliert sie. Reiterwechsel, Benutzerwechsel,
+  Abmelden und ein Neustart des Hubs verlieren nichts mehr. Ist der Hub
+  beim Speichern nicht erreichbar, meldet die Oberfläche «Speichern
+  fehlgeschlagen» und legt einen Entwurf im Browser an.
 - **Gerichtete Kennung erst nach dem Neuladen.** Richtet der Hub beim
   Speichern eine Kennung (etwa «Entwurf übernehmen» mit einem Gerät, das
   inzwischen eine andere Art hat), stimmt der Plan beim Hub und auf der
@@ -209,7 +226,7 @@ Server und steht in keinem Protokoll.
 | Routen und WebSocket | `hub/homepilot/api/routes/haus3d.py` |
 | Seite und Brücke (von uns) | `hub/homepilot/haus3d/seite.html`, `bruecke.js`, `bruecke.css` |
 | NeonPlan 3D (fremd, unverändert) | `hub/homepilot/haus3d/neonplan/` - Herkunft und Auffrischen in `HERKUNFT.md` daneben |
-| App | `app/src/screens/Haus3dScreen.tsx` / `.web.tsx`, `app/src/lib/haus3d.ts` |
+| App | `app/src/screens/Haus3dScreen.tsx` / `.web.tsx`, `app/src/screens/dashboard/Haus3dBleibt.tsx` (der Rahmen, der nach dem ersten Besuch bleibt), `app/src/lib/haus3d.ts`, `app/src/lib/reiterordnung.ts` |
 
 Die Daten liegen im Ordner `haus3d` neben der Datendatei des Hubs:
 `plan-main.json`, `verlauf/` (höchstens 20 Wiederherstellungspunkte),
