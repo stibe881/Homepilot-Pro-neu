@@ -6,13 +6,14 @@ import { HubSettings } from '../api/types';
 import { Card } from '../components/Card';
 import type { ConnectionStatus } from '../hooks/useHub';
 import {
-  HAUS_PFAD,
   HausBereitschaft,
   RAHMEN_MINDESTENS,
   drossel,
   hausAdresse,
   hausFragen,
   hausImRahmen,
+  hausRahmenAdresse,
+  innersterFokus,
   rahmenFrei,
   rahmenHoehe,
   rahmenWarteSatz,
@@ -42,6 +43,7 @@ export function Haus3dScreen({
   onBeruehrt,
   verbindung,
   bekannt = true,
+  aktiv = true,
 }: {
   settings: HubSettings;
   /** Dem Wandpanel sagen, dass jemand da ist - siehe `Rahmen`. */
@@ -53,6 +55,10 @@ export function Haus3dScreen({
    *  weiss die App, ob die Person das Haus ausgeblendet hat - und so
    *  lange wartet der Rahmen (siehe `Eingerahmt`). Ohne Angabe ja. */
   bekannt?: boolean;
+  /** Ist der Reiter offen? Der Rahmen bleibt auch stehen, wenn man ihn
+   *  verlässt (lib/haus3d.ts, `rahmenBleibt`) - dann liegt er verborgen
+   *  da, und diese Angabe sagt es ihm (siehe `Rahmen`). Ohne Angabe ja. */
+  aktiv?: boolean;
 }) {
   const herkunft = typeof window === 'undefined' ? null : window.location.origin;
   // Diese Datei gibt es nur im Browser - die Plattform steht damit fest.
@@ -66,6 +72,11 @@ export function Haus3dScreen({
         // schon» der vorigen Person gilt für ihn nicht.
         key={settings.token}
         token={settings.token}
+        // Unter dem Pfad der Hub-Adresse, nicht fest an der Wurzel: Steht
+        // der Hub unter einem Unterpfad derselben Herkunft, liegt das Haus
+        // auch dort (lib/haus3d.ts, `hausRahmenAdresse`).
+        adresse={hausRahmenAdresse(settings.url)}
+        aktiv={aktiv}
         verbindung={verbindung}
         bekannt={bekannt}
         onBeruehrt={onBeruehrt}
@@ -95,11 +106,15 @@ export function Haus3dScreen({
  */
 function Eingerahmt({
   token,
+  adresse,
+  aktiv,
   verbindung,
   bekannt,
   onBeruehrt,
 }: {
   token: string;
+  adresse: string;
+  aktiv: boolean;
   verbindung: ConnectionStatus;
   bekannt: boolean;
   onBeruehrt?: () => void;
@@ -114,7 +129,7 @@ function Eingerahmt({
     setBisher(frei);
   }, [frei]);
   if (!frei) return <Warten verbindung={verbindung} />;
-  return <Rahmen token={token} onBeruehrt={onBeruehrt} />;
+  return <Rahmen token={token} adresse={adresse} aktiv={aktiv} onBeruehrt={onBeruehrt} />;
 }
 
 /** Der Platz des Rahmens, solange er nicht stehen darf: ein Satz, worauf
@@ -156,6 +171,36 @@ function rollflaeche(element: HTMLElement): HTMLElement | null {
 }
 
 /**
+ * Im Rahmen das Feld verlassen, in dem noch der Cursor steht.
+ *
+ * Ein Textfeld meldet seinen Inhalt erst beim Verlassen. Wer beim Tippen
+ * den Reiter wechselt, hat das Feld nie verlassen: Der Klick auf die Leiste
+ * der App nimmt dem Fenster des Rahmens den Fokus, und das Feld bekommt nur
+ * ein «blur» - kein «change», und die Oberfläche erfährt nichts. Hier
+ * geschieht es von der App aus, solange der Rahmen noch steht.
+ *
+ * Die Oberfläche besteht aus Webkomponenten; den Fokus hält ein Feld
+ * mehrere Schattenbäume tief (lib/haus3d.ts, `innersterFokus`). Gleiche
+ * Herkunft, also erlaubt - steht doch eine fremde im Rahmen, wirft schon
+ * das Lesen des Dokuments, und dann gibt es nichts abzugeben.
+ */
+function feldAbgeben(rahmen: HTMLIFrameElement | null) {
+  try {
+    const dokument = rahmen?.contentDocument;
+    if (!dokument) return;
+    const feld = innersterFokus(dokument as unknown as Parameters<typeof innersterFokus>[0]);
+    // Der Rumpf hält den Fokus, wenn sonst keiner ihn hat - dort ist nichts
+    // zu verlassen.
+    if (!feld || feld === (dokument.body as unknown) || feld === (dokument.documentElement as unknown)) {
+      return;
+    }
+    feld.blur?.();
+  } catch {
+    // Fremde Herkunft oder ein Dokument, das es nicht mehr gibt.
+  }
+}
+
+/**
  * Der Rahmen um die Seite des Hubs.
  *
  * **Höhe.** Der Abschnitt liegt in der Rollfläche der Startseite, und die
@@ -178,19 +223,45 @@ function rollflaeche(element: HTMLElement): HTMLElement | null {
  * (dieselbe Herkunft, also erlaubt) und meldet weiter, höchstens einmal
  * je Sekunde.
  *
- * Der Rahmen lädt bei jedem Besuch des Reiters neu - die App hängt
- * Abschnitte aus, die man verlässt. Hingenommen: Die Seite ist nach dem
- * ersten Mal im Zwischenspeicher, und der Plan liegt beim Hub.
+ * **Verlassen.** Der Rahmen bleibt stehen, wenn man den Reiter verlässt
+ * (lib/haus3d.ts, `rahmenBleibt`): Die Oberfläche darin speichert eine
+ * Änderung erst 700 ms später und einen Namen erst, wenn man das Feld
+ * verlässt - und beim Aushängen speichert sie nichts. Das Dokument ist
+ * dann einfach weg, mit allem, was noch nicht gesendet war. So liegt er
+ * verborgen unter dem Reiter (`aktiv` ist `false`), und beim Verlassen
+ * gibt die App das Feld frei, in dem noch der Cursor steht (`feldAbgeben`),
+ * damit die Oberfläche es von sich aus abschliesst und speichert.
+ * Mitgenommen ist, dass das Haus beim Zurückkommen steht, wie man es
+ * verlassen hat. Nicht gedeckt bleibt, wer das Fenster schliesst oder die
+ * Seite neu lädt: Das Dokument verschwindet dort, ohne dass die App davon
+ * erfährt - das kann nur die Seite selbst auffangen (Brücke des Hubs).
  */
-function Rahmen({ token, onBeruehrt }: { token: string; onBeruehrt?: () => void }) {
+function Rahmen({
+  token,
+  adresse,
+  aktiv,
+  onBeruehrt,
+}: {
+  token: string;
+  adresse: string;
+  aktiv: boolean;
+  onBeruehrt?: () => void;
+}) {
   const huelle = useRef<HTMLDivElement | null>(null);
+  const seite = useRef<HTMLIFrameElement | null>(null);
   const [hoehe, setHoehe] = useState(RAHMEN_MINDESTENS);
+  // Die Messung, von aussen anzustossen: Wer aus dem Verborgenen zurück
+  // ist, hat noch die Höhe von damals (siehe unten).
+  const nachmessen = useRef<(() => void) | null>(null);
 
   useLayoutEffect(() => {
     const element = huelle.current;
     if (!element) return undefined;
     const flaeche = rollflaeche(element);
     const messen = () => {
+      // Verborgen hat der Rahmen kein Mass: Alles liest sich als null, und
+      // die Rechnung ergäbe eine Höhe, die nirgends passt.
+      if (element.getClientRects().length === 0) return;
       const oben = element.getBoundingClientRect().top;
       if (flaeche) {
         // Die Oberkante im Inhalt der Rollfläche, nicht auf dem
@@ -202,6 +273,7 @@ function Rahmen({ token, onBeruehrt }: { token: string; onBeruehrt?: () => void 
         setHoehe(rahmenHoehe(window.innerHeight, oben));
       }
     };
+    nachmessen.current = messen;
     messen();
     window.addEventListener('resize', messen);
     // Was über dem Rahmen steht, ändert seine Höhe ohne Zutun des
@@ -227,11 +299,22 @@ function Rahmen({ token, onBeruehrt }: { token: string; onBeruehrt?: () => void 
       if (flaeche.firstElementChild) beobachter.observe(flaeche.firstElementChild);
     }
     return () => {
+      nachmessen.current = null;
       window.removeEventListener('resize', messen);
       beobachter?.disconnect();
       if (geplant !== null) window.cancelAnimationFrame(geplant);
     };
   }, []);
+
+  // Beim Verlassen das Feld freigeben, beim Zurückkommen neu messen. Nur
+  // bei einem Wechsel: Beim ersten Zeichnen hat `messen` schon gemessen.
+  const warAktiv = useRef(aktiv);
+  useLayoutEffect(() => {
+    if (warAktiv.current === aktiv) return;
+    warAktiv.current = aktiv;
+    if (aktiv) nachmessen.current?.();
+    else feldAbgeben(seite.current);
+  }, [aktiv]);
 
   // Die Meldung über eine Ref: `onBeruehrt` darf sich ändern, ohne dass
   // die Fänger neu gehängt werden müssen.
@@ -280,6 +363,7 @@ function Rahmen({ token, onBeruehrt }: { token: string; onBeruehrt?: () => void 
   return (
     <div ref={huelle} style={{ width: '100%', height: hoehe }}>
       <iframe
+        ref={seite}
         // Ein Benutzerwechsel lädt den Rahmen neu: Die Seite liest die
         // Anmeldung nur beim Start, und ohne das liefe das Haus als die
         // vorige Person weiter.
@@ -287,7 +371,7 @@ function Rahmen({ token, onBeruehrt }: { token: string; onBeruehrt?: () => void 
         // Ohne Fragment - bei gleicher Herkunft braucht die Seite keine
         // Übergabe, und ein Token gehört in keine Adresse, wenn es auch
         // ohne geht.
-        src={HAUS_PFAD}
+        src={adresse}
         title="3D-Haus"
         onLoad={anhaengen}
         style={{

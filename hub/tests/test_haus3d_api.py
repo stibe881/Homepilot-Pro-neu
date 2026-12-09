@@ -4,17 +4,20 @@ Was hier steht, sind die Regeln, die der Hub durchsetzt - die Oberfläche
 tut es nicht. Jeder Test nennt den Fall, gegen den er steht.
 """
 
+import asyncio
 import contextlib
 import inspect
+import itertools
 import json
 import re
+import string
 import threading
 import time
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urljoin
 
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
@@ -171,6 +174,41 @@ def mitschreiben(hub, monkeypatch) -> list[tuple[str, str]]:
 
     monkeypatch.setattr(hub.integrations, "dispatch_command", spion)
     return befehle
+
+
+def haengen_lassen(hub, monkeypatch, *kennungen: str, hoechstens: float = 3.0):
+    """Befehle an diese Geräte hängen lassen, bis ``frei`` gesetzt wird.
+
+    Wie ein Tuya-Gerät am stromlosen Wandschalter (15 s) oder ein Matter-Gerät
+    (30 s): Der Befehl kommt an und antwortet lange nicht. Danach geht er
+    wirklich durch - der Hub schaltet weiter. Der Wecker (``hoechstens``)
+    nur, damit ein Test, der auf die Frist nicht wartet, rot wird statt zu
+    hängen. Gibt ``(frei, angekommen)`` zurück: ``frei.set`` über
+    ``client.portal.call``, ``angekommen`` als Liste von ``(Kennung, Befehl)``.
+    """
+    echt = hub.integrations.dispatch_command
+    angekommen: list[tuple[str, str]] = []
+    frei = asyncio.Event()
+
+    async def haengt(entity_id, command, data=None):
+        angekommen.append((entity_id, command))
+        if entity_id in kennungen:
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(frei.wait(), hoechstens)
+        return await echt(entity_id, command, data)
+
+    monkeypatch.setattr(hub.integrations, "dispatch_command", haengt)
+    return frei, angekommen
+
+
+def warten_bis(bedingung, hoechstens: float = 3.0) -> bool:
+    """Kurz warten, bis etwas im Hintergrund fertig ist - ohne zu hängen."""
+    ende = time.monotonic() + hoechstens
+    while time.monotonic() < ende:
+        if bedingung():
+            return True
+        time.sleep(0.01)
+    return bedingung()
 
 
 def zustand_im_hub(hub, kennung: str) -> dict:
@@ -756,6 +794,38 @@ def test_ohne_laengenangabe_und_mit_gelogener_liest_der_hub_nicht_weiter(haus, m
     assert gerufen == []
 
 
+def test_ein_abgebrochenes_hochladen_endet_still_statt_als_absturz_im_log():
+    """Reiter zu oder WLAN weg mitten in einem Plan oder Bild: Starlette
+    wirft ``ClientDisconnect``, und uvicorn schriebe daraus einen
+    «Exception in ASGI application» mit ganzem Traceback ins Log. Die
+    übrigen Routen des Hubs bleiben bei demselben Abbruch still, weil
+    FastAPI ihren Körper liest und daraus eine 400 macht, die niemand
+    mehr liest - hier liest ``_koerper`` selbst, also macht es dasselbe."""
+    ereignisse = iter(
+        [
+            {"type": "http.request", "body": b'{"msg": ', "more_body": True},
+            {"type": "http.disconnect"},
+        ]
+    )
+
+    async def empfangen():
+        return next(ereignisse)
+
+    anfrage = Request(
+        {
+            "type": "http",
+            "method": "POST",
+            "path": "/api/haus3d/ruf",
+            "headers": [(b"content-length", b"5000")],
+        },
+        empfangen,
+    )
+    with pytest.raises(HTTPException) as fehler:
+        asyncio.run(routen._koerper(anfrage, routen.MAX_RUF))
+    assert fehler.value.status_code == 400
+    assert "abgebrochen" in fehler.value.detail
+
+
 # ── Schalten ────────────────────────────────────────────────────────────
 
 
@@ -797,6 +867,225 @@ def test_mehrere_geraete_in_einem_aufruf_und_eines_davon_gibt_es_nicht(haus):
     assert [f["entity_id"] for f in antwort["fehler"]] == ["light.gibt_es_nicht"]
     assert zustand_im_hub(hub, STUBE)["state"] == "on"
     assert zustand_im_hub(hub, ZIMMER)["state"] == "on"
+
+
+def test_der_stand_kommt_auch_wenn_ein_geraet_eine_unmoegliche_zahl_meldet(haus):
+    """Ein fehlerhafter Absender am eigenen MQTT-Broker kann einer
+    Steckdose eine Leistung mit 401 Stellen anhängen. Das war 500 für
+    jeden, der das Gerät sieht, und eine neue Leitung schloss ohne Code -
+    «Hub nicht erreichbar», bis jemand den Wert überschrieb."""
+    hub, client = haus
+    client.portal.call(hub.registry.update_state, KAFFEE, {"state": "on", "power": 10**400})
+    for token in (BESITZER, BEWOHNER):
+        gelesen = stand(client, token)
+        assert KAFFEE_SCHALTER in gelesen["states"] and STUBE_HA in gelesen["states"]
+        # Der Leistungsfühler fällt weg, die Steckdose bleibt.
+        assert gelesen["states"][KAFFEE_SCHALTER]["state"] == "on"
+        assert not [k for k in gelesen["states"] if k.startswith("sensor.demo_switch_coffee")]
+    with leitung(client) as (_, erster):
+        assert KAFFEE_SCHALTER in erster["states"]
+    # Schon offene Leitung: Auch der Fünf-Minuten-Abgleich übersetzt jedes Gerät.
+    with leitung(client) as (ws, _):
+        client.portal.call(hub.registry.update_state, KAFFEE, {"power": 10**401})
+        assert bis_pong(ws) == []
+
+
+def test_ein_dienstaufruf_mit_unmoeglicher_zahl_wird_ein_satz_und_kein_500(haus):
+    _, client = haus
+    for feld in ("brightness", "brightness_pct", "color_temp_kelvin", "color_temp"):
+        antwort = dienst(client, "light", "turn_on", {"entity_id": STUBE_HA, feld: 10**400})
+        assert antwort["ok"] is False and antwort["ausgefuehrt"] == 0, feld
+        assert antwort["fehler"][0]["entity_id"] == STUBE_HA
+        assert antwort["fehler"][0]["message"]
+
+
+def test_ein_geraet_das_nicht_antwortet_haelt_die_uebrigen_lichter_nicht_auf(
+    haus, monkeypatch, caplog
+):
+    """«Alle Lichter aus» in einem Raum mit einem stromlosen Tuya-Gerät:
+    Jedes hängende Gerät kostete seine volle Frist (15 s, Matter 30 s),
+    und die Brücke gab nach 30 s auf mit «nichts geschaltet» - obwohl der
+    Hub erreichbar war und ein Teil der Lampen schon aus. Jetzt wartet der
+    Aufruf je Gerät nur kurz, geht zum nächsten und sagt am Ende ehrlich,
+    wer noch nicht geantwortet hat. Abgebrochen wird nichts: Ein Beamer
+    braucht zum Aufwachen länger (Punkt 768), und der Befehl gilt weiter."""
+    hub, client = haus
+    monkeypatch.setattr(routen, "GEDULD", 0.05)
+    monkeypatch.setattr(routen, "GESAMTFRIST", 0.4)
+    frei, angekommen = haengen_lassen(hub, monkeypatch, ZIMMER)
+    start = time.monotonic()
+    with caplog.at_level("INFO", logger=routen.log.name):
+        antwort = dienst(
+            client,
+            "homeassistant",
+            "turn_on",
+            {"entity_id": [ZIMMER_HA, "light.gibt_es_nicht", STUBE_HA, KAFFEE_SCHALTER]},
+        )
+        dauer = time.monotonic() - start
+        # Innerhalb der Gesamtfrist - nicht erst, wenn das Gerät sich meldet.
+        assert dauer < routen.GESAMTFRIST + 1.0
+        # Die Reihenfolge der Fehler ist die des Aufrufs: Die Brücke zeigt
+        # den ersten.
+        assert antwort == {
+            "ok": False,
+            "ausgefuehrt": 2,
+            "fehler": [
+                {"entity_id": ZIMMER_HA, "message": routen.SATZ_NOCH_NICHT},
+                {"entity_id": "light.gibt_es_nicht", "message": antwort["fehler"][1]["message"]},
+            ],
+        }
+        assert routen.SATZ_NOCH_NICHT == "Antwortet noch nicht - der Hub versucht es weiter."
+        assert zustand_im_hub(hub, STUBE)["state"] == "on"
+        assert zustand_im_hub(hub, KAFFEE)["state"] == "on"
+        assert zustand_im_hub(hub, ZIMMER)["state"] == "off"
+        # Nichts abgebrochen: Antwortet das Gerät doch noch, geht der Befehl durch.
+        client.portal.call(frei.set)
+        assert warten_bis(lambda: zustand_im_hub(hub, ZIMMER)["state"] == "on")
+        # Und was daraus wurde, steht im Log - wer die Meldung «antwortet
+        # noch nicht» las, kann nachlesen, dass es doch noch ging.
+        assert warten_bis(lambda: "ereignis=spaet_fertig" in caplog.text)
+    assert ZIMMER_HA in caplog.text
+    assert [k for k, _ in angekommen].count(ZIMMER) == 1
+
+
+def test_wer_antwortet_wird_wie_bisher_der_reihe_nach_bedient(haus, monkeypatch):
+    """Die Geduld ändert nichts am Normalfall: Antwortet ein Gerät, kommt
+    erst dann das nächste - eine Hue-Bridge soll nicht dreissig Befehle auf
+    einmal bekommen."""
+    hub, client = haus
+    befehle = mitschreiben(hub, monkeypatch)
+    antwort = dienst(
+        client, "homeassistant", "turn_on", {"entity_id": [ZIMMER_HA, STUBE_HA, KAFFEE_SCHALTER]}
+    )
+    assert antwort == {"ok": True, "ausgefuehrt": 3, "fehler": []}
+    assert befehle == [(ZIMMER, "turn_on"), (STUBE, "turn_on"), (KAFFEE, "turn_on")]
+
+
+def test_die_schritte_eines_geraets_bleiben_in_ihrer_reihenfolge_auch_wenn_es_haengt(
+    haus, monkeypatch
+):
+    """Erst einschalten, dann die Farbe: Hängt das Einschalten, geht der
+    zweite Schritt nicht schon vorweg hinaus - und kommt nach der Antwort."""
+    hub, client = haus
+    monkeypatch.setattr(routen, "GEDULD", 0.05)
+    monkeypatch.setattr(routen, "GESAMTFRIST", 0.3)
+    frei, angekommen = haengen_lassen(hub, monkeypatch, STUBE)
+    antwort = dienst(client, "light", "turn_on", {"entity_id": STUBE_HA, "rgb_color": [255, 0, 0]})
+    assert [f["entity_id"] for f in antwort["fehler"]] == [STUBE_HA]
+    assert angekommen == [(STUBE, "turn_on")]
+    client.portal.call(frei.set)
+    assert warten_bis(lambda: zustand_im_hub(hub, STUBE).get("color") == "#ff0000")
+    assert angekommen == [(STUBE, "turn_on"), (STUBE, "set_color")]
+
+
+def test_ist_die_gesamtfrist_um_gehen_die_uebrigen_geraete_der_reihe_nach_hinaus(haus, monkeypatch):
+    """Wer nicht mehr wartet, schickt trotzdem nicht alles auf einmal: Ein
+    grosses «Alles aus» mit lauter antwortenden Geräten, das die Frist
+    sprengt, liesse den Rest sonst gleichzeitig auf die Bridge treffen -
+    das tut kein anderer Weg im Hub."""
+    hub, client = haus
+    monkeypatch.setattr(routen, "GEDULD", 0.3)
+    monkeypatch.setattr(routen, "GESAMTFRIST", 0.05)
+    frei, angekommen = haengen_lassen(hub, monkeypatch, ZIMMER, STUBE)
+    antwort = dienst(
+        client, "homeassistant", "turn_on", {"entity_id": [ZIMMER_HA, STUBE_HA, KAFFEE_SCHALTER]}
+    )
+    assert antwort["ausgefuehrt"] == 0
+    assert [f["entity_id"] for f in antwort["fehler"]] == [ZIMMER_HA, STUBE_HA, KAFFEE_SCHALTER]
+    assert {f["message"] for f in antwort["fehler"]} == {routen.SATZ_NOCH_NICHT}
+    # Das zweite Gerät ist unterwegs und hängt - das dritte wartet auf es.
+    assert warten_bis(lambda: (STUBE, "turn_on") in angekommen)
+    assert (KAFFEE, "turn_on") not in angekommen
+    client.portal.call(frei.set)
+    assert warten_bis(lambda: zustand_im_hub(hub, KAFFEE)["state"] == "on")
+    assert [k for k, _ in angekommen] == [ZIMMER, STUBE, KAFFEE]
+
+
+def test_ein_geraet_das_nicht_antwortet_wird_nicht_abgebrochen_und_haelt_den_hub_nicht_auf(
+    haus, monkeypatch
+):
+    """Eine Aufgabe, auf die niemand mehr wartet, geht nicht verloren (kein
+    «Task was destroyed but it is pending») und bleibt nicht liegen."""
+    hub, client = haus
+    monkeypatch.setattr(routen, "GEDULD", 0.02)
+    monkeypatch.setattr(routen, "GESAMTFRIST", 0.1)
+    frei, _ = haengen_lassen(hub, monkeypatch, ZIMMER)
+    dienst(client, "light", "turn_on", {"entity_id": ZIMMER_HA})
+    # Der Hub antwortet weiter - auch auf anderen Wegen.
+    assert stand(client)["states"][STUBE_HA]
+    client.portal.call(frei.set)
+    assert warten_bis(lambda: zustand_im_hub(hub, ZIMMER)["state"] == "on")
+    # Nach dem Zu-Ende-Laufen hält der Hub keine Aufgabe mehr fest.
+    assert warten_bis(
+        lambda: not [t for t in client.portal.call(asyncio.all_tasks) if "ein_geraet" in repr(t)]
+    )
+
+
+def test_eine_abgelaufene_anmeldung_beendet_den_aufruf_auch_wenn_ein_geraet_noch_haengt(
+    haus, monkeypatch
+):
+    """401 gilt für die ganze Anfrage, nicht für ein Gerät: Wer unterwegs
+    abgemeldet wird, bekommt die Absage - nicht erst, wenn das hängende
+    Gerät sich meldet."""
+    hub, client = haus
+    monkeypatch.setattr(routen, "GEDULD", 0.05)
+    monkeypatch.setattr(routen, "GESAMTFRIST", 0.5)
+    frei, _ = haengen_lassen(hub, monkeypatch, ZIMMER, hoechstens=2.5)
+    echt = hub.integrations.dispatch_command
+    livia = hub.users.by_name("Livia")
+
+    async def abmelden_und_haengen(entity_id, command, data=None):
+        if entity_id == ZIMMER:
+            livia.enabled = False
+        return await echt(entity_id, command, data)
+
+    monkeypatch.setattr(hub.integrations, "dispatch_command", abmelden_und_haengen)
+    start = time.monotonic()
+    antwort = client.post(
+        "/api/haus3d/dienst",
+        json={"domain": "light", "service": "turn_on", "data": {"entity_id": [ZIMMER_HA, STUBE_HA]}},
+        headers=auth(BEWOHNER),
+    )
+    assert antwort.status_code == 401
+    assert time.monotonic() - start < 2.0
+    client.portal.call(frei.set)
+
+
+def test_tausende_unbekannte_kennungen_ergeben_eine_absage_und_eine_logzeile(haus, caplog):
+    """Ein angemeldeter Nicht-Gast - auch ein Kind - konnte mit 11 000
+    erfundenen Kennungen (58 kB) 11 000 Logzeilen, 700 kB Antwort und rund
+    200 Millisekunden Stillstand der Ereignisschleife bestellen. Die Zeile
+    je abgelehntem Gerät bleibt (ein Tipp auf ein Schloss soll
+    nachzulesen sein) - aber ein Aufruf nennt nicht mehr Geräte, als ein
+    Haus hat."""
+    _, client = haus
+    # Kurze Kennungen und ohne Leerzeichen dazwischen: nur so passen
+    # zehntausend unter die 64 KiB, die ein Dienstaufruf haben darf.
+    zeichen = itertools.product(string.ascii_letters + string.digits, repeat=3)
+    kennungen = ["".join(kurz) for kurz in itertools.islice(zeichen, 10_000)]
+    koerper = json.dumps(
+        {"domain": "light", "service": "turn_on", "data": {"entity_id": kennungen}},
+        separators=(",", ":"),
+    )
+    assert len(koerper) < routen.MAX_DIENST
+    with caplog.at_level("INFO", logger=routen.log.name):
+        gesendet = client.post("/api/haus3d/dienst", content=koerper, headers=auth(KIND))
+    assert gesendet.status_code == 200, gesendet.text
+    antwort = gesendet.json()
+    assert antwort["ok"] is False and antwort["ausgefuehrt"] == 0
+    assert len(antwort["fehler"]) == 1
+    assert str(haus3d.MAX_ZIELE) in antwort["fehler"][0]["message"]
+    zeilen = [z for z in caplog.records if "ereignis=abgelehnt" in z.getMessage()]
+    assert len(zeilen) == 1
+
+
+def test_unter_der_grenze_bekommt_jede_unbekannte_kennung_ihre_eigene_absage(haus, caplog):
+    _, client = haus
+    kennungen = [f"a.{n}" for n in range(300)]
+    with caplog.at_level("INFO", logger=routen.log.name):
+        antwort = dienst(client, "light", "turn_on", {"entity_id": kennungen}, KIND)
+    assert [f["entity_id"] for f in antwort["fehler"]] == kennungen
+    assert len([z for z in caplog.records if "ereignis=abgelehnt" in z.getMessage()]) == 300
 
 
 def test_ein_unbekannter_dienst_wird_ein_satz(haus):
@@ -1070,6 +1359,33 @@ def test_ein_falsches_token_schliesst_mit_4401_und_fuettert_die_bremse(haus):
     ende = abgewiesen(client, {"type": "anmelden", "token": BESITZER})
     assert ende.code == 4429
     assert int(ende.reason) > 0
+    assert client.get("/api/haus3d/stand", headers=auth()).status_code == 429
+
+
+def test_wer_erst_viele_leitungen_oeffnet_und_dann_raet_kommt_nicht_an_der_bremse_vorbei(haus):
+    """Zwischen Annehmen und erster Nachricht liegen bis zu zehn Sekunden.
+
+    Wer zwölf Leitungen öffnet, **bevor** der erste Fehlversuch gezählt
+    ist, sah die Sperre nur beim Öffnen - und danach nie wieder. Jede
+    Leitung wertete ihr Token aus, das richtige an zwölfter Stelle kam
+    durch. Gilt die Grenze von zehn, gilt sie auch für Leitungen, die
+    schon offen stehen.
+    """
+    _, client = haus
+    with contextlib.ExitStack() as offen:
+        leitungen = [
+            offen.enter_context(client.websocket_connect("/api/haus3d/ws")) for _ in range(12)
+        ]
+        enden = []
+        for nummer, ws in enumerate(leitungen[:11]):
+            ws.send_json({"type": "anmelden", "token": f"falsch{nummer}"})
+            enden.append(zu_mit(ws))
+        # Das richtige Token, auf der längst offenen zwölften Leitung.
+        leitungen[11].send_json({"type": "anmelden", "token": BESITZER})
+        richtig = zu_mit(leitungen[11])
+    assert [e.code for e in enden] == [4401] * 10 + [4429]
+    assert int(enden[10].reason) > 0
+    assert (richtig.code, int(richtig.reason) > 0) == (4429, True)
     assert client.get("/api/haus3d/stand", headers=auth()).status_code == 429
 
 
@@ -1419,6 +1735,30 @@ def test_ein_neuer_name_reist_als_eintrag_und_geraet_mit_der_hauptentitaet():
     # Der Geräteeintrag geht einmal hinaus, nicht mit jedem Fühler.
     assert sum(1 for n in faellig if n["geraet"] is not None) == 1
     assert gedaechtnis.geraet("z2m.thermo", umbenannt, START) == []
+
+
+def test_ein_raumwechsel_gleich_nach_dem_erscheinen_schickt_den_geraeteeintrag_nur_mit_der_hauptentitaet():
+    """Das Gegenstück zur Brücke (test_haus3d_paket.py, «ein neuer
+    Geräteeintrag überholt …»): Hier steht fest, was der Hub in dieser
+    Folge sendet - der Geräteeintrag reist nur mit der Hauptentität, der
+    Fühler trägt bloss seinen eigenen Eintrag. Die Brücke muss mit genau
+    dieser Form zurechtkommen; ändert sich eine Seite, soll die andere
+    mitgehen und nicht stillschweigend auseinanderlaufen."""
+    ohne_raum = {**THERMO, "room": None}
+    gedaechtnis, _, _ = gemerkt([LAMPE])
+    kommt = gedaechtnis.geraet("z2m.thermo", ohne_raum, START)
+    # Neu für die Oberfläche: Jeder Teil geht mit dem Geräteeintrag hinaus.
+    assert len(kommt) == 2 and all(n["geraet"] is not None for n in kommt)
+    assert {n["geraet"]["area_id"] for n in kommt} == {None}
+    # Gleich danach bekommt es einen Raum.
+    im_raum = gedaechtnis.geraet("z2m.thermo", THERMO, START)
+    assert len(im_raum) == 2
+    haupt = next(n for n in im_raum if n["entity_id"] == "sensor.z2m_thermo")
+    fuehler = next(n for n in im_raum if n is not haupt)
+    assert haupt["eintrag"]["area_id"] is not None
+    assert haupt["geraet"]["area_id"] == haupt["eintrag"]["area_id"]
+    assert fuehler["geraet"] is None
+    assert fuehler["eintrag"]["area_id"] == haupt["eintrag"]["area_id"]
 
 
 def test_ein_unsichtbares_geraet_raeumt_alle_seine_kennungen():

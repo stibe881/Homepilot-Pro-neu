@@ -178,6 +178,30 @@ def sperren(monkeypatch, *dateien):
     monkeypatch.setattr(Path, "read_text", read_text)
 
 
+def nicht_auflistbar(monkeypatch, *ordner_):
+    """Diese Ordner sind da, lassen sich aber nicht auflisten (EACCES).
+
+    Wie ``sperren``: über ``Path`` statt über die Rechte, weil root an
+    jedem Modus vorbeiliest. ``iterdir`` wirft, ``glob`` findet - wie das
+    echte - einfach nichts, ohne Fehler.
+    """
+    echt_iterdir, echt_glob = Path.iterdir, Path.glob
+    gesperrt = {Path(ordner_) for ordner_ in ordner_}
+
+    def iterdir(self):
+        if self in gesperrt:
+            raise PermissionError(13, "Permission denied", str(self))
+        return echt_iterdir(self)
+
+    def glob(self, *args, **kwargs):
+        if self in gesperrt:
+            return iter(())
+        return echt_glob(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "iterdir", iterdir)
+    monkeypatch.setattr(Path, "glob", glob)
+
+
 def geraete_im_plan(building):
     return [g["entity_id"] for g in building["floors"][0]["placements"]]
 
@@ -801,6 +825,89 @@ async def test_laesst_sich_der_zur_seite_gelegte_plan_nicht_lesen_raeumt_dieser_
             # Das Haus selbst läuft - es ist nur die Fassung daneben.
             assert (await ruf(hub, "building/get"))["revision"] == 1
             assert await ruf(hub, "image/get", image_id="img_hintergr1") == {"data": BILD}
+
+
+async def test_ein_zur_seite_gelegter_plan_der_abgeschnitten_ist_haelt_das_aufraeumen_an(
+    tmp_path, ordner, caplog
+):
+    """Hinter der Bruchstelle stehen Kennungen, die kein Suchen im Rest
+    findet - und der Rest kann gar keine nennen. Räumte der Start trotzdem
+    auf, wäre das Bild eines Plans, den jemand von Hand richten will, nach
+    dem zweiten Start weg."""
+    async with laufend(tmp_path) as hub:
+        for kennung in ("img_hintergr1", "img_verwaist"):
+            await ruf(hub, "image/set", image_id=kennung, data=BILD)
+        await speichern(hub, haus(raeume=1))
+    for kennung in ("img_hintergr1", "img_verwaist"):
+        altern(ordner / "bilder" / f"{kennung}.json", 3)
+    # Ein Plan, der mitten im Stockwerk abbricht - bevor er ein Bild nennt.
+    (ordner / "plan-main.json").write_text(
+        '{"revision": 1, "building": {"floors": [{"id": "eg", "rooms": [{"id": "r0"', "utf-8"
+    )
+    async with laufend(tmp_path) as hub:
+        stand = hub.haus3d.stand_plan()
+        assert stand["leer"] is True
+        gespeichert = await speichern(hub, haus(raeume=2), base_revision=stand["revision"])
+        assert (ordner / "plan-main.unlesbar.json").is_file()
+    for _ in range(2):
+        with caplog.at_level(logging.WARNING, logger="homepilot.core.haus3dablage"):
+            caplog.clear()
+            async with laufend(tmp_path) as hub:
+                assert (await ruf(hub, "building/get"))["revision"] == gespeichert["revision"]
+                for kennung in ("img_hintergr1", "img_verwaist"):
+                    assert await ruf(hub, "image/get", image_id=kennung) == {"data": BILD}
+        assert any("haus3d ereignis=beiseite_kein_json" in z.getMessage() for z in caplog.records)
+    # Erst wenn die Fassung daneben weg ist, räumt der Start wieder auf.
+    (ordner / "plan-main.unlesbar.json").unlink()
+    async with laufend(tmp_path) as hub:
+        assert (await absage(hub, "image/get", image_id="img_hintergr1")).code == "not_found"
+        assert (await absage(hub, "image/get", image_id="img_verwaist")).code == "not_found"
+
+
+async def test_ein_ordner_der_sich_nicht_auflisten_laesst_haelt_den_start_nicht_an(
+    tmp_path, ordner, monkeypatch
+):
+    """``verlauf/`` von root angelegt (0700), der Hub läuft als uid 1000:
+    Das Wegräumen der Reste wirft beim Auflisten. Der Start bräche ab, bevor
+    er die vorgemerkte Raumumbenennung vollzieht - und das bei jedem Start
+    von neuem."""
+    async with laufend(tmp_path, rooms={"Küche": ["demo.light_livingroom"]}) as hub:
+        await speichern(hub, haus(STUBE, bereich=KUECHE))
+        await ruf(hub, "history/snapshot")
+        punkt = (await punkte(hub))[0]["id"]
+        await hub.haus3d.raum_umbenannt("Küche", "Kochen")
+    rest = ordner / "plan-main.jsonabc.tmp"
+    rest.write_text('{"revision": 2, "building": {"floo', "utf-8")
+    nicht_auflistbar(monkeypatch, ordner / "verlauf")
+    async with laufend(tmp_path, rooms={"Kochen": ["demo.light_livingroom"]}) as hub:
+        stockwerk = (await ruf(hub, "building/get"))["building"]["floors"][0]
+        assert stockwerk["rooms"][0]["area_id"] == KOCHEN
+        assert lesen(ordner / "kennungen.json")["raeume_offen"] == {}
+        # Was sich auflisten liess, ist weggeräumt; der Punkt ist unberührt.
+        assert not rest.exists()
+        assert (ordner / "verlauf" / f"{punkt}.json").is_file()
+
+
+async def test_laesst_sich_der_verlauf_nicht_auflisten_raeumt_dieser_start_nicht_auf(
+    tmp_path, ordner, monkeypatch
+):
+    """Ein Bild, das nur noch ein Wiederherstellungspunkt nennt, ist nicht
+    herrenlos - auch wenn der Hub die Punkte gerade nicht sieht."""
+    async with laufend(tmp_path) as hub:
+        await ruf(hub, "image/set", image_id="img_nurpunkt", data=BILD)
+        await speichern(hub, haus(hintergrund="img_nurpunkt"))
+        await ruf(hub, "history/snapshot")
+        await speichern(hub, haus(raeume=2))
+    altern(ordner / "bilder" / "img_nurpunkt.json", 3)
+    with monkeypatch.context() as gesperrt:
+        nicht_auflistbar(gesperrt, ordner / "verlauf")
+        async with laufend(tmp_path) as hub:
+            assert (await ruf(hub, "building/get"))["revision"] == 2
+            assert await ruf(hub, "image/get", image_id="img_nurpunkt") == {"data": BILD}
+    # Der Punkt ist noch da, und mit ihm das Bild - beim nächsten Start wie gewohnt.
+    async with laufend(tmp_path) as hub:
+        assert len(await punkte(hub)) == 1
+        assert await ruf(hub, "image/get", image_id="img_nurpunkt") == {"data": BILD}
 
 
 async def test_ein_rest_vom_absturz_liegt_nicht_in_der_naechsten_sicherung(tmp_path, ordner):

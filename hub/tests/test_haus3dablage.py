@@ -71,6 +71,30 @@ def sperren(monkeypatch, *dateien):
     monkeypatch.setattr(Path, "read_text", read_text)
 
 
+def nicht_auflistbar(monkeypatch, *ordner_):
+    """Diese Ordner sind da, lassen sich aber nicht auflisten (EACCES).
+
+    Wie ``sperren``: über ``Path`` statt über die Rechte, weil root an
+    jedem Modus vorbeiliest. ``iterdir`` wirft, ``glob`` findet - wie das
+    echte - einfach nichts, ohne Fehler.
+    """
+    echt_iterdir, echt_glob = Path.iterdir, Path.glob
+    gesperrt = {Path(ordner_) for ordner_ in ordner_}
+
+    def iterdir(self):
+        if self in gesperrt:
+            raise PermissionError(13, "Permission denied", str(self))
+        return echt_iterdir(self)
+
+    def glob(self, *args, **kwargs):
+        if self in gesperrt:
+            return iter(())
+        return echt_glob(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "iterdir", iterdir)
+    monkeypatch.setattr(Path, "glob", glob)
+
+
 # ── Der Ort ─────────────────────────────────────────────────────────────
 
 
@@ -616,30 +640,70 @@ def test_aufraeumen_fasst_nur_den_ordner_der_bilder_an(ablage, ordner):
     assert (ordner / "kennungen.json").is_file()
 
 
-@pytest.mark.parametrize(
-    "inhalt",
-    [
-        # Eine Liste, die keine ist - sonst heiles JSON.
-        '{"revision": 4, "building": {"floors": [{"rooms": "keine Liste", '
-        '"background": {"image_id": "img_hintergr1"}, '
-        '"furniture": [{"pictures": [{"image": "pic_rahmen01"}]}]}]}}',
-        # Halb geschrieben: kein JSON mehr, die Kennungen stehen aber da.
-        '{"revision": 4, "building": {"floors": [{"background": {"image_id": "img_hintergr1"}, '
-        '"furniture": [{"frame_source": "pic_rahmen01"}], "rooms": [',
-    ],
-)
-def test_die_bilder_des_zur_seite_gelegten_plans_nennt_das_laden_mit(ordner, inhalt):
+def test_die_bilder_des_zur_seite_gelegten_plans_nennt_das_laden_mit(ordner):
     """Der Plan liegt daneben, «für den, der ihn von Hand richten will» -
     räumte der nächste Start seine Bilder weg, käme er gerichtet mit
     grauen Rahmen und ohne Hintergrund zurück."""
     ordner.mkdir()
-    (ordner / "plan-main.json").write_text(inhalt, "utf-8")
+    # Eine Liste, die keine ist - sonst heiles JSON.
+    (ordner / "plan-main.json").write_text(
+        '{"revision": 4, "building": {"floors": [{"rooms": "keine Liste", '
+        '"background": {"image_id": "img_hintergr1"}, '
+        '"furniture": [{"pictures": [{"image": "pic_rahmen01"}]}]}]}}',
+        "utf-8",
+    )
     ablage = a.Ablage(ordner)
     assert ablage.laden().bilder_beiseite == set()
     ablage.plan_schreiben(5, haus())
     geladen = a.Ablage(ordner).laden()
     assert geladen.bilder_beiseite == {"img_hintergr1", "pic_rahmen01"}
     assert geladen.vollstaendig is True
+
+
+@pytest.mark.parametrize(
+    "inhalt",
+    [
+        # Halb geschrieben, die Kennungen stehen noch da - die dahinter nicht.
+        '{"revision": 4, "building": {"floors": [{"background": {"image_id": "img_hintergr1"}, '
+        '"furniture": [{"frame_source": "pic_rahmen01"}], "rooms": [',
+        # Abgeschnitten, bevor die erste Kennung kam.
+        '{"revision": 4, "building": {"floors": [{"id": "eg", "rooms": [{"id": "r0"',
+        # Gar kein JSON.
+        "\x00\x01 irgendwas",
+    ],
+)
+def test_ein_zur_seite_gelegter_plan_der_kein_json_mehr_ist_haelt_das_aufraeumen_an(
+    ordner, caplog, inhalt
+):
+    """Aus einem Text, der nicht zu Ende geht, liest niemand, welche Bilder
+    der Plan nannte: Was hinter der Bruchstelle stand, fehlt - und mit der
+    Kennung im Rest wäre sein Bild zwei Starts später weg. Dieselbe Regel
+    wie für den Plan selbst, solange er nicht zu lesen war."""
+    ordner.mkdir()
+    (ordner / "plan-main.json").write_text(inhalt, "utf-8")
+    ablage = a.Ablage(ordner)
+    ablage.laden()
+    ablage.plan_schreiben(5, haus())
+    assert (ordner / "plan-main.unlesbar.json").read_text("utf-8") == inhalt
+    with caplog.at_level(logging.WARNING):
+        geladen = a.Ablage(ordner).laden()
+    assert geladen.vollstaendig is False
+    assert any("haus3d ereignis=beiseite_kein_json" in z.getMessage() for z in caplog.records)
+    # Das Haus selbst läuft weiter: Es ist nur die Fassung daneben.
+    assert (geladen.revision, geladen.building) == (5, haus())
+    # Und sie hält das Aufräumen weiter an, solange sie so daliegt.
+    assert a.Ablage(ordner).laden().vollstaendig is False
+
+
+def test_ein_zur_seite_gelegter_plan_der_nur_kein_plan_ist_haelt_das_aufraeumen_nicht_an(ordner):
+    """Vollständig gelesen, nur eben nichts, das Bilder nennt: Dahinter
+    steckt nichts Verlorenes."""
+    ordner.mkdir()
+    for inhalt in ("[]", '"x"', "{}", '{"building": null}'):
+        (ordner / "plan-main.unlesbar.json").write_text(inhalt, "utf-8")
+        geladen = a.Ablage(ordner).laden()
+        assert geladen.vollstaendig is True, inhalt
+        assert geladen.bilder_beiseite == set()
 
 
 def test_eine_bildkennung_die_nicht_wie_eine_der_oberflaeche_aussieht_findet_das_laden_im_json(ordner):
@@ -728,6 +792,68 @@ def test_reste_wegraeumen_ohne_ordner_ist_nichts(tmp_path):
 
 def test_aufraeumen_ohne_ordner_ist_nichts(ablage):
     assert ablage.aufraeumen({"img_a"}) == 0
+
+
+def test_ein_ordner_der_sich_nicht_auflisten_laesst_haelt_das_wegraeumen_der_reste_nicht_an(
+    ablage, ordner, monkeypatch, caplog
+):
+    """Ein Ordner, den jemand mit root angelegt hat (``verlauf/`` mit 0700,
+    der Hub läuft als uid 1000), wirft beim Auflisten ``PermissionError``.
+    Die Reste sind die Zugabe - der Start darf daran nicht scheitern, sonst
+    bleibt eine vorgemerkte Umbenennung liegen und wird bei jedem Start
+    wieder nicht vollzogen."""
+    ablage.plan_schreiben(1, haus())
+    ablage.punkt_schreiben(punkt("aaaaaaaaaaaa", 100.0))
+    rest_oben = ordner / "plan-main.jsonabc.tmp"
+    rest_unten = ordner / "verlauf" / "aaaaaaaaaaaa.jsonxyz.tmp"
+    for rest in (rest_oben, rest_unten):
+        rest.write_text('{"revision": 2, "building": {"floo', "utf-8")
+    nicht_auflistbar(monkeypatch, ordner / "verlauf")
+    with caplog.at_level(logging.WARNING):
+        assert ablage.reste_wegraeumen() == 1
+    # Was sich auflisten liess, wurde weggeräumt - der Rest erst, wenn es geht.
+    assert not rest_oben.exists() and rest_unten.exists()
+    assert any("haus3d ereignis=ordner_unlesbar" in z.getMessage() for z in caplog.records)
+    monkeypatch.undo()
+    assert ablage.reste_wegraeumen() == 1
+    assert not rest_unten.exists()
+
+
+def test_ein_verlauf_der_sich_nicht_auflisten_laesst_ist_kein_leerer_verlauf(
+    ablage, ordner, monkeypatch, caplog
+):
+    """Die Punkte nennen Bilder, die der Plan längst nicht mehr nennt. Ein
+    Verlauf, den man nicht lesen konnte, als leer zu führen hiesse, dass der
+    Start sie als herrenlos wegräumt."""
+    ablage.plan_schreiben(1, haus())
+    ablage.punkt_schreiben(punkt("aaaaaaaaaaaa", 100.0, haus("pic_abcd1234")))
+    nicht_auflistbar(monkeypatch, ordner / "verlauf")
+    with caplog.at_level(logging.WARNING):
+        geladen = a.Ablage(ordner).laden()
+    assert geladen.vollstaendig is False
+    assert geladen.verlauf == []
+    assert any("haus3d ereignis=verlauf_unlesbar" in z.getMessage() for z in caplog.records)
+    # Das Haus selbst läuft: Punkte sind die Zugabe.
+    assert (geladen.revision, geladen.building) == (1, haus())
+    monkeypatch.undo()
+    geladen = a.Ablage(ordner).laden()
+    assert geladen.vollstaendig is True
+    assert [q.id for q in geladen.verlauf] == ["aaaaaaaaaaaa"]
+
+
+def test_ein_ordner_der_bilder_der_sich_nicht_auflisten_laesst_haelt_das_aufraeumen_nicht_an(
+    ablage, ordner, monkeypatch, caplog
+):
+    ablage.bild_schreiben("img_alt", BILD)
+    altern(ordner / "bilder" / "img_alt.json", 2)
+    nicht_auflistbar(monkeypatch, ordner / "bilder")
+    with caplog.at_level(logging.WARNING):
+        assert ablage.aufraeumen(set()) == 0
+    assert any("haus3d ereignis=ordner_unlesbar" in z.getMessage() for z in caplog.records)
+    # Nichts ging weg - und sobald es sich auflisten lässt, wie gewohnt.
+    monkeypatch.undo()
+    assert ablage.bild_lesen("img_alt") == BILD
+    assert ablage.aufraeumen(set()) == 1
 
 
 # ── Kennbuch ────────────────────────────────────────────────────────────

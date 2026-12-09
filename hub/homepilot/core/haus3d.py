@@ -395,10 +395,22 @@ def _name(entity: dict[str, Any]) -> str:
 
 
 def _zahl(wert: Any) -> float | None:
-    """Eine echte, endliche Zahl - ``True`` ist keine."""
+    """Eine echte, endliche Zahl - ``True`` ist keine (rein, testbar).
+
+    Auch keine ist eine ganze Zahl, die sich nicht als Kommazahl
+    schreiben lässt (über 1.8e308): ``math.isfinite`` wirft darauf einen
+    ``OverflowError`` statt zu antworten, und der kostete den ganzen
+    Stand. Ein fehlerhafter Absender am eigenen MQTT-Broker reicht genau
+    so eine Zahl durch (``integrations/mqtt.py``) - sie ist kein Messwert,
+    wie ``nan``, und das Gerät bleibt im Bild.
+    """
     if isinstance(wert, bool) or not isinstance(wert, (int, float)):
         return None
-    return float(wert) if math.isfinite(wert) else None
+    try:
+        zahl = float(wert)
+    except OverflowError:
+        return None
+    return zahl if math.isfinite(zahl) else None
 
 
 def _an(wert: Any) -> bool:
@@ -461,7 +473,9 @@ def _unsinn(wert: Any) -> bool:
     if isinstance(wert, bool):
         return False
     if isinstance(wert, (int, float)):
-        return not math.isfinite(wert)
+        # Über ``_zahl``: Eine ganze Zahl jenseits der Kommazahlen wirft
+        # sonst schon bei ``math.isfinite``.
+        return _zahl(wert) is None
     text = str(wert).strip()
     return not text.strip("-–—") or text.lower() in ("unknown", "unavailable", "none", "nan")
 
@@ -498,7 +512,9 @@ def _licht(entity: dict[str, Any]) -> tuple[str, dict[str, Any]]:
 
     helligkeit = _zahl(roh.get("brightness"))
     if helligkeit is not None:
-        attribute["brightness"] = max(0, min(255, round(helligkeit * 255 / 100)))
+        # Erst begrenzen, dann umrechnen: Ab etwa 7e305 wird das Produkt
+        # zu ``inf``, und ``round`` wirft darauf einen ``OverflowError``.
+        attribute["brightness"] = round(max(0.0, min(100.0, helligkeit)) * 255 / 100)
 
     farbe = _rgb(roh.get("color"))
     mirek = _zahl(roh.get("color_temp"))
@@ -519,7 +535,12 @@ def _licht(entity: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     if gemeldet == "weiss" or (not gemeldet and farbe is None and mirek is not None):
         attribute["color_mode"] = "color_temp"
         if mirek is not None:
-            attribute["color_temp_kelvin"] = round(1_000_000 / mirek)
+            # Ein Weisston nahe null ergäbe ``inf`` Kelvin, und ``round``
+            # wirft darauf einen ``OverflowError``: Dann gibt es eben
+            # keinen Wert.
+            kelvin = 1_000_000 / mirek
+            if math.isfinite(kelvin):
+                attribute["color_temp_kelvin"] = round(kelvin)
     elif gemeldet == "farbe" or (not gemeldet and farbe is not None and mirek is None):
         attribute["color_mode"] = "rgb"
         if farbe is not None:
@@ -1307,6 +1328,14 @@ _GIBT_ES_NICHT: dict[tuple[str, str], str] = {
 
 _DOMAENE_FUER_DIENST = {"input_boolean": "switch", "fan": "switch"}
 
+# Wie viele Kennungen ein Dienstaufruf nennen darf. Die Grenze der Route
+# zählt Bytes (64 KiB) und liesse rund 11 000 kurze Kennungen zu - jede
+# erfundene bekäme ihre eigene Absage und ihre eigene Logzeile, ohne ein
+# ``await`` dazwischen. «Alles aus» nennt jedes eingeschaltete Gerät in
+# einem Aufruf, die Grenze muss also deutlich über den Geräten eines
+# Hauses liegen (das Probehaus der Prüfung: 319 Geräte, 418 Zustände).
+MAX_ZIELE = 1000
+
 
 def _dienst_pruefen(domain: str, service: str) -> None:
     """Gibt es diesen Dienst? Wirft sonst die passende Absage."""
@@ -1653,6 +1682,10 @@ def dienst_je_geraet(
     kennungen = _ziele(beilage)
     if not kennungen:
         raise Abgelehnt("invalid_format", "Der Aufruf nennt kein Gerät.")
+    if len(kennungen) > MAX_ZIELE:
+        # Für den Aufruf als Ganzes, nicht je Kennung: Eine Zeile im Log
+        # und ein Eintrag in der Antwort statt Tausender.
+        raise Abgelehnt("invalid_format", f"Der Aufruf nennt zu viele Geräte - höchstens {MAX_ZIELE}.")
 
     geraete, szenen = list(geraete), list(szenen)
     ziele = geraete_nach_kennung(geraete, szenen)
