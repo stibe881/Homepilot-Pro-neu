@@ -168,6 +168,26 @@ angemeldeten Benutzers. Zwei Dinge machen das verantwortbar:
   Hub selbst. Verweise nach aussen (Shop, Handbuch, GitHub) öffnen erst
   nach einer Rückfrage, am Wandpanel gar nicht.
 
+Die **Rückfrage** vor einem Verweis nach aussen ist ein benannter Dialog
+(die Frage als Name, die Adresse als Beschreibung): Er sperrt das Haus
+dahinter, hält die Tab-Taste im Dialog und gibt den Fokus beim Schliessen
+zurück. Führt der Verweis auf eine **Kaufseite** von mastershort.de (Shop,
+Supporter-Pass, Konto), steht zusätzlich: «Achtung: Was man dort kauft
+oder gratis holt, lässt sich in HomePilot nicht einspielen.» Die Pfade
+stehen in `SHOP_PFAD` in `bruecke.js`; Datenschutzerklärung, Handbuch und
+die Unterdomänen (`print.`, `neonplan3d.`) bekommen den Satz nicht. Wer
+NeonPlan auffrischt und einen neuen Kauf-Verweis findet, trägt seinen
+Pfad dort ein - sonst bleibt die Warnung aus.
+
+Eine **Tafel** über dem Haus («Pause», «Hub nicht erreichbar», «Anmeldung
+abgelaufen») sperrt das Haus darunter und nimmt den Fokus auf ihren Knopf;
+im Rahmen der App sperrt sie nur und zieht nie Fokus aus der App. Tafel
+und Rückfrage teilen sich einen Merker (`fokusMerken`, `fokusZurueck`):
+Die Brücke gibt den Fokus zurück, sobald das Letzte über dem Haus weg ist.
+Neue Schichten über dem Haus gehören in dieselbe Rechnung
+(`sperrenSetzen`). Mit Tastatur und Chromium gemessen, nicht mit einem
+Bildschirmleser auf iPhone oder iPad.
+
 Das Token steht nie in einer Adresse: Die Seite schickt es im Kopf der
 Anfrage und am WebSocket in der ersten Nachricht. Die App übergibt den
 Zugang hinter dem `#` - dieser Teil einer Adresse geht nicht an den
@@ -184,6 +204,10 @@ Server und steht in keinem Protokoll.
 | «Schlösser und die Alarmanlage schaltet das 3D-Haus nicht - das geht in der App.» | So gewollt, siehe oben. |
 | Das Bild bleibt leer, ein Hinweis nennt WebGL | Der Browser zeichnet kein 3D (sehr altes Gerät oder abgeschaltete Grafikbeschleunigung). |
 | Ein Knopf fragt «… führt zu neonplan.app, ausserhalb des Hauses. Öffnen?» | Ein Verweis zum Handbuch oder Shop von NeonPlan. Nichts wird geladen, bevor man zustimmt. |
+| «Das lässt sich von hier nicht schalten - es ist für dich nicht freigegeben, oder es ist nicht mehr da.» | Das Gerät gehört nicht zu den Zimmern der Person oder gibt es nicht mehr. Der Satz nennt es absichtlich nicht. |
+| «Antwortet noch nicht - der Hub versucht es weiter.» | Das Gerät schweigt. Der Befehl bleibt unterwegs, die übrigen Geräte im selben Aufruf laufen. |
+| «Die Ortung von Personen gibt es in HomePilot nicht.» | «Ortung einrichten» im Editor: Das braucht Home Assistant. |
+| Unter dem leeren Haus: «Noch nichts gezeichnet - das kann, wer Geräte einrichten darf (im Testmodus nicht).» | Wer kein Gerät bearbeiten darf oder im Probierkonto ist, sieht den Editor nicht. |
 
 ## Grenzen
 
@@ -280,6 +304,29 @@ ausgerichtet. Einige Eigenheiten, die sonst überraschen:
   Aufruf endet nach zwanzig. Die Antwort lautet «Antwortet noch nicht -
   der Hub versucht es weiter.»; der Befehl bleibt unterwegs. Die Zahl der
   Ziele je Aufruf ist begrenzt.
+
+### Wer an der Brücke oder an NeonPlan arbeitet
+
+- **Anfragen der Brücke an den Hub** laufen über `anfrage()`: Die Frist gilt
+  bis zum letzten Byte des Körpers. Nie `fetch()` auf eigene Faust - eine
+  stockende Antwort hinge sonst ewig.
+- **Ein zweiter Link mit `#zugang=`** in einem schon offenen Reiter wird wie
+  beim Start behandelt: Fragment sofort tilgen, Zugang nur im Reiter
+  merken, Seite neu laden (`fragmentNehmen`, `nachHashwechsel`). Ein
+  kaputter Link ändert nichts; im Rahmen der App gilt nie ein Link.
+- **Beim Speichern** entfernt die Brücke den Schlusspunkt des Fehlersatzes,
+  weil die Oberfläche ihn in ihren eigenen Satz setzt («Speichern
+  fehlgeschlagen: … Deine Änderungen …»). In der Brücke stehen keine
+  regulären Ausdrücke mit Rückschau - ältere Safari-Fassungen verwerfen
+  sonst die ganze Datei; ein Test hält das fest.
+- **Im Paket steht kein Verweis (Symlink):** `setuptools` folgt ihm beim
+  Packen, der Prüfsummen-Test nicht (`test_im_paket_steht_kein_verweis`).
+- **Neue Ortungsbefehle** in einer aufgefrischten NeonPlan-Fassung macht ein
+  Test sofort rot: Er liest die mitgelieferte Oberfläche und verlangt für
+  jeden gerufenen `neonplan3d/locate/…` eine feste Antwort oder Absage.
+- **Der Hinweis unter dem leeren Haus** nennt die Stelle im Editor so,
+  wie sie heisst («Vorlage (Grundriss-Bild)» im Fenster einer Etage, die
+  man vorher anlegt); ein Test hält die Beschriftung gegen das Bündel.
 
 ## Im Browser geprüft
 
