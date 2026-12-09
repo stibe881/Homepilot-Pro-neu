@@ -551,13 +551,19 @@ def test_der_stand_zeigt_nur_was_der_benutzer_sehen_darf(haus):
     assert "Kino" not in json.dumps(haus_, ensure_ascii=False)
 
 
+_FEST = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
+
+
 class _FesteUhr(datetime):
     """Eine Uhr, die um 12 Uhr UTC stehen bleibt: Mittags in Zell, mitten in
-    der Nacht in Wellington - die Sonne steht dort um gut 45 Grad anders."""
+    der Nacht in Wellington - die Sonne steht dort um gut 45 Grad anders.
+
+    Dieselbe Zeit auch in einer anderen Zone (derselbe Augenblick, nur
+    anders beschriftet) - sonst stünde die Uhr dort um Stunden daneben."""
 
     @classmethod
     def now(cls, tz=None):
-        return datetime(2026, 12, 9, 12, 0, tzinfo=tz or UTC)
+        return _FEST.astimezone(tz) if tz is not None else _FEST.replace(tzinfo=None)
 
 
 def test_der_stand_verraet_nicht_wo_das_haus_steht(tmp_path, monkeypatch):
@@ -565,10 +571,13 @@ def test_der_stand_verraet_nicht_wo_das_haus_steht(tmp_path, monkeypatch):
     sie an einen fremden Kartendienst. Die Sonne rechnet der Hub selbst -
     mit dem Standort aus der config.yaml, wie die Beschattung."""
     monkeypatch.setenv("TZ", "Europe/Zurich")
-    # Mit der echten Uhr stand der Test zweimal am Tag (gegen 07:25 und
-    # 16:10 UTC) rot da: Beide Orte haben dann zufällig dieselbe Sonnenhöhe,
-    # und «sie unterscheiden sich» liess sich nicht mehr belegen - obwohl
-    # der Hub richtig rechnete.
+    # Mit der echten Uhr stand der Test zweimal am Tag rot da, je fünf bis
+    # sieben Minuten lang (am 9. Dezember um 07:25 und 16:10 UTC; die Zeiten
+    # wandern übers Jahr): Die Sonne steht dann in Zell und in Wellington
+    # zufällig gleich hoch, und «sie unterscheiden sich» liess sich nicht
+    # mehr belegen - obwohl der Hub richtig rechnete. Die Prüfung auf
+    # GitHub wäre irgendwann daran gescheitert, ohne dass jemand etwas
+    # geändert hätte.
     monkeypatch.setattr(routen, "datetime", _FesteUhr)
     ort = {"latitude": -41.28664, "longitude": 174.77557}
     with laufend(tmp_path, location=ort) as (_, client):
