@@ -8,6 +8,8 @@ die Fragen nach Bezahltem nur antwortet, was wahr ist.
 import copy
 import json
 import math
+import re
+from pathlib import Path
 
 import pytest
 
@@ -227,6 +229,18 @@ def test_kein_fehlertext_sagt_extra_keys_not_allowed():
             p.bild_pruefen(*was)
         texte.append(fehler.value.message)
     assert texte and all("extra keys" not in text.lower() for text in texte)
+
+
+def test_der_satz_zum_zeichenrecht_nennt_auch_den_testmodus():
+    """Der Fall: ``darf_zeichnen`` verlangt «Geräte einrichten» UND kein
+    Probierkonto. Wer im Testmodus den Plan ändern wollte, las «ändert nur,
+    wer Geräte einrichten darf» - und durfte das, nur eben nicht im Testmodus.
+    Der Satz nennt jetzt beide Bedingungen; die Brücke sagt unter dem leeren
+    Haus dasselbe (``test_haus3d_paket.py``)."""
+    satz = p.SATZ_KEIN_RECHT
+    assert "Geräte einrichten" in satz
+    assert "Testmodus" in satz
+    assert satz.endswith(".")
 
 
 def test_auch_ein_fremder_text_bringt_den_wortlaut_nicht_in_eine_absage():
@@ -690,6 +704,39 @@ def test_shop_und_packs_lehnt_der_hub_mit_einem_deutschen_satz_ab(befehl):
     code, satz = p.ABSAGEN[N + befehl]
     assert code == "not_supported"
     assert "HomePilot" in satz
+
+
+ORTUNGSBEFEHLE = ["config", "configure", "nearby", "calibrate", "quality", "subscribe", "rec"]
+
+
+@pytest.mark.parametrize("befehl", ORTUNGSBEFEHLE)
+def test_die_ortung_lehnt_der_hub_mit_einem_deutschen_satz_ab(befehl):
+    """«Ortung einrichten» in den Einstellungen des Editors setzt, was der Hub
+    antwortet, ungeprüft als Meldung ins Fenster - in allen vier Reitern. Mit
+    dem blossen Befehlsnamen (``unknown_command``) stand dort nur
+    «neonplan3d/locate/config», rot und in Schreibmaschinenschrift."""
+    code, satz = p.ABSAGEN[N + f"locate/{befehl}"]
+    assert code == "not_supported"
+    assert satz == p.SATZ_ORTUNG
+    assert "HomePilot" in satz and satz.endswith(".")
+    assert "neonplan3d" not in satz and "locate" not in satz
+
+
+def test_jeder_ortungsbefehl_der_mitgelieferten_oberflaeche_bekommt_eine_antwort():
+    """Wer die Oberfläche erneuert und einen Befehl der Ortung dazubekommt,
+    hätte ihn sonst nur als blossen Namen in einem Fenster stehen: Gelesen
+    wird, was die Dateien selbst rufen, nicht eine Liste, die jemand führt.
+    ``locate/ask`` bekommt «nichts», alle anderen eine Absage mit Satz."""
+    ordner = Path(p.__file__).resolve().parents[1] / "haus3d" / "neonplan"
+    gerufen = {
+        name
+        for datei in ordner.glob("*.js")
+        for name in re.findall(r"neonplan3d/locate/[a-z_]+", datei.read_text("utf-8"))
+    }
+    # Sonst suchte der Test ins Leere, wenn die Dateien einmal anders heissen.
+    assert {N + f"locate/{befehl}" for befehl in ORTUNGSBEFEHLE} <= gerufen
+    for befehl in sorted(gerufen):
+        assert befehl in p.FESTE_ANTWORTEN or befehl in p.ABSAGEN, befehl
 
 
 @pytest.mark.parametrize("befehl", ["license/refresh", "packs/install"])

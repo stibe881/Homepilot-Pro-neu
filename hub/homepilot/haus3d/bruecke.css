@@ -58,6 +58,13 @@ body {
   display: none;
 }
 
+/* Ohne Knopf bekommt die Tafel selbst den Fokus (bruecke.js, tafelZeigen) -
+   damit ein Vorleser sie ansagt. Ein Rahmen um die ganze Seite wäre kein
+   Hinweis, sondern Rauschen. */
+#tafel:focus {
+  outline: none;
+}
+
 .tafel-kasten {
   max-width: 440px;
   text-align: center;
@@ -211,6 +218,13 @@ body {
   font-size: 12px;
   color: var(--leise);
   overflow-wrap: anywhere;
+}
+
+/* Der zweite Satz vor dem Shop: kommt vor der Adresse und sticht heraus -
+   wer ihn überliest, zahlt vielleicht für etwas, das hier nie läuft. */
+.frage-kasten .warnung {
+  margin-top: 8px;
+  color: var(--warnung);
 }
 
 .frage-kasten .knoepfe {

@@ -95,6 +95,31 @@ def nicht_auflistbar(monkeypatch, *ordner_):
     monkeypatch.setattr(Path, "glob", glob)
 
 
+def nicht_durchsuchbar(monkeypatch, *ordner_):
+    """Diese Ordner lassen sich auflisten, aber nicht durchsuchen (Modus 0444, EACCES).
+
+    ``iterdir`` zeigt die Namen, jedes ``stat`` auf einen Eintrag scheitert -
+    und mit ihm ``is_file()``: Unter Python 3.12 (das Abbild) wirft es dann
+    ``PermissionError``, ab 3.13 sagt es still «nein». Beides wird nachgeahmt
+    (``is_file`` wirft, ``stat`` wirft, ``unlink`` wirft), damit der Test
+    unter jeder Fassung dasselbe prüft - und weil root an jedem Modus
+    vorbeiliest, wie bei ``nicht_auflistbar``.
+    """
+    echt = {name: getattr(Path, name) for name in ("is_file", "stat", "unlink")}
+    gesperrt = {Path(ordner_) for ordner_ in ordner_}
+
+    def nachgeahmt(name):
+        def ersatz(self, *args, **kwargs):
+            if self.parent in gesperrt:
+                raise PermissionError(13, "Permission denied", str(self))
+            return echt[name](self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, name, ersatz)
+
+    for name in echt:
+        nachgeahmt(name)
+
+
 # ── Der Ort ─────────────────────────────────────────────────────────────
 
 
@@ -663,6 +688,39 @@ def test_die_bilder_des_zur_seite_gelegten_plans_nennt_das_laden_mit(ordner):
 @pytest.mark.parametrize(
     "inhalt",
     [
+        # Der blosse Plan, wie ihn jemand von Hand ablegt: ohne die Hülle
+        # {revision, building}.
+        {
+            "version": 1,
+            "floors": [{"id": "eg", "rooms": [], "background": {"image_id": "img_hintergr1"}}],
+        },
+        # Die Hülle da, der Plan aber unter einem Namen, den der Hub nicht liest.
+        {
+            "revision": 4,
+            "plan": {"floors": [{"id": "eg", "background": {"image_id": "img_hintergr1"}}]},
+        },
+    ],
+    ids=["ohne_huelle", "unter_anderem_namen"],
+)
+def test_die_bilder_eines_plans_ohne_die_huelle_findet_das_laden_im_rohtext(ordner, inhalt):
+    """Lesbares JSON, in dem ``building`` nichts hergibt: Hier kennt nur der
+    Rohtext die Bilder. Ohne die Suche darin räumte der übernächste Start sie
+    weg, und der Plan käme, wenn ihn jemand richtet, mit grauem Hintergrund
+    zurück."""
+    ordner.mkdir()
+    (ordner / "plan-main.json").write_text(json.dumps(inhalt), "utf-8")
+    ablage = a.Ablage(ordner)
+    assert ablage.laden().vollstaendig is False
+    ablage.plan_schreiben(5, haus())
+    assert (ordner / "plan-main.unlesbar.json").is_file()
+    geladen = a.Ablage(ordner).laden()
+    assert geladen.bilder_beiseite == {"img_hintergr1"}
+    assert geladen.vollstaendig is True
+
+
+@pytest.mark.parametrize(
+    "inhalt",
+    [
         # Halb geschrieben, die Kennungen stehen noch da - die dahinter nicht.
         '{"revision": 4, "building": {"floors": [{"background": {"image_id": "img_hintergr1"}, '
         '"furniture": [{"frame_source": "pic_rahmen01"}], "rooms": [',
@@ -817,6 +875,53 @@ def test_ein_ordner_der_sich_nicht_auflisten_laesst_haelt_das_wegraeumen_der_res
     monkeypatch.undo()
     assert ablage.reste_wegraeumen() == 1
     assert not rest_unten.exists()
+
+
+def test_ein_rest_in_einem_ordner_der_sich_nicht_durchsuchen_laesst_haelt_das_wegraeumen_nicht_an(
+    ablage, ordner, monkeypatch, caplog
+):
+    """Derselbe Ordner von root, nur auflistbar (0444): Die Namen sind da, aber
+    ``is_file()`` darauf wirft unter Python 3.12 ``PermissionError`` - und der
+    Dienst ruft das Wegräumen ohne Schutz, der Start bräche vor der
+    Raumumbenennung ab, bei jedem Start von neuem."""
+    ablage.plan_schreiben(1, haus())
+    ablage.punkt_schreiben(punkt("aaaaaaaaaaaa", 100.0))
+    rest_oben = ordner / "plan-main.jsonabc.tmp"
+    rest_unten = ordner / "verlauf" / "aaaaaaaaaaaa.jsonxyz.tmp"
+    for rest in (rest_oben, rest_unten):
+        rest.write_text('{"revision": 2, "building": {"floo', "utf-8")
+    nicht_durchsuchbar(monkeypatch, ordner / "verlauf")
+    with caplog.at_level(logging.WARNING):
+        assert ablage.reste_wegraeumen() == 1
+    assert any("haus3d ereignis=ordner_unlesbar" in z.getMessage() for z in caplog.records)
+    # Erst hinterher nachsehen: Im gesperrten Ordner wirft schon ``exists()``.
+    monkeypatch.undo()
+    # Was sich prüfen liess, wurde weggeräumt - der Rest erst, wenn es geht.
+    assert not rest_oben.exists() and rest_unten.exists()
+    assert ablage.reste_wegraeumen() == 1
+    assert not rest_unten.exists()
+
+
+def test_ein_ordner_der_bilder_der_sich_nicht_durchsuchen_laesst_haelt_das_aufraeumen_nicht_an(
+    ablage, ordner, monkeypatch, caplog
+):
+    """Wie oben, für ``aufraeumen``. Gemeldet wird einmal je Ordner, nicht je
+    Bild: Mit hundert Bildern stünde sonst bei jedem Start ein Hundert-Zeilen-Block
+    im Log."""
+    for kennung in ("img_alt", "img_alt2", "img_neu"):
+        ablage.bild_schreiben(kennung, BILD)
+    altern(ordner / "bilder" / "img_alt.json", 2)
+    altern(ordner / "bilder" / "img_alt2.json", 2)
+    nicht_durchsuchbar(monkeypatch, ordner / "bilder")
+    with caplog.at_level(logging.WARNING):
+        assert ablage.aufraeumen(set()) == 0
+    meldungen = [z for z in caplog.records if "haus3d ereignis=ordner_unlesbar" in z.getMessage()]
+    assert len(meldungen) == 1
+    # Nichts ging weg - und sobald es sich durchsuchen lässt, wie gewohnt.
+    monkeypatch.undo()
+    assert ablage.bild_lesen("img_alt") == BILD
+    assert ablage.aufraeumen(set()) == 2
+    assert ablage.bild_lesen("img_neu") == BILD
 
 
 def test_ein_verlauf_der_sich_nicht_auflisten_laesst_ist_kein_leerer_verlauf(

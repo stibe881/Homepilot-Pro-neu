@@ -892,6 +892,25 @@ def test_mehrere_geraete_in_einem_aufruf_und_eines_davon_gibt_es_nicht(haus):
     assert zustand_im_hub(hub, ZIMMER)["state"] == "on"
 
 
+def test_tippt_ein_kind_auf_ein_gezeichnetes_geraet_das_nicht_seines_ist_steht_keine_kennung_in_der_meldung(
+    haus, monkeypatch
+):
+    """Die Oberfläche zeichnet das ganze Haus; das Kind mit Raumschranke
+    bekommt aber nur sein Zimmer als Gerät. Tippt es die Lampe im Wohnzimmer
+    an, las es «light.demo_light_livingroom gibt es im 3D-Haus nicht» - roh
+    und falsch zugleich. Geschaltet wird auch jetzt nichts."""
+    hub, client = haus
+    befehle = mitschreiben(hub, monkeypatch)
+    assert STUBE_HA not in stand(client, KIND_ZIMMER)["states"]
+    antwort = dienst(client, "light", "toggle", {"entity_id": STUBE_HA}, KIND_ZIMMER)
+    assert antwort["ok"] is False and antwort["ausgefuehrt"] == 0
+    satz = antwort["fehler"][0]["message"]
+    assert "light." not in satz and "demo_light" not in satz
+    assert antwort["fehler"] == [{"entity_id": STUBE_HA, "message": haus3d.SATZ_NICHT_FREIGEGEBEN}]
+    assert befehle == []
+    assert zustand_im_hub(hub, STUBE)["state"] == "off"
+
+
 def test_der_stand_kommt_auch_wenn_ein_geraet_eine_unmoegliche_zahl_meldet(haus):
     """Ein fehlerhafter Absender am eigenen MQTT-Broker kann einer
     Steckdose eine Leistung mit 401 Stellen anhängen. Das war 500 für
@@ -1969,7 +1988,7 @@ def test_bei_doppelter_kennung_laeuft_aus_dem_3d_haus_nie_die_szene_mit_dem_schl
         # Der Besitzer liest, woran es liegt; für das Kind gibt es die
         # Szene nicht - es sieht das Schloss nicht einmal.
         assert saetze[BESITZER] == haus3d.SATZ_SCHLOSS
-        assert saetze[KIND_ZIMMER] != haus3d.SATZ_SCHLOSS and "gibt es" in saetze[KIND_ZIMMER]
+        assert saetze[KIND_ZIMMER] == haus3d.SATZ_NICHT_FREIGEGEBEN
         assert befehle == []
         assert zustand_im_hub(hub, TUER)["state"] == "locked"
         assert zustand_im_hub(hub, STUBE)["state"] == "off"

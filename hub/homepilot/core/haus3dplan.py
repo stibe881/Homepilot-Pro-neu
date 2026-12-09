@@ -547,7 +547,15 @@ SATZ_EIN_PLAN = "Mehrere Pläne gibt es in dieser Fassung nicht."
 SATZ_SHOP = "Erweiterungen aus dem Shop gibt es in HomePilot nicht."
 SATZ_KEIN_SCHLUESSEL = "In HomePilot ist kein Lizenzschlüssel eingetragen - und es lässt sich keiner eintragen."
 SATZ_ZEITREISE = "Die Zeitreise ist eine Erweiterung aus dem Shop - die gibt es in HomePilot nicht."
-SATZ_KEIN_RECHT = "Den Plan des 3D-Hauses ändert nur, wer Geräte einrichten darf."
+# Beide Bedingungen stehen im Satz: ``darf_zeichnen`` verlangt «Geräte
+# einrichten» UND kein Probierkonto. Wer im Testmodus den Satz «ändert nur, wer
+# Geräte einrichten darf» las, obwohl er genau das darf, erfuhr den wahren
+# Grund nicht. Dasselbe sagt die Brücke unter dem leeren Haus (bruecke.js).
+SATZ_KEIN_RECHT = "Den Plan des 3D-Hauses ändert nur, wer Geräte einrichten darf (im Testmodus nicht)."
+# Das Fenster «Ortung einrichten» setzt die Antwort ungeprüft als Meldung in
+# jeden seiner vier Reiter: Mit dem blossen Befehlsnamen (so antwortet der Hub
+# auf alles Unbekannte) stand dort «neonplan3d/locate/config» und sonst nichts.
+SATZ_ORTUNG = "Die Ortung von Personen gibt es in HomePilot nicht."
 
 #: Befehle, die der Hub ehrlich ablehnt: Befehl → (Code, Satz). Die Codes
 #: ``no_key`` und ``not_unlocked`` kennt die Oberfläche und sagt dazu
@@ -566,6 +574,13 @@ ABSAGEN: dict[str, tuple[str, str]] = {
             "packs/import",
             "packs/remove",
         )
+    },
+    # Alle ausser ``locate/ask`` (das beantwortet FESTE_ANTWORTEN mit nichts,
+    # weil die Oberfläche es schon beim Start fragt): Die rufen nur die
+    # Einstellungen der Ortung - und die zeigen die Absage als Satz.
+    **{
+        _N + f"locate/{was}": ("not_supported", SATZ_ORTUNG)
+        for was in ("config", "configure", "nearby", "calibrate", "quality", "subscribe", "rec")
     },
     _N + "license/refresh": ("no_key", SATZ_KEIN_SCHLUESSEL),
     _N + "packs/install": ("no_key", SATZ_KEIN_SCHLUESSEL),
