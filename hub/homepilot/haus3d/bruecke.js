@@ -105,6 +105,10 @@ const IM_RAHMEN = (() => {
   }
 })();
 
+// Ein Gerät, das man mit dem Finger bedient? Die App gibt es nur für
+// Telefon und Tablet - nur dort führt ihre Adresse (homepilot://) irgendwohin.
+const AM_TASTGERAET = navigator.maxTouchPoints > 0;
+
 // ── Zustand der Brücke ───────────────────────────────────────────────────
 /** Woher das Token kam: `link` (Fragment), `app` (Web-Fassung), `offen`. */
 let zugang = { token: '', quelle: 'offen', panel: false };
@@ -388,8 +392,9 @@ async function absageVon(antwort) {
 }
 
 /**
- * 401, 403 und 429 betreffen die Anmeldung selbst - gleich, bei welchem
- * Aufruf sie kommen. `true`: Die Brücke hat übernommen (Tafel steht).
+ * 401, 403 und 429 auf die Frage nach dem Stand betreffen die Anmeldung
+ * selbst. `true`: Die Brücke hat übernommen (Tafel steht). Für die Absage
+ * auf einen einzelnen Aufruf gilt `absageBeimAufruf` weiter unten.
  */
 function zutrittVerloren(status, info) {
   if (status === 401) abgemeldet();
@@ -398,6 +403,50 @@ function zutrittVerloren(status, info) {
   else if (status === 429) gebremst(info.sekunden);
   else return false;
   return true;
+}
+
+let zutrittFrage = null;
+
+/**
+ * Ein 401 oder 403 auf einen einzelnen Aufruf (Dienst, Befehl) heisst noch
+ * nicht, dass der Zutritt weg ist. Der Hub lehnt mit 403 auch EINEN Befehl
+ * ab («Türschloss und Alarmanlage schalten die Erwachsenen», eine Rolle,
+ * die nur zusehen darf) - reicht eine Route so eine Absage einmal ungefiltert
+ * durch, stünde nach einem einzigen Tipp «Kein Zutritt» über dem ganzen Haus,
+ * und zwar bis zum Neuladen.
+ *
+ * Wer wirklich nicht mehr hereindarf, sagt allein der Stand: Ihn gibt der
+ * Hub jedem, der das Haus sehen darf. Also dort nachsehen - und erst dessen
+ * Absage gilt. Mehrere Absagen zugleich fragen nur einmal.
+ */
+function zutrittNachsehen() {
+  if (ende || zutrittFrage) return;
+  const meinLauf = lauf;
+  zutrittFrage = (async () => {
+    try {
+      const antwort = await anfrage(new URL('stand', API), { frist: WARTEN_STAND });
+      if (antwort.status === 200 || meinLauf !== lauf) return;
+      zutrittVerloren(antwort.status, await absageVon(antwort));
+    } catch {
+      // Nicht erreichbar: Das merkt die Leitung selbst und verbindet neu.
+    } finally {
+      zutrittFrage = null;
+    }
+  })();
+}
+
+/**
+ * Die Absage auf einen einzelnen Aufruf einordnen. `true`: Die Brücke hat
+ * übernommen (Pause oder Bremse - beide nennen ihre Frist selbst und
+ * gelten sofort). Bei 401 und einem 403 ohne Frist wird nur nachgesehen;
+ * der Aufrufer meldet seinen Fehler wie jeden anderen.
+ */
+function absageBeimAufruf(status, info) {
+  if (status === 401 || (status === 403 && !info.giltAb)) {
+    zutrittNachsehen();
+    return false;
+  }
+  return zutrittVerloren(status, info);
 }
 
 function wsZu() {
@@ -477,7 +526,13 @@ function pause(giltAb, satz) {
   // Ist die Zeit unlesbar, in fünf Minuten nachsehen; und nie länger als
   // zwölf Stunden am Stück warten - der Browser kann keine längeren Wecker.
   const warten = bekannt ? wann.getTime() - jetzt.getTime() + 5000 : 300000;
-  tafelZeigen('Pause', satz || (bekannt ? fensterSatz(wann, jetzt) : 'Dein Zugang ist gerade geschlossen.'));
+  // Mit dem Weg zurück: Wer hier wartet, soll nicht auf einer Seite ohne
+  // Ausgang stehen, bis die Uhr so weit ist.
+  tafelZeigen(
+    'Pause',
+    satz || (bekannt ? fensterSatz(wann, jetzt) : 'Dein Zugang ist gerade geschlossen.'),
+    zurueckKnopf(),
+  );
   wartet = setTimeout(verbinden, Math.min(Math.max(warten, 30000), 43200000));
 }
 
@@ -488,6 +543,7 @@ function gebremst(sekunden) {
   tafelZeigen(
     'Zu viele Fehlversuche',
     `Der Hub nimmt von diesem Gerät gerade nichts an. In ${zahl} Sekunden geht es von selbst weiter.`,
+    zurueckKnopf(),
   );
   wartet = setTimeout(verbinden, (zahl + 1) * 1000);
 }
@@ -671,9 +727,25 @@ function herzschlag() {
 // 3. Das hass-Objekt
 // ═════════════════════════════════════════════════════════════════════════
 
-/** Derselbe Inhalt? (rein, testbar) - über die Schreibweise als JSON. */
+/**
+ * Derselbe Inhalt? (rein, testbar) - für das, was als JSON vom Hub kommt.
+ *
+ * Feld für Feld verglichen, nicht über die Schreibweise als Text: Der Hub
+ * baut einen Zustand an zwei Stellen zusammen (im Stand und in der Meldung
+ * über die Leitung), und stünden die Felder dort in anderer Reihenfolge,
+ * gälte nach jedem Neuverbinden jedes inzwischen geschaltete Gerät als
+ * geändert - obwohl sich nichts getan hat.
+ */
 function gleich(a, b) {
-  return a === b || JSON.stringify(a) === JSON.stringify(b);
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const felder = Object.keys(a);
+  if (felder.length !== Object.keys(b).length) return false;
+  for (const feld of felder) {
+    if (!Object.prototype.hasOwnProperty.call(b, feld) || !gleich(a[feld], b[feld])) return false;
+  }
+  return true;
 }
 
 /**
@@ -924,7 +996,7 @@ async function ruf(nachricht) {
   }
   if (antwort.status !== 200) {
     const info = await absageVon(antwort);
-    zutrittVerloren(antwort.status, info);
+    absageBeimAufruf(antwort.status, info);
     throw {
       code: antwort.status === 413 ? 'too_large' : `http_${antwort.status}`,
       message: info.satz || `Der Hub antwortet mit ${antwort.status}.`,
@@ -958,6 +1030,11 @@ async function callWS(nachricht) {
     return { packs: [] };
   }
   if (art === 'neonplan3d/building/get') planGelesen(ergebnis);
+  // Gespeichert oder eingespielt: Der Hinweis unter dem leeren Haus richtet
+  // sich nach dem, was jetzt gilt - sonst böte er den Grundriss «zum
+  // Nachzeichnen» noch an, wenn das erste Zimmer längst steht.
+  else if (art === 'neonplan3d/building/save') planGelesen({ building: nachricht.building });
+  else if (art === 'neonplan3d/backup/import') planGelesen(ergebnis);
   if (AENDERT_DEN_PLAN.has(art) && ergebnis && typeof ergebnis.revision === 'number') {
     // ZUERST die Abonnenten, DANN die Antwort. In Home Assistant kommt das
     // Ereignis auf derselben Leitung vor der Antwort, und der Editor
@@ -1049,7 +1126,7 @@ async function callService(domain, service, data) {
     });
     if (antwort.status !== 200) {
       const info = await absageVon(antwort);
-      if (!zutrittVerloren(antwort.status, info)) {
+      if (!absageBeimAufruf(antwort.status, info)) {
         melden(info.satz || `Der Hub antwortet mit ${antwort.status}.`, 'fehler');
       }
       return undefined;
@@ -1124,10 +1201,11 @@ function einhaengen() {
   document.getElementById('haus').replaceChildren(panel);
   tafelWeg();
   if (!webglDa()) {
-    dauerMeldung('webgl', 'Dieser Browser gibt kein 3D-Bild her (WebGL fehlt oder ist abgeschaltet).', {
-      art: 'fehler',
-      zu: () => dauerMeldung('webgl', null),
-    });
+    // Als kurze Meldung, nicht als Zeile, die stehen bleibt: Wo ein Haus zu
+    // zeichnen wäre, erklärt die Oberfläche selbst an derselben Stelle, was
+    // hilft (neu starten, Hardware-Beschleunigung) - eine stehende Zeile
+    // läge genau über diesem Text.
+    melden('Dieser Browser gibt kein 3D-Bild her (WebGL fehlt oder ist abgeschaltet).', 'fehler');
   }
   planHinweis();
 }
@@ -1148,15 +1226,25 @@ function zurueck() {
     location.href = ZUR_APP_IM_BROWSER;
     return;
   }
-  // Am Rechner aus der Web-Fassung in ein eigenes Fenster geöffnet: Das
-  // lässt sich schliessen, und dahinter steht HomePilot noch.
-  try {
-    window.close();
-  } catch {
-    // Kein von uns geöffnetes Fenster.
+  if (AM_TASTGERAET) {
+    // Telefon oder Tablet: Hierher hat die App geschickt, und über ihre
+    // Adresse geht es zurück. NICHT zuerst das Fenster schliessen - ein
+    // Reiter, den die App geöffnet hat, lässt sich von der Seite aus
+    // schliessen, und dann stünde man im Browser statt in HomePilot.
+    location.href = ZUR_APP_AM_GERAET;
+  } else {
+    // Am Rechner gibt es die App nicht, und niemand kennt dort ihre Adresse.
+    // Hierher kommt, wer das 3D-Haus aus der Web-Fassung in ein eigenes
+    // Fenster geöffnet hat: Das lässt sich schliessen, und dahinter steht
+    // HomePilot noch.
+    try {
+      window.close();
+    } catch {
+      // Kein von einem Skript geöffnetes Fenster.
+    }
   }
-  location.href = ZUR_APP_AM_GERAET;
   setTimeout(() => {
+    // Noch da und zu sehen: Weder die App ist aufgegangen noch das Fenster zu.
     if (document.visibilityState === 'visible') {
       melden('Schliesse dieses Fenster, um zu HomePilot zurückzukehren.');
     }
@@ -1478,8 +1566,10 @@ function planIstLeer(building) {
 }
 
 function planGelesen(ergebnis) {
-  if (!ergebnis || typeof ergebnis !== 'object') return;
-  planLeer = planIstLeer(ergebnis.building);
+  // Ohne Plan in der Antwort ist nichts gelesen - «leer» hiesse das nicht.
+  const building = ergebnis && typeof ergebnis === 'object' ? ergebnis.building : null;
+  if (!building || typeof building !== 'object') return;
+  planLeer = planIstLeer(building);
   planHinweis();
 }
 

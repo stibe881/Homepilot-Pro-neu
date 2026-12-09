@@ -32,6 +32,7 @@ import shutil
 import subprocess
 import tomllib
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -352,6 +353,812 @@ def test_die_bruecke_ist_gueltiges_javascript():
         check=False,
     )
     assert lauf.returncode == 0, lauf.stderr
+
+
+# ── Die Brücke am Werk, ohne Browser ────────────────────────────────────────
+#
+# Die Brücke ist ein einziges Modul ohne Bauschritt, und sie fängt beim Laden
+# an zu arbeiten - einbinden lässt sie sich nicht. Also liest die Probe sie
+# als Text, schneidet den Anlauf (``start();``) ab und lässt den Rest in einer
+# nachgestellten Seite laufen: mit einem Hub, der antwortet, was die Probe
+# vorgibt, und einem Dokument, das nur mitschreibt. Was dabei herauskommt,
+# druckt sie als JSON - geprüft wird hier, in Python.
+#
+# Das ersetzt das laufende Bild nicht (dort steht die echte Oberfläche davor).
+# Aber es läuft bei jedem Push, und es hält die Regeln fest, die man der
+# Brücke von aussen nicht ansieht: welche Objekte ihre Identität behalten,
+# dass nie ein Paket durchkommt, dass ``callService`` nie wirft.
+
+BRUECKEN_PROBE = r"""
+const fs = require('fs');
+const quelle = fs.readFileSync(process.argv[2], 'utf8');
+const schnitt = quelle.lastIndexOf('\nstart();');
+if (schnitt < 0) throw new Error('Der Anlauf «start();» fehlt am Ende der Brücke');
+
+// ── die nachgestellte Seite ──
+class Ding {
+  constructor() { this.kinder = []; this.eltern = null; this.textContent = ''; this.gezeigt = false; }
+  set hidden(wert) { if (!wert) this.gezeigt = true; }
+  append(...neue) { for (const k of neue) { k.eltern = this; this.kinder.push(k); } }
+  prepend(...neue) { for (const k of neue) { k.eltern = this; this.kinder.unshift(k); } }
+  replaceChildren(...neue) { this.kinder = []; this.append(...neue); }
+  remove() { if (this.eltern) this.eltern.kinder = this.eltern.kinder.filter((k) => k !== this); this.eltern = null; }
+  addEventListener() {} removeEventListener() {} setAttribute() {} focus() {}
+}
+const orte = {};
+const speicher = () => {
+  const karte = new Map();
+  return {
+    getItem: (k) => (karte.has(k) ? karte.get(k) : null),
+    setItem: (k, w) => void karte.set(k, String(w)),
+    removeItem: (k) => void karte.delete(k),
+    alles: () => Object.fromEntries(karte),
+  };
+};
+const fenster = { open: () => null, addEventListener() {}, removeEventListener() {} };
+fenster.self = fenster;
+fenster.top = fenster;
+const anfragen = [];
+const getilgt = [];
+let hub = () => ({ status: 200, koerper: { ok: true, result: null } });
+const welt = {
+  window: fenster,
+  location: { href: 'http://hub.test:8080/haus3d/', origin: 'http://hub.test:8080', pathname: '/haus3d/', search: '', hash: '' },
+  document: {
+    getElementById: (id) => (orte[id] = orte[id] || new Ding()),
+    createElement: () => new Ding(),
+    addEventListener() {},
+    visibilityState: 'visible',
+    body: new Ding(),
+  },
+  navigator: { maxTouchPoints: 0 },
+  history: { replaceState: (_z, _t, adresse) => void getilgt.push(adresse) },
+  sessionStorage: speicher(),
+  localStorage: speicher(),
+  customElements: { define() {}, get() {} },
+  HTMLElement: class {},
+  HTMLAnchorElement: class {},
+  WebSocket: class {},
+  requestAnimationFrame: (tun) => tun(),
+  // Keine Uhr läuft wirklich: Eine Meldung räumte sich sonst erst nach acht Sekunden ab.
+  setTimeout: () => 0,
+  clearTimeout: () => {},
+  fetch: async (adresse, wahl) => {
+    const frage = {
+      adresse: String(adresse),
+      methode: wahl.method,
+      kopf: wahl.headers,
+      inhalt: wahl.body === undefined ? null : JSON.parse(wahl.body),
+    };
+    anfragen.push(frage);
+    const antwort = hub(frage);
+    if (antwort === null) throw new TypeError('Failed to fetch');
+    return {
+      status: antwort.status,
+      headers: { get: (name) => (antwort.kopf || {})[name] ?? null },
+      json: async () => {
+        if (antwort.koerper === undefined) throw new SyntaxError('kein JSON');
+        return antwort.koerper;
+      },
+    };
+  },
+};
+const heraus =
+  'zugangAusFragment, gleicheHerkunft, zugangFinden, absageLesen, fensterSatz, abgleichen, ' +
+  'zustandFertig, einstellungenFertig, spracheFertig, symbolPfad, zustandWort, fremdesZiel, ' +
+  'planIstLeer, standEinarbeiten, vormerken, zuweisen, callWS, callService, callApi, ' +
+  'subscribeMessage, SYMBOLE, ERSATZ_SYMBOL, ' +
+  'gleich, hassJetzt: () => hass, alsZugang: (neu) => { zugang = neu; }, ' +
+  // Ein Stand auf dem Weg, den er auch im Browser nimmt: vormerken, dann zuweisen.
+  'standKommt: (stand) => { offen.stand = stand; zuweisen(); }';
+const b = new Function(...Object.keys(welt), `${quelle.slice(0, schnitt)}\nreturn { ${heraus} };`)(
+  ...Object.values(welt),
+);
+
+const marke = (zugang) => '#zugang=' + encodeURIComponent(JSON.stringify(zugang));
+const meldung = () => {
+  const zeilen = (orte.meldungen || new Ding()).kinder;
+  return zeilen.length ? zeilen[zeilen.length - 1].kinder[0].textContent : null;
+};
+const versuch = async (tun) => {
+  try {
+    return { gut: true, wert: (await tun()) ?? null };
+  } catch (fehler) {
+    return { gut: false, fehler: fehler instanceof Error ? { name: fehler.name } : fehler };
+  }
+};
+
+(async () => {
+  const aus = {};
+  const HIER = 'http://hub.test:8080';
+
+  aus.fragment = {
+    gut: b.zugangAusFragment(marke({ url: 'https://hub.test', token: 'abc', name: 'Stibe' })),
+    ohne_marke: b.zugangAusFragment('#etwas=anderes'),
+    kaputt: b.zugangAusFragment('#zugang=%7Bhalb'),
+    ohne_token: b.zugangAusFragment(marke({ url: 'https://hub.test', token: '  ' })),
+    ohne_adresse: b.zugangAusFragment(marke({ token: 'abc' })),
+    kein_objekt: b.zugangAusFragment('#zugang=%22abc%22'),
+  };
+
+  aus.herkunft = {
+    gleich: b.gleicheHerkunft(HIER, HIER),
+    mit_pfad: b.gleicheHerkunft(HIER + '/irgendwo/', HIER),
+    anderer_port: b.gleicheHerkunft('http://hub.test:9000', HIER),
+    anderer_rechner: b.gleicheHerkunft('https://anderswo.test', HIER),
+    unsinn: b.gleicheHerkunft('keine adresse', HIER),
+    nichts: b.gleicheHerkunft(undefined, HIER),
+  };
+
+  // Woher der Zugang kommt - in der Reihenfolge, in der die Brücke nachsieht.
+  const finden = (hash, einstellungen) => {
+    welt.location.hash = hash;
+    welt.sessionStorage.removeItem('homepilot.haus3d.zugang');
+    if (einstellungen) welt.localStorage.setItem('homepilot.settings', JSON.stringify(einstellungen));
+    else welt.localStorage.removeItem('homepilot.settings');
+    getilgt.length = 0;
+    const zugang = b.zugangFinden();
+    return { zugang, getilgt: [...getilgt], sitzung: welt.sessionStorage.alles(), dauerhaft: welt.localStorage.alles() };
+  };
+  aus.zugang = {
+    aus_link: finden(marke({ url: 'https://haus.example', token: 'aus-dem-link' }), { url: HIER, token: 'aus-der-app' }),
+    aus_app: finden('', { url: HIER + '/', token: ' aus-der-app ', panel: true }),
+    app_offen: finden('', { url: HIER, token: '' }),
+    anderer_hub: finden('', { url: 'http://192.168.1.50:8080', token: 'fremd' }),
+    nichts: finden('', null),
+    kaputter_link: finden('#zugang=%7Bhalb', null),
+  };
+  welt.location.hash = '';
+  welt.localStorage.removeItem('homepilot.settings');
+  welt.sessionStorage.removeItem('homepilot.haus3d.zugang');
+
+  aus.absage = {
+    satz: b.absageLesen({ detail: 'Gäste sehen das 3D-Haus nicht.' }, null),
+    fenster: b.absageLesen(
+      { detail: { message: 'Dein Zugang gilt ab 07:00 wieder.', grund: 'zeitfenster', gilt_ab: '2026-01-05T07:00:00' } },
+      null,
+    ),
+    bremse: b.absageLesen({ detail: 'Zu viele Fehlversuche.' }, '42'),
+    nichts: b.absageLesen(null, null),
+    unlesbar: b.absageLesen({ detail: [{ msg: 'x' }] }, 'bald'),
+  };
+
+  aus.fenstersatz = {
+    morgen_frueh: b.fensterSatz(new Date(2026, 0, 5, 7, 0), new Date(2026, 0, 4, 21, 30)),
+    uebermorgen: b.fensterSatz(new Date(2026, 0, 9, 8, 5), new Date(2026, 0, 7, 21, 30)),
+  };
+
+  const alt = { a: { x: 1 }, b: { y: [1, 2] } };
+  const dasselbe = b.abgleichen(alt, { a: { x: 1 }, b: { y: [1, 2] } });
+  const einer = b.abgleichen(alt, { a: { x: 1 }, b: { y: [1, 3] } });
+  const dazu = b.abgleichen(alt, { a: { x: 1 }, b: { y: [1, 2] }, c: {} });
+  const weg = b.abgleichen(alt, { a: { x: 1 } });
+  aus.abgleich = {
+    gleicher_inhalt_ist_die_alte_karte: dasselbe === alt,
+    eine_aenderung: einer !== alt && einer.a === alt.a && einer.b !== alt.b,
+    einer_dazu: dazu !== alt && dazu.a === alt.a && dazu.b === alt.b && 'c' in dazu,
+    einer_weg: weg !== alt && weg.a === alt.a && !('b' in weg),
+  };
+
+  aus.gleich = {
+    andere_reihenfolge: b.gleich({ a: 1, b: { c: [1, 2], d: null } }, { b: { d: null, c: [1, 2] }, a: 1 }),
+    anderer_wert: b.gleich({ a: 1, b: 2 }, { a: 1, b: 3 }),
+    feld_mehr: b.gleich({ a: 1 }, { a: 1, b: undefined }),
+    liste_anders_gereiht: b.gleich([1, 2], [2, 1]),
+    liste_gegen_objekt: b.gleich([], {}),
+    nichts_gegen_objekt: b.gleich(null, {}),
+    zahl_gegen_text: b.gleich({ a: 1 }, { a: '1' }),
+  };
+
+  aus.zustand = {
+    zahl: b.zustandFertig('sensor.a', { state: 21.4, attributes: { unit_of_measurement: '°C' } }),
+    ohne_alles: b.zustandFertig('sensor.b', {}),
+    falsche_kennung: b.zustandFertig('light.richtig', { entity_id: 'light.falsch', state: 'on', attributes: null }),
+    nichts: b.zustandFertig('sensor.c', null),
+  };
+
+  aus.config = b.einstellungenFertig({
+    latitude: 47.14, longitude: 7.99, elevation: 590, country: 'CH',
+    time_zone: 'Europe/Zurich', language: 'de', unit_system: { temperature: '°C' },
+  });
+  aus.config_aus_nichts = b.einstellungenFertig(null);
+  aus.sprache = Object.fromEntries(['de', 'de-CH', 'en', 'en_GB', 'fr', 'dev', '', null].map((s) => [String(s), b.spracheFertig(s)]));
+
+  aus.symbol = {
+    lampe: b.symbolPfad('mdi:lightbulb') === b.SYMBOLE.lightbulb,
+    ohne_vorsilbe: b.symbolPfad('sofa') === b.SYMBOLE.sofa,
+    gross_geschrieben: b.symbolPfad(' MDI:Sofa ') === b.SYMBOLE.sofa,
+    unbekannt_ist_der_ring: b.symbolPfad('mdi:gibt-es-nicht') === b.ERSATZ_SYMBOL,
+    // «constructor» steht an jedem Objekt - als Symbolname darf das keinen Fund ergeben.
+    geerbtes_ist_kein_symbol: b.symbolPfad('mdi:constructor') === b.ERSATZ_SYMBOL,
+    leer: b.symbolPfad(''),
+    nichts: b.symbolPfad(null),
+    anzahl: Object.keys(b.SYMBOLE).length,
+  };
+
+  const wort = (entity_id, state, attributes = {}) => b.zustandWort({ entity_id, state, attributes });
+  aus.wort = {
+    lampe: wort('light.a', 'on'),
+    store: wort('cover.a', 'closed'),
+    fuehler: wort('sensor.a', '21.4', { unit_of_measurement: '°C' }),
+    rauch: wort('binary_sensor.a', 'on', { device_class: 'smoke' }),
+    tuer: wort('binary_sensor.b', 'off', { device_class: 'door' }),
+    melder_ohne_art: wort('binary_sensor.c', 'on'),
+    szene: wort('scene.a', '2026-01-05T07:00:00'),
+    weg: wort('light.b', 'unavailable'),
+  };
+
+  const ziel = (adresse) => {
+    const gefunden = b.fremdesZiel(adresse, HIER + '/haus3d/');
+    return gefunden ? gefunden.href : null;
+  };
+  aus.ziel = {
+    shop: ziel('https://mastershort.de/neonplan3d/?lang=de'),
+    ohne_schema: ziel('//mastershort.de/x'),
+    anderer_port: ziel('http://hub.test:9000/'),
+    eigene_seite: ziel('/haus3d/neonplan/LICENSE'),
+    relativ: ziel('neonplan/LICENSE'),
+    blob: ziel('blob:http://hub.test:8080/1234'),
+    post: ziel('mailto:jemand@example.org'),
+    leer: ziel(''),
+  };
+
+  aus.plan_leer = {
+    nichts: b.planIstLeer(null),
+    keine_etage: b.planIstLeer({ floors: [] }),
+    etage_ohne_raum: b.planIstLeer({ floors: [{ rooms: [] }] }),
+    ein_raum: b.planIstLeer({ floors: [{ rooms: [] }, { rooms: [{ id: 'r' }] }] }),
+  };
+
+  // ── das hass-Objekt ──
+  const stand = () => ({
+    states: {
+      'light.a': { entity_id: 'light.a', state: 'off', attributes: { friendly_name: 'Stehlampe' } },
+      'cover.a': { entity_id: 'cover.a', state: 'open', attributes: { current_position: 100 } },
+    },
+    entities: {
+      'light.a': { entity_id: 'light.a', area_id: 'raum_stube', device_id: 'geraet_a' },
+      'cover.a': { entity_id: 'cover.a', area_id: 'raum_stube', device_id: 'geraet_b' },
+    },
+    devices: { geraet_a: { id: 'geraet_a', name: 'Stehlampe' }, geraet_b: { id: 'geraet_b', name: 'Store' } },
+    areas: { raum_stube: { area_id: 'raum_stube', name: 'Stube' } },
+    user: { name: 'Probe', is_admin: true },
+    config: { latitude: 47.14, longitude: 7.99, language: 'de', time_zone: 'Europe/Zurich' },
+    plan: { revision: 7, leer: false },
+  });
+  b.standKommt(stand());
+  const h1 = b.hassJetzt();
+  b.vormerken({ type: 'zustand', entity_id: 'light.a', state: { state: 'on', attributes: { friendly_name: 'Stehlampe', brightness: 128 } }, eintrag: null, geraet: null });
+  b.zuweisen();
+  const h2 = b.hassJetzt();
+  b.zuweisen();
+  const h3 = b.hassJetzt();
+  // Dieselbe Meldung noch einmal: inhaltsgleich, also keine neue Zuweisung.
+  b.vormerken({ type: 'zustand', entity_id: 'light.a', state: { state: 'on', attributes: { friendly_name: 'Stehlampe', brightness: 128 } }, eintrag: null, geraet: null });
+  b.zuweisen();
+  const h4 = b.hassJetzt();
+  // Der ganze Stand noch einmal, wie nach einem Neuverbinden (Lampe inzwischen an) -
+  // die Felder des Zustands stehen dabei in anderer Reihenfolge als in der Meldung.
+  const wieder = stand();
+  wieder.states['light.a'] = { attributes: { brightness: 128, friendly_name: 'Stehlampe' }, entity_id: 'light.a', state: 'on' };
+  b.standKommt(wieder);
+  const h5 = b.hassJetzt();
+  // Ein neues Gerät - und wieder weg.
+  b.vormerken({
+    type: 'zustand', entity_id: 'switch.neu', state: { state: 'off', attributes: {} },
+    eintrag: { entity_id: 'switch.neu', area_id: 'raum_stube', device_id: 'geraet_neu' },
+    geraet: { id: 'geraet_neu', name: 'Steckdose' },
+  });
+  b.zuweisen();
+  const h6 = b.hassJetzt();
+  b.vormerken({ type: 'zustand', entity_id: 'switch.neu', state: null, eintrag: null, geraet: null });
+  b.zuweisen();
+  const h7 = b.hassJetzt();
+  aus.hass = {
+    felder: Object.keys(h1).sort(),
+    ohne_ort: !('latitude' in h1.config) && !('longitude' in h1.config) && h1.config.time_zone === 'Europe/Zurich',
+    etagen: h1.floors,
+    sprache: [h1.language, h1.locale],
+    benutzer: h1.user,
+    neues_hass: h2 !== h1,
+    neue_karte: h2.states !== h1.states,
+    lampe_neu: h2.states['light.a'] !== h1.states['light.a'] && h2.states['light.a'].state === 'on',
+    lampe_traegt_ihre_kennung: h2.states['light.a'].entity_id,
+    store_derselbe: h2.states['cover.a'] === h1.states['cover.a'],
+    verzeichnisse_dieselben: ['entities', 'devices', 'areas', 'floors', 'config', 'user', 'locale', 'connection', 'callWS', 'callService', 'callApi'].filter((teil) => h2[teil] !== h1[teil]),
+    nichts_neues_kein_neues_hass: h3 === h2,
+    gleiche_meldung_kein_neues_hass: h4 === h2,
+    gleicher_stand_aendert_nichts: h5 === h2,
+    neues_geraet: 'switch.neu' in h6.states && 'switch.neu' in h6.entities && 'geraet_neu' in h6.devices && h6.areas === h2.areas && h6.entities !== h2.entities && h6.devices !== h2.devices,
+    geraet_weg: !('switch.neu' in h7.states) && !('switch.neu' in h7.entities) && !('geraet_neu' in h7.devices) && 'geraet_a' in h7.devices,
+  };
+  // «Darf zeichnen» gilt nur bei einem echten true.
+  const als = (user) => {
+    const s = stand();
+    s.user = user;
+    b.standKommt(s);
+    return b.hassJetzt().user.is_admin;
+  };
+  aus.admin = { wahr: als({ name: 'a', is_admin: true }), wort: als({ name: 'a', is_admin: 'ja' }), eins: als({ name: 'a', is_admin: 1 }), fehlt: als({ name: 'a' }), nichts: als(null) };
+
+  // ── callWS, subscribeMessage, callApi ──
+  b.alsZugang({ token: 'geheim', quelle: 'app', panel: false });
+  const ruf = async (antwort, nachricht) => {
+    hub = () => antwort;
+    return versuch(() => b.callWS(nachricht));
+  };
+  aus.ruf = {
+    pakete: await ruf({ status: 200, koerper: { ok: true, result: { packs: [{ id: 'probe.voll', features: ['weather'] }] } } }, { type: 'neonplan3d/packs/list' }),
+    durchgereicht: await ruf({ status: 200, koerper: { ok: true, result: { active: false, packs: [] } } }, { type: 'neonplan3d/license/get' }),
+    ohne_ergebnis: await ruf({ status: 200, koerper: { ok: true } }, { type: 'neonplan3d/building/subscribe' }),
+    veraltet: await ruf({ status: 200, koerper: { ok: false, error: { code: 'stale_plan', message: 'Inzwischen anders gespeichert.' } } }, { type: 'neonplan3d/building/save', building: {} }),
+    absage_ohne_code: await ruf({ status: 200, koerper: { ok: false } }, { type: 'x' }),
+    zu_gross: await ruf({ status: 413, koerper: { detail: 'Das ist zu gross für den Hub.' } }, { type: 'neonplan3d/image/set' }),
+    kaputt: await ruf({ status: 500 }, { type: 'x' }),
+    kein_json: await ruf({ status: 200 }, { type: 'x' }),
+    netz_weg: await ruf(null, { type: 'x' }),
+    api: await versuch(() => b.callApi('GET', 'config')),
+  };
+  // Eigenes Speichern: Wer den Plan beobachtet, erfährt die Revision VOR der Antwort.
+  const folge = [];
+  hub = () => ({ status: 200, koerper: { ok: true, result: null } });
+  const abmelden = await b.subscribeMessage((ereignis) => folge.push(['abo', ereignis]), { type: 'neonplan3d/building/subscribe' });
+  hub = () => ({ status: 200, koerper: { ok: true, result: { revision: 8 } } });
+  const gespeichert = await b.callWS({ type: 'neonplan3d/building/save', building: { floors: [] }, base_revision: 7 });
+  folge.push(['antwort', gespeichert]);
+  await b.callWS({ type: 'neonplan3d/building/save', building: { floors: [] }, base_revision: 8 });
+  const nach_gleicher = folge.length;
+  await abmelden();
+  hub = () => ({ status: 200, koerper: { ok: true, result: { revision: 9 } } });
+  await b.callWS({ type: 'neonplan3d/history/restore', id: 'x' });
+  hub = () => ({ status: 200, koerper: { ok: false, error: { code: 'unauthorized', message: 'nein' } } });
+  aus.abo = {
+    folge,
+    nach_gleicher_revision: nach_gleicher,
+    nach_dem_abmelden: folge.length,
+    abgelehnt: await versuch(() => b.subscribeMessage(() => {}, { type: 'neonplan3d/plans/subscribe' })),
+  };
+
+  // ── callService ──
+  const dienst = async (antworten, ...argumente) => {
+    const ab = anfragen.length;
+    hub = (frage) => antworten[frage.adresse.split('/').pop()] ?? null;
+    const lauf = await versuch(() => b.callService(...argumente));
+    await new Promise((weiter) => setImmediate(weiter));
+    return {
+      lauf,
+      meldung: meldung(),
+      tafel: orte.tafel && orte.tafel.gezeigt ? orte['tafel-titel'].textContent : null,
+      gefragt: anfragen.slice(ab).map((frage) => `${frage.methode} ${frage.adresse}`),
+    };
+  };
+  const gut = { status: 200, koerper: { ok: true, ausgefuehrt: 1, fehler: [] } };
+  const stand_gut = { status: 200, koerper: stand() };
+  aus.dienst = {
+    gut: await dienst({ dienst: gut }, 'light', 'turn_on', { entity_id: 'light.a', brightness: 128 }),
+    fehlerliste: await dienst({ dienst: { status: 200, koerper: { ok: false, ausgefuehrt: 0, fehler: [{ entity_id: 'light.a', message: 'Gerät antwortet nicht' }, { entity_id: 'cover.a', message: 'x' }] } } }, 'light', 'turn_on', { entity_id: ['light.a', 'cover.a'] }),
+    kein_json: await dienst({ dienst: { status: 200 } }, 'light', 'turn_on', {}),
+    kaputt: await dienst({ dienst: { status: 500, koerper: { detail: 'Interner Fehler' } } }, 'light', 'turn_on', {}),
+    netz_weg: await dienst({}, 'light', 'turn_on', {}),
+    unsinn: await dienst({ dienst: gut }, undefined, null),
+    // Der Hub lehnt EINEN Befehl ab - das Haus bleibt offen, die Brücke sieht nur beim Stand nach.
+    ein_befehl_verboten: await dienst({ dienst: { status: 403, koerper: { detail: 'Türschloss und Alarmanlage schalten die Erwachsenen.' } }, stand: stand_gut }, 'lock', 'unlock', { entity_id: 'lock.a' }),
+  };
+  const letzte = anfragen.filter((frage) => frage.adresse.endsWith('/dienst'));
+  aus.dienst_form = { erste: letzte[0].inhalt, unsinn: letzte[letzte.length - 2].inhalt };
+  // Erst wenn auch der Stand absagt, ist der Zutritt wirklich weg.
+  aus.dienst_zutritt_weg = await dienst({ dienst: { status: 403, koerper: { detail: 'Gäste sehen das 3D-Haus nicht.' } }, stand: { status: 403, koerper: { detail: 'Gäste sehen das 3D-Haus nicht.' } } }, 'light', 'turn_on', {});
+
+  // ── was über die Leitung ging ──
+  aus.anfragen = {
+    anzahl: anfragen.length,
+    adressen: [...new Set(anfragen.map((frage) => frage.adresse))].sort(),
+    ohne_kopf: anfragen.filter((frage) => frage.kopf.Authorization !== 'Bearer geheim').length,
+    ruf_form: anfragen.find((frage) => frage.adresse.endsWith('/ruf')).inhalt,
+  };
+  b.alsZugang({ token: '', quelle: 'offen', panel: false });
+  hub = () => gut;
+  const ab = anfragen.length;
+  await b.callService('light', 'turn_on', {});
+  aus.anfragen.ohne_token = Object.keys(anfragen[ab].kopf).sort();
+
+  console.log(JSON.stringify(aus));
+})().catch((fehler) => {
+  console.error(fehler && fehler.stack ? fehler.stack : fehler);
+  process.exit(1);
+});
+"""
+
+
+@pytest.fixture(scope="module")
+def bruecke() -> dict[str, Any]:
+    """Was die Brücke in der nachgestellten Seite getan hat (ein Lauf für alle Tests)."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node ist nicht installiert")
+    lauf = subprocess.run(
+        [node, "-", str(PAKET / "bruecke.js")],
+        input=BRUECKEN_PROBE,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=60,
+        check=False,
+    )
+    assert lauf.returncode == 0, lauf.stderr
+    ergebnis: dict[str, Any] = json.loads(lauf.stdout)
+    return ergebnis
+
+
+def test_aus_dem_fragment_kommt_nur_das_token(bruecke):
+    """Dieselbe Regel wie ``zugangAusFragment`` in der App - aber die Adresse
+    aus dem Zugang nimmt die Brücke gar nicht erst mit: Sie spricht nur mit
+    dem Hub, der die Seite ausliefert."""
+    assert bruecke["fragment"] == {
+        "gut": {"token": "abc"},
+        "ohne_marke": None,
+        "kaputt": None,
+        "ohne_token": None,
+        "ohne_adresse": None,
+        "kein_objekt": None,
+    }
+
+
+def test_der_zugang_aus_dem_link_liegt_nur_im_speicher_des_reiters(bruecke):
+    """Entscheid 8 und Nr. 1: Das Fragment wird getilgt, das Token liegt in
+    ``sessionStorage`` - und dort NUR das Token. Der Link gewinnt gegen die
+    Einstellungen der Web-Fassung."""
+    link = bruecke["zugang"]["aus_link"]
+    assert link["zugang"] == {"token": "aus-dem-link", "quelle": "link", "panel": False}
+    assert link["getilgt"] == ["/haus3d/"]
+    assert link["sitzung"] == {"homepilot.haus3d.zugang": '{"token":"aus-dem-link"}'}
+    # Dauerhaft liegt nur, was die Web-Fassung selbst hingelegt hat.
+    assert list(link["dauerhaft"]) == ["homepilot.settings"]
+    # Auch ein kaputter Link verschwindet aus der Adresszeile - und gilt nicht.
+    kaputt = bruecke["zugang"]["kaputter_link"]
+    assert kaputt["getilgt"] == ["/haus3d/"]
+    assert kaputt["zugang"] == {"token": "", "quelle": "offen", "panel": False}
+    assert kaputt["sitzung"] == {}
+
+
+def test_die_einstellungen_der_web_fassung_gelten_nur_fuer_diesen_hub(bruecke):
+    """Der Fall: Die Web-Fassung auf dieser Herkunft zeigt auf einen anderen
+    Hub. Dessen Token wäre hier fremd, zählte als Fehlversuch - und ginge an
+    einen Hub, für den es nie gedacht war."""
+    zugang = bruecke["zugang"]
+    assert zugang["aus_app"]["zugang"] == {"token": "aus-der-app", "quelle": "app", "panel": True}
+    assert zugang["app_offen"]["zugang"] == {"token": "", "quelle": "app", "panel": False}
+    assert zugang["anderer_hub"]["zugang"] == {"token": "", "quelle": "offen", "panel": False}
+    assert zugang["nichts"]["zugang"] == {"token": "", "quelle": "offen", "panel": False}
+    for fall in ("aus_app", "app_offen", "anderer_hub", "nichts"):
+        assert zugang[fall]["sitzung"] == {}, fall
+        assert zugang[fall]["getilgt"] == [], fall
+    assert bruecke["herkunft"] == {
+        "gleich": True,
+        "mit_pfad": True,
+        "anderer_port": False,
+        "anderer_rechner": False,
+        "unsinn": False,
+        "nichts": False,
+    }
+
+
+def test_eine_absage_des_hubs_wird_in_beiden_formen_gelesen(bruecke):
+    """``detail`` ist ein Satz - oder ein Objekt, wenn nur die Uhr dagegen
+    ist (Punkt 624). Wer nur eine Form liest, zeigt «[object Object]»."""
+    absage = bruecke["absage"]
+    assert absage["satz"] == {
+        "satz": "Gäste sehen das 3D-Haus nicht.",
+        "giltAb": None,
+        "sekunden": None,
+    }
+    assert absage["fenster"] == {
+        "satz": "Dein Zugang gilt ab 07:00 wieder.",
+        "giltAb": "2026-01-05T07:00:00",
+        "sekunden": None,
+    }
+    assert absage["bremse"]["sekunden"] == 42
+    assert absage["nichts"] == {"satz": "", "giltAb": None, "sekunden": None}
+    assert absage["unlesbar"] == {"satz": "", "giltAb": None, "sekunden": None}
+
+
+def test_der_satz_zur_pause_nennt_ab_einem_tag_das_datum(bruecke):
+    """Am Freitagabend hiesse «ab 08:00» morgen früh - gemeint ist
+    vielleicht der Montag."""
+    assert bruecke["fenstersatz"] == {
+        "morgen_frueh": "Dein Zugang gilt ab 07:00 wieder.",
+        "uebermorgen": "Dein Zugang gilt ab 09.01. 08:05 wieder.",
+    }
+
+
+def test_ein_gleicher_stand_behaelt_jedes_objekt(bruecke):
+    """Die Identitätsregel für einen ganzen Stand: Nach einem Neuverbinden
+    kommt alles noch einmal. Ohne den Abgleich zeichnete die Oberfläche bei
+    jedem Wackler der Leitung das ganze Haus neu."""
+    assert bruecke["abgleich"] == {
+        "gleicher_inhalt_ist_die_alte_karte": True,
+        "eine_aenderung": True,
+        "einer_dazu": True,
+        "einer_weg": True,
+    }
+
+
+def test_gleich_ist_was_denselben_inhalt_hat_egal_in_welcher_reihenfolge(bruecke):
+    """Der Fall: Der Hub schreibt einen Zustand im Stand als ``{entity_id,
+    state, attributes}`` und in der Meldung über die Leitung in anderer
+    Reihenfolge. Als Text verglichen gälte nach jedem Neuverbinden jedes
+    inzwischen geschaltete Gerät als geändert."""
+    assert bruecke["gleich"] == {
+        "andere_reihenfolge": True,
+        "anderer_wert": False,
+        "feld_mehr": False,
+        "liste_anders_gereiht": False,
+        "liste_gegen_objekt": False,
+        "nichts_gegen_objekt": False,
+        "zahl_gegen_text": False,
+    }
+
+
+def test_ein_zustandswechsel_gibt_nur_dem_einen_geraet_ein_neues_objekt(bruecke):
+    """Die Identitätsregel (Entwurf 6.3 Nr. 3): neues ``hass``, neue
+    Zustandskarte, neues Objekt für die Lampe - und alles andere bleibt
+    dasselbe Objekt. Daran hängt der Verzeichnis-Zwischenspeicher der
+    Oberfläche."""
+    hass = bruecke["hass"]
+    assert hass["neues_hass"] and hass["neue_karte"] and hass["lampe_neu"]
+    assert hass["store_derselbe"]
+    assert hass["verzeichnisse_dieselben"] == []
+    assert hass["lampe_traegt_ihre_kennung"] == "light.a"
+
+
+def test_ohne_aenderung_gibt_es_kein_neues_hass(bruecke):
+    """Jede Zuweisung lässt die Oberfläche neu rechnen. Dieselbe Meldung
+    zweimal oder derselbe Stand nach dem Neuverbinden sind keine Änderung."""
+    hass = bruecke["hass"]
+    assert hass["nichts_neues_kein_neues_hass"]
+    assert hass["gleiche_meldung_kein_neues_hass"]
+    assert hass["gleicher_stand_aendert_nichts"]
+
+
+def test_ein_geraet_kommt_und_geht_samt_eintrag_im_verzeichnis(bruecke):
+    """``state: null`` heisst: weg. Bliebe der Eintrag stehen, böte der
+    Editor ein Gerät zum Platzieren an, das es nicht mehr gibt."""
+    assert bruecke["hass"]["neues_geraet"]
+    assert bruecke["hass"]["geraet_weg"]
+
+
+def test_hass_traegt_was_die_oberflaeche_liest_und_keine_koordinaten(bruecke):
+    """Entscheid 3: Mit Koordinaten in ``hass.config`` schickte «Umgebung
+    laden» den Standort des Hauses an einen Kartendienst. Die Brücke nimmt
+    sie heraus, was auch immer der Hub schickt."""
+    hass = bruecke["hass"]
+    assert hass["felder"] == sorted(
+        [
+            "states",
+            "entities",
+            "devices",
+            "areas",
+            "floors",
+            "config",
+            "language",
+            "locale",
+            "user",
+            "connection",
+            "callWS",
+            "callService",
+            "callApi",
+        ]
+    )
+    assert hass["ohne_ort"]
+    assert hass["etagen"] == {}
+    assert hass["sprache"] == ["de", {"language": "de"}]
+    assert hass["benutzer"] == {"name": "Probe", "is_admin": True}
+    assert bruecke["config"] == {
+        "time_zone": "Europe/Zurich",
+        "language": "de",
+        "unit_system": {"temperature": "°C"},
+    }
+    assert bruecke["config_aus_nichts"] == {}
+
+
+def test_zeichnen_darf_nur_wer_ausdruecklich_admin_ist(bruecke):
+    """Ein fehlendes oder verbogenes Feld darf nie heissen «darf zeichnen» -
+    sonst zeigte die Oberfläche den Editor, und der Hub lehnte jedes
+    Speichern ab."""
+    assert bruecke["admin"] == {
+        "wahr": True,
+        "wort": False,
+        "eins": False,
+        "fehlt": False,
+        "nichts": False,
+    }
+
+
+def test_die_sprache_ist_deutsch_oder_englisch(bruecke):
+    """Jede andere holte die Oberfläche aus dem Ordner ``lang/`` - und den
+    liefert der Hub nicht mit."""
+    assert bruecke["sprache"] == {
+        "de": "de",
+        "de-CH": "de-CH",
+        "en": "en",
+        "en_GB": "en_GB",
+        "fr": "de",
+        "dev": "de",
+        "": "de",
+        "null": "de",
+    }
+
+
+def test_ein_zustand_hat_immer_einen_text_und_attribute(bruecke):
+    """Die Oberfläche greift an hundert Stellen ungeprüft auf
+    ``st.attributes.x`` zu - ein Zustand ohne Attribute wäre dort ein
+    Absturz."""
+    zustand = bruecke["zustand"]
+    assert zustand["zahl"]["state"] == "21.4"
+    assert zustand["ohne_alles"] == {"entity_id": "sensor.b", "state": "unknown", "attributes": {}}
+    assert zustand["falsche_kennung"] == {
+        "entity_id": "light.richtig",
+        "state": "on",
+        "attributes": {},
+    }
+    assert zustand["nichts"] is None
+
+
+def test_ein_unbekanntes_symbol_bekommt_den_ring(bruecke):
+    """Ein leeres Feld sähe aus wie ein Fehler der Markierung."""
+    symbol = bruecke["symbol"]
+    assert symbol["lampe"] and symbol["ohne_vorsilbe"] and symbol["gross_geschrieben"]
+    assert symbol["unbekannt_ist_der_ring"]
+    assert symbol["geerbtes_ist_kein_symbol"]
+    assert symbol["leer"] == "" and symbol["nichts"] == ""
+    assert symbol["anzahl"] >= 60
+
+
+def test_ein_rauchmelder_sagt_rauch_und_nicht_an(bruecke):
+    """Bei Meldern heisst «on» je nach Art etwas anderes - «Rauchmelder: an»
+    läse sich wie «eingeschaltet»."""
+    assert bruecke["wort"] == {
+        "lampe": "an",
+        "store": "geschlossen",
+        "fuehler": "21.4 °C",
+        "rauch": "Rauch!",
+        "tuer": "geschlossen",
+        "melder_ohne_art": "an",
+        "szene": "",
+        "weg": "nicht erreichbar",
+    }
+
+
+def test_nur_was_aus_dem_haus_fuehrt_bekommt_die_rueckfrage(bruecke):
+    """Entscheid 3. Der Speichern-Dialog der Sicherung ist ein ``blob:`` und
+    gehört dem Haus; ein anderer Port auf demselben Rechner ist schon
+    draussen."""
+    assert bruecke["ziel"] == {
+        "shop": "https://mastershort.de/neonplan3d/?lang=de",
+        "ohne_schema": "http://mastershort.de/x",
+        "anderer_port": "http://hub.test:9000/",
+        "eigene_seite": None,
+        "relativ": None,
+        "blob": None,
+        "post": None,
+        "leer": None,
+    }
+
+
+def test_ein_plan_ohne_raum_gilt_als_leer(bruecke):
+    """Dieselbe Regel, nach der die Oberfläche «Noch kein Grundriss
+    vorhanden» zeigt: keine Etage mit einem Raum."""
+    assert bruecke["plan_leer"] == {
+        "nichts": True,
+        "keine_etage": True,
+        "etage_ohne_raum": True,
+        "ein_raum": False,
+    }
+
+
+def test_kein_erweiterungspaket_kommt_bei_der_oberflaeche_an(bruecke):
+    """Entscheid 2: Bezahltes hängt in der Oberfläche allein an den Paketen
+    aus ``packs/list``. Selbst wenn der Hub eines schickte - die Brücke gibt
+    eine leere Liste weiter. Alles andere reicht sie unverändert durch."""
+    ruf = bruecke["ruf"]
+    assert ruf["pakete"] == {"gut": True, "wert": {"packs": []}}
+    assert ruf["durchgereicht"] == {"gut": True, "wert": {"active": False, "packs": []}}
+    assert ruf["ohne_ergebnis"] == {"gut": True, "wert": None}
+
+
+def test_callws_lehnt_mit_code_und_satz_ab(bruecke):
+    """So prüft die Oberfläche (``err.code === "stale_plan"``). Ein Error
+    ohne ``code`` wäre für sie ein unbekannter Fehler."""
+    ruf = bruecke["ruf"]
+    assert ruf["veraltet"] == {
+        "gut": False,
+        "fehler": {"code": "stale_plan", "message": "Inzwischen anders gespeichert."},
+    }
+    assert ruf["absage_ohne_code"]["fehler"]["code"] == "unknown_error"
+    assert ruf["zu_gross"]["fehler"] == {
+        "code": "too_large",
+        "message": "Das ist zu gross für den Hub.",
+    }
+    assert ruf["kaputt"]["fehler"]["code"] == "http_500"
+    assert ruf["kein_json"]["fehler"]["code"] == "invalid_response"
+    assert ruf["netz_weg"]["fehler"]["code"] == "not_connected"
+    assert ruf["api"]["fehler"]["code"] == "not_supported"
+    for fall in ("veraltet", "absage_ohne_code", "zu_gross", "kaputt", "kein_json", "netz_weg"):
+        assert isinstance(ruf[fall]["fehler"]["message"], str) and ruf[fall]["fehler"]["message"]
+
+
+def test_wer_den_plan_beobachtet_erfaehrt_die_revision_vor_der_antwort(bruecke):
+    """Der Fall: Sicherung einspielen. Der Editor speichert gleich danach
+    mit der Revision, die er kennt - käme die neue erst nach der Antwort,
+    lehnte der Hub das als veraltet ab (``stale_plan``)."""
+    abo = bruecke["abo"]
+    assert abo["folge"] == [
+        ["abo", {"revision": 8, "plan": "main"}],
+        ["antwort", {"revision": 8}],
+    ]
+    # Dieselbe Revision ein zweites Mal wird nicht noch einmal weitergesagt …
+    assert abo["nach_gleicher_revision"] == 2
+    # … und wer sich abgemeldet hat, hört nichts mehr.
+    assert abo["nach_dem_abmelden"] == 2
+    assert abo["abgelehnt"] == {"gut": False, "fehler": {"code": "unauthorized", "message": "nein"}}
+
+
+def test_callservice_wirft_nie_und_sagt_was_nicht_ging(bruecke):
+    """Die Oberfläche ruft an dreissig Stellen ``void hass.callService(…)``
+    ohne zu fangen. Was nicht ging, steht als Meldung unten - nicht als
+    unbehandelter Fehler in der Konsole."""
+    dienst = bruecke["dienst"]
+    for fall, lauf in dienst.items():
+        assert lauf["lauf"] == {"gut": True, "wert": None}, fall
+    assert dienst["gut"]["meldung"] is None
+    assert dienst["fehlerliste"]["meldung"] == "Stehlampe: Gerät antwortet nicht (und 1 weitere)"
+    assert dienst["kein_json"]["meldung"] == "Das hat nicht geklappt."
+    assert dienst["kaputt"]["meldung"] == "Interner Fehler"
+    assert dienst["netz_weg"]["meldung"] == "Hub nicht erreichbar - nichts geschaltet."
+    assert bruecke["dienst_form"]["erste"] == {
+        "domain": "light",
+        "service": "turn_on",
+        "data": {"entity_id": "light.a", "brightness": 128},
+    }
+    assert bruecke["dienst_form"]["unsinn"] == {
+        "domain": "undefined",
+        "service": "null",
+        "data": {},
+    }
+
+
+def test_ein_abgelehnter_befehl_sperrt_nicht_das_ganze_haus(bruecke):
+    """Der Hub lehnt mit 403 auch EINEN Befehl ab («Türschloss und
+    Alarmanlage schalten die Erwachsenen»). Das ist kein «Kein Zutritt» für
+    die Seite: Die Brücke zeigt den Satz und sieht beim Stand nach - erst
+    wenn auch der absagt, steht die Tafel."""
+    einer = bruecke["dienst"]["ein_befehl_verboten"]
+    assert einer["meldung"] == "Türschloss und Alarmanlage schalten die Erwachsenen."
+    assert einer["tafel"] is None
+    assert einer["gefragt"] == [
+        "POST http://hub.test:8080/api/haus3d/dienst",
+        "GET http://hub.test:8080/api/haus3d/stand",
+    ]
+    weg = bruecke["dienst_zutritt_weg"]
+    assert weg["lauf"] == {"gut": True, "wert": None}
+    assert weg["tafel"] == "Kein Zutritt"
+
+
+def test_jede_anfrage_geht_an_die_eigene_herkunft_und_traegt_das_token_im_kopf(bruecke):
+    """Entscheid 8 am Werk: Die Brücke kennt keine Hub-Adresse, nur Pfade
+    neben der Seite; das Token steht im Kopf und nie in der Adresse. Ohne
+    Token schickt sie gar keinen Kopf - «Bearer » mit nichts dahinter wäre
+    ein kaputter Kopf, kein leeres Token."""
+    anfragen = bruecke["anfragen"]
+    assert anfragen["anzahl"] > 15
+    assert anfragen["adressen"] == [
+        "http://hub.test:8080/api/haus3d/dienst",
+        "http://hub.test:8080/api/haus3d/ruf",
+        "http://hub.test:8080/api/haus3d/stand",
+    ]
+    assert anfragen["ohne_kopf"] == 0
+    assert anfragen["ruf_form"] == {"msg": {"type": "neonplan3d/packs/list"}}
+    assert anfragen["ohne_token"] == ["Content-Type"]
 
 
 # ── Das Skript, das holt ────────────────────────────────────────────────────

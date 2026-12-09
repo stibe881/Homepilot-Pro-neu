@@ -280,6 +280,14 @@ def test_two_hub_ids_that_clean_to_the_same_text_stay_apart():
     assert h.kennung(gross) != h.kennung(klein)
 
 
+def test_an_id_without_a_dot_can_never_fall_onto_a_real_one():
+    # Der Hub vergibt keine solche Kennung; käme doch eine, sähe «demo_x»
+    # gesäubert genau aus wie «demo.x».
+    ohne_punkt = {"id": "demo_light_livingroom", "kind": "light"}
+    assert h.kennung(ohne_punkt) == f"light.demo_light_livingroom_{hash4('demo_light_livingroom')}"
+    assert h.kennung(ohne_punkt) != h.kennung(LICHT)
+
+
 def test_the_id_of_a_device_does_not_depend_on_the_other_devices_or_their_order():
     allein = {g["id"]: h.kennung(g) for g in ALLE if h.kennung(g)}
     assert h.kennbuch(ALLE) == allein
@@ -489,6 +497,38 @@ def test_a_lamp_with_colour_and_white_tone_but_no_word_which_one_claims_neither(
     assert "rgb_color" not in attribute and "color_temp_kelvin" not in attribute
 
 
+def test_a_tuya_lamp_set_to_white_shows_its_white_tone_and_not_the_old_colour():
+    # integrations/tuya_logic.py: Tuya meldet nur den geänderten Punkt -
+    # die alte Farbe bleibt stehen, und welcher gilt, sagt `mode`.
+    tuya = {**LICHT, "id": "tuya.stripe", "integration": "tuya", "name": "Lichtband"}
+    weiss = {**tuya, "state": {"state": "on", "brightness": 50, "color": "#0000ff", "color_temp": 250, "mode": "white"}}
+    attribute = h.zustand(weiss, START)["attributes"]
+    assert attribute["color_mode"] == "color_temp" and attribute["color_temp_kelvin"] == 4000
+    assert "rgb_color" not in attribute
+
+
+def test_a_tuya_lamp_set_to_a_colour_shows_the_colour_and_no_white_tone():
+    tuya = {**LICHT, "id": "tuya.stripe", "integration": "tuya", "name": "Lichtband"}
+    farbig = {**tuya, "state": {"state": "on", "color": "#0000ff", "color_temp": 250, "mode": "colour"}}
+    attribute = h.zustand(farbig, START)["attributes"]
+    assert attribute["color_mode"] == "rgb" and attribute["rgb_color"] == [0, 0, 255]
+    assert "color_temp_kelvin" not in attribute
+
+
+def test_a_tuya_lamp_playing_a_scene_claims_neither_colour_nor_white_tone():
+    tuya = {**LICHT, "id": "tuya.stripe", "integration": "tuya", "name": "Lichtband"}
+    spielt = {**tuya, "state": {"state": "on", "color": "#0000ff", "color_temp": 250, "mode": "scene"}}
+    attribute = h.zustand(spielt, START)["attributes"]
+    assert "rgb_color" not in attribute and "color_temp_kelvin" not in attribute
+
+
+def test_the_word_of_the_hub_wins_over_the_mode_field_of_another_integration():
+    # Die Alarmanlage und Twinkly führen auch ein Feld `mode` - bei einer
+    # Lampe mit `color_mode` hat es nichts zu sagen.
+    attribute = h.zustand(mit(HUE, mode="colour"), START)["attributes"]
+    assert attribute["color_mode"] == "color_temp" and "rgb_color" not in attribute
+
+
 def test_the_colour_temperature_limits_are_left_out_because_the_hub_does_not_know_them():
     attribute = h.zustand(HUE, START)["attributes"]
     assert "min_color_temp_kelvin" not in attribute and "max_color_temp_kelvin" not in attribute
@@ -581,7 +621,10 @@ def test_a_measurement_does_not_drag_a_floating_point_tail_along():
 
 @pytest.mark.parametrize(
     ("einheit", "klasse"),
-    [("°C", "temperature"), ("lx", "illuminance"), ("W", "power"), ("ppm", "carbon_dioxide")],
+    # «hPa»: Der Luftdruck einer Homematic-Wetterstation kommt mit Einheit,
+    # aber ohne Klasse (UNIT_BY_DATAPOINT in homematic_channels.py).
+    [("°C", "temperature"), ("lx", "illuminance"), ("W", "power"), ("ppm", "carbon_dioxide"),
+     ("hPa", "pressure")],
 )
 def test_without_a_reported_class_the_unit_tells_what_a_sensor_measures(einheit, klasse):
     fuehler = {**LUEGNER, "name": "Fühler", "state": {"state": 12, "unit": einheit}}
@@ -605,6 +648,38 @@ def test_a_contact_becomes_window_or_door_by_the_choice_at_the_device():
     assert h.zustand(FENSTER, START)["attributes"]["device_class"] == "opening"
     assert h.zustand({**FENSTER, "contact_kind": "window"}, START)["attributes"]["device_class"] == "window"
     assert h.zustand({**FENSTER, "contact_kind": "door"}, START)["attributes"]["device_class"] == "door"
+
+
+def test_the_choice_at_the_device_wins_over_the_class_a_contact_reports():
+    # Wie `kontaktArt` in der App: Was jemand eingetragen hat, gilt - sonst
+    # hiesse derselbe Kontakt in der App «Fenster» und im 3D-Haus «Tür».
+    tuer = mit(FENSTER, device_class="door")
+    assert h.zustand(tuer, START)["attributes"]["device_class"] == "door"
+    assert h.zustand({**tuer, "contact_kind": "window"}, START)["attributes"]["device_class"] == "window"
+    tor = mit(FENSTER, device_class="garage")
+    assert h.zustand(tor, START)["attributes"]["device_class"] == "garage_door"
+
+
+def test_a_choice_left_over_at_a_motion_sensor_does_not_make_it_a_window():
+    melder = {**BEWEGUNG, "contact_kind": "window"}
+    assert h.zustand(melder, START)["attributes"]["device_class"] == "motion"
+
+
+def test_a_contact_without_a_reported_class_is_known_by_its_name_as_everywhere_in_the_house():
+    # Dieselbe Regel wie `open_contacts` (core/watchrules.py) und
+    # `istKontakt` (App): Der Wächter meldet «Fenster Bad steht offen» -
+    # dann darf es im 3D-Haus kein namenloser Melder sein.
+    ohne_klasse = {**FENSTER, "name": "Fenster Bad", "state": {"state": "on"}}
+    assert h.zustand(ohne_klasse, START)["attributes"]["device_class"] == "opening"
+    assert h.zustand({**ohne_klasse, "contact_kind": "window"}, START)["attributes"]["device_class"] == "window"
+
+
+def test_a_sensor_without_a_class_whose_name_says_nothing_gets_no_class():
+    # Die Zone der Anwesenheit (integrations/geofence.py) meldet keine
+    # Klasse - auch eine Wahl am Gerät macht daraus kein Fenster.
+    zone = {**FENSTER, "id": "geofence.zuhause", "name": "Zuhause", "state": {"state": "on"}}
+    assert "device_class" not in h.zustand(zone, START)["attributes"]
+    assert "device_class" not in h.zustand({**zone, "contact_kind": "door"}, START)["attributes"]
 
 
 def test_motion_smoke_and_water_keep_their_class():
@@ -1296,6 +1371,26 @@ def test_a_fixed_volume_for_a_tv_that_only_knows_louder_and_quieter_is_refused_w
 def test_a_speaker_that_can_not_be_switched_on_says_so():
     fehler = absage("media_player", "turn_on", {"entity_id": M})
     assert fehler.code == "not_supported" and "Küche Mini" in fehler.message
+    # Der Satz steht in der Oberfläche - ohne den Namen des Befehls.
+    assert fehler.message == "«Küche Mini» lässt sich von hier nicht einschalten."
+
+
+def test_the_power_button_of_an_idle_cast_speaker_is_refused_with_a_sentence():
+    # integrations/google_cast.py: Im Leerlauf meldet die Box «standby»
+    # und steht als «aus» im Bild; NeonPlan bietet dort «einschalten» an
+    # (quick-menu.ts) - einen Befehl dafür führt sie nicht.
+    leerlauf = mit(LAUTSPRECHER, state="standby")
+    assert h.zustand(leerlauf, START)["state"] == "off"
+    for dienst in ("turn_on", "toggle"):
+        fehler = absage("media_player", dienst, {"entity_id": M}, [leerlauf])
+        assert fehler.code == "not_supported"
+        assert fehler.message == "«Küche Mini» lässt sich von hier nicht einschalten."
+
+
+def test_a_player_without_an_off_command_says_that_it_can_not_be_switched_off():
+    ohne = {**LAUTSPRECHER, "commands": ["play", "pause"]}
+    fehler = absage("media_player", "turn_off", {"entity_id": M}, [ohne])
+    assert fehler.message == "«Küche Mini» lässt sich von hier nicht ausschalten."
 
 
 def test_choosing_a_source_or_starting_a_title_is_deliberately_refused():

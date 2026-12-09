@@ -41,6 +41,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, TypedDict
 
 from .astro import ZENITH, sun_position
+from .watchrules import OPEN_CLASSES, OPENING_NAME
 
 # Der eine Satz für alles, was ein Schloss oder die Alarmanlage schalten
 # wollte. Er steht in der Oberfläche als Fehlermeldung - deshalb sagt er
@@ -277,7 +278,11 @@ def objektteil(hub_id: str) -> str:
     """
     integration, punkt, rest = hub_id.partition(".")
     if not punkt:
-        return _mit_anhang(hub_id, hub_id)
+        # Eine Kennung ohne Punkt gibt es im Hub nicht (``Entity.id`` ist
+        # immer «<integration>.<object_id>»). Käme doch eine - aus einem
+        # Test, aus einer alten Ablage -, fiele ``demo_x`` ohne Anhang
+        # genau auf ``demo.x``.
+        return _mit_anhang(hub_id, hub_id, erzwungen=True)
     return _mit_anhang(f"{integration}_{rest}", hub_id, erzwungen="_" in integration)
 
 
@@ -470,6 +475,11 @@ _NULLPUNKT = {"°C": -273.15, "°F": -459.67, "K": 0.0}
 # Gerät zurück. Was bei einem verstummten Gerät gilt, entscheidet
 # `zustand` an einer Stelle für alle.
 
+# Wie eine Tuya-Lampe sagt, ob gerade ihr Weisston oder ihre Farbe gilt
+# (integrations/tuya.py schreibt genau diese beiden Worte) - in den
+# Worten des Hubs. «scene» und «music» sagen darüber nichts.
+_TUYA_MODUS = {"white": "weiss", "colour": "farbe"}
+
 
 def _licht(entity: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     roh, befehle = _roh(entity), _befehle(entity)
@@ -492,6 +502,12 @@ def _licht(entity: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     if mirek is not None and mirek <= 0:
         mirek = None
     gemeldet = str(roh.get("color_mode") or "")
+    if not gemeldet:
+        # Tuya sagt dasselbe in einem eigenen Feld und mit eigenen Worten
+        # (`mode`, integrations/tuya_logic.py) - und meldet bei einer
+        # Änderung nur den geänderten Punkt: Die alte Farbe bleibt im
+        # Zustand stehen, genau wie bei Hue.
+        gemeldet = _TUYA_MODUS.get(str(roh.get("mode") or "").lower(), "")
     # NeonPlan malt den Schein in `rgb_color`, ausser `color_mode` sagt
     # etwas anderes. Eine Hue-Lampe behält ihre letzte Farbe, auch wenn
     # sie längst weiss leuchtet (`color_mode: weiss`, integrations/hue.py)
@@ -591,6 +607,11 @@ def _fuehlerklasse(entity: dict[str, Any]) -> str | None:
         return "power"
     if einheit == "ppm":
         return "carbon_dioxide"
+    if einheit == "hPa":
+        # Der Luftdruck einer Homematic-Wetterstation kommt mit Einheit,
+        # aber ohne Klasse (integrations/homematic_channels.py) - und ohne
+        # Klasse zeigt NeonPlan den Fühler gar nicht.
+        return "pressure"
     if einheit == "%":
         text = f"{_name(entity)} {entity.get('id') or ''}".lower()
         if "feucht" in text or "humid" in text:
@@ -623,11 +644,28 @@ def _melder(entity: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     roh = _roh(entity)
     attribute: dict[str, Any] = {}
     gemeldet = str(roh.get("device_class") or "").lower()
-    if gemeldet == "contact":
-        # Ob ein Kontakt an einem Fenster oder an einer Tür sitzt, weiss
-        # nur, wer ihn montiert hat - die Wahl steht am Gerät.
-        art = str(entity.get("contact_kind") or "")
-        attribute["device_class"] = art if art in ("window", "door") else "opening"
+    # Ob ein Kontakt an einem Fenster oder an einer Tür sitzt, weiss nur,
+    # wer ihn montiert hat - die Wahl steht am Gerät, und sie gilt auch
+    # gegen das, was die Integration meldet (wie `kontaktArt` in der App,
+    # app/src/lib/offen.ts): Sonst hiesse derselbe Kontakt in der App
+    # «Fenster» und im 3D-Haus «Tür».
+    art = str(entity.get("contact_kind") or "")
+    # Was ein Kontakt ist, entscheidet dieselbe Regel wie überall im Haus
+    # (`open_contacts` in core/watchrules.py, `istKontakt` in der App):
+    # die gemeldete Klasse - und wo eine Integration keine meldet, der
+    # Name. Zwei Zählungen für dieselbe Frage waren schon einmal der
+    # Fehler: Das Widget sagte «Alles zu», während die App das offene
+    # Küchenfenster zeigte.
+    if gemeldet:
+        kontakt = gemeldet in OPEN_CLASSES
+    else:
+        kontakt = bool(OPENING_NAME.search(str(entity.get("name") or "")))
+    if kontakt and art in ("window", "door"):
+        attribute["device_class"] = art
+    elif kontakt and gemeldet in ("", "contact"):
+        # Homematic meldet jeden Kontakt als «contact» und weiss selbst
+        # nicht, woran er klebt.
+        attribute["device_class"] = "opening"
     elif gemeldet in MELDERKLASSEN:
         attribute["device_class"] = MELDERKLASSEN[gemeldet]
     wert = roh.get("state")
@@ -1393,12 +1431,22 @@ def _abspieler_aus(g: _Geraet) -> bool:
 
 def _abspieler_dienst(service: str, data: dict[str, Any], g: _Geraet) -> list[Schritt]:
     spielt = str(g.roh.get("state") or "").lower() in _SPIELT
+
+    def strom(befehl: str) -> Geraetebefehl:
+        # Ein Google-Lautsprecher im Leerlauf steht als «aus» im Bild
+        # (integrations/google_cast.py meldet «standby»), und NeonPlan
+        # bietet dort den Einschaltknopf an - einen Befehl dafür führt die
+        # Box aber nicht. Der Satz steht dann in der Oberfläche; er soll
+        # sagen, was ist, nicht wie der Befehl heisst.
+        wort = "einschalten" if befehl == "turn_on" else "ausschalten"
+        return g.fuehrt(befehl, satz=f"«{g.name}» lässt sich von hier nicht {wort}.")
+
     if service in ("turn_on", "turn_off"):
-        return [g.fuehrt(service)]
+        return [strom(service)]
     if service == "toggle":
         # Aus dem Zustand, nicht über «toggle» des Geräts: Das heisst je
         # nach Integration «Wiedergabe umschalten» oder «Strom umschalten».
-        return [g.fuehrt("turn_on" if _abspieler_aus(g) else "turn_off")]
+        return [strom("turn_on" if _abspieler_aus(g) else "turn_off")]
     if service == "media_play":
         return [g.fuehrt("play")]
     if service == "media_pause":
