@@ -18,6 +18,7 @@ import {
   hausImRahmen,
   hausOrt,
   hausStartAngebot,
+  panelHeimkehrWort,
   rahmenFrei,
   rahmenHoehe,
   rahmenWarteSatz,
@@ -311,6 +312,44 @@ describe('«Mit dem 3D-Haus öffnen» - wo dieses Gerät daheim ist (Punkt 782)'
     it('wird ausgeblendet nicht angeboten, wo es ohnehin nicht stünde', () => {
       expect(hausStartAngebot({ ...frage, imRahmen: false, ausgeblendet: true })).toBeNull();
       expect(hausStartAngebot({ ...frage, gast: true, ausgeblendet: true })).toBeNull();
+    });
+  });
+
+  describe('der Hinweis am Wandpanel-Modus', () => {
+    it('sagt «zum 3D-Haus», wenn dieses Gerät damit öffnet und das Haus zur Wahl steht', () => {
+      expect(panelHeimkehrWort(true, 'frei')).toBe('zum 3D-Haus');
+    });
+
+    it('sagt «zur Startseite», solange «Mit dem 3D-Haus öffnen» aus ist', () => {
+      expect(panelHeimkehrWort(false, 'frei')).toBe('zur Startseite');
+    });
+
+    it('sagt «zur Startseite», wenn das Haus ausgeblendet ist - der Schalter gilt dann nicht', () => {
+      expect(panelHeimkehrWort(true, 'ausgeblendet')).toBe('zur Startseite');
+    });
+
+    it('sagt «zur Startseite», wo das Haus nicht in der App steht oder es der Person fehlt', () => {
+      expect(panelHeimkehrWort(true, null)).toBe('zur Startseite');
+    });
+
+    it('sagt dasselbe wie die Rückkehr selbst - für jede Lage', () => {
+      // Der Hinweis und `hausHeimat` (das entscheidet, wohin das Panel
+      // wirklich geht) dürfen nicht auseinanderlaufen: Beide Seiten
+      // werden über dieselben Lagen gefragt.
+      for (const hausStart of [true, false]) {
+        for (const imRahmen of [true, false]) {
+          for (const gast of [true, false]) {
+            for (const ausgeblendet of [true, false]) {
+              const lage = { imRahmen, gast, kindPanel: false, ausgeblendet };
+              const ort = hausOrt({ gast, kindPanel: false, leiste: true, ausgeblendet });
+              const heimat = hausHeimat({ hausStart, imRahmen, ort, kindPanel: false });
+              expect(panelHeimkehrWort(hausStart, hausStartAngebot(lage))).toBe(
+                heimat === 'haus3d' ? 'zum 3D-Haus' : 'zur Startseite'
+              );
+            }
+          }
+        }
+      }
     });
   });
 });

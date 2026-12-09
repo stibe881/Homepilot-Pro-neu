@@ -21,7 +21,7 @@ import { ConnectionStatus } from '../hooks/useHub';
 import { zweiterTipp } from '../lib/bestaetigung';
 import { DICHTEN, type Dichte, lesen as dichteLesen } from '../lib/dichte';
 import { type Geraetestand, einstellungenMit } from '../lib/geraetestand';
-import { HAUS_START_AUSGEBLENDET, type HausStartAngebot } from '../lib/haus3d';
+import { HAUS_START_AUSGEBLENDET, type HausStartAngebot, panelHeimkehrWort } from '../lib/haus3d';
 import { defaultHubUrl } from '../lib/origin';
 import { VERBINDUNGSWORT, verbindungsFarbe } from '../lib/verbindungsstand';
 import { PAUSEN, ortungsHinweis, pauseBis, pausiert } from '../lib/ortung';
@@ -279,6 +279,18 @@ export function SettingsScreen({
     setKindPanel(name);
     if (initial) onSave({ ...initial, panel: true, kindPanel: name || null });
   };
+  // Der Wandpanel-Modus selbst: wie der Grundriss sofort gespeichert. Er
+  // hing bisher am Knopf «Speichern & verbinden» - und der steht auf der
+  // Konto-Seite nicht. Wer das Wandtablet einrichtete und den Schalter
+  // umlegte, hatte danach nichts gespeichert; «Mit dem 3D-Haus öffnen»
+  // (Punkt 782) versprach die Rückkehr ins Haus, und die gibt es nur am
+  // Wandpanel. Ohne Wandpanel gibt es auch den Kindermodus nicht - er ist
+  // seine Sonderform -, deshalb geht er mit dem Ausschalten mit.
+  const panelWaehlen = (an: boolean) => {
+    setPanel(an);
+    if (!an) setKindPanel('');
+    if (initial) onSave({ ...initial, panel: an, ...(an ? {} : { kindPanel: null }) });
+  };
   const [scanning, setScanning] = useState(false);
   // Zwei-Schritt-Rückfrage für «überall abmelden» – das wirft auch das
   // Gerät hinaus, auf dem man gerade tippt.
@@ -325,7 +337,15 @@ export function SettingsScreen({
   // die drei Wege unten (Speichern, Abmelden, QR-Code) dasselbe
   // mitnehmen. Jeder zählte seine Felder früher selbst auf, und jeder
   // vergass ein anderes (lib/geraetestand.ts).
-  const geraetestand: Geraetestand = { theme, panel, appSymbol, grundriss, hausStart };
+  const geraetestand: Geraetestand = {
+    theme,
+    panel,
+    appSymbol,
+    grundriss,
+    hausStart,
+    dichte,
+    kindPanel: (kindPanel ?? '').trim() || null,
+  };
 
   /** Speichern - und wenn der Name neu ist, zuerst den Hub-Benutzer
    *  umbenennen. Erst wenn das gelungen ist, wird lokal gespeichert:
@@ -377,7 +397,7 @@ export function SettingsScreen({
         // hier hatte zuletzt die Kachelgrösse vergessen, und jedes
         // neue Feld (Punkt 782: «Mit dem 3D-Haus öffnen») wäre das
         // nächste gewesen.
-        { ...initial, kindPanel: (kindPanel ?? '').trim() || null },
+        initial,
         { url: url.trim().replace(/\/+$/, ''), token: token.trim(), name: gewuenscht },
         geraetestand
       )
@@ -747,7 +767,7 @@ export function SettingsScreen({
           hinweis={
             haus3dZeigen
               ? 'Der Reiter mit dem Würfel - auf dem Telefon der Punkt «3D-Haus» in den Einstellungen. Ausgeschaltet verschwindet er für dich auf allen Geräten; das Haus und sein Plan bleiben.'
-              : 'Ausgeblendet - für dich, auf allen deinen Geräten. Das Haus und sein Plan sind noch da, und für die anderen ändert sich nichts. Eingeschaltet steht der Reiter mit dem Würfel wieder an seinem Platz.'
+              : 'Ausgeblendet - für dich, auf allen deinen Geräten. Das Haus und sein Plan sind noch da, und für die anderen ändert sich nichts. Eingeschaltet ist das 3D-Haus wieder da - als Reiter, auf dem Telefon als Punkt «3D-Haus» in den Einstellungen.'
           }
         />
       ) : null}
@@ -840,8 +860,10 @@ export function SettingsScreen({
         titel="Wandpanel-Modus"
         symbol="tablet-landscape-outline"
         an={panel}
-        onChange={setPanel}
-        hinweis="Bildschirm bleibt an, Ansicht kehrt nach drei Minuten zur Startseite zurück, und nach Sonnenuntergang wird es dunkler - für ein fest montiertes iPad. Eine Berührung macht es sofort wieder hell. Und wenn es klingelt, geht hier das Kamerabild mit den Türknöpfen auf - nur hier: Auf einem Telefon in der Tasche wäre dasselbe Vollbild eine Störung, dort tut es die Nachricht."
+        onChange={panelWaehlen}
+        // «Zur Startseite» oder «zum 3D-Haus»: Mit «Mit dem 3D-Haus
+        // öffnen» (gleich darüber) kehrt das Panel ins Haus heim.
+        hinweis={`Bildschirm bleibt an, Ansicht kehrt nach drei Minuten ${panelHeimkehrWort(hausStart, hausStartWahl)} zurück, und nach Sonnenuntergang wird es dunkler - für ein fest montiertes iPad. Eine Berührung macht es sofort wieder hell. Und wenn es klingelt, geht hier das Kamerabild mit den Türknöpfen auf - nur hier: Auf einem Telefon in der Tasche wäre dasselbe Vollbild eine Störung, dort tut es die Nachricht.`}
       />
 
       {/* Der Kindermodus hängt am Panel-Schalter: Er ist die Sonderform

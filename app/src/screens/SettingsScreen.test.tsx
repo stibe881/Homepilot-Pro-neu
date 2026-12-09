@@ -155,6 +155,17 @@ describe('«3D-Haus anzeigen» (Punkt 782)', () => {
     expect(onHaus3dZeigen).toHaveBeenCalledWith(true);
   });
 
+  it('nennt im ausgeschalteten Hinweis beide Orte - auf dem Telefon gibt es keinen Reiter', async () => {
+    // Der Satz endete bei «steht der Reiter mit dem Würfel wieder an
+    // seinem Platz» - und wer das Haus am Telefon ausgeblendet hat, sucht
+    // dann in der unteren Leiste einen Reiter, den es dort nie gab.
+    const { baum } = await zeigen({ haus3dZeigen: false, onHaus3dZeigen: jest.fn() });
+    const hinweis = schalter(baum, '3D-Haus anzeigen')?.accessibilityHint ?? '';
+    expect(hinweis).toContain('als Reiter');
+    expect(hinweis).toContain('Punkt «3D-Haus» in den Einstellungen');
+    expect(hinweis).not.toContain('Reiter mit dem Würfel wieder');
+  });
+
   it('fehlt, wo es das Haus ohnehin nicht gibt (Gast, Kindermodus: kein Rückruf)', async () => {
     const { baum } = await zeigen();
     expect(schalter(baum, '3D-Haus anzeigen')).toBeUndefined();
@@ -166,6 +177,55 @@ describe('«3D-Haus anzeigen» (Punkt 782)', () => {
       hausStartWahl: 'frei',
     });
     expect(texte(baum)).not.toContain('ß');
+  });
+});
+
+describe('«Wandpanel-Modus» (Punkt 782: die Voraussetzung der Rückkehr ins 3D-Haus)', () => {
+  it('speichert sofort - er hing am Knopf «Speichern & verbinden», und der steht auf dieser Seite nicht', async () => {
+    // Der Fall: Am Wandtablet wird der Schalter umgelegt, und danach ist
+    // nichts gespeichert. «Mit dem 3D-Haus öffnen» versprach die Rückkehr
+    // ins Haus, die es nur am Wandpanel gibt.
+    const { baum, onSave } = await zeigen({ initial: { ...tablet, panel: false } });
+    // Asynchron: Mit dem Schalter holt die Seite die Namen der Kinder.
+    await act(async () => schalter(baum, 'Wandpanel-Modus')?.onPress());
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave).toHaveBeenCalledWith({ ...tablet, panel: true });
+  });
+
+  it('nimmt beim Ausschalten den Kindermodus mit - er ist die Sonderform des Panels', async () => {
+    const { baum, onSave } = await zeigen({ initial: { ...tablet, kindPanel: 'Mia' } });
+    act(() => schalter(baum, 'Wandpanel-Modus')?.onPress());
+    expect(onSave).toHaveBeenCalledWith({ ...tablet, panel: false, kindPanel: null });
+  });
+
+  it('sagt «kehrt nach drei Minuten zum 3D-Haus zurück», wenn dieses Gerät damit öffnet', async () => {
+    // Der Hinweis stand direkt unter «Mit dem 3D-Haus öffnen» und sagte
+    // fest «zur Startseite» - zwei Sätze, die sich widersprachen.
+    const { baum } = await zeigen({ hausStartWahl: 'frei' });
+    const hinweis = schalter(baum, 'Wandpanel-Modus')?.accessibilityHint ?? '';
+    expect(hinweis).toContain('kehrt nach drei Minuten zum 3D-Haus zurück');
+    expect(hinweis).not.toContain('Startseite');
+  });
+
+  it('bleibt bei «zur Startseite», solange «Mit dem 3D-Haus öffnen» aus ist', async () => {
+    const { baum } = await zeigen({
+      initial: { ...tablet, hausStart: false },
+      hausStartWahl: 'frei',
+    });
+    expect(schalter(baum, 'Wandpanel-Modus')?.accessibilityHint).toContain(
+      'kehrt nach drei Minuten zur Startseite zurück'
+    );
+  });
+
+  it('bleibt bei «zur Startseite», wenn das Haus ausgeblendet ist oder gar nicht angeboten wird', async () => {
+    const ausgeblendet = await zeigen({ hausStartWahl: 'ausgeblendet' });
+    expect(schalter(ausgeblendet.baum, 'Wandpanel-Modus')?.accessibilityHint).toContain(
+      'zur Startseite zurück'
+    );
+    const nativ = await zeigen({ hausStartWahl: null });
+    expect(schalter(nativ.baum, 'Wandpanel-Modus')?.accessibilityHint).toContain(
+      'zur Startseite zurück'
+    );
   });
 });
 
@@ -211,6 +271,22 @@ describe('«Mit dem 3D-Haus öffnen» (Punkt 782)', () => {
     expect(gespeichert.token).toBe('');
     expect(gespeichert.hausStart).toBe(true);
     expect(gespeichert.grundriss).toBe(true);
+  });
+
+  it('überlebt beim Abmelden auch die Kachelgrösse und den Kindermodus', async () => {
+    // Der Gerätestand nannte beide nicht: Das Tablet im Kinderzimmer
+    // zeigte nach dem nächsten Anmelden die volle App in Normalgrösse.
+    const { baum, onSave } = await zeigen({
+      initial: { ...tablet, kindPanel: 'Mia' },
+      hausStartWahl: 'frei',
+    });
+    await act(async () => {
+      await knopf(baum, 'Abmelden')?.onPress();
+    });
+    const gespeichert = onSave.mock.calls[0][0] as HubSettings;
+    expect(gespeichert.token).toBe('');
+    expect(gespeichert.kindPanel).toBe('Mia');
+    expect(gespeichert.dichte).toBe('luftig');
   });
 
   it('überlebt den Scan eines neuen QR-Codes', async () => {

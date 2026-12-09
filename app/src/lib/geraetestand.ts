@@ -11,6 +11,9 @@
  * neu setzen. Sie zählten ihre Felder von Hand auf, jede für sich, und
  * jede vergass mit der Zeit etwas anderes: erst die Sperren, dann die
  * Kachelgrösse. Wer ein neues Feld anlegte, musste alle drei kennen.
+ * Eine vierte Stelle liegt ausserhalb des Bildschirms: der Zugangslink
+ * in App.tsx, der den Zugang ebenfalls neu setzte und das Gerät dabei
+ * vergass (`zugangUebernehmen`, unten).
  *
  * Deshalb steht das Zusammenbauen hier, einmal. Was der Bildschirm über
  * dieses Gerät gerade hält, ist ein Wert (`Geraetestand`) - ein neues
@@ -41,6 +44,63 @@ export interface Geraetestand {
   grundriss: boolean;
   /** «Mit dem 3D-Haus öffnen» - siehe `hausStart` in api/types.ts. */
   hausStart: boolean;
+  /** Die Kachelgrösse (lib/dichte.ts). Beim Abmelden ging sie verloren:
+   *  Das Tablet im Flur hatte nach dem nächsten Anmelden wieder Kacheln
+   *  in Normalgrösse. */
+  dichte: HubSettings['dichte'];
+  /** Der Kindermodus (Name des Kindes, oder `null`). Wer sich am
+   *  Kinderzimmer-Tablet abmeldet und wieder anmeldet, bekam vorher die
+   *  volle App - bei bestehendem Wandpanel-Modus, nur ohne die
+   *  Beschränkung auf die Kinderseite. */
+  kindPanel: HubSettings['kindPanel'];
+}
+
+/**
+ * Die Felder dieses Geräts, die ein Zugangslink übernimmt - jedes
+ * Feld von `Geraetestand`, ausser dem Erscheinungsbild.
+ *
+ * Als Verzeichnis über `keyof Geraetestand` und nicht als Liste von
+ * Hand: Kommt ein Feld dazu, übersetzt die App erst, wenn es hier
+ * entschieden ist - dasselbe Versprechen wie bei den Pflichtfeldern oben.
+ *
+ * Das Erscheinungsbild bleibt draussen, mit Absicht: Es liegt auch beim
+ * Hub (`persoenlichSetzen` in App.tsx) und wird für jemanden, der ohne
+ * eigenes dasteht, von dort geholt. Wer per Link als eine andere Person
+ * hereinkommt, soll deren Anblick sehen und nicht den der Vorgängerin.
+ */
+const BEIM_LINK_BLEIBT: Record<Exclude<keyof Geraetestand, 'theme'>, true> = {
+  panel: true,
+  appSymbol: true,
+  grundriss: true,
+  hausStart: true,
+  dichte: true,
+  kindPanel: true,
+};
+
+/**
+ * Den Zugang aus einem Einladungslink übernehmen, ohne dem Gerät etwas zu
+ * nehmen (rein, testbar).
+ *
+ * «Wer den Link öffnet, will als diese Person hinein» (App.tsx) - die
+ * Person wechselt, das Gerät nicht. Der Link galt als Anmeldung von Hand
+ * und tat es doch nicht: «Speichern & verbinden» behält, was am Gerät
+ * steht, der Link ersetzte alles durch Adresse, Token und Name. Ein
+ * Wandtablet, auf dem jemand den Link einer neuen Person öffnet, machte
+ * danach wieder auf der Startseite auf, ohne Wandpanel, ohne Kachelgrösse
+ * (Punkt 782: «Mit dem 3D-Haus öffnen»).
+ *
+ * Was der Link selbst mitbringt, gilt vor dem, was am Gerät stand.
+ */
+export function zugangUebernehmen(
+  bisher: Partial<HubSettings> | null | undefined,
+  ausLink: HubSettings
+): HubSettings {
+  const geraet: Record<string, unknown> = {};
+  for (const feld of Object.keys(BEIM_LINK_BLEIBT)) {
+    const wert = bisher?.[feld as keyof HubSettings];
+    if (wert !== undefined) geraet[feld] = wert;
+  }
+  return { ...geraet, ...ausLink };
 }
 
 /**

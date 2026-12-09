@@ -196,7 +196,7 @@ import { WhatsNew } from '../components/WhatsNew';
 import { Einfuehrung } from '../components/Einfuehrung';
 import { Hilfeblatt } from '../components/Hilfeblatt';
 import { Seitenhilfe } from '../components/Seitenhilfe';
-import { alsGezeigtVermerken, hilfeFuer, nochNieGezeigt } from '../lib/seitenhilfe';
+import { alsGezeigtVermerken, hilfeFuer, hilfeGehtVonSelbstAuf } from '../lib/seitenhilfe';
 import { LightGroups } from '../components/LightGroups';
 import { DeviceTools } from '../components/DeviceTools';
 import { SceneSuggestion } from '../components/SceneSuggestion';
@@ -1048,27 +1048,6 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
     setEinkaufLernen,
   } = usePrefs(settings, status === 'connected');
 
-  // Die Seitenhilfe geht beim allerersten Besuch eines Bereichs von
-  // selbst auf, statt nur auf Antippen des Fragezeichens (Punkt 672 der
-  // Werkbank). Erst warten, bis die persönlichen Einstellungen wirklich
-  // da sind - sonst hielte ein noch leerer Stand jeden Bereich für nie
-  // besucht und öffnete die Hilfe bei jedem Neustart erneut.
-  useEffect(() => {
-    if (!eigenGeladen) return;
-    if (seitenhilfe) return;
-    if (!hilfeFuer(section)) return;
-    if (!nochNieGezeigt(eigenePrefs.seitenhilfeGezeigt, section)) return;
-    setSeitenhilfeGezeigt(alsGezeigtVermerken(eigenePrefs.seitenhilfeGezeigt, section));
-    setSeitenhilfe(true);
-  }, [
-    eigenGeladen,
-    section,
-    seitenhilfe,
-    eigenePrefs.seitenhilfeGezeigt,
-    setSeitenhilfeGezeigt,
-    setSeitenhilfe,
-  ]);
-
   // Jetzt, wo die Haus-Einstellungen da sind, bekommt das Abhaken in der
   // Kopfzeile sein Protokoll (die Ref kommt aus useFamilienlisten).
   lernRef.current = {
@@ -1855,6 +1834,36 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
   useEffect(() => {
     if (hausAus) setSection(hausAus);
   }, [hausAus]);
+
+  // Die Seitenhilfe geht beim allerersten Besuch eines Bereichs von
+  // selbst auf, statt nur auf Antippen des Fragezeichens (Punkt 672 der
+  // Werkbank). Erst warten, bis die persönlichen Einstellungen wirklich
+  // da sind - sonst hielte ein noch leerer Stand jeden Bereich für nie
+  // besucht und öffnete die Hilfe bei jedem Neustart erneut.
+  //
+  // Und nicht für einen Abschnitt, den die App im selben Augenblick
+  // verlässt (`hausAus`, gleich darüber): Ein Gerät mit «Mit dem 3D-Haus
+  // öffnen» macht im Haus auf, bevor die persönlichen Einstellungen da
+  // sind. Wer das Haus ausgeblendet hat, bekäme sonst dessen Hilfe als
+  // «gezeigt» vermerkt - und das Blatt stünde dann offen über der
+  // Startseite, mit der Hilfe von dort. Deshalb steht diese Wirkung
+  // **unter** `hausAus` und nicht bei den Einstellungen weiter oben: Sie
+  // muss die Antwort kennen, bevor sie fragt.
+  useEffect(() => {
+    if (!eigenGeladen) return;
+    if (seitenhilfe) return;
+    if (!hilfeGehtVonSelbstAuf(section, eigenePrefs.seitenhilfeGezeigt, hausAus !== null)) return;
+    setSeitenhilfeGezeigt(alsGezeigtVermerken(eigenePrefs.seitenhilfeGezeigt, section));
+    setSeitenhilfe(true);
+  }, [
+    eigenGeladen,
+    section,
+    seitenhilfe,
+    hausAus,
+    eigenePrefs.seitenhilfeGezeigt,
+    setSeitenhilfeGezeigt,
+    setSeitenhilfe,
+  ]);
 
   // Nicht «eine Kamera, die klingelt», sondern «was gerade klingelt».
   // Die Haustüre ist hier eine Ring-Gegensprechanlage, und die legt der

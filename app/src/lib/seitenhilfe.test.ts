@@ -1,8 +1,12 @@
+import fs from 'fs';
+import path from 'path';
+
 import { SECTION_LABEL, type Section } from './bereiche';
 import {
   SEITENHILFE,
   alsGezeigtVermerken,
   hilfeFuer,
+  hilfeGehtVonSelbstAuf,
   knopfWort,
   nochNieGezeigt,
 } from './seitenhilfe';
@@ -99,6 +103,52 @@ describe('seitenhilfe', () => {
 
     it('trägt einen Bereich nicht doppelt ein', () => {
       expect(alsGezeigtVermerken(['devices'], 'devices')).toEqual(['devices']);
+    });
+  });
+
+  describe('geht von selbst auf - aber nicht für einen Bereich, den man gleich verlässt (Punkt 782)', () => {
+    it('geht beim ersten Besuch eines Bereichs mit Hilfe auf', () => {
+      expect(hilfeGehtVonSelbstAuf('devices', ['home'], false)).toBe(true);
+      expect(hilfeGehtVonSelbstAuf('haus3d', undefined, false)).toBe(true);
+    });
+
+    it('geht nicht noch einmal auf, wenn sie schon gezeigt wurde', () => {
+      expect(hilfeGehtVonSelbstAuf('devices', ['devices'], false)).toBe(false);
+    });
+
+    it('geht für einen Bereich ohne Hilfe nie auf', () => {
+      expect(hilfeFuer('light')).toBeNull();
+      expect(hilfeGehtVonSelbstAuf('light', [], false)).toBe(false);
+    });
+
+    it('bleibt zu, wenn die App den Bereich im selben Augenblick verlässt', () => {
+      // Der Fall: Livia hat das 3D-Haus ausgeblendet, ihr Gerät macht mit
+      // «Mit dem 3D-Haus öffnen» im Haus auf, und die persönlichen
+      // Einstellungen treffen ein. Die Hilfe zum Haus ist für sie nie
+      // gezeigt worden - sie darf trotzdem nicht aufgehen und nicht als
+      // gesehen vermerkt werden, denn im nächsten Schritt steht sie auf
+      // der Startseite, und das Blatt zeigte dort die falsche Hilfe.
+      expect(hilfeGehtVonSelbstAuf('haus3d', ['start'], true)).toBe(false);
+      // Wer sie nie gesehen hat, soll sie auch später noch bekommen,
+      // wenn er das Haus wieder einblendet.
+      expect(nochNieGezeigt(['start'], 'haus3d')).toBe(true);
+    });
+
+    it('fragt auf der Startseite der App erst, nachdem sie weiss, ob die App ausweicht', () => {
+      // Die Wirkung in DashboardScreen.tsx kennt `hausAus` erst weiter
+      // unten - stünde sie darüber, könnte sie die Antwort nicht
+      // abwarten (und der Übersetzer lehnte die Abhängigkeit ab). Das
+      // hier hält fest, dass sie sich nicht wieder nach oben verirrt und
+      // dass sie die Frage überhaupt stellt.
+      const quelle = fs.readFileSync(
+        path.join(__dirname, '..', 'screens', 'DashboardScreen.tsx'),
+        'utf-8'
+      );
+      const ausweichen = quelle.indexOf('const hausAus = hausAusweg(');
+      const frage = quelle.indexOf('hilfeGehtVonSelbstAuf(section');
+      expect(ausweichen).toBeGreaterThan(0);
+      expect(frage).toBeGreaterThan(ausweichen);
+      expect(quelle.slice(frage, frage + 120)).toContain('hausAus !== null');
     });
   });
 });

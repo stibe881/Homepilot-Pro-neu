@@ -219,6 +219,33 @@ export function nochNieGezeigt(gezeigt: readonly string[] | undefined, section: 
   return !(gezeigt ?? []).includes(section);
 }
 
+/**
+ * Geht die Hilfe zu diesem Bereich jetzt von selbst auf? (rein, testbar)
+ *
+ * Wenn es eine gibt, und sie noch nie von selbst aufgegangen ist
+ * (`nochNieGezeigt`) - **und nicht, wenn die App den Bereich im selben
+ * Augenblick verlässt** (`wirdVerlassen`). Der Fall (Punkt 782): Ein
+ * Gerät mit «Mit dem 3D-Haus öffnen» fängt im Haus an, bevor die
+ * persönlichen Einstellungen da sind. Hat die Person das Haus für sich
+ * ausgeblendet, weicht die App im nächsten Schritt auf die Startseite
+ * aus - aber die Hilfe fragte vorher schon und fand das Haus «nie
+ * gezeigt»: Sie vermerkte die Hilfe zum Haus als gesehen, die der Person
+ * nie vor Augen kam, und das Blatt stand dann offen über der Startseite,
+ * mit deren Hilfe. Gleiches gilt für alles, was die App beim Start
+ * wieder verlässt (Gast, Kindermodus).
+ *
+ * Wer weicht und wohin, entscheidet `hausAusweg` (lib/haus3d.ts); hier
+ * kommt nur an, *ob*.
+ */
+export function hilfeGehtVonSelbstAuf(
+  section: Section,
+  gezeigt: readonly string[] | undefined,
+  wirdVerlassen: boolean
+): boolean {
+  if (wirdVerlassen) return false;
+  return hilfeFuer(section) !== null && nochNieGezeigt(gezeigt, section);
+}
+
 /** Einen Bereich als automatisch gezeigt vermerken (rein, testbar). */
 export function alsGezeigtVermerken(
   gezeigt: readonly string[] | undefined,

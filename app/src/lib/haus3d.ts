@@ -181,6 +181,21 @@ export function hausStartAngebot(lage: {
 }
 
 /**
+ * Wohin das Wandpanel nach drei Minuten ohne Berührung zurückkehrt - als
+ * Wort für den Hinweis am Schalter «Wandpanel-Modus» (rein, testbar).
+ *
+ * Der Hinweis sagte «kehrt zur Startseite zurück», ohne Ausnahme - und
+ * stand auf derselben Karte wie «Mit dem 3D-Haus öffnen», das genau das
+ * ändert. Zwei Sätze untereinander, die sich widersprachen. Es gilt
+ * dieselbe Bedingung wie in `hausHeimat`: eingeschaltet, und das Haus
+ * steht hier zur Wahl (`'frei'`) - ausgegraut heisst, dass die Person es
+ * ausgeblendet hat und das Panel auf der Startseite bleibt.
+ */
+export function panelHeimkehrWort(hausStart: boolean, angebot: HausStartAngebot): string {
+  return hausStart && angebot === 'frei' ? 'zum 3D-Haus' : 'zur Startseite';
+}
+
+/**
  * Wohin die App ausweicht, wenn sie im 3D-Haus steht, das es für diese
  * Person an diesem Gerät gar nicht gibt (rein, testbar). `null` heisst:
  * bleiben.

@@ -250,7 +250,9 @@ export interface HubSettings {
   locked?: string[];
   /** Veraltet – siehe oben. Nur noch für die Übernahme. */
   order?: string[];
-  /** Wandpanel: Bildschirm bleibt an, kehrt von selbst zur Startseite zurück. */
+  /** Wandpanel: Bildschirm bleibt an, kehrt von selbst heim - zur
+   *  Startseite, im Kindermodus zur Familie und mit `hausStart` (unten)
+   *  zum 3D-Haus. */
   panel?: boolean;
   /** Grundriss-Ansicht: Die Räume-Seite zeigt den Wohnungsplan mit den
    *  Geräten als Punkten. Am Gerät gespeichert wie das App-Symbol - das
