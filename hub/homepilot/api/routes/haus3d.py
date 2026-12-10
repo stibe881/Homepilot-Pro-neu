@@ -26,9 +26,11 @@ durch - die Oberfläche tut es nicht, sie zeigt bloss an:
   in seinen Verlauf, und ``replaceState`` säubert nur die Adresszeile. Dort
   steht ein Einmal-Code (``uebergabe``), den die Seite beim Start gegen das
   Token tauscht (``einloesen``) - danach ist der Verlaufseintrag wertlos.
-  ``einloesen`` steht ohne Anmeldung offen im Netz, wie das Push-Bild und
-  die Pfade für Google Home: Er braucht keine, weil er sie erst
-  herausgibt. Was ihn trägt: 256 Bit Zufall, einmalig, zwei Minuten, nur
+  ``einloesen`` steht ohne Anmeldung am Hub offen - und gehört trotzdem nicht
+  ins Internet: ``docs/oeffentliche-adresse.md`` gibt nur das Push-Bild (und,
+  wenn eingerichtet, die drei Pfade für Google Home) frei, und der dortige
+  nginx-Block lässt ``/api/haus3d/`` zu 404 werden. Er braucht keine
+  Anmeldung, weil er sie erst herausgibt. Was ihn trägt: 256 Bit Zufall, einmalig, zwei Minuten, nur
   im Arbeitsspeicher (``core/haus3duebergabe.py``), der Code nur im Körper
   und nie in der Adresse - und ein toter Code ist kein Fehlversuch der
   Bremse, sonst sperrte ein aus dem Verlauf geöffneter Reiter das Gerät aus.

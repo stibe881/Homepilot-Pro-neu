@@ -2248,8 +2248,16 @@ def test_der_koerper_beim_einloesen_ist_klein_begrenzt(haus):
     liest der Hub von ihm - ein Kilobyte, nicht zwölf Megabyte."""
     _, client = haus
     code = uebergabe(client).json()["code"]
+    # Die Grenze steht hier als feste Zahl und nicht nur als die Konstante
+    # selbst: Höbe jemand sie später auf den Wert eines anderen Pfads (MAX_RUF,
+    # zwölf Megabyte), bliebe ein Vergleich mit der Konstante grün - und der
+    # Pfad ist ohne Anmeldung offen.
+    assert routen.MAX_EINLOESEN <= 4096
     gross = client.post("/api/haus3d/einloesen", content=b" " * (routen.MAX_EINLOESEN + 1))
     assert gross.status_code == 413
+    assert client.post("/api/haus3d/einloesen", content=b" " * 2048).status_code == 413
+    # Ein Körper deutlich über dem, was ein Code braucht, aber unter der Grenze, geht durch.
+    assert client.post("/api/haus3d/einloesen", content=b" " * 600 + b"{}").status_code in (400, 404)
     ohne_laenge = client.post(
         "/api/haus3d/einloesen", content=iter([b'{"code": "x"}']), headers={"Transfer-Encoding": "chunked"}
     )

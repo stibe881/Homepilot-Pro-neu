@@ -57,9 +57,14 @@ const HEIM = SEITE.pathname + location.search;
 
 // ── Schlüssel im Speicher des Browsers ───────────────────────────────────
 // Der Zugang, den der Code aus dem Fragment eingetauscht hat (das Token),
-// liegt nur in sessionStorage: Er überlebt das Neuladen im selben Reiter
-// und stirbt mit ihm. Ein dauerhafter Schlüssel liesse das 3D-Haus auf einem
+// liegt in sessionStorage: Er überlebt das Neuladen im selben Reiter und
+// gilt nur für ihn. Ein dauerhafter Schlüssel liesse das 3D-Haus auf einem
 // geteilten Gerät nach dem Abmelden als die vorige Person weiterlaufen.
+// Gemessen: Chromium schreibt den sessionStorage für die Sitzungswiederherstellung
+// in seinen Profilordner (Session Storage, UTF-16, bis zur nächsten Verdichtung
+// lesbar). Aus dem Verlauf, den Sitzungen und der Nutzungsstatistik ist das
+// Token mit dem Einmal-Code verschwunden; dieser Merker bleibt, denn ein
+// Speicher, der das Neuladen übersteht, liegt immer auf der Platte.
 const MERKER = 'homepilot.haus3d.zugang';
 // Die Web-Fassung der App auf derselben Herkunft (app/App.tsx).
 const APP_EINSTELLUNGEN = 'homepilot.settings';
@@ -841,9 +846,10 @@ function anhalten() {
  * Die Seite wird verlassen (Fenster zu, Neuladen, andere Adresse).
  *
  * Die Oberfläche speichert eine Änderung erst nach 700 ms Ruhe. Wer in dieser
- * Zeit das Fenster schliesst oder neu lädt, verliert sie: NeonPlan hört weder
- * auf `pagehide` noch auf `unload` und legt vorher auch keinen Entwurf im
- * Browser ab (den gibt es nur nach einem gescheiterten Speichern). Es sichert
+ * Zeit das Fenster schliesst oder neu lädt, verliert sie: NeonPlan sichert
+ * auf `pagehide` nicht (dort hängt nur seine Diagnose, die der Hub abstellt),
+ * hört auf `unload` gar nicht und legt vorher auch keinen Entwurf im Browser
+ * ab (den gibt es nur nach einem gescheiterten Speichern). Es sichert
  * genau dann, wenn sein Element aus dem Dokument genommen wird
  * (`hostDisconnected` ruft `flush`) - also nehmen wir es heraus, hier, wo die
  * Seite ohnehin stirbt. Das Speichern geht über `callWS` und von dort mit
@@ -859,7 +865,13 @@ function anhalten() {
  * Entwurf im Browser an und bietet ihn beim nächsten Öffnen an.
  *
  * Grenzen, die bleiben: Läuft gerade ein Speichern, wartet NeonPlan auf dessen
- * Ende, das die Seite nicht mehr erlebt. Wo ein Browser die Seite ohne
+ * Ende, das die Seite nicht mehr erlebt. Das gilt auch für den Entwurf: Lag
+ * einer von einem früheren, gescheiterten Speichern schon im Browser, löscht
+ * ihn die sterbende Seite nach einem geglückten Speichern nicht (NeonPlan tut
+ * das erst bei der Antwort), und die nächste Seite bietet ihn an - mit dem
+ * Zeitpunkt; «Verwerfen» ist dann richtig. Die Brücke löscht ihn bewusst nicht:
+ * Sie schreibt nicht in NeonPlans Schlüssel, und ein Löschen bei einem
+ * Speichern, dessen Ausgang sie nicht erlebt, wäre geraten. Wo ein Browser die Seite ohne
  * `pagehide` abräumt (auf Telefonen kann das vorkommen), geschieht hier nichts.
  * Und nimmt die App nur den Rahmen aus ihrem Dokument (die Seite der App
  * lebt weiter), ist der Speicher des Rahmens nach dem Ereignis nicht mehr

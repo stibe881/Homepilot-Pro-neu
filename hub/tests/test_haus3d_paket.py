@@ -1520,6 +1520,30 @@ def test_die_meldezeile_nennt_den_namen_nicht_doppelt_wenn_der_satz_ihn_schon_ne
     )
 
 
+def test_der_name_zaehlt_als_genannt_nur_wenn_er_als_ganzes_wort_im_satz_steht(bedienung):
+    """Die Ränder von ``nenntName``, einzeln festgehalten: Ein Satz, der mit
+    dem blossen Namen beginnt, nennt ihn schon (sonst stünde er doppelt); ein
+    längeres Wort davor («Wandstehlampe») oder eine Ziffer dahinter
+    («Lampe 20» für «Lampe 2») nennt ihn nicht - dort bleibt der Vorsatz, sonst
+    wüsste man nicht, welches Gerät nicht antwortet."""
+    n = bedienung["nennt_name"]
+    assert n["am_satzanfang"] is True
+    assert n["in_anfuehrungszeichen"] is True
+    assert n["am_satzende"] is True
+    assert n["wortanfang_davor"] is False
+    assert n["ziffer_dahinter"] is False
+    assert n["ziffer_davor"] is False
+    assert n["leerer_name"] is False
+
+
+def test_ein_grosser_plan_ausserhalb_des_schliessens_geht_gewoehnlich_hinaus(bedienung):
+    """Gegenprobe zur sofortigen Absage: Sie gilt nur, wenn die Seite gerade
+    verlassen wird. Sonst wäre jeder Plan über 60000 Bytes im Alltag abgelehnt."""
+    g = bedienung["gross_ohne_verlassen"]
+    assert g["gefragt"] == [{"art": "neonplan3d/building/save", "keepalive": False}]
+    assert g["ausgang"]["gut"] is True
+
+
 def test_ein_abgelehnter_befehl_sperrt_nicht_das_ganze_haus(bruecke):
     """Der Hub lehnt mit 403 auch EINEN Befehl ab («Türschloss und
     Alarmanlage schalten die Erwachsenen»). Das ist kein «Kein Zutritt» für
@@ -1771,7 +1795,7 @@ function seite({ imRahmen = false, hash = '' } = {}) {
 const NAMEN = [
   'start', 'knopf', 'tafelZeigen', 'tafelWeg', 'pause', 'standGekommen', 'fremdesZiel', 'shopZusatz',
   'nachFragen', 'frageZu', 'frageTaste', 'planHinweis', 'callWS', 'callService', 'verbinden',
-  'grundrissHolen', 'ohneSchlusspunkt', 'nachHashwechsel', 'beimVerlassen', 'passtZumUeberleben',
+  'grundrissHolen', 'ohneSchlusspunkt', 'nachHashwechsel', 'beimVerlassen', 'passtZumUeberleben', 'nenntName',
 ];
 const laden = (welt) =>
   new Function(
@@ -2403,6 +2427,38 @@ const leerStand = { states: {}, entities: {}, devices: {}, areas: {}, config: {}
       umlaute: await passt('ä'.repeat(30001)),
       kein_text: await passt(undefined),
     };
+    // Die Ränder von nenntName: Das Zeichen DAVOR zählt so gut wie das danach,
+    // Ziffern gehören zum Wort, und ein Satz darf mit dem blossen Namen beginnen.
+    const nennt = async (satz, name) => (await versuch(() => b.nenntName(satz, name))).wert;
+    aus.nennt_name = {
+      am_satzanfang: await nennt('Stehlampe antwortet nicht.', 'Stehlampe'),
+      wortanfang_davor: await nennt('Die Wandstehlampe antwortet nicht.', 'Stehlampe'),
+      ziffer_dahinter: await nennt('Lampe 20 antwortet nicht.', 'Lampe 2'),
+      ziffer_davor: await nennt('Die 2Lampe antwortet nicht.', 'Lampe'),
+      in_anfuehrungszeichen: await nennt('«Lampe 2» antwortet nicht.', 'Lampe 2'),
+      am_satzende: await nennt('Es antwortet nur die Stehlampe', 'Stehlampe'),
+      leerer_name: await nennt('Irgendein Satz.', ''),
+    };
+    // Ein grosser Plan ausserhalb des Schliessens ist ein gewöhnliches Speichern:
+    // Er geht hinaus, ohne keepalive und ohne Absage. Ohne diese Gegenprobe
+    // lehnte eine fehlende Wache «nur beim Schliessen» jeden grösseren Plan
+    // und jedes grössere Bild ab - ein stiller Totalausfall des Speicherns.
+    {
+      const s2 = seite();
+      const b2 = laden(s2.welt);
+      b2.start();
+      await warten();
+      const gefragt = [];
+      s2.hubSetzen((frage) => {
+        if (frage.adresse.endsWith('/ruf')) gefragt.push({ art: frage.inhalt.msg.type, keepalive: frage.keepalive });
+        return { status: 200, koerper: { ok: true, result: { revision: 8 } } };
+      });
+      const grosser = { floors: [], settings: {}, notiz: 'a'.repeat(70000) };
+      aus.gross_ohne_verlassen = {
+        gefragt,
+        ausgang: await versuch(() => b2.callWS({ type: 'neonplan3d/building/save', building: grosser, base_revision: 7 })),
+      };
+    }
   }
 
   // ── Die Frist gilt bis zum letzten Byte (Befund 12) ──
@@ -2757,6 +2813,12 @@ def test_neonplan_sichert_von_selbst_nur_wenn_sein_element_aus_dem_dokument_geno
     )
     for wort in ("beforeunload", "unload", "sendBeacon", "keepalive"):
         assert wort not in alles, wort
+    # Auf «pagehide» hört das Bündel genau einmal: die Diagnose, die der Hub
+    # abschaltet (``diagnostics/client`` meldet ``enabled: False``) - sie sichert
+    # nichts. Ein zweiter Hörer wäre ein Sichern, das die Brücke nicht kennt:
+    # Sie sendete dasselbe doppelt.
+    hoerer = re.findall(r'addEventListener\("pagehide",(\w+)\)', alles)
+    assert len(hoerer) == 1, hoerer
 
 
 def test_der_hinweis_zum_grundriss_nennt_die_stelle_wie_sie_im_editor_heisst(bedienung):
