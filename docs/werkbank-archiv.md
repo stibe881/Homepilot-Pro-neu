@@ -9960,6 +9960,19 @@ für Home Assistant gebaut; hier gibt es keinen.
   **Nicht nur das Haus betrifft:** Wer die Alarmanlage bisher über eine
   Leuchte «Gehen» scharf schaltete, bemerkt die neue Regel nur über eine
   Warnzeile im Log.
+- **Zweite Runde der Brücke (Version 1.5.41):** Das Token stand in der
+  Adresse, mit der die App den Browser öffnet, und damit im Verlauf des
+  Browsers - ein fertiger Anmelde-Link. Die App übergibt jetzt einen
+  Einmal-Code (`core/haus3duebergabe.py`, `uebergabe` und `einloesen` in
+  `api/routes/haus3d.py`); `einloesen` steht ohne Anmeldung offen, gehört
+  aber nicht ins Internet. Das Token liegt weiter im `sessionStorage` des
+  Reiters und damit im Profil des Browsers (UTF-16). Die Änderung der
+  letzten 700 Millisekunden geht beim Schliessen und Neuladen nicht mehr
+  verloren (`beimVerlassen`, `keepalive`, bis 60000 Byte; darüber legt
+  NeonPlan seinen Entwurf an). Die Meldezeile zeigt keine rohe Kennung
+  und keinen doppelten Namen mehr; die Warnung vor dem Shop ist auch mit
+  Shop-Pfad gegen Nachbar-Hosts festgehalten. Bekannte Grenzen stehen in
+  `docs/haus3d.md` (veralteter Entwurf, verlorene Antwort beim Einlösen).
 - **Offen geblieben, ausserhalb des 3D-Hauses:** Eine unmögliche Zahl von
   einem Gerät (zum Beispiel 10^401) wirft ausserhalb des Hauses einen
   `OverflowError` (Wächterrunde, Kurzverlauf, Ereignisprotokoll,

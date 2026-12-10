@@ -10,19 +10,20 @@
  *   App aus demselben Speicher, übergeben wird nichts.
  * - Auf iPhone und iPad gibt es keinen Rahmen (ein WebView wäre ein
  *   natives Modul und kostete einen neuen Build). Dort öffnet die App
- *   die Seite im Browser und gibt den Zugang im Fragment mit.
+ *   die Seite im Browser und gibt ihr im Fragment einen **Einmal-Code**
+ *   mit - nie das Token selbst (`hausAdresse`, `hausCodeHolen`).
  *
  * Alles hier ist ohne React und rein, damit ein Test es nachhalten kann:
  * wer das Haus wo sieht, welche Adresse hinausgeht, wie hoch der Rahmen
  * wird, was aus der Antwort des Hubs folgt. Die eine Ausnahme ist die
- * Frage an den Hub selbst (`hausFragen`) - ihre Leitung kommt von aussen,
- * und so ist auch sie ohne Netz prüfbar.
+ * Fragen an den Hub selbst (`hausFragen`, `hausCodeHolen`) - ihre Leitung
+ * kommt von aussen, und so sind auch sie ohne Netz prüfbar.
  */
 import type { HubSettings } from '../api/types';
 import type { ConnectionStatus } from '../hooks/useHub';
 
 import type { Section } from './bereiche';
-import { zugangFragment } from './zugangslink';
+import { MARKE } from './zugangslink';
 
 /** Unter diesem Pfad liefert der Hub die Seite aus (api/routes/haus3d.py).
  *  Mit dem Schrägstrich am Ende: Die Seite lädt ihre Teile relativ dazu. */
@@ -31,6 +32,10 @@ export const HAUS_PFAD = '/haus3d/';
 /** Daran sieht die App, ob der Hub das 3D-Haus schon kennt - und ob
  *  diese Person hineindarf. */
 export const HAUS_STAND = '/api/haus3d/stand';
+
+/** Hier gibt der Hub einen Einmal-Code für die Übergabe ans Browserfenster
+ *  heraus (api/routes/haus3d.py, `uebergabe`). */
+export const HAUS_UEBERGABE = '/api/haus3d/uebergabe';
 
 /** Wo das 3D-Haus steht: als Reiter in der Leiste, als Punkt in den
  *  Einstellungen - oder gar nicht. */
@@ -408,23 +413,35 @@ function hausSeite(url: string | null | undefined): string {
 /**
  * Die Adresse, unter der der Browser das 3D-Haus öffnet (rein, testbar).
  *
- * Der Zugang reist im Fragment (`#zugang=…`, lib/zugangslink.ts) und nie
- * als `?token=`: Eine Abfrage steht in der Anfrage an den Hub und damit
- * in seinem Protokoll, das Fragment verlässt den Browser nicht. Die Seite
- * nimmt es und tilgt es sofort aus der Adresszeile.
+ * Im Fragment (`#zugang=…`, Wort wie in lib/zugangslink.ts) steht ein
+ * **Einmal-Code** und nie das Token - weder in der Abfrage noch im
+ * Fragment. Die Abfrage stünde in der Anfrage an den Hub und damit in
+ * seinem Protokoll. Das Fragment verlässt den Browser zwar nicht, aber
+ * Chromium schreibt die Adresse beim Laden samt Fragment in seinen
+ * Verlauf, und `history.replaceState` legt nur einen zweiten, sauberen
+ * Eintrag daneben: Der erste bleibt, und die Adresszeile schlägt ihn vor.
+ * Stünde das Token darin, wäre das ein fertiger Anmelde-Link für die
+ * ganze API. Der Code ist dagegen nach dem ersten Einlösen und nach
+ * zwei Minuten wertlos (`hausCodeHolen`, hub: core/haus3duebergabe.py).
  *
- * Der Name bleibt daheim: Die Seite liest nur das Token, und was sie
- * nicht braucht, gehört nicht in eine Adresse.
+ * Das Token kommt hier gar nicht erst an: Der Typ nimmt nur die Adresse
+ * des Hubs, und ein Test hält fest, dass es in keiner Adresse vorkommt.
+ * Der Name bleibt ebenfalls daheim - die Seite braucht ihn nicht.
  *
- * Ohne Token kein Fragment - der Leser verwürfe es ohnehin, und die
- * Seite versucht es dann von sich aus ohne (ein Hub ohne Benutzer lässt
- * jeden herein).
+ * Ohne Code kein Fragment: Ein Hub ohne Benutzer lässt jeden herein
+ * (kein Token, also auch keiner nötig), und die Seite versucht es dann von
+ * sich aus ohne. Der Code kommt aus `hausCodeHolen`, bevor getippt wird -
+ * `window.open` und `Linking.openURL` müssen im Tipp selbst laufen.
  */
-export function hausAdresse(settings: Pick<HubSettings, 'url' | 'token'>): string {
+export function hausAdresse(settings: Pick<HubSettings, 'url'>, code: string | null): string {
   const url = ohneSchraegstrich(settings.url);
-  const token = String(settings.token ?? '').trim();
+  const einmal = String(code ?? '').trim();
   const seite = hausSeite(settings.url);
-  return token ? seite + zugangFragment({ url, token }) : seite;
+  // Das Format baut hier und nicht in zugangslink.ts: Dort steht `{url,
+  // token}` für die Einladungsseite des Hubs, und die bleibt, wie sie ist.
+  return einmal
+    ? `${seite}#${MARKE}=${encodeURIComponent(JSON.stringify({ url, code: einmal }))}`
+    : seite;
 }
 
 /**
@@ -612,7 +629,7 @@ export function hausBereit(status: number | null, koerper?: unknown): HausBereit
  *  stellen kann, ohne ein Netz nachzubauen. */
 export type HausLeitung = (
   adresse: string,
-  init: { headers: Record<string, string>; signal?: AbortSignal }
+  init: { method?: string; headers: Record<string, string>; signal?: AbortSignal }
 ) => Promise<{ status: number; json: () => Promise<unknown> }>;
 
 /** Nach so langer Zeit gilt die Frage als unbeantwortet - dieselbe Frist
@@ -664,4 +681,167 @@ export async function hausFragen(
   } finally {
     clearTimeout(frist);
   }
+}
+
+/**
+ * Ein Einmal-Code für die Übergabe ans Browserfenster - samt dem, was man
+ * zum Altern braucht.
+ *
+ * Der Hub gibt ihn heraus (`POST /api/haus3d/uebergabe`), merkt sich dazu
+ * das Token dieser Anmeldung und löst ihn genau einmal ein, wenn die Seite
+ * ihn bringt (hub: core/haus3duebergabe.py). Er steht im Fragment der
+ * Adresse (`hausAdresse`) und ersetzt dort das Token, das sonst im Verlauf
+ * des Browsers stehen bliebe.
+ */
+export interface HausCode {
+  code: string;
+  /** Gerätezeit in Millisekunden **vor** der Anfrage. Der Hub zählt ab dem
+   *  Ausstellen, und die Antwort braucht Zeit zurück: Wer vom Zeitpunkt
+   *  davor rechnet, hält den Code hier nie für länger gültig, als er dort
+   *  ist. */
+  ausgestellt: number;
+  /** Wie lange er gilt, in Millisekunden. */
+  gilt: number;
+}
+
+/** Bereitschaft **und** Code: Mit dem Stand zusammen holt die Karte, was sie
+ *  braucht, damit der Tipp danach sofort öffnen kann. */
+export interface HausVorbereitung extends HausBereitschaft {
+  /** `null`, wenn keiner nötig ist (ein Hub ohne Benutzer - kein Token,
+   *  also auch nichts zu übergeben) oder wenn die Karte nicht bereit ist. */
+  code: HausCode | null;
+}
+
+/** So lange vor seinem Ablauf muss ein Code noch gelten, damit der Tipp ihn
+ *  mitgibt: Das Browserfenster braucht von der Adresse bis zum Einlösen
+ *  einen Augenblick - auf dem Telefon holt Safari erst die Seite. */
+const CODE_RESERVE_MS = 20000;
+
+/** Ab diesem Anteil seiner Frist ersetzt die Karte den Code von sich aus,
+ *  ohne dass jemand tippen muss - so liegt beim Tipp immer ein frischer da. */
+const CODE_ERNEUERN_ANTEIL = 0.6;
+
+/** Nie öfter als alle fünf Sekunden: Ein Hub, der winzige Fristen nennt,
+ *  soll die Karte nicht in eine Schleife schicken. */
+const CODE_ERNEUERN_MINDESTENS_MS = 5000;
+
+/** Nennt der Hub keine brauchbare Frist, rechnet die Karte mit der Hälfte
+ *  der üblichen - lieber zu früh ersetzt als einen toten Code verschenkt. */
+const CODE_FRIST_NOTFALLS_S = 60;
+
+/**
+ * Taugt dieser Code noch für einen Tipp - gilt er voraussichtlich noch, bis
+ * die Seite ihn einlöst? (rein, testbar)
+ *
+ * Ein Tipp, dessen Code unterwegs verfällt, öffnet im Browser die Tafel
+ * «Öffne das 3D-Haus aus HomePilot.» - mit einem Satz, der nach einem
+ * Fehler des Hauses klingt. Die Karte prüft deshalb vor dem Öffnen und
+ * holt, wenn die Frist knapp ist, einen neuen. Ohne Code (kein Token)
+ * gibt es nichts, was verfallen könnte. Eine Uhr, die zurückgesprungen ist,
+ * gilt nicht als Beweis, dass noch Zeit ist.
+ */
+export function hausCodeTaugt(code: HausCode | null, jetzt: number): boolean {
+  if (code === null) return true;
+  if (jetzt < code.ausgestellt) return false;
+  return jetzt < code.ausgestellt + code.gilt - CODE_RESERVE_MS;
+}
+
+/**
+ * Wie lange die Karte noch wartet, bevor sie einen neuen Code holt, in
+ * Millisekunden (rein, testbar).
+ *
+ * Nie mehr als der Anteil der Frist, auch wenn die Uhr des Geräts
+ * inzwischen weit zurückgesprungen ist: Dann liefe sie sonst stundenlang
+ * auf einem Code, der längst tot ist.
+ */
+export function hausCodeErneuernNach(code: HausCode, jetzt: number): number {
+  const anteil = code.gilt * CODE_ERNEUERN_ANTEIL;
+  const rest = code.ausgestellt + anteil - jetzt;
+  return Math.min(anteil, Math.max(CODE_ERNEUERN_MINDESTENS_MS, rest));
+}
+
+/** Aus der Antwort des Hubs ein Code - oder `null`, wenn sie keinen hergibt
+ *  (rein, testbar). Frist in Sekunden, wie der Hub sie nennt. */
+function hausCodeAus(koerper: unknown, ausgestellt: number): HausCode | null {
+  if (typeof koerper !== 'object' || koerper === null) return null;
+  const { code, gilt } = koerper as { code?: unknown; gilt?: unknown };
+  if (typeof code !== 'string' || !code.trim()) return null;
+  const sekunden =
+    typeof gilt === 'number' && Number.isFinite(gilt) && gilt > 0 ? gilt : CODE_FRIST_NOTFALLS_S;
+  return { code: code.trim(), ausgestellt, gilt: sekunden * 1000 };
+}
+
+/**
+ * Beim Hub einen Einmal-Code für die Übergabe holen (testbar - die Leitung
+ * kommt von aussen).
+ *
+ * **Vor** dem Tipp, nicht in ihm: `window.open` und `Linking.openURL`
+ * müssen synchron im Tipp laufen, sonst hält Safari das neue Fenster für
+ * Werbung und sperrt es. Die Karte holt den Code deshalb zusammen mit der
+ * Frage, ob das Haus bereitsteht, und ersetzt ihn, wenn er altert oder
+ * gebraucht wurde.
+ *
+ * Das Token geht nur im Kopf mit, die Antwort enthält es nicht. Ein Hub,
+ * der die Route nicht kennt, antwortet 404 - oder 405, weil die Web-Fassung
+ * an der Wurzel hängt und kein POST annimmt: beides heisst «der Hub ist
+ * älter als die App», derselbe Satz wie bei `hausFragen`. Wirft nie.
+ */
+export async function hausCodeHolen(
+  settings: Pick<HubSettings, 'url' | 'token'>,
+  leitung: HausLeitung = (adresse, init) => fetch(adresse, init),
+  fristMs: number = FRIST_MS,
+  uhr: () => number = Date.now
+): Promise<HausVorbereitung> {
+  const nein = (status: number | null, koerper?: unknown): HausVorbereitung => ({
+    ...hausBereit(status === 405 ? 404 : status, koerper),
+    code: null,
+  });
+  const url = ohneSchraegstrich(settings.url);
+  if (!url) return nein(null);
+  const token = String(settings.token ?? '').trim();
+  // Ein Hub ohne Benutzer: kein Token, also auch kein Zugang zu übergeben.
+  if (!token) return { bereit: true, satz: null, code: null };
+  const steuerung = typeof AbortController === 'undefined' ? null : new AbortController();
+  const frist = setTimeout(() => steuerung?.abort(), fristMs);
+  const vorher = uhr();
+  try {
+    const antwort = await leitung(`${url}${HAUS_UEBERGABE}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      signal: steuerung?.signal,
+    });
+    let koerper: unknown = null;
+    if (antwort.status === 200 || antwort.status === 403) {
+      try {
+        koerper = await antwort.json();
+      } catch {
+        // Kein JSON - bei 200 heisst das «kein Code», bei 403 der eigene Satz.
+      }
+    }
+    if (antwort.status !== 200) return nein(antwort.status, koerper);
+    const code = hausCodeAus(koerper, vorher);
+    return code ? { bereit: true, satz: null, code } : nein(null);
+  } catch {
+    return nein(null);
+  } finally {
+    clearTimeout(frist);
+  }
+}
+
+/**
+ * Alles, was die Karte vor dem Tipp wissen muss: ob das Haus bereitsteht
+ * und der Code für die Übergabe (testbar - die Leitung kommt von aussen).
+ *
+ * Erst der Stand, dann der Code: Wer das Haus nicht sehen darf, bekommt
+ * den Satz des Hubs und keinen Code ausgestellt. Wirft nie.
+ */
+export async function hausVorbereiten(
+  settings: Pick<HubSettings, 'url' | 'token'>,
+  leitung: HausLeitung = (adresse, init) => fetch(adresse, init),
+  fristMs: number = FRIST_MS,
+  uhr: () => number = Date.now
+): Promise<HausVorbereitung> {
+  const stand = await hausFragen(settings, leitung, fristMs);
+  if (!stand.bereit) return { ...stand, code: null };
+  return hausCodeHolen(settings, leitung, fristMs, uhr);
 }

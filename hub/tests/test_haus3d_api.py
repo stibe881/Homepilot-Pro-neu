@@ -6,6 +6,7 @@ tut es nicht. Jeder Test nennt den Fall, gegen den er steht.
 
 import asyncio
 import contextlib
+import hashlib
 import inspect
 import itertools
 import json
@@ -26,6 +27,7 @@ from homepilot.api.routes import haus3d as routen
 from homepilot.core import haus3d, haus3ddienst, haus3dplan
 from homepilot.core.config import ApiConfig, HubConfig
 from homepilot.core.entity import Entity, EntityKind
+from homepilot.core.haus3duebergabe import JE_TOKEN
 from homepilot.core.hub import Hub
 
 BESITZER = "t-besitzer"
@@ -2042,3 +2044,308 @@ def test_die_anlage_in_einer_ausblendenden_leuchte_steht_im_3d_haus_und_bleibt_g
         assert antwort["ok"] is False and antwort["ausgefuehrt"] == 0
         assert antwort["fehler"] == [{"entity_id": ANLAGE_HA, "message": haus3d.SATZ_SCHLOSS}]
         assert befehle == []
+
+
+# ── Die Übergabe an den Browser: ein Einmal-Code statt des Tokens ───────
+#
+# Der Fall: Die App öffnet das 3D-Haus im Browser und gab ihm das Token im
+# Fragment der Adresse mit. Chromium schreibt die Adresse samt Fragment in
+# seinen Verlauf; ``replaceState`` säubert nur die Adresszeile. Der Eintrag
+# war ein fertiger Anmelde-Link für die ganze Schnittstelle. Jetzt steht im
+# Fragment ein Code, der einmal und kurz gilt.
+
+
+def uebergabe(client, token: str = BEWOHNER):
+    return client.post("/api/haus3d/uebergabe", headers=auth(token))
+
+
+def einloesen(client, code, **kopf):
+    return client.post("/api/haus3d/einloesen", json={"code": code}, headers=kopf)
+
+
+class _Uhr:
+    """Eine Uhr, die der Test vorstellt - für ``time.monotonic`` der Route."""
+
+    def __init__(self) -> None:
+        self.jetzt = 1000.0
+
+    def monotonic(self) -> float:
+        return self.jetzt
+
+
+@pytest.fixture
+def uhr(monkeypatch):
+    stellbar = _Uhr()
+    monkeypatch.setattr(routen, "time", stellbar)
+    return stellbar
+
+
+def test_ein_uebergabe_code_gilt_genau_einmal_und_nur_kurz(haus, tmp_path, uhr):
+    """Der Verlaufseintrag mit dem Code bleibt im Browser stehen. Er darf
+    nach dem Laden der Seite nichts mehr hergeben - und nach zwei Minuten
+    auch dann nichts, wenn ihn nie jemand geladen hat."""
+    _, client = haus
+    antwort = uebergabe(client)
+    assert antwort.status_code == 200
+    koerper = antwort.json()
+    assert set(koerper) == {"code", "gilt"}
+    assert koerper["gilt"] == 120
+    # Das Token steht nicht in der Antwort - nur der Code.
+    assert BEWOHNER not in antwort.text
+    assert antwort.headers["cache-control"] == "no-store"
+
+    # Einlösen braucht keine Anmeldung und gibt das Token heraus, mit dem gefragt wurde.
+    eingeloest = einloesen(client, koerper["code"])
+    assert eingeloest.status_code == 200
+    assert eingeloest.json() == {"token": BEWOHNER}
+    assert eingeloest.headers["cache-control"] == "no-store"
+    # Das zweite Mal - der Verlaufseintrag, wieder geöffnet - bekommt nichts.
+    zweites = einloesen(client, koerper["code"])
+    assert zweites.status_code == 404
+    assert zweites.json() == {"detail": routen.SATZ_CODE_TOT}
+    assert BEWOHNER not in zweites.text
+
+    # Ein Code, den niemand einlöst, ist nach der Frist tot - und danach auch
+    # dann, wenn die Uhr wieder zurückläuft.
+    liegt = uebergabe(client).json()["code"]
+    uhr.jetzt += 119
+    ablaufend = uebergabe(client).json()["code"]
+    uhr.jetzt += 2
+    assert einloesen(client, liegt).status_code == 404
+    uhr.jetzt -= 100
+    assert einloesen(client, liegt).status_code == 404
+    # Der jüngere hat seine zwei Minuten noch nicht gebraucht.
+    assert einloesen(client, ablaufend).json() == {"token": BEWOHNER}
+
+    # Nichts davon liegt auf der Platte: weder der Code noch sein Fingerabdruck.
+    fingerabdruck = hashlib.sha256(koerper["code"].encode("utf-8")).hexdigest()
+    for datei in tmp_path.rglob("*"):
+        if datei.is_file():
+            inhalt = datei.read_bytes()
+            assert koerper["code"].encode("utf-8") not in inhalt, datei
+            assert fingerabdruck.encode("utf-8") not in inhalt, datei
+
+
+@pytest.mark.parametrize("token", [BESITZER, BEWOHNER, KIND, KIND_ZIMMER, PROBE])
+def test_jeder_bewohner_bekommt_einen_code_der_sein_eigenes_token_zurueckgibt(haus, token):
+    _, client = haus
+    code = uebergabe(client, token).json()["code"]
+    assert einloesen(client, code).json() == {"token": token}
+
+
+def test_auch_die_sitzung_aus_email_und_passwort_geht_durch_die_uebergabe(haus):
+    """Beide Arten Token führen zum selben Benutzer (``resolve_token``): das
+    feste aus der Konfiguration (QR-Code) und die Sitzung der Anmeldung. Die
+    Übergabe gibt zurück, was die App geschickt hat - und die Seite meldet
+    sich damit an wie die App."""
+    hub, client = haus
+    sitzung = hub.sessions.create("Livia", "iPhone", email="livia@example.ch")
+    assert sitzung != BEWOHNER
+    code = uebergabe(client, sitzung).json()["code"]
+    token = einloesen(client, code).json()["token"]
+    assert token == sitzung
+    # Mit diesem Token geht die Seite durch die Tür wie die App selbst.
+    assert stand(client, token)["user"]["name"] == "Livia"
+
+
+def test_ohne_anmeldung_gast_und_token_in_der_adresse_gibt_es_keinen_code(haus):
+    """Die Übergabe steht hinter derselben Tür wie der Rest des 3D-Hauses
+    (``bewohner``): Gäste bleiben draussen, ein Token in der Adresse gilt
+    nicht (Entscheid 8)."""
+    _, client = haus
+    assert client.post("/api/haus3d/uebergabe").status_code == 401
+    assert client.post("/api/haus3d/uebergabe", headers=auth("falsch")).status_code == 401
+    gast = uebergabe(client, GAST)
+    assert gast.status_code == 403
+    assert gast.json() == {"detail": routen.SATZ_GAST}
+    assert "code" not in gast.text
+    for kopf in ({}, auth(BEWOHNER)):
+        mit_adresse = client.post(f"/api/haus3d/uebergabe?token={BEWOHNER}", headers=kopf)
+        assert mit_adresse.status_code == 401
+        assert mit_adresse.json() == {"detail": routen.SATZ_ADRESSE}
+
+
+def test_ausserhalb_des_zeitfensters_gibt_es_keinen_code(tmp_path):
+    von = datetime.now() + timedelta(hours=2)
+    fenster = {"from": von.strftime("%H:%M"), "to": (von + timedelta(hours=1)).strftime("%H:%M")}
+    users = [*USERS, {"name": "Levin", "role": "bewohner", "token": "t-levin", "hours": fenster}]
+    with laufend(tmp_path, users=users) as (_, client):
+        antwort = uebergabe(client, "t-levin")
+        assert antwort.status_code == 403
+        assert "code" not in antwort.text
+
+
+def test_ein_unbekannter_oder_unsinniger_code_bekommt_dieselbe_absage(haus):
+    """Der Hub sagt nicht, WARUM ein Code nicht gilt (erfunden, schon
+    eingelöst, abgelaufen): Wer rät, soll daraus nichts lernen."""
+    _, client = haus
+    absage = {"detail": routen.SATZ_CODE_TOT}
+    for roh in ("erfunden", "", "x" * 500, None, 12, ["a"], {"a": 1}):
+        antwort = einloesen(client, roh)
+        assert (antwort.status_code, antwort.json()) == (404, absage), roh
+    # Kein JSON, ein JSON ohne Objekt, ein Objekt ohne «code».
+    for inhalt in (b"kein json", b"[1, 2]", b"{}", b'{"token": "x"}'):
+        antwort = client.post(
+            "/api/haus3d/einloesen", content=inhalt, headers={"Content-Length": str(len(inhalt))}
+        )
+        assert (antwort.status_code, antwort.json()) == (404, absage), inhalt
+
+
+def test_ein_code_in_der_adresse_gilt_nicht_und_bleibt_unverbraucht(haus):
+    """Entscheid 8 gilt auch für den Code: Eine Adresse steht im Protokoll
+    jedes Proxys. Wer ihn dorthin legt, bekommt nichts - und verbrennt ihn
+    nicht, damit der Weg über den Körper danach noch geht."""
+    _, client = haus
+    code = uebergabe(client).json()["code"]
+    antwort = client.post(f"/api/haus3d/einloesen?code={code}")
+    assert antwort.status_code == 400
+    assert antwort.json() == {"detail": routen.SATZ_CODE_ADRESSE}
+    antwort = client.post(f"/api/haus3d/einloesen?code={code}", json={"code": code})
+    assert antwort.status_code == 400
+    assert einloesen(client, code).json() == {"token": BEWOHNER}
+
+
+def test_ein_kopf_mit_falschem_token_stoert_das_einloesen_nicht_und_zaehlt_nicht(haus):
+    """Das Einlösen löst kein Token auf (``resolve_token`` bleibt die einzige
+    Stelle dafür): Ein mitgeschickter Kopf wird weder geprüft noch als
+    Fehlversuch gezählt."""
+    _, client = haus
+    code = uebergabe(client).json()["code"]
+    assert einloesen(client, code, **auth("falsch")).json() == {"token": BEWOHNER}
+    for nummer in range(12):
+        einloesen(client, f"tot{nummer}", **auth(f"falsch{nummer}"))
+    assert client.get("/api/haus3d/stand", headers=auth(BEWOHNER)).status_code == 200
+
+
+def test_ein_toter_code_ist_kein_fehlversuch_und_sperrt_das_geraet_nicht_aus(haus):
+    """Der Fall: Jemand öffnet nacheinander mehrere Einträge aus dem Verlauf
+    seines Browsers, jeder mit einem anderen, toten Code. Zählte jeder als
+    Fehlversuch (zehn je fünf Minuten), wäre die Adresse draussen - und mit
+    ihr die Anmeldemaske der App (Punkt 579)."""
+    _, client = haus
+    for nummer in range(40):
+        assert einloesen(client, f"verbraucht-{nummer}").status_code == 404
+    assert client.get("/api/haus3d/stand", headers=auth(BEWOHNER)).status_code == 200
+    assert uebergabe(client).status_code == 200
+
+
+def test_wer_schon_wegen_falscher_tokens_draussen_ist_loest_auch_keinen_code_ein(haus):
+    """Die Bremse gilt am offenen Pfad wie überall: Eine Adresse, die Tokens
+    raten wollte, bekommt hier kein Token zu sehen - auch nicht mit einem
+    gültigen Code."""
+    _, client = haus
+    code = uebergabe(client).json()["code"]
+    for nummer in range(10):
+        client.get("/api/haus3d/stand", headers=auth(f"falsch{nummer}"))
+    antwort = einloesen(client, code)
+    assert antwort.status_code == 429
+    assert int(antwort.headers["retry-after"]) > 0
+    assert BEWOHNER not in antwort.text
+
+
+def test_der_koerper_beim_einloesen_ist_klein_begrenzt(haus):
+    """Der Pfad ist offen: Wer ihn anruft, ist noch niemand, und so viel
+    liest der Hub von ihm - ein Kilobyte, nicht zwölf Megabyte."""
+    _, client = haus
+    code = uebergabe(client).json()["code"]
+    # Die Grenze steht hier als feste Zahl und nicht nur als die Konstante
+    # selbst: Höbe jemand sie später auf den Wert eines anderen Pfads (MAX_RUF,
+    # zwölf Megabyte), bliebe ein Vergleich mit der Konstante grün - und der
+    # Pfad ist ohne Anmeldung offen.
+    assert routen.MAX_EINLOESEN <= 4096
+    gross = client.post("/api/haus3d/einloesen", content=b" " * (routen.MAX_EINLOESEN + 1))
+    assert gross.status_code == 413
+    assert client.post("/api/haus3d/einloesen", content=b" " * 2048).status_code == 413
+    # Ein Körper deutlich über dem, was ein Code braucht, aber unter der Grenze, geht durch.
+    assert client.post("/api/haus3d/einloesen", content=b" " * 600 + b"{}").status_code in (400, 404)
+    ohne_laenge = client.post(
+        "/api/haus3d/einloesen", content=iter([b'{"code": "x"}']), headers={"Transfer-Encoding": "chunked"}
+    )
+    assert ohne_laenge.status_code == 413
+    # Abgewiesen vor dem Lesen: Der Code ist dabei nicht verbraucht worden.
+    assert einloesen(client, code).json() == {"token": BEWOHNER}
+
+
+def test_zwei_gleichzeitige_einloesungen_desselben_codes_gewinnt_genau_eine(haus):
+    """Der Fall: Der Reiter lädt zweimal, die zwei Anfragen treffen zugleich
+    ein. Nur eine bekommt das Token."""
+    _, client = haus
+    for _ in range(5):
+        code = uebergabe(client).json()["code"]
+        start = threading.Barrier(8)
+        antworten: list[tuple[int, dict]] = []
+
+        def los(start=start, code=code, antworten=antworten) -> None:
+            start.wait()
+            antwort = einloesen(client, code)
+            antworten.append((antwort.status_code, antwort.json()))
+
+        faeden = [threading.Thread(target=los) for _ in range(8)]
+        for faden in faeden:
+            faden.start()
+        for faden in faeden:
+            faden.join()
+        assert sorted(status for status, _ in antworten) == [200] + [404] * 7
+        assert [k for status, k in antworten if status == 200] == [{"token": BEWOHNER}]
+
+
+def test_nach_einem_neustart_des_hubs_sind_alle_codes_weg(tmp_path):
+    """Gewollt: Die Codes liegen nur im Arbeitsspeicher. Wer eben öffnen
+    wollte, tippt noch einmal."""
+    with laufend(tmp_path) as (_, client):
+        code = uebergabe(client).json()["code"]
+    with laufend(tmp_path) as (_, client):
+        assert einloesen(client, code).status_code == 404
+        # Und der neue Hub stellt wieder welche aus.
+        neu = uebergabe(client).json()["code"]
+        assert einloesen(client, neu).json() == {"token": BEWOHNER}
+
+
+def test_wer_viele_codes_holt_verdraengt_nur_seine_eigenen(haus):
+    """Der Speicher des Hubs wächst nicht mit den Anfragen - und ein
+    Bewohner, der in einer Schleife holt, verdrängt nicht die der anderen."""
+    _, client = haus
+    fremd = uebergabe(client, BESITZER).json()["code"]
+    eigene = [uebergabe(client, BEWOHNER).json()["code"] for _ in range(JE_TOKEN + 3)]
+    gelten = [einloesen(client, code).status_code == 200 for code in eigene]
+    assert gelten == [False] * 3 + [True] * JE_TOKEN
+    assert einloesen(client, fremd).json() == {"token": BESITZER}
+
+
+def test_der_code_und_das_token_stehen_in_keinem_log(haus, caplog):
+    """Das Log nennt, WER einen Code geholt hat und warum einer nicht galt -
+    nie den Code und nie ein Token."""
+    caplog.set_level("DEBUG")
+    _, client = haus
+    code = uebergabe(client).json()["code"]
+    einloesen(client, code)
+    einloesen(client, code)
+    einloesen(client, "erfunden-" + "x" * 40)
+    text = caplog.text
+    assert "ereignis=uebergabe benutzer=Livia" in text
+    assert "ereignis=code_abgelehnt grund=unbekannt" in text
+    assert code not in text
+    assert BEWOHNER not in text
+
+
+def test_ohne_anmeldung_stehen_nur_die_seite_und_das_einloesen_offen():
+    """Wer eine Route ohne ``bewohner`` zufügt, öffnet sie für jeden. Die
+    Liste der Routen ohne Anmeldung steht hier ausdrücklich - eine neue
+    muss jemand bewusst dazuschreiben (der WebSocket meldet sich in seiner
+    ersten Nachricht an)."""
+    quelle = inspect.getsource(routen)
+    ohne_anmeldung = {
+        "haus3d_ohne_schraegstrich",
+        "haus3d_seite",
+        "haus3d_bruecke",
+        "haus3d_stil",
+        "haus3d_einloesen",
+        "haus3d_ws",
+    }
+    gefunden = set(re.findall(r"async def (haus3d_\w+)\(", quelle))
+    angemeldet = gefunden - ohne_anmeldung
+    assert angemeldet == {"haus3d_stand", "haus3d_ruf", "haus3d_dienst", "haus3d_uebergabe"}
+    for name in angemeldet:
+        kopf, _, rumpf = quelle.partition(f"async def {name}(")
+        rumpf = rumpf.split("    @app.", 1)[0]
+        assert "bewohner(request)" in rumpf, name

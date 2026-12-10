@@ -10,15 +10,30 @@ spricht daneben ihre Sprache. Hier steht nur, was an der Tür geschieht:
   /api/haus3d/ruf        die Backend-Befehle der Oberfläche (Plan, Bilder)
   /api/haus3d/dienst     Dienstaufrufe (``light.turn_on`` …)
   /api/haus3d/ws         was sich ändert, sofort
+  /api/haus3d/uebergabe  einen Einmal-Code für das Öffnen im Browser ausstellen
+  /api/haus3d/einloesen  den Code gegen das Token tauschen (offen, siehe unten)
 
 Die Übersetzung steht in ``core/haus3d.py`` und weiss vom Hub nichts, Plan
 und Ablage führt ``core/haus3ddienst.py``. Diese Datei setzt die Rechte
 durch - die Oberfläche tut es nicht, sie zeigt bloss an:
 
 - Gäste bekommen das 3D-Haus nicht, auf keinem der vier Wege.
-- Der Zugang reist nie in der Adresse: Die drei Routen nehmen ihn nur im
+- Der Zugang reist nie in der Adresse: Die Routen nehmen ihn nur im
   Kopf der Anfrage, die Leitung in ihrer ersten Nachricht. Ein
   ``?token=`` gilt hier nicht - anders als im Rest des Hubs.
+- Im Fragment der Adresse, mit der die App den Browser öffnet, steht
+  ebenso wenig ein Token: Der Browser schreibt die Adresse samt Fragment
+  in seinen Verlauf, und ``replaceState`` säubert nur die Adresszeile. Dort
+  steht ein Einmal-Code (``uebergabe``), den die Seite beim Start gegen das
+  Token tauscht (``einloesen``) - danach ist der Verlaufseintrag wertlos.
+  ``einloesen`` steht ohne Anmeldung am Hub offen - und gehört trotzdem nicht
+  ins Internet: ``docs/oeffentliche-adresse.md`` gibt nur das Push-Bild (und,
+  wenn eingerichtet, die drei Pfade für Google Home) frei, und der dortige
+  nginx-Block lässt ``/api/haus3d/`` zu 404 werden. Er braucht keine
+  Anmeldung, weil er sie erst herausgibt. Was ihn trägt: 256 Bit Zufall, einmalig, zwei Minuten, nur
+  im Arbeitsspeicher (``core/haus3duebergabe.py``), der Code nur im Körper
+  und nie in der Adresse - und ein toter Code ist kein Fehlversuch der
+  Bremse, sonst sperrte ein aus dem Verlauf geöffneter Reiter das Gerät aus.
 - Geräte gibt es nur über ``ctx.visible``: Was jemand in der App nicht
   sieht, steht auch hier nicht.
 - Geschaltet wird **nur** durch die Routen-Funktion, durch die auch ein
@@ -41,6 +56,7 @@ import json
 import logging
 import os
 import re
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -51,7 +67,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from starlette.requests import ClientDisconnect
 
-from ...core import haus3d, haus3ddienst
+from ...core import haus3d, haus3ddienst, haus3duebergabe
 from ...core import throttle as throttle_module
 from ...core.haus3dplan import HAUPTPLAN, PlanFehler
 from ...core.users import Role, User
@@ -71,6 +87,10 @@ ORDNER = Path(__file__).resolve().parents[2] / "haus3d"
 MAX_RUF = 12 * 1024 * 1024
 # Ein Dienstaufruf nennt ein paar Geräte und ein paar Zahlen.
 MAX_DIENST = 64 * 1024
+# Der Körper von ``einloesen`` trägt einen Code von 43 Zeichen in einem
+# Objekt - ein Kilobyte ist grosszügig. Die Route ist offen: Wer sie
+# anruft, ist noch niemand, und so viel liest der Hub von ihm.
+MAX_EINLOESEN = 1024
 # Was der Browser über den WebSocket schickt, ist kurz: die Anmeldung mit
 # dem Token, danach nur noch «ping» (Zeichen).
 MAX_NACHRICHT = 4096
@@ -100,6 +120,10 @@ SATZ_ZU_GROSS = "Das ist zu gross für den Hub - höchstens {mb} MB je Anfrage."
 SATZ_OHNE_LAENGE = "Der Anfrage fehlt die Angabe, wie lang sie ist."
 SATZ_VERSCHLUCKT = "Der Hub hat sich dabei verschluckt - Näheres steht in seinem Log."
 SATZ_ABGEBROCHEN = "Die Anfrage ist unterwegs abgebrochen."
+# Für jeden Code, der nicht gilt - erfunden, schon eingelöst, abgelaufen:
+# Der Hub unterscheidet es in der Antwort nicht (nur im Log).
+SATZ_CODE_TOT = "Dieser Code gilt nicht mehr - öffne das 3D-Haus noch einmal aus HomePilot."
+SATZ_CODE_ADRESSE = "Der Code gehört in den Körper der Anfrage, nicht in die Adresse."
 # Der Satz für ein Gerät, das nach der Gesamtfrist noch nicht geantwortet
 # hat - und das der Hub nicht abbricht: Ein Beamer oder eine PlayStation
 # braucht zum Aufwachen länger (Punkt 768).
@@ -505,6 +529,10 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
             raise HTTPException(status_code=403, detail=SATZ_GAST)
         return user
 
+    # Die offenen Codes liegen je App im Arbeitsspeicher und nirgends sonst:
+    # Ein Neustart des Hubs vergisst sie, und das ist gewollt.
+    uebergaben = haus3duebergabe.Uebergaben()
+
     def standort() -> tuple[float, float]:
         """Wo das Haus steht - wie die Beschattung es liest (integrations/shading.py)."""
         location = hub.config.location or {}
@@ -631,6 +659,72 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         """Das ganze Haus, wie dieser Benutzer es sehen darf."""
         user = bewohner(request)
         return JSONResponse(stand_aus(user, *lage(user)))
+
+    @app.post("/api/haus3d/uebergabe")
+    async def haus3d_uebergabe(request: Request) -> JSONResponse:
+        """Einen Einmal-Code ausstellen, mit dem die Seite im Browser öffnet.
+
+        Die App ruft das mit ihrem Token, **bevor** jemand auf «öffnen»
+        tippt (der Browser lässt ein Fenster nur im Tipp selbst zu, ein
+        Warten davor sperrte es), und gibt den Code ins Fragment der
+        Adresse. Die Antwort trägt das Token nicht - nur den Code und die
+        Sekunden, die er gilt. Das Token, mit dem gefragt wurde, merkt sich
+        der Hub bis zum Einlösen; ein Gast oder ein Token in der Adresse
+        kommt wie überall im 3D-Haus nicht hierher (``bewohner``).
+        """
+        user = bewohner(request)
+        # Das Token genau so, wie es der Hub auch für die Anfrage gelesen hat -
+        # die Auflösung selbst bleibt ``resolve_token`` und geschieht oben.
+        token = str(ctx.token_from(request) or "")
+        code, gilt = uebergaben.ausstellen(token, time.monotonic())
+        log.info("haus3d ereignis=uebergabe benutzer=%s", user.name)
+        return JSONResponse({"code": code, "gilt": gilt}, headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/haus3d/einloesen")
+    async def haus3d_einloesen(request: Request) -> JSONResponse:
+        """Den Code einlösen: das Token, das hinter ihm steht, **einmal**.
+
+        Offen, ohne Anmeldung - die Brücke hat noch keine, das ist ihr Weg
+        dazu. Dass das vertretbar ist, tragen sechs Dinge: 256 Bit Zufall,
+        einmalig (auch ein abgelaufener Code ist danach weg), zwei
+        Minuten, nur im Arbeitsspeicher, nur im Körper der Anfrage und nie
+        in der Adresse (kein Protokoll eines Proxys sieht ihn), und die
+        Bremse: Wer schon wegen falscher Tokens draussen ist, kommt auch
+        hier nicht durch.
+
+        Ein Code, der nicht gilt, ist **kein Fehlversuch** für die Bremse.
+        Wer einen Verlaufseintrag mit totem Code öffnet - die Adresse steht
+        nach dem Laden im Verlauf des Browsers, wertlos, aber da -, rät
+        nicht; zählte es, sperrte ein paar Mal Antippen alter Einträge das
+        ganze Gerät aus, auch von der Anmeldemaske der App. Raten ist bei
+        256 Bit ohnehin aussichtslos, und eine Anfrage kostet den Hub einen
+        Hash. Alles, was nicht gilt, bekommt dieselbe Antwort (404).
+        """
+        # Der Code steht nie in einer Adresse (Entscheid 8), und was hier nie
+        # gilt, baut später auch niemand ein.
+        if "code" in request.query_params:
+            raise HTTPException(status_code=400, detail=SATZ_CODE_ADRESSE)
+        adresse = throttle_module.client_address(request)
+        warten = ctx.throttle.blocked_for(adresse)
+        if warten > 0:
+            raise HTTPException(
+                status_code=429,
+                detail=f"Zu viele Fehlversuche. In {round(warten)} Sekunden wieder.",
+                headers={"Retry-After": str(round(warten))},
+            )
+        koerper = _objekt(await _koerper(request, MAX_EINLOESEN))
+        # Ab hier kein ``await`` mehr bis zur Antwort: Das Einlösen selbst
+        # ist unteilbar (``Lock``), und die Reihenfolge der Anfragen im
+        # Ereignisfaden ist die, in der sie ankamen.
+        ergebnis = uebergaben.einloesen(
+            koerper.get("code") if koerper is not None else None, time.monotonic()
+        )
+        if ergebnis.token is None:
+            # Nie der Code ins Log, nur wer fragte und warum es nicht ging.
+            melden = log.info if ergebnis.grund == haus3duebergabe.GRUND_ABGELAUFEN else log.debug
+            melden("haus3d ereignis=code_abgelehnt grund=%s adresse=%s", ergebnis.grund, adresse)
+            raise HTTPException(status_code=404, detail=SATZ_CODE_TOT)
+        return JSONResponse({"token": ergebnis.token}, headers={"Cache-Control": "no-store"})
 
     @app.post("/api/haus3d/ruf")
     async def haus3d_ruf(request: Request) -> JSONResponse:

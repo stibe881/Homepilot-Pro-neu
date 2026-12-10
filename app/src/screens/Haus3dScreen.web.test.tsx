@@ -162,6 +162,126 @@ describe('der Rahmen um das 3D-Haus (Punkt 782)', () => {
   });
 });
 
+describe('die Karte, wenn die Seite nicht vom Hub selbst kommt (Punkt 782)', () => {
+  const UEBERGABE = `${HUB}/api/haus3d/uebergabe`;
+  let offen: jest.Mock;
+  const karten: ReactTestRenderer[] = [];
+
+  /** Ein Hub, der den Stand bejaht und bei jeder Anfrage nach der Übergabe
+   *  einen neuen Code ausstellt («code-1», «code-2» …). */
+  const hubMitCodes = () => {
+    let nr = 0;
+    holen.mockImplementation(async (adresse: string) =>
+      adresse === UEBERGABE
+        ? { status: 200, json: async () => ({ code: `code-${++nr}`, gilt: 120 }) }
+        : { status: 200, json: async () => ({}) }
+    );
+  };
+  const codeAnfragen = () => holen.mock.calls.filter(([a]) => a === UEBERGABE).length;
+  const fragment = (adresse: string): unknown =>
+    JSON.parse(decodeURIComponent(adresse.slice(adresse.indexOf('#zugang=') + '#zugang='.length)));
+  const knopf = (baum: ReactTestRenderer) =>
+    baum.root.findAll(
+      (k) =>
+        k.props.accessibilityLabel === '3D-Haus in einem neuen Fenster öffnen' &&
+        typeof k.props.onPress === 'function'
+    )[0].props as { onPress: () => void; disabled?: boolean };
+
+  async function karte(zugang: HubSettings = settings): Promise<ReactTestRenderer> {
+    const baum = await zeigen('connected', zugang);
+    karten.push(baum);
+    return baum;
+  }
+
+  beforeEach(() => {
+    // Eine fremde Herkunft: Dort steht die Karte, kein Rahmen.
+    fenster.window!.location = { origin: 'http://localhost:8081' };
+    offen = jest.fn();
+    (fenster.window as { open?: unknown }).open = offen;
+    hubMitCodes();
+  });
+
+  afterEach(() => {
+    // Die Karte ersetzt ihren Code nach über einer Minute: Bliebe sie
+    // stehen, hielte ihr Timer den Prozess fest.
+    act(() => {
+      for (const baum of karten.splice(0)) baum.unmount();
+    });
+  });
+
+  it('öffnet das Haus mit einem Einmal-Code im Fragment und nie mit dem Token', async () => {
+    const baum = await karte();
+    expect(knopf(baum).disabled).toBe(false);
+    await act(async () => knopf(baum).onPress());
+    expect(offen).toHaveBeenCalledTimes(1);
+    const [adresse, ziel, merkmale] = offen.mock.calls[0];
+    expect(String(adresse).split('#')[0]).toBe(`${HUB}/haus3d/`);
+    expect(fragment(String(adresse))).toEqual({ url: HUB, code: 'code-1' });
+    expect(decodeURIComponent(String(adresse))).not.toContain('t-stefan');
+    // `noopener`: Das neue Fenster soll das hier nicht steuern können.
+    expect([ziel, merkmale]).toEqual(['_blank', 'noopener']);
+  });
+
+  it('öffnet im Tipp selbst, ohne etwas abzuwarten - sonst sperrt der Browser das Fenster', async () => {
+    const baum = await karte();
+    let sofort = false;
+    act(() => {
+      knopf(baum).onPress();
+      sofort = offen.mock.calls.length === 1;
+    });
+    expect(sofort).toBe(true);
+    await act(async () => {});
+  });
+
+  it('holt nach dem Öffnen einen neuen Code - der alte gilt nur einmal', async () => {
+    const baum = await karte();
+    await act(async () => knopf(baum).onPress());
+    expect(codeAnfragen()).toBe(2);
+    await act(async () => knopf(baum).onPress());
+    expect(offen).toHaveBeenCalledTimes(2);
+    expect(fragment(String(offen.mock.calls[1][0]))).toMatchObject({ code: 'code-2' });
+  });
+
+  it('öffnet nicht mit einem Code, der unterwegs verfiele, sondern holt einen neuen', async () => {
+    jest.useFakeTimers();
+    try {
+      const baum = await karte();
+      // Der Reiter lag im Hintergrund: Die Uhr lief weiter, die Timer nicht.
+      jest.setSystemTime(Date.now() + 110000);
+      await act(async () => knopf(baum).onPress());
+      expect(offen).not.toHaveBeenCalled();
+      await act(async () => knopf(baum).onPress());
+      expect(offen).toHaveBeenCalledTimes(1);
+      expect(fragment(String(offen.mock.calls[0][0]))).toMatchObject({ code: 'code-2' });
+    } finally {
+      act(() => {
+        for (const baum of karten.splice(0)) baum.unmount();
+      });
+      jest.useRealTimers();
+    }
+  });
+
+  it('öffnet ohne Fragment und ohne Code zu holen, wenn es kein Token gibt', async () => {
+    const baum = await karte({ url: HUB, token: '' } as HubSettings);
+    await act(async () => knopf(baum).onPress());
+    expect(String(offen.mock.calls[0][0])).toBe(`${HUB}/haus3d/`);
+    expect(codeAnfragen()).toBe(0);
+  });
+
+  it('bleibt zu und sagt es, wenn der Hub die Übergabe noch nicht kennt', async () => {
+    holen.mockImplementation(async (adresse: string) =>
+      adresse === UEBERGABE
+        ? { status: 404, json: async () => ({ detail: 'Not Found' }) }
+        : { status: 200, json: async () => ({}) }
+    );
+    const baum = await karte();
+    expect(texte(baum)).toContain('Der Hub muss zuerst aktualisiert werden.');
+    expect(knopf(baum).disabled).toBe(true);
+    await act(async () => knopf(baum).onPress());
+    expect(offen).not.toHaveBeenCalled();
+  });
+});
+
 describe('die Adresse des Rahmens (Punkt 782)', () => {
   it('lädt das Haus unter dem Pfad der Hub-Adresse, nicht an der Wurzel', async () => {
     // Der Hub hinter einem Umlenker unter /hub, dieselbe Herkunft wie die

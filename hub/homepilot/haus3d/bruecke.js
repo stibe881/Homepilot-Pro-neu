@@ -20,7 +20,12 @@
  *     derselbe ist - sonst rechnet sie ihr Verzeichnis bei jedem
  *     Lichtschalter neu und zeichnet das ganze Haus.
  *  2. Das Token steht nie in einer Adresse. HTTP schickt es im Kopf, der
- *     WebSocket in der ersten Nachricht.
+ *     WebSocket in der ersten Nachricht. Auch nicht im Fragment (`#zugang=`),
+ *     mit dem die App die Seite öffnet: Der Browser schreibt die Adresse
+ *     samt Fragment beim Laden in seinen Verlauf, und `replaceState`
+ *     säubert nur die Adresszeile (gemessen, Chromium). Dort steht deshalb
+ *     ein Einmal-Code, den die Brücke beim Start gegen das Token tauscht -
+ *     der Eintrag im Verlauf ist danach wertlos.
  *  3. Gesprochen wird nur mit der eigenen Herkunft. Was nach aussen
  *     zeigt, sind Verweise - und vor denen fragt die Brücke nach.
  *  4. Bezahltes bleibt gesperrt. Die Brücke schaltet nichts frei und
@@ -51,10 +56,15 @@ const WS_ADRESSE = (() => {
 const HEIM = SEITE.pathname + location.search;
 
 // ── Schlüssel im Speicher des Browsers ───────────────────────────────────
-// Der Zugang aus dem Fragment liegt nur in sessionStorage: Er überlebt das
-// Neuladen im selben Reiter und stirbt mit ihm. Ein dauerhafter Schlüssel
-// liesse das 3D-Haus auf einem geteilten Gerät nach dem Abmelden als die
-// vorige Person weiterlaufen.
+// Der Zugang, den der Code aus dem Fragment eingetauscht hat (das Token),
+// liegt in sessionStorage: Er überlebt das Neuladen im selben Reiter und
+// gilt nur für ihn. Ein dauerhafter Schlüssel liesse das 3D-Haus auf einem
+// geteilten Gerät nach dem Abmelden als die vorige Person weiterlaufen.
+// Gemessen: Chromium schreibt den sessionStorage für die Sitzungswiederherstellung
+// in seinen Profilordner (Session Storage, UTF-16, bis zur nächsten Verdichtung
+// lesbar). Aus dem Verlauf, den Sitzungen und der Nutzungsstatistik ist das
+// Token mit dem Einmal-Code verschwunden; dieser Merker bleibt, denn ein
+// Speicher, der das Neuladen übersteht, liegt immer auf der Platte.
 const MERKER = 'homepilot.haus3d.zugang';
 // Die Web-Fassung der App auf derselben Herkunft (app/App.tsx).
 const APP_EINSTELLUNGEN = 'homepilot.settings';
@@ -91,6 +101,11 @@ const WARTEN_STAND = 30000;
 // Ein Bild darf acht Megabyte haben und geht als eine Anfrage hinaus.
 const WARTEN_RUF = 120000;
 const WARTEN_DIENST = 30000;
+// Was ein Speichern beim Schliessen des Fensters höchstens tragen darf, in
+// Bytes. Ein Browser erlaubt allen laufenden keepalive-Anfragen zusammen 64 KiB
+// (in Chromium gemessen: eine mit 65 523 Bytes geht, eine mit 65 587 nicht -
+// und `fetch` wirft); der Rest ist Spielraum für eine, die schon unterwegs ist.
+const UEBERLEBEN_HOECHSTENS = 60000;
 
 // Schliesscodes des Hubs (hub: api/routes/haus3d.py).
 const CODE_ABGEMELDET = 4401;
@@ -115,7 +130,11 @@ const IM_RAHMEN = (() => {
 const AM_TASTGERAET = navigator.maxTouchPoints > 0;
 
 // ── Zustand der Brücke ───────────────────────────────────────────────────
-/** Woher das Token kam: `link` (Fragment), `app` (Web-Fassung), `offen`. */
+/**
+ * Woher das Token kam: `link` (App, über das Fragment), `app` (Web-Fassung),
+ * `offen`. Beim Start aus einem Link steht hier noch kein Token, sondern der
+ * Einmal-Code (`code`) - bis `verbinden` ihn getauscht hat.
+ */
 let zugang = { token: '', quelle: 'offen', panel: false };
 let panel = null;
 let buendelDa = false;
@@ -157,15 +176,22 @@ let wartet = null;
 let ungeduldig = false;
 let ende = false;
 let letzteNachricht = 0;
+// Die Seite wird gerade verlassen und stirbt: Was jetzt noch hinausgeht,
+// geht mit keepalive (siehe `beimVerlassen`). Lebt sie doch weiter, setzt
+// `hausZurueck` es wieder zurück.
+let schliesst = false;
 
 // ═════════════════════════════════════════════════════════════════════════
 // 1. Zugang finden
 // ═════════════════════════════════════════════════════════════════════════
 
 /**
- * Die Zugangsdaten aus dem Fragment (rein, testbar) - dieselbe Regel wie
+ * Der Einmal-Code aus dem Fragment (rein, testbar) - gelesen wie
  * `zugangAusFragment` in app/src/lib/zugangslink.ts: alles nach `zugang=`,
- * entschlüsseln, als JSON lesen. `null` heisst: kein Zugang darin.
+ * entschlüsseln, als JSON lesen. Aber hier steht `{url, code}` und nicht
+ * `{url, token}`: Ein Token gehört in keine Adresse, auch nicht in ihr
+ * Fragment (Regel 2), und ein Fragment mit `token` gilt hier darum nicht als
+ * Zugang. `null` heisst: kein Code darin.
  */
 function zugangAusFragment(fragment) {
   const roh = String(fragment ?? '');
@@ -179,9 +205,9 @@ function zugangAusFragment(fragment) {
   }
   if (typeof gelesen !== 'object' || gelesen === null) return null;
   const url = String(gelesen.url ?? '').trim();
-  const token = String(gelesen.token ?? '').trim();
-  if (!/^https?:\/\//.test(url) || !token) return null;
-  return { token };
+  const code = typeof gelesen.code === 'string' ? gelesen.code.trim() : '';
+  if (!/^https?:\/\//.test(url) || !code) return null;
+  return { code };
 }
 
 /** Liest einen Schlüssel als JSON-Objekt - oder `null`, was auch immer schiefgeht. */
@@ -221,17 +247,24 @@ function zugangDerApp() {
 }
 
 /**
- * Der Zugang aus dem Fragment der Adresse - oder `null`, wenn keiner darin
- * steht, er kaputt ist oder die Seite in einem Rahmen steckt. Das Fragment
- * geht nie an den Server; trotzdem wird es sofort aus der Adresszeile
- * getilgt, bevor irgendetwas anderes geschieht: Der Verlauf des Browsers
- * soll den Zugang nicht ein zweites Mal hergeben. Getilgt wird auch ein
- * kaputtes - ein halbes Token ist immer noch eines. Was gilt, merkt sich der
- * Reiter.
+ * Der Einmal-Code aus dem Fragment der Adresse - oder `null`, wenn keiner
+ * darin steht, er kaputt ist oder die Seite in einem Rahmen steckt. Das
+ * Fragment geht nie an den Server; trotzdem wird es sofort aus der Adresszeile
+ * getilgt, bevor irgendetwas anderes geschieht.
+ *
+ * Das säubert die Adresszeile, NICHT den Verlauf des Browsers: Er hat die
+ * Adresse samt Fragment beim Laden schon aufgeschrieben (gemessen, Chromium),
+ * und `replaceState` legt nur einen zweiten Eintrag daneben - der erste
+ * bleibt, und die Adresszeile schlägt ihn vor. Deshalb steht im Fragment
+ * KEIN Token, sondern ein Code, der einmal und zwei Minuten gilt: Der Eintrag
+ * im Verlauf ist wertlos, sobald die Seite ihn eingelöst hat. Getilgt wird
+ * auch ein kaputtes Fragment und eines mit `token` (das gilt hier nicht mehr
+ * als Zugang, soll aber nirgends stehen bleiben).
  *
  * Es gibt genau diesen einen Weg, auf dem ein Zugang aus einer Adresse
- * übernommen wird: Beim Start nimmt ihn `zugangFinden`, bei einem Link, der
- * später in den offenen Reiter kommt, `nachHashwechsel`.
+ * übernommen wird: Beim Start nimmt den Code `zugangFinden` (getauscht wird er
+ * beim Verbinden, `zugangEinloesen`), bei einem Link, der später in den
+ * offenen Reiter kommt, `nachHashwechsel`.
  */
 function fragmentNehmen() {
   const fragment = location.hash;
@@ -244,35 +277,119 @@ function fragmentNehmen() {
   // Im Rahmen führt die App, und ihr Fragment gilt nie (sie gibt dem Rahmen
   // keines mit) - getilgt ist es trotzdem.
   if (IM_RAHMEN) return null;
-  const ausLink = zugangAusFragment(fragment);
-  if (!ausLink) return null;
+  return zugangAusFragment(fragment);
+}
+
+/**
+ * Den Einmal-Code beim Hub gegen das Token tauschen (`einloesen`). Die
+ * Anfrage trägt keinen Zugang - sie hat noch keinen, das ist ihr Weg dazu -,
+ * und der Code steht im Körper, nie in einer Adresse (Regel 2).
+ *
+ * Wirft nie. Es kommt eine Art zurück: `ok` (mit `token`), `tot` (der Hub
+ * kennt den Code nicht mehr: eingelöst, abgelaufen oder erfunden - er sagt
+ * es für alle drei gleich), `bremse` (mit `sekunden`: diese Adresse ist wegen
+ * falscher Tokens draussen) oder `netz` (nicht erreichbar, ein Fehler des Hubs,
+ * eine Antwort, die kein Token trägt).
+ */
+async function codeEinloesen(code) {
+  let antwort;
   try {
-    sessionStorage.setItem(MERKER, JSON.stringify({ token: ausLink.token }));
+    antwort = await anfrage(new URL('einloesen', API), {
+      inhalt: { code },
+      frist: WARTEN_STAND,
+      ohneZugang: true,
+    });
+  } catch {
+    return { art: 'netz' };
+  }
+  if (antwort.status === 200) {
+    let gelesen = null;
+    try {
+      gelesen = await antwort.json();
+    } catch {
+      // Keine Antwort, die ein Token trägt: wie ein Netzfehler.
+    }
+    // Leer darf es sein: Ein Hub ohne Benutzer lässt jeden herein.
+    if (gelesen && typeof gelesen.token === 'string') return { art: 'ok', token: gelesen.token };
+    return { art: 'netz' };
+  }
+  if (antwort.status === 404) return { art: 'tot' };
+  const info = await absageVon(antwort);
+  return antwort.status === 429 ? { art: 'bremse', sekunden: info.sekunden } : { art: 'netz' };
+}
+
+// Der Anruf, der gerade einen Code beim Hub einlöst (`{ code, versprechen }`),
+// solange er läuft; sonst null.
+let einloesung = null;
+
+/**
+ * `codeEinloesen`, aber für jeden Code nur ein Anruf zugleich: Wer denselben
+ * Code einlöst, solange sein Anruf noch läuft, wartet auf dessen Antwort,
+ * statt selbst zu fragen.
+ *
+ * Der Code gilt genau einmal. Ein zweiter Anruf bekäme 404 - und das Token,
+ * das der erste herausgibt, ginge an einen Lauf, der inzwischen abgelöst ist:
+ * ein «Jetzt versuchen» bei stockender Verbindung, ein aufwachendes Tablet,
+ * derselbe Link noch einmal eingefügt. Das Haus bliebe zu, obwohl der Hub
+ * alles richtig gemacht hat. Ist der Anruf zu Ende, ist der Eintrag weg: Nach
+ * «nicht erreichbar» oder einer Bremse darf der nächste Versuch wieder fragen.
+ *
+ * Geht die Antwort unterwegs verloren, nachdem der Hub den Code angenommen
+ * hat, bleibt nur das erneute Öffnen aus der App: Ein Code, der ein zweites
+ * Mal gälte, gälte auch für den Eintrag im Verlauf des Browsers - und der ist
+ * genau das, wovor die Einmaligkeit schützt.
+ */
+function codeTauschen(code) {
+  if (einloesung && einloesung.code === code) return einloesung.versprechen;
+  const eintrag = { code, versprechen: null };
+  eintrag.versprechen = (async () => {
+    try {
+      return await codeEinloesen(code);
+    } finally {
+      if (einloesung === eintrag) einloesung = null;
+    }
+  })();
+  einloesung = eintrag;
+  return eintrag.versprechen;
+}
+
+/** Das Token im Reiter merken, damit das Neuladen im selben Reiter weitergeht. */
+function zugangMerken(token) {
+  if (!token) return;
+  try {
+    sessionStorage.setItem(MERKER, JSON.stringify({ token }));
   } catch {
     // Ohne Speicher gilt der Zugang bis zum Neuladen.
   }
-  return ausLink;
 }
 
 /**
  * Ein Link mit Zugang, der NACH dem Start im offenen Reiter ankommt (in die
  * Adresszeile eingefügt, aus dem Verlauf geholt): Ändert sich nur das
- * Fragment, lädt der Browser nicht neu. Ohne diesen Zuhörer stünde das Token
+ * Fragment, lädt der Browser nicht neu. Ohne diesen Zuhörer stünde der Code
  * offen in der Adresszeile und im Verlauf, und das Haus liefe als die vorige
  * Person weiter - auch eine Tafel «Anmeldung abgelaufen» bliebe stehen,
  * obwohl man genau das getan hat, was sie verlangt.
  *
- * Also wie beim Start: tilgen, im Reiter merken - und neu laden, denn das
- * Haus samt Entwürfen und Abonnements gehört der vorigen Person. Nur wenn
- * wirklich ein gültiger Zugang im Link stand: Ein kaputtes Fragment oder
- * ein Sprung der Oberfläche (ohne Marke) lässt alles, wie es ist.
+ * Also wie beim Start: tilgen, den Code gegen das Token tauschen, im Reiter
+ * merken - und neu laden, denn das Haus samt Entwürfen und Abonnements gehört
+ * der vorigen Person. Nur wenn der Code wirklich gegolten hat: Ein kaputtes
+ * Fragment, ein toter Code (der Eintrag aus dem Verlauf), ein Hub, der nicht
+ * antwortet, oder ein Sprung der Oberfläche (ohne Marke) lässt alles, wie es
+ * ist - sonst bliebe die Seite in einer Schleife.
  */
-function nachHashwechsel() {
-  if (fragmentNehmen()) location.reload();
+async function nachHashwechsel() {
+  const ausLink = fragmentNehmen();
+  if (!ausLink) return;
+  const getauscht = await codeTauschen(ausLink.code);
+  if (getauscht.art !== 'ok') return;
+  zugangMerken(getauscht.token);
+  location.reload();
 }
 
 function zugangFinden() {
-  // (a) Aus dem Fragment - so übergibt die App das Token.
+  // (a) Aus dem Fragment - so übergibt die App den Zugang: als Einmal-Code,
+  // der beim Verbinden gegen das Token getauscht wird (`zugangEinloesen`).
   const ausLink = fragmentNehmen();
   // Im Rahmen führt die App, und nur ihre Anmeldung gilt - weder ein
   // Fragment (die App gibt dem Rahmen keines mit) noch ein im Reiter
@@ -282,8 +399,13 @@ function zugangFinden() {
   // alten Zugang - auch nachdem sich in der App jemand anderes angemeldet
   // hat. Das Haus liefe als die vorige Person weiter, mit ihren Rechten.
   if (IM_RAHMEN) return zugangDerApp() ?? { token: '', quelle: 'offen', panel: false };
-  if (ausLink) return { token: ausLink.token, quelle: 'link', panel: false };
-  // (b) Im selben Reiter schon einmal aus dem Fragment übernommen.
+  if (ausLink) return { token: '', quelle: 'link', panel: false, code: ausLink.code };
+  return zugangOhneLink();
+}
+
+/** Der Zugang, wenn kein Code im Fragment steht (oder keiner mehr gilt): (b) bis (d). */
+function zugangOhneLink() {
+  // (b) Im selben Reiter schon einmal aus einem Code übernommen.
   const gemerkt = ausSpeicher(sessionStorage, MERKER);
   if (gemerkt && typeof gemerkt.token === 'string' && gemerkt.token) {
     return { token: gemerkt.token, quelle: 'link', panel: false };
@@ -291,6 +413,45 @@ function zugangFinden() {
   // (c) Die Web-Fassung der App auf derselben Herkunft ist angemeldet.
   // (d) Sonst ohne Token versuchen - der offene Zugang ohne Web-Fassung.
   return zugangDerApp() ?? { token: '', quelle: 'offen', panel: false };
+}
+
+/**
+ * Der Code aus dem Fragment wird gegen das Token getauscht - beim Verbinden,
+ * weil dort schon der Weg für alles steht, was schiefgehen kann (Pause, Bremse,
+ * «nicht erreichbar», neuer Versuch). Wahr: Der Zugang steht, es kann
+ * weitergehen. Falsch: Es ist etwas anderes an der Reihe (eine Tafel, ein
+ * neuer Versuch, ein neuerer Lauf).
+ *
+ * Ein toter Code - der Eintrag aus dem Verlauf, wieder geöffnet - ist kein
+ * Fehlversuch und fragt den Hub nicht noch einmal: Gilt sonst nichts (kein im
+ * Reiter gemerkter Zugang, keine Anmeldung der Web-Fassung), genügt die Tafel
+ * «Öffne das 3D-Haus aus HomePilot.». Ein Stand ohne Token ginge als 401 an die
+ * Bremse; ein paar solche Einträge nacheinander sperrten das Gerät aus.
+ *
+ * Ein Token, das der Hub herausgegeben hat, wird gesichert, auch wenn
+ * inzwischen ein neuerer Lauf an der Reihe ist oder keiner mehr (die Seite
+ * liegt im Zwischenspeicher des Browsers): Der Code ist verbraucht, ein neuer
+ * Anruf bekäme 404, und das Token gibt es nur dieses eine Mal. Alles andere
+ * - Tafel, neuer Versuch - überlässt der abgelöste Lauf dem neueren.
+ */
+async function zugangEinloesen(meinLauf) {
+  const getauscht = await codeTauschen(zugang.code);
+  if (getauscht.art === 'ok') {
+    zugang = { token: getauscht.token, quelle: 'link', panel: false };
+    zugangMerken(getauscht.token);
+  }
+  if (meinLauf !== lauf) return false;
+  if (getauscht.art === 'ok') return true;
+  if (getauscht.art === 'tot') {
+    zugang = zugangOhneLink();
+    if (zugang.quelle !== 'offen') return true;
+    abgemeldet();
+    return false;
+  }
+  if (getauscht.art === 'bremse') gebremst(getauscht.sekunden);
+  // Der Code steht noch in `zugang`: Der nächste Versuch löst ihn wieder ein.
+  else spaeter();
+  return false;
 }
 
 function zugangVergessen() {
@@ -495,11 +656,13 @@ function dauerMeldung(name, text, optionen) {
 // 2. Verbinden
 // ═════════════════════════════════════════════════════════════════════════
 
-function kopf(mitInhalt = false) {
+function kopf(mitInhalt = false, mitZugang = true) {
   const zeilen = {};
   // Ohne Token gar keinen Kopf schicken: «Bearer » mit nichts dahinter ist
-  // kein leeres Token, sondern ein kaputter Kopf.
-  if (zugang.token) zeilen.Authorization = `Bearer ${zugang.token}`;
+  // kein leeres Token, sondern ein kaputter Kopf. Und wo die Anfrage den
+  // Zugang erst holt (`einloesen`), bekommt der Hub keinen gezeigt - auch
+  // nicht den der Person, die vorher im Reiter war.
+  if (mitZugang && zugang.token) zeilen.Authorization = `Bearer ${zugang.token}`;
   if (mitInhalt) zeilen['Content-Type'] = 'application/json';
   return zeilen;
 }
@@ -519,14 +682,22 @@ function kopf(mitInhalt = false) {
  * Körper, der bloss kein JSON ist (ein Proxy antwortet mit HTML), lässt
  * `json()` werfen - wie vorher, und erst dort, wo er gebraucht wird.
  */
-async function anfrage(adresse, { inhalt, frist, alsBlob = false }) {
+async function anfrage(adresse, { inhalt, frist, alsBlob = false, ueberleben = false, ohneZugang = false }) {
   const abbruch = new AbortController();
   const uhr = setTimeout(() => abbruch.abort(), frist);
+  const koerper = inhalt === undefined ? undefined : JSON.stringify(inhalt);
   try {
     const antwort = await fetch(adresse, {
       method: inhalt === undefined ? 'GET' : 'POST',
-      headers: kopf(inhalt !== undefined),
-      body: inhalt === undefined ? undefined : JSON.stringify(inhalt),
+      headers: kopf(inhalt !== undefined, !ohneZugang),
+      body: koerper,
+      // Soll die Anfrage die Seite überleben (sie wird gerade geschlossen),
+      // läuft sie über das Ende des Dokuments hinaus weiter. Die Frist stört
+      // das nicht: Ihr Wecker stirbt mit der Seite, und niemand ruft dann noch abort().
+      // Ob der Körper dafür klein genug ist, prüft der Aufrufer VORHER (`ruf`):
+      // Hier scheiterte es erst im Browser, und beim Entladen kommt dessen
+      // Ablehnung nie an. Eine zu grosse Anfrage geht auch nie als gewöhnliche hinaus.
+      keepalive: ueberleben,
       cache: 'no-store',
       credentials: 'omit',
       referrerPolicy: 'no-referrer',
@@ -548,6 +719,17 @@ async function anfrage(adresse, { inhalt, frist, alsBlob = false }) {
   } finally {
     clearTimeout(uhr);
   }
+}
+
+/**
+ * Ob ein Körper klein genug ist, um das Schliessen der Seite zu überleben
+ * (rein, testbar). Gezählt wird in Bytes, nicht in Zeichen: Ein Umlaut zählt
+ * zwei. Was darüber liegt, nimmt der Browser nicht an: `fetch` liefert ein
+ * abgelehntes Versprechen - und das kommt beim Entladen nie an (gemessen: kein
+ * `catch` läuft). Das Wissen muss deshalb VOR dem Senden da sein (`ruf`).
+ */
+function passtZumUeberleben(koerper) {
+  return typeof koerper === 'string' && new TextEncoder().encode(koerper).length <= UEBERLEBEN_HOECHSTENS;
 }
 
 /**
@@ -658,6 +840,69 @@ function anhalten() {
   ungeduldig = false;
   lauf += 1;
   wsZu();
+}
+
+/**
+ * Die Seite wird verlassen (Fenster zu, Neuladen, andere Adresse).
+ *
+ * Die Oberfläche speichert eine Änderung erst nach 700 ms Ruhe. Wer in dieser
+ * Zeit das Fenster schliesst oder neu lädt, verliert sie: NeonPlan sichert
+ * auf `pagehide` nicht (dort hängt nur seine Diagnose, die der Hub abstellt),
+ * hört auf `unload` gar nicht und legt vorher auch keinen Entwurf im Browser
+ * ab (den gibt es nur nach einem gescheiterten Speichern). Es sichert
+ * genau dann, wenn sein Element aus dem Dokument genommen wird
+ * (`hostDisconnected` ruft `flush`) - also nehmen wir es heraus, hier, wo die
+ * Seite ohnehin stirbt. Das Speichern geht über `callWS` und von dort mit
+ * keepalive hinaus (`schliesst`); ohne überlebt es das Neuladen nicht.
+ *
+ * Nicht bei `persisted`: Dann friert der Browser die Seite nur ein und holt
+ * sie später lebendig zurück (Wischen «zurück» am iPad) - ein abgebautes Haus
+ * wäre dann leer. Dort läuft der Zeitgeber nach der Rückkehr weiter; verwirft
+ * der Browser den Eintrag vorher, ist die Änderung weg.
+ *
+ * Ein Plan über `UEBERLEBEN_HOECHSTENS` Bytes geht dabei gar nicht hinaus,
+ * sondern wird sofort abgelehnt (`ruf`): NeonPlan legt dann selbst seinen
+ * Entwurf im Browser an und bietet ihn beim nächsten Öffnen an.
+ *
+ * Grenzen, die bleiben: Läuft gerade ein Speichern, wartet NeonPlan auf dessen
+ * Ende, das die Seite nicht mehr erlebt. Das gilt auch für den Entwurf: Lag
+ * einer von einem früheren, gescheiterten Speichern schon im Browser, löscht
+ * ihn die sterbende Seite nach einem geglückten Speichern nicht (NeonPlan tut
+ * das erst bei der Antwort), und die nächste Seite bietet ihn an - mit dem
+ * Zeitpunkt; «Verwerfen» ist dann richtig. Die Brücke löscht ihn bewusst nicht:
+ * Sie schreibt nicht in NeonPlans Schlüssel, und ein Löschen bei einem
+ * Speichern, dessen Ausgang sie nicht erlebt, wäre geraten. Wo ein Browser die Seite ohne
+ * `pagehide` abräumt (auf Telefonen kann das vorkommen), geschieht hier nichts.
+ * Und nimmt die App nur den Rahmen aus ihrem Dokument (die Seite der App
+ * lebt weiter), ist der Speicher des Rahmens nach dem Ereignis nicht mehr
+ * erreichbar (gemessen: `localStorage` wirft dort ab dem ersten Mikrotakt):
+ * Ein Plan über der Grenze verliert dann die Änderung ohne Entwurf. Die App
+ * hält den Rahmen nach dem ersten Besuch verborgen statt ihn zu entfernen
+ * (`Haus3dBleibt`); entfernt wird er nur, wenn der Zugang wechselt oder das
+ * 3D-Haus abgeschaltet wird.
+ */
+function beimVerlassen(ereignis) {
+  anhalten();
+  if (ereignis && ereignis.persisted) return;
+  if (!panel || !panel.isConnected) return;
+  schliesst = true;
+  panel.remove();
+}
+
+/**
+ * Das Haus wieder einhängen, das `beimVerlassen` herausgenommen hat - für den
+ * Fall, dass die Seite doch weiterlebt (ein Browser, der sie nach einem
+ * `pagehide` ohne `persisted` behält). Sonst bliebe «Wird geladen …» bis zum
+ * Neuladen: Das Element ist weg, und `einhaengen` baut keines neu, solange
+ * `panel` gesetzt ist. `schliesst` heisst: Wir haben es herausgenommen (und
+ * `panel` ist gesetzt). Gibt wahr zurück, wenn es etwas einhängen musste -
+ * dann fehlt auch die Leitung: `anhalten` hat sie geschlossen.
+ */
+function hausZurueck() {
+  if (!schliesst) return false;
+  schliesst = false;
+  document.getElementById('haus').replaceChildren(panel);
+  return true;
 }
 
 /**
@@ -773,6 +1018,8 @@ async function verbinden() {
   if (ende) return;
   anhalten();
   const meinLauf = lauf;
+  // Kam der Zugang als Einmal-Code aus dem Fragment, wird er zuerst getauscht.
+  if (zugang.code && !(await zugangEinloesen(meinLauf))) return;
   let antwort;
   try {
     antwort = await anfrage(new URL('stand', API), { frist: WARTEN_STAND });
@@ -1190,9 +1437,21 @@ const AENDERT_DEN_PLAN = new Set([
  * unbekannter Fehler, und sie fragte die Paketliste viermal nach.
  */
 async function ruf(nachricht) {
+  const inhalt = { msg: nachricht };
+  // Nur das Speichern des Plans geht beim Schliessen noch mit: Ein Bild (bis
+  // acht Megabyte) passt nie in eine Anfrage, die das Schliessen überlebt.
+  const ueberleben = schliesst && Boolean(nachricht) && nachricht.type === 'neonplan3d/building/save';
+  // Ein Plan, der dafür zu gross ist, geht GAR NICHT hinaus - und wird sofort
+  // abgelehnt, noch im Ereignis: Dann legt NeonPlan seinen Entwurf im Browser
+  // an und bietet ihn beim nächsten Öffnen an. Als gewöhnliche Anfrage
+  // überlebte er das Neuladen nicht, und kam er doch an, bliebe ein veralteter
+  // Entwurf stehen, der später den Stand eines anderen Geräts überschriebe.
+  if (ueberleben && !passtZumUeberleben(JSON.stringify(inhalt))) {
+    throw { code: 'not_connected', message: 'Die Seite wird gerade verlassen.' };
+  }
   let antwort;
   try {
-    antwort = await anfrage(new URL('ruf', API), { inhalt: { msg: nachricht }, frist: WARTEN_RUF });
+    antwort = await anfrage(new URL('ruf', API), { inhalt, frist: WARTEN_RUF, ueberleben });
   } catch {
     throw { code: 'not_connected', message: 'Hub nicht erreichbar.' };
   }
@@ -1346,11 +1605,43 @@ function nameVon(entityId) {
   return String((zustand && zustand.attributes.friendly_name) || (eintrag && eintrag.name) || entityId);
 }
 
-/** Aus der Fehlerliste des Hubs ein Satz für die Meldezeile (rein bis auf die Namen). */
+/**
+ * Ob ein Satz den Namen schon als Wort nennt (rein, testbar): gleich in
+ * welcher Schreibweise, aber nicht als Stück eines längeren Worts -
+ * «Stehlampen-Gruppe» nennt die «Stehlampe» nicht.
+ */
+function nenntName(satz, name) {
+  const heu = String(satz).toLowerCase();
+  const nadel = String(name).toLowerCase();
+  if (!nadel) return false;
+  const wortzeichen = /[\p{L}\p{N}]/u;
+  for (let von = heu.indexOf(nadel); von !== -1; von = heu.indexOf(nadel, von + 1)) {
+    const davor = von > 0 ? heu.charAt(von - 1) : '';
+    const danach = heu.charAt(von + nadel.length);
+    if (!wortzeichen.test(davor) && !wortzeichen.test(danach)) return true;
+  }
+  return false;
+}
+
+/**
+ * Aus der Fehlerliste des Hubs ein Satz für die Meldezeile (rein bis auf die
+ * Namen).
+ *
+ * Der Name geht voran, damit man weiss, welches Gerät nicht geantwortet hat -
+ * aber nur ein echter: Für ein Gerät, das die Brücke nicht kennt, gibt
+ * `nameVon` die Kennung zurück. Der Hub lässt sie bei `SATZ_NICHT_FREIGEGEBEN`
+ * bewusst aus dem Satz (die Oberfläche zeigt das ganze gezeichnete Haus, und
+ * ein Kind darf nicht erfahren, was dort steht, wo es nichts zu sehen hat);
+ * sie hier wieder davorzusetzen machte das zunichte. Und nennt der Satz das
+ * Gerät schon («Wohnzimmer TV» kennt nur lauter und leiser), stünde der Name
+ * zweimal da.
+ */
 function fehlerSatz(fehler) {
   const erster = karteAus(fehler[0]);
   const satz = String(erster.message || 'Das hat nicht geklappt.');
-  const wer = typeof erster.entity_id === 'string' && erster.entity_id ? `${nameVon(erster.entity_id)}: ` : '';
+  const kennung = typeof erster.entity_id === 'string' ? erster.entity_id : '';
+  const name = kennung ? nameVon(kennung) : '';
+  const wer = name && name !== kennung && !nenntName(satz, name) ? `${name}: ` : '';
   const rest = fehler.length - 1;
   return `${wer}${satz}${rest > 0 ? ` (und ${rest} weitere)` : ''}`;
 }
@@ -2259,16 +2550,24 @@ function start() {
   // Nur dort, wo bloss die Leitung fehlt - eine Frist des Hubs (Zeitfenster,
   // Bremse) wird abgewartet und nicht bei jedem Aufwachen neu geprüft.
   const wach = () => {
-    if (!ende && ungeduldig && document.visibilityState === 'visible') sofortVerbinden();
+    // Nur wenn sichtbar: Beim Verlassen kommt nach `pagehide` noch ein
+    // `visibilitychange` auf «hidden» - das darf das Haus nicht zurückholen.
+    if (document.visibilityState !== 'visible') return;
+    // Auch das Haus zurückholen, wenn `beimVerlassen` es herausgenommen hat
+    // und die Seite weiterlebt: Dann kommt `pageshow` vielleicht nie.
+    if (hausZurueck() || (!ende && ungeduldig)) sofortVerbinden();
   };
   document.addEventListener('visibilitychange', wach);
   window.addEventListener('online', wach);
-  // Verlässt jemand die Seite, die Leitung sauber schliessen; holt der
-  // Browser sie aus seinem Zwischenspeicher zurück (Wischen «zurück» am
-  // iPad), ist sie ohne Leitung wieder da - also neu verbinden.
-  window.addEventListener('pagehide', anhalten);
+  // Verlässt jemand die Seite, die Leitung sauber schliessen und sichern, was
+  // die Oberfläche noch hält; holt der Browser sie aus seinem Zwischenspeicher
+  // zurück (Wischen «zurück» am iPad), ist sie ohne Leitung wieder da - also
+  // neu verbinden.
+  window.addEventListener('pagehide', beimVerlassen);
   window.addEventListener('pageshow', (ereignis) => {
-    if (ereignis.persisted) sofortVerbinden();
+    if (!ereignis.persisted) return;
+    hausZurueck();
+    sofortVerbinden();
   });
   setInterval(herzschlag, PING_ALLE);
 

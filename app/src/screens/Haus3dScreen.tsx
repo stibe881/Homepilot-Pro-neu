@@ -5,7 +5,14 @@ import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from 'r
 import { HubSettings } from '../api/types';
 import { Card } from '../components/Card';
 import type { ConnectionStatus } from '../hooks/useHub';
-import { HausBereitschaft, hausAdresse, hausFragen } from '../lib/haus3d';
+import {
+  HausVorbereitung,
+  hausAdresse,
+  hausCodeErneuernNach,
+  hausCodeHolen,
+  hausCodeTaugt,
+  hausVorbereiten,
+} from '../lib/haus3d';
 import { hilfeFuer } from '../lib/seitenhilfe';
 import { Colors, Typmass, icon, radius, treffer, useColors, useTyp } from '../theme';
 
@@ -50,7 +57,7 @@ export function Haus3dScreen({
   const typ = useTyp();
   const styles = useMemo(() => makeStyles(colors, typ), [colors, typ]);
   // `null` heisst: Die Frage an den Hub läuft noch.
-  const [stand, setStand] = useState<HausBereitschaft | null>(null);
+  const [stand, setStand] = useState<HausVorbereitung | null>(null);
   const [versuch, setVersuch] = useState(0);
   const [fehler, setFehler] = useState<string | null>(null);
   const hilfe = hilfeFuer('haus3d');
@@ -58,10 +65,15 @@ export function Haus3dScreen({
   // Erst fragen, dann öffnen lassen: Ein Hub, der die Seite noch nicht
   // kennt, antwortete im Browser mit «Not Found» - in einer fremden App,
   // auf Englisch, und ohne Hinweis, wie man zurückkommt.
+  //
+  // Mit der Frage zusammen holt die Karte den Einmal-Code für die
+  // Übergabe (lib/haus3d.ts, `hausCodeHolen`) - **vor** dem Tipp: Das
+  // Öffnen muss im Tipp selbst und ohne `await` davor laufen, sonst hält
+  // der Browser das neue Fenster für Werbung.
   useEffect(() => {
     let gilt = true;
     setStand(null);
-    void hausFragen({ url: settings.url, token: settings.token }).then((antwort) => {
+    void hausVorbereiten({ url: settings.url, token: settings.token }).then((antwort) => {
       // Wer inzwischen weitergeblättert oder den Hub gewechselt hat,
       // bekommt die alte Antwort nicht mehr untergeschoben.
       if (gilt) setStand(antwort);
@@ -71,14 +83,49 @@ export function Haus3dScreen({
     };
   }, [settings.url, settings.token, versuch]);
 
+  // Ein Code gilt zwei Minuten. Wer die Karte länger offen lässt, soll beim
+  // Tipp trotzdem einen frischen vorfinden: Die Karte ersetzt ihn von
+  // sich aus, lange bevor er verfällt. Gelingt das nicht (Hub weg), fragt
+  // sie von vorn und sagt, woran es liegt - statt einen toten Code
+  // zu verschenken.
+  const code = stand?.code ?? null;
+  useEffect(() => {
+    if (!code) return undefined;
+    let gilt = true;
+    const wartezeit = hausCodeErneuernNach(code, Date.now());
+    const uhr = setTimeout(() => {
+      void hausCodeHolen({ url: settings.url, token: settings.token }).then((antwort) => {
+        if (!gilt) return;
+        if (antwort.bereit && antwort.code) setStand(antwort);
+        else setVersuch((n) => n + 1);
+      });
+    }, wartezeit);
+    return () => {
+      gilt = false;
+      clearTimeout(uhr);
+    };
+  }, [code, settings.url, settings.token]);
+
   const bereit = stand?.bereit === true;
 
   const oeffnen = () => {
     if (!bereit) return;
+    // Zu alt geworden (die App lag im Hintergrund, Timer ruhen dort): nicht
+    // öffnen, sondern neu holen. Die Karte zeigt solange das Rad, und der
+    // nächste Tipp öffnet mit einem Code, der noch gilt.
+    if (!hausCodeTaugt(code, Date.now())) {
+      setVersuch((n) => n + 1);
+      return;
+    }
     setFehler(null);
-    Linking.openURL(hausAdresse(settings)).catch(() =>
+    // Synchron und ohne `await` davor: Der Code liegt schon bereit.
+    Linking.openURL(hausAdresse(settings, code?.code ?? null)).catch(() =>
       setFehler('Der Browser liess sich nicht öffnen.')
     );
+    // Der Code ist ab hier gebraucht (er gilt nur einmal): einen neuen
+    // holen. Das Rad dazwischen verhindert auch den zweiten Tipp mit dem
+    // alten.
+    if (code) setVersuch((n) => n + 1);
   };
 
   return (

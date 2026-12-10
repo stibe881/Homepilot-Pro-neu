@@ -189,9 +189,20 @@ Neue Schichten über dem Haus gehören in dieselbe Rechnung
 Bildschirmleser auf iPhone oder iPad.
 
 Das Token steht nie in einer Adresse: Die Seite schickt es im Kopf der
-Anfrage und am WebSocket in der ersten Nachricht. Die App übergibt den
-Zugang hinter dem `#` - dieser Teil einer Adresse geht nicht an den
-Server und steht in keinem Protokoll.
+Anfrage und am WebSocket in der ersten Nachricht. Die App übergibt hinter
+dem `#` auch kein Token, sondern einen **Einmal-Code**: Der Browser
+schreibt eine Adresse samt Fragment in seinen Verlauf, und `replaceState`
+säubert nur die Adresszeile - ein Token dort wäre ein fertiger
+Anmelde-Link für die ganze API, der in der Adresszeile wieder vorgeschlagen
+wird. Den Code holt die App vor dem Tipp (`POST /api/haus3d/uebergabe`,
+nur für Bewohner); die Seite tauscht ihn beim Start gegen das Token
+(`POST /api/haus3d/einloesen`, ohne Anmeldung, nur der Code im Körper). Er
+ist 256 Bit lang, gilt genau einmal und zwei Minuten, liegt nur im
+Arbeitsspeicher des Hubs (ein Neustart vergisst alle) und ein toter Code ist
+kein Fehlversuch der Bremse - sonst sperrte ein aus dem Verlauf geöffneter
+Reiter das Gerät aus. Im Verlauf steht danach eine Adresse mit einem
+wertlosen Code (am laufenden Bild im Profil des Browsers nachgesehen:
+Verlauf, Sitzungen, Nutzungsstatistik).
 
 ## Wenn etwas nicht geht
 
@@ -216,12 +227,48 @@ Server und steht in keinem Protokoll.
   Modul (WebView) - das hiesse `runtimeVersion` hoch und ein
   TestFlight-Build. Bewusst nicht in dieser Runde.
 - **Ein Plan.** Mehrere Gebäude («Grundrisse») nimmt der Hub nicht an.
-- **Fenster schliessen oder neu laden.** Wer das Fenster schliesst oder
-  die Seite neu lädt, bevor die letzte Änderung gesendet ist (die
-  letzten 700 Millisekunden), verliert sie. Reiterwechsel, Benutzerwechsel,
-  Abmelden und ein Neustart des Hubs verlieren nichts mehr. Ist der Hub
-  beim Speichern nicht erreichbar, meldet die Oberfläche «Speichern
-  fehlgeschlagen» und legt einen Entwurf im Browser an.
+- **Fenster schliessen oder neu laden.** Die Oberfläche speichert 700
+  Millisekunden nach der letzten Änderung. Wer in dieser Zeit das Fenster
+  schliesst oder neu lädt, verliert sie nicht mehr: Die Brücke nimmt das
+  Haus beim Verlassen der Seite aus dem Dokument (nur dann sichert
+  NeonPlan von selbst) und sendet das Speichern mit `keepalive`
+  (gemessen: vorher kam die Änderung in 0 von 15 Fällen an, jetzt in 15
+  von 15; im Rahmen der App 9 von 9). **Grenzen:**
+  - Der Browser lässt allen laufenden `keepalive`-Anfragen zusammen 64 KiB.
+    Ein Plan über 60000 Byte (etwa 440 Möbel) geht deshalb beim Schliessen
+    nicht hinaus: Die Brücke sagt sofort ab, und NeonPlan legt seinen
+    Entwurf im Browser an und bietet ihn beim nächsten Öffnen an
+    («Übernehmen und speichern»). Gemessen mit 520 Möbeln. Kein Senden
+    «nebenher»: Käme die Anfrage doch an, bliebe der Entwurf veraltet.
+  - Lag schon ein Entwurf von einem früheren, gescheiterten Speichern im
+    Browser und klappt das Speichern beim Schliessen, bleibt dieser
+    Entwurf stehen und wird beim nächsten Öffnen angeboten - mit dem
+    Zeitpunkt. «Verwerfen» ist dann richtig; «Übernehmen und speichern»
+    überschriebe den neueren Stand.
+  - Läuft gerade ein Speichern, wartet NeonPlan auf dessen Ende, das die
+    Seite nicht mehr erlebt. Ein Browser, der die Seite ohne `pagehide`
+    abräumt (auf Telefonen möglich), löst nichts aus. Nur in Chromium
+    gemessen, nicht in Firefox und WebKit.
+  - Reiterwechsel, Benutzerwechsel, Abmelden und ein Neustart des Hubs
+    verlieren nichts. Ist der Hub beim Speichern nicht erreichbar, meldet
+    die Oberfläche «Speichern fehlgeschlagen» und legt einen Entwurf im
+    Browser an.
+- **Der Zugang liegt im Reiter.** Das Token, das die Seite gegen den
+  Einmal-Code getauscht hat, steht im `sessionStorage` des Reiters - so
+  übersteht es das Neuladen. Chromium schreibt den `sessionStorage` für
+  die Sitzungswiederherstellung in sein Profil (Ordner `Session Storage`,
+  UTF-16, bis zur nächsten Verdichtung lesbar): Aus dem Verlauf ist das
+  Token verschwunden, von der Platte nicht ganz. Wer nachmessen will,
+  sucht dort auch als UTF-16 - ein `grep` nach der Zeichenkette findet es
+  nie. Ganz wegbekommt man es nur, wenn man das Neuladen im selben Reiter
+  aufgibt.
+- **Der Einmal-Code kann auf dem Weg verloren gehen.** Antwortet der Hub
+  auf das Einlösen, die Antwort kommt aber nie an (Netz weg im falschen
+  Augenblick), ist der Code verbraucht, und die Tafel «Öffne das 3D-Haus
+  aus HomePilot.» steht: ein neuer Tipp in der App holt einen neuen Code.
+  Lösbar wäre es mit einem Wiederholungsschlüssel im Speicher der Seite,
+  aber das hiesse mehr Zustand auf einem Pfad ohne Anmeldung für einen
+  seltenen Fall.
 - **Gerichtete Kennung erst nach dem Neuladen.** Richtet der Hub beim
   Speichern eine Kennung (etwa «Entwurf übernehmen» mit einem Gerät, das
   inzwischen eine andere Art hat), stimmt der Plan beim Hub und auf der
@@ -311,9 +358,27 @@ ausgerichtet. Einige Eigenheiten, die sonst überraschen:
   bis zum letzten Byte des Körpers. Nie `fetch()` auf eigene Faust - eine
   stockende Antwort hinge sonst ewig.
 - **Ein zweiter Link mit `#zugang=`** in einem schon offenen Reiter wird wie
-  beim Start behandelt: Fragment sofort tilgen, Zugang nur im Reiter
-  merken, Seite neu laden (`fragmentNehmen`, `nachHashwechsel`). Ein
+  beim Start behandelt: Fragment sofort tilgen, den Code einlösen, das
+  Token nur im Reiter merken, Seite neu laden (`fragmentNehmen`,
+  `nachHashwechsel`). Ein Fragment mit einem Token gilt nicht mehr als
+  Zugang, wird aber weiter getilgt. Zwei Einlösungen zugleich teilen sich
+  einen Anruf, damit die ältere nicht das Token der jüngeren verwirft. Ein
   kaputter Link ändert nichts; im Rahmen der App gilt nie ein Link.
+- **`/api/haus3d/einloesen` ist ein offener Pfad** (ohne Anmeldung am
+  Hub) und gehört trotzdem **nicht ins Internet**: Nach draussen gehört
+  nur das Push-Bild (`docs/oeffentliche-adresse.md`, dort lässt der
+  nginx-Block `/api/haus3d/` zu 404 werden). Körper höchstens 1 KiB,
+  gedrosselt, jeder Code, der nicht gilt, bekommt dieselbe Absage.
+- **Das Speichern beim Schliessen** hängt an `beimVerlassen`
+  (`pagehide`, nicht bei `persisted`) und an `passtZumUeberleben`.
+  NeonPlan hört auf `pagehide` nur mit seiner Diagnose, die der Hub
+  abstellt; ein Test hält fest, dass es dabei bleibt - kommt ein zweiter
+  Hörer dazu, sichert NeonPlan selbst, und die Brücke sendete dasselbe
+  doppelt.
+- **In der Meldezeile** steht vor dem Satz des Hubs nur der Name eines
+  Geräts, das die Brücke kennt, und nur wenn der Satz ihn nicht schon als
+  ganzes Wort nennt (`nenntName`): nie die Kennung - der Hub lässt sie bei
+  einem Gerät, das ein Kind nicht sehen darf, bewusst aus dem Satz.
 - **Beim Speichern** entfernt die Brücke den Schlusspunkt des Fehlersatzes,
   weil die Oberfläche ihn in ihren eigenen Satz setzt («Speichern
   fehlgeschlagen: … Deine Änderungen …»). In der Brücke stehen keine
