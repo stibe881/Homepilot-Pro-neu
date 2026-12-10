@@ -4,6 +4,8 @@ import {
   HAUS_PFAD,
   HAUS_STAND,
   HAUS_START_AUSGEBLENDET,
+  HAUS_UEBERGABE,
+  type HausCode,
   type HausLeitung,
   RAHMEN_MINDESTENS,
   RAHMEN_RAND_UNTEN,
@@ -17,9 +19,13 @@ import {
   hausHeimat,
   hausImRahmen,
   hausBesucht,
+  hausCodeErneuernNach,
+  hausCodeHolen,
+  hausCodeTaugt,
   hausOrt,
   hausRahmenAdresse,
   hausStartAngebot,
+  hausVorbereiten,
   innersterFokus,
   panelHeimkehrWort,
   rahmenBleibt,
@@ -425,51 +431,73 @@ describe('ab wann der Rahmen um das 3D-Haus steht (Punkt 782)', () => {
 });
 
 describe('die Adresse des 3D-Hauses', () => {
-  it('führt auf die Seite des Hubs, den Zugang im Fragment', () => {
-    const adresse = hausAdresse({ url: 'http://192.168.1.20:8123', token: 't-stefan' });
+  it('führt auf die Seite des Hubs, den Einmal-Code im Fragment', () => {
+    const adresse = hausAdresse({ url: 'http://192.168.1.20:8123' }, 'code-abc');
     expect(adresse.startsWith(`http://192.168.1.20:8123${HAUS_PFAD}#zugang=`)).toBe(true);
-    // Was die Seite daraus liest, ist genau das, was hineinging.
-    expect(zugangAusFragment(adresse.slice(adresse.indexOf('#')))).toEqual({
+    // Was die Seite daraus liest, ist genau das, was hineinging: Adresse
+    // des Hubs und Code - und kein Token.
+    const fragment = adresse.slice(adresse.indexOf('#') + '#zugang='.length);
+    expect(JSON.parse(decodeURIComponent(fragment))).toEqual({
       url: 'http://192.168.1.20:8123',
-      token: 't-stefan',
+      code: 'code-abc',
     });
   });
 
-  it('trägt das Token nie in der Abfrage', () => {
-    // `?token=` stünde in der Anfrage und damit im Protokoll des Hubs;
-    // das Fragment verlässt den Browser nicht.
-    const adresse = hausAdresse({ url: 'https://haus.example.ch', token: 'geheim-123' });
+  it('trägt das Token nie - der Text des Tokens kommt in der Adresse nicht vor', () => {
+    // Das Token bliebe im Verlauf des Browsers stehen: Chromium schreibt
+    // die Adresse beim Laden samt Fragment hinein, und `replaceState`
+    // legt nur einen zweiten Eintrag daneben. Darum reist ein Code, der
+    // nach dem ersten Einlösen wertlos ist. Der Typ nimmt das Token gar
+    // nicht erst an; der Test hält es auch für Aufrufer fest, die mehr
+    // hineinreichen, als verlangt ist (die Einstellungen der App).
+    const einstellungen = { url: 'https://haus.example.ch', token: 'geheim-123', name: 'Stefan' };
+    const adresse = hausAdresse(einstellungen, 'code-abc');
+    expect(adresse).not.toContain('geheim-123');
+    expect(decodeURIComponent(adresse)).not.toContain('geheim-123');
+    expect(decodeURIComponent(adresse)).not.toContain('token');
+    expect(decodeURIComponent(adresse)).not.toContain('Stefan');
+  });
+
+  it('wird von der Einladungsseite nicht als Zugang gelesen - dort gilt weiter {url, token}', () => {
+    // `zugangAusFragment` gehört App.tsx und dem Link der Einladung: Wer
+    // dort einen Code läse, bekäme eine App, die mit einem Code als Token
+    // beim Hub anklopft.
+    const adresse = hausAdresse({ url: 'http://192.168.1.20:8123' }, 'code-abc');
+    expect(zugangAusFragment(adresse.slice(adresse.indexOf('#')))).toBeNull();
+  });
+
+  it('trägt den Code nie in der Abfrage', () => {
+    // `?code=` stünde in der Anfrage und damit im Protokoll des Hubs und
+    // jedes Proxys dazwischen; das Fragment verlässt den Browser nicht.
+    const adresse = hausAdresse({ url: 'https://haus.example.ch' }, 'code-abc');
     const [vorFragment] = adresse.split('#');
     expect(vorFragment).toBe('https://haus.example.ch/haus3d/');
     expect(vorFragment).not.toContain('?');
-    expect(vorFragment).not.toContain('geheim-123');
+    expect(vorFragment).not.toContain('code-abc');
   });
 
   it('verdoppelt den Schrägstrich nicht, wenn die Adresse schon einen trägt', () => {
-    expect(hausAdresse({ url: 'http://hub.local:8123/', token: '' })).toBe(
+    expect(hausAdresse({ url: 'http://hub.local:8123/' }, null)).toBe(
       'http://hub.local:8123/haus3d/'
     );
   });
 
-  it('kommt ohne Token ohne Fragment aus', () => {
-    // Ein Hub ohne Benutzer lässt jeden herein; ein Fragment mit leerem
-    // Token verwürfe der Leser ohnehin.
-    expect(hausAdresse({ url: 'http://hub.local:8123', token: '' })).toBe(
+  it('kommt ohne Code ohne Fragment aus', () => {
+    // Ein Hub ohne Benutzer lässt jeden herein: kein Token, also auch kein
+    // Code. Ein Fragment mit leerem Code verwürfe die Seite ohnehin.
+    expect(hausAdresse({ url: 'http://hub.local:8123' }, null)).toBe(
       'http://hub.local:8123/haus3d/'
     );
-    expect(hausAdresse({ url: 'http://hub.local:8123', token: '   ' })).not.toContain('#');
+    expect(hausAdresse({ url: 'http://hub.local:8123' }, '')).not.toContain('#');
+    expect(hausAdresse({ url: 'http://hub.local:8123' }, '   ')).not.toContain('#');
   });
 
-  it('gibt den Namen nicht mit - die Seite braucht nur das Token', () => {
-    const adresse = hausAdresse({
-      url: 'http://hub.local:8123',
-      token: 't',
-      // Mehr Felder, als die Funktion verlangt: So sähen die
-      // Einstellungen der App aus.
-      ...({ name: 'Stefan', panel: true } as object),
-    });
-    expect(decodeURIComponent(adresse)).not.toContain('Stefan');
-    expect(decodeURIComponent(adresse)).not.toContain('panel');
+  it('überlebt Sonderzeichen im Code unverändert (so wie der Hub sie ausstellt: URL-sicher)', () => {
+    // `secrets.token_urlsafe` schreibt Buchstaben, Ziffern, «-» und «_».
+    const code = 'Ab3-_xYz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_-q';
+    const adresse = hausAdresse({ url: 'http://hub.local:8123' }, code);
+    const fragment = adresse.slice(adresse.indexOf('#') + '#zugang='.length);
+    expect(JSON.parse(decodeURIComponent(fragment)).code).toBe(code);
   });
 });
 
@@ -505,7 +533,7 @@ describe('die Adresse des Rahmens', () => {
     // Zwei Wege zum selben Haus: Laufen sie auseinander, öffnet die Karte
     // ein anderes als der Rahmen zeigt.
     for (const url of ['http://h:8123', 'http://h:8123/', 'http://h:8123/hub', 'https://haus.example.ch/a/b/']) {
-      const knopf = hausAdresse({ url, token: 't' }).split('#')[0];
+      const knopf = hausAdresse({ url }, 'c').split('#')[0];
       expect(new URL(hausRahmenAdresse(url), url).href).toBe(knopf);
     }
   });
@@ -876,5 +904,201 @@ describe('die Frage an den Hub', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+});
+
+describe('der Einmal-Code für die Übergabe ans Browserfenster', () => {
+  const antwort = (status: number, koerper: unknown = {}) => ({
+    status,
+    json: async () => koerper,
+  });
+  const NAH = { url: 'http://hub.local:8123/', token: 't-stefan' };
+
+  it('holt ihn mit POST, das Token im Kopf und nirgends sonst', async () => {
+    const leitung = jest.fn<ReturnType<HausLeitung>, Parameters<HausLeitung>>(async () =>
+      antwort(200, { code: 'c-123', gilt: 120 })
+    );
+    const ergebnis = await hausCodeHolen(NAH, leitung, 15000, () => 1000);
+    expect(leitung).toHaveBeenCalledTimes(1);
+    const [adresse, init] = leitung.mock.calls[0];
+    expect(adresse).toBe(`http://hub.local:8123${HAUS_UEBERGABE}`);
+    expect(adresse).not.toContain('t-stefan');
+    expect(init.method).toBe('POST');
+    expect(init.headers).toEqual({ Authorization: 'Bearer t-stefan' });
+    expect(ergebnis).toEqual({
+      bereit: true,
+      satz: null,
+      code: { code: 'c-123', ausgestellt: 1000, gilt: 120000 },
+    });
+  });
+
+  it('rechnet die Frist ab dem Zeitpunkt vor der Anfrage, nicht ab der Antwort', async () => {
+    // Der Hub zählt ab dem Ausstellen; die Antwort braucht Zeit zurück.
+    // Wer ab der Antwort rechnete, hielte den Code für länger gültig, als
+    // er ist.
+    let jetzt = 5000;
+    const leitung: HausLeitung = async () => {
+      jetzt += 3000;
+      return antwort(200, { code: 'c-1', gilt: 120 });
+    };
+    const ergebnis = await hausCodeHolen(NAH, leitung, 15000, () => jetzt);
+    expect(ergebnis.code?.ausgestellt).toBe(5000);
+  });
+
+  it('holt ohne Token keinen Code - ein Hub ohne Benutzer braucht keinen', async () => {
+    const leitung = jest.fn<ReturnType<HausLeitung>, Parameters<HausLeitung>>(async () =>
+      antwort(200, { code: 'c', gilt: 120 })
+    );
+    for (const token of ['', '   ']) {
+      expect(await hausCodeHolen({ url: NAH.url, token }, leitung)).toEqual({
+        bereit: true,
+        satz: null,
+        code: null,
+      });
+    }
+    expect(leitung).not.toHaveBeenCalled();
+  });
+
+  it('sagt bei 404, dass der Hub zuerst aktualisiert werden muss - derselbe Satz wie beim Stand', async () => {
+    const ergebnis = await hausCodeHolen(NAH, async () => antwort(404, { detail: 'Not Found' }));
+    expect(ergebnis).toEqual({
+      bereit: false,
+      satz: 'Der Hub muss zuerst aktualisiert werden.',
+      code: null,
+    });
+  });
+
+  it('versteht auch 405 als «Hub zu alt»: Die Web-Fassung an der Wurzel nimmt kein POST an', async () => {
+    // Ein älterer Hub kennt die Route nicht, und `StaticFiles` antwortet
+    // einem POST auf einen unbekannten Pfad mit 405 statt mit 404.
+    const ergebnis = await hausCodeHolen(NAH, async () => antwort(405));
+    expect(ergebnis.satz).toBe('Der Hub muss zuerst aktualisiert werden.');
+    expect(ergebnis.code).toBeNull();
+  });
+
+  it('gibt bei 403 den Satz des Hubs weiter und bei 401 den der Anmeldung', async () => {
+    const gesperrt = await hausCodeHolen(NAH, async () =>
+      antwort(403, { detail: 'Gäste sehen das 3D-Haus nicht.' })
+    );
+    expect(gesperrt).toEqual({ bereit: false, satz: 'Gäste sehen das 3D-Haus nicht.', code: null });
+    const abgemeldet = await hausCodeHolen(NAH, async () => antwort(401));
+    expect(abgemeldet.satz).toBe('Die Anmeldung gilt nicht mehr.');
+  });
+
+  it('wirft nie: Eine Antwort ohne Code oder ohne Hub ist «nicht erreichbar»', async () => {
+    const nicht = { bereit: false, satz: 'Hub nicht erreichbar.', code: null };
+    for (const koerper of [{}, { code: '' }, { code: 5 }, null, 'text']) {
+      expect(await hausCodeHolen(NAH, async () => antwort(200, koerper))).toEqual(nicht);
+    }
+    const ohneJson: HausLeitung = async () => ({
+      status: 200,
+      json: async () => {
+        throw new SyntaxError('kein JSON');
+      },
+    });
+    expect(await hausCodeHolen(NAH, ohneJson)).toEqual(nicht);
+    const tot: HausLeitung = async () => {
+      throw new TypeError('Network request failed');
+    };
+    expect(await hausCodeHolen(NAH, tot)).toEqual(nicht);
+    expect(await hausCodeHolen({ url: '', token: 't' }, async () => antwort(200))).toEqual(nicht);
+  });
+
+  it('rechnet mit einer vorsichtigen Frist, wenn der Hub keine nennt', async () => {
+    const ergebnis = await hausCodeHolen(NAH, async () => antwort(200, { code: 'c-1' }));
+    expect(ergebnis.code?.gilt).toBe(60000);
+  });
+
+  it('gibt nach der Frist auf, statt die Karte ewig drehen zu lassen', async () => {
+    jest.useFakeTimers();
+    try {
+      const leitung: HausLeitung = (_adresse, init) =>
+        new Promise((_gut, schlecht) => {
+          init.signal?.addEventListener('abort', () => schlecht(new Error('abgebrochen')));
+        });
+      const frage = hausCodeHolen(NAH, leitung, 5000);
+      jest.advanceTimersByTime(5000);
+      expect((await frage).satz).toBe('Hub nicht erreichbar.');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('fragt erst den Stand und holt nur dann einen Code - wer das Haus nicht sehen darf, bekommt keinen', async () => {
+    const adressen: string[] = [];
+    const leitung: HausLeitung = async (adresse) => {
+      adressen.push(adresse);
+      return adresse.endsWith(HAUS_STAND)
+        ? antwort(403, { detail: 'Gäste sehen das 3D-Haus nicht.' })
+        : antwort(200, { code: 'c', gilt: 120 });
+    };
+    const ergebnis = await hausVorbereiten(NAH, leitung);
+    expect(adressen).toEqual([`http://hub.local:8123${HAUS_STAND}`]);
+    expect(ergebnis).toEqual({ bereit: false, satz: 'Gäste sehen das 3D-Haus nicht.', code: null });
+  });
+
+  it('holt nach einem bereiten Stand den Code', async () => {
+    const adressen: string[] = [];
+    const leitung: HausLeitung = async (adresse) => {
+      adressen.push(adresse);
+      return adresse.endsWith(HAUS_STAND) ? antwort(200) : antwort(200, { code: 'c-9', gilt: 120 });
+    };
+    const ergebnis = await hausVorbereiten(NAH, leitung, 15000, () => 7);
+    expect(adressen).toEqual([
+      `http://hub.local:8123${HAUS_STAND}`,
+      `http://hub.local:8123${HAUS_UEBERGABE}`,
+    ]);
+    expect(ergebnis.bereit).toBe(true);
+    expect(ergebnis.code).toEqual({ code: 'c-9', ausgestellt: 7, gilt: 120000 });
+  });
+
+  it('lässt einen Hub, der den Stand kennt, die Übergabe aber nicht, als «zu alt» gelten', async () => {
+    const leitung: HausLeitung = async (adresse) =>
+      adresse.endsWith(HAUS_STAND) ? antwort(200) : antwort(404);
+    const ergebnis = await hausVorbereiten(NAH, leitung);
+    expect(ergebnis.bereit).toBe(false);
+    expect(ergebnis.satz).toBe('Der Hub muss zuerst aktualisiert werden.');
+  });
+});
+
+describe('wann ein Code noch für einen Tipp taugt und wann die Karte einen neuen holt', () => {
+  const code: HausCode = { code: 'c', ausgestellt: 10000, gilt: 120000 };
+
+  it('taugt, solange nach dem Tipp noch Zeit zum Einlösen bleibt', () => {
+    expect(hausCodeTaugt(code, 10000)).toBe(true);
+    expect(hausCodeTaugt(code, 10000 + 99999)).toBe(true);
+  });
+
+  it('taugt nicht mehr, wenn er unterwegs verfiele - die Seite zeigte sonst die Tafel mit dem Satz eines Fehlers', () => {
+    // Zwanzig Sekunden Reserve: Safari holt erst die Seite, dann löst die
+    // Brücke ein.
+    expect(hausCodeTaugt(code, 10000 + 100000)).toBe(false);
+    expect(hausCodeTaugt(code, 10000 + 120000)).toBe(false);
+    expect(hausCodeTaugt(code, 10000 + 500000)).toBe(false);
+  });
+
+  it('traut einer zurückgesprungenen Uhr nicht', () => {
+    expect(hausCodeTaugt(code, 9999)).toBe(false);
+  });
+
+  it('braucht ohne Code - ein Hub ohne Benutzer - nichts, was verfallen könnte', () => {
+    expect(hausCodeTaugt(null, 123456789)).toBe(true);
+  });
+
+  it('ersetzt ihn lange vor dem Ablauf: nach sechzig Prozent seiner Frist', () => {
+    expect(hausCodeErneuernNach(code, 10000)).toBe(72000);
+    expect(hausCodeErneuernNach(code, 10000 + 30000)).toBe(42000);
+  });
+
+  it('wartet nie weniger als fünf Sekunden - auch wenn die Zeit schon um ist', () => {
+    // Ein Hub, der winzige Fristen nennt, schickt die Karte nicht in eine
+    // Schleife.
+    expect(hausCodeErneuernNach(code, 10000 + 71000)).toBe(5000);
+    expect(hausCodeErneuernNach(code, 10000 + 90000)).toBe(5000);
+  });
+
+  it('wartet nie länger als der Anteil der Frist, auch wenn die Uhr zurückgesprungen ist', () => {
+    // Sonst liefe die Karte stundenlang auf einem Code, der längst tot ist.
+    expect(hausCodeErneuernNach(code, -3600000)).toBe(72000);
   });
 });

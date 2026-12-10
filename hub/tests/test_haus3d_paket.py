@@ -272,6 +272,18 @@ def test_das_token_steht_in_keiner_adresse():
     assert "Authorization" in BRUECKE and "Bearer " in BRUECKE
 
 
+def test_der_einmal_code_geht_nur_im_koerper_hinaus_und_nie_in_einer_adresse():
+    """Entscheid 8 für den Code: Auch er stünde sonst im Protokoll jedes
+    Proxys. Und die Anfrage, die ihn einlöst, trägt keinen Zugang - sie
+    holt ihn erst."""
+    assert not re.search(r"[?&]code=", BRUECKE)
+    assert BRUECKE.count("'einloesen'") == 1
+    assert "new URL('einloesen', API)" in BRUECKE
+    einloesen = BRUECKE[BRUECKE.index("new URL('einloesen', API)") :][:200]
+    assert "inhalt: { code }" in einloesen
+    assert "ohneZugang: true" in einloesen
+
+
 def test_die_bruecke_legt_den_zugang_nie_dauerhaft_ab():
     """Auf einem geteilten Gerät liefe das 3D-Haus sonst nach dem Abmelden
     als die vorige Person weiter. In ``localStorage`` schreibt die Brücke
@@ -504,12 +516,16 @@ const versuch = async (tun) => {
   };
 
   aus.fragment = {
-    gut: b.zugangAusFragment(marke({ url: 'https://hub.test', token: 'abc', name: 'Stibe' })),
+    gut: b.zugangAusFragment(marke({ url: 'https://hub.test', code: 'einmal-code', name: 'Stibe' })),
     ohne_marke: b.zugangAusFragment('#etwas=anderes'),
     kaputt: b.zugangAusFragment('#zugang=%7Bhalb'),
-    ohne_token: b.zugangAusFragment(marke({ url: 'https://hub.test', token: '  ' })),
-    ohne_adresse: b.zugangAusFragment(marke({ token: 'abc' })),
+    ohne_code: b.zugangAusFragment(marke({ url: 'https://hub.test', code: '  ' })),
+    code_kein_text: b.zugangAusFragment(marke({ url: 'https://hub.test', code: 12 })),
+    ohne_adresse: b.zugangAusFragment(marke({ code: 'einmal-code' })),
     kein_objekt: b.zugangAusFragment('#zugang=%22abc%22'),
+    // Ein Token im Fragment ist kein Zugang mehr - auch nicht neben einem Code.
+    nur_token: b.zugangAusFragment(marke({ url: 'https://hub.test', token: 'abc' })),
+    token_neben_code: b.zugangAusFragment(marke({ url: 'https://hub.test', token: 'abc', code: 'einmal-code' })),
   };
 
   aus.herkunft = {
@@ -532,7 +548,11 @@ const versuch = async (tun) => {
     return { zugang, getilgt: [...getilgt], sitzung: welt.sessionStorage.alles(), dauerhaft: welt.localStorage.alles() };
   };
   aus.zugang = {
-    aus_link: finden(marke({ url: 'https://haus.example', token: 'aus-dem-link' }), { url: HIER, token: 'aus-der-app' }),
+    aus_link: finden(marke({ url: 'https://haus.example', code: 'einmal-code' }), { url: HIER, token: 'aus-der-app' }),
+    // Ein Token im Fragment gilt nicht (und steht danach trotzdem nicht mehr in der Adresse):
+    // Die Brücke fällt auf die Anmeldung der Web-Fassung zurück, als stünde nichts da.
+    token_im_link: finden(marke({ url: HIER, token: 'aus-dem-link' }), { url: HIER, token: 'aus-der-app' }),
+    token_im_link_ohne_app: finden(marke({ url: HIER, token: 'aus-dem-link' }), null),
     aus_app: finden('', { url: HIER + '/', token: ' aus-der-app ', panel: true }),
     app_offen: finden('', { url: HIER, token: '' }),
     anderer_hub: finden('', { url: 'http://192.168.1.50:8080', token: 'fremd' }),
@@ -562,7 +582,7 @@ const versuch = async (tun) => {
   aus.im_rahmen = {
     // Die vorige Person war über einen Link hier, jetzt ist in der App jemand anderes angemeldet.
     gemerkter_link: imRahmen('', 'von-der-vorigen-person', { url: HIER, token: 'aus-der-app', panel: true }),
-    fragment: imRahmen(marke({ url: HIER, token: 'aus-dem-link' }), null, { url: HIER, token: 'aus-der-app' }),
+    fragment: imRahmen(marke({ url: HIER, code: 'einmal-code' }), null, { url: HIER, token: 'aus-der-app' }),
     ohne_app: imRahmen('', 'von-der-vorigen-person', null),
     app_fuer_anderen_hub: imRahmen('', 'von-der-vorigen-person', { url: 'http://192.168.1.50:8080', token: 'fremd' }),
     app_offen: imRahmen('', null, { url: HIER, token: '' }),
@@ -848,6 +868,9 @@ const versuch = async (tun) => {
     satz_nennt_den_namen_klein: await dienst(absage(['light.a', 'Die stehlampe antwortet nicht.']), 'light', 'turn_on', { entity_id: 'light.a' }),
     // Ein Wortstück ist kein Name: «Stehlampen-Gruppe» ist nicht «Stehlampe».
     satz_nennt_nur_ein_wortstueck: await dienst(absage(['light.a', 'Die Stehlampen-Gruppe antwortet nicht.']), 'light', 'turn_on', { entity_id: 'light.a' }),
+    // Das Wortstück steht VOR dem echten Wort: Wer nur die erste Fundstelle
+    // prüfte, setzte den Namen doppelt davor.
+    satz_nennt_den_namen_nach_einem_wortstueck: await dienst(absage(['light.a', 'Die Stehlampen-Gruppe und die Stehlampe antworten nicht.']), 'light', 'turn_on', { entity_id: 'light.a' }),
     kein_json: await dienst({ dienst: { status: 200 } }, 'light', 'turn_on', {}),
     kaputt: await dienst({ dienst: { status: 500, koerper: { detail: 'Interner Fehler' } } }, 'light', 'turn_on', {}),
     netz_weg: await dienst({}, 'light', 'turn_on', {}),
@@ -1055,30 +1078,49 @@ def test_die_gesamtfrist_des_dienstaufrufs_liegt_unter_der_frist_der_bruecke():
     assert routen.GEDULD < routen.GESAMTFRIST
 
 
-def test_aus_dem_fragment_kommt_nur_das_token(bruecke):
-    """Dieselbe Regel wie ``zugangAusFragment`` in der App - aber die Adresse
-    aus dem Zugang nimmt die Brücke gar nicht erst mit: Sie spricht nur mit
-    dem Hub, der die Seite ausliefert."""
+def test_im_fragment_steht_nur_ein_einmal_code_und_ein_token_darin_gilt_nicht(bruecke):
+    """Der Fall: Chromium schreibt die Adresse samt Fragment beim Laden in
+    seinen Verlauf; ``replaceState`` säubert nur die Adresszeile. Stünde
+    das Token im Fragment, wäre der Eintrag ein Anmelde-Link für die ganze
+    Schnittstelle. Also liest die Brücke dort einen Code und sonst nichts -
+    und die Adresse aus dem Zugang nimmt sie gar nicht erst mit: Sie spricht
+    nur mit dem Hub, der die Seite ausliefert."""
     assert bruecke["fragment"] == {
-        "gut": {"token": "abc"},
+        "gut": {"code": "einmal-code"},
         "ohne_marke": None,
         "kaputt": None,
-        "ohne_token": None,
+        "ohne_code": None,
+        "code_kein_text": None,
         "ohne_adresse": None,
         "kein_objekt": None,
+        # Ein Token im Fragment ist kein Zugang - auch nicht neben einem Code.
+        "nur_token": None,
+        "token_neben_code": {"code": "einmal-code"},
     }
 
 
-def test_der_zugang_aus_dem_link_liegt_nur_im_speicher_des_reiters(bruecke):
-    """Entscheid 8 und Nr. 1: Das Fragment wird getilgt, das Token liegt in
-    ``sessionStorage`` - und dort NUR das Token. Der Link gewinnt gegen die
+def test_der_code_aus_dem_link_wird_getilgt_und_noch_nichts_gemerkt(bruecke):
+    """Entscheid 8 und Nr. 1: Das Fragment wird getilgt. Gemerkt wird erst das
+    Token, und das erst, wenn der Hub den Code eingelöst hat (``verbinden``,
+    siehe die Probe unten) - vorher liegt nichts im Speicher des Reiters, und
+    der Zugang wartet mit seinem Code. Der Link gewinnt gegen die
     Einstellungen der Web-Fassung."""
     link = bruecke["zugang"]["aus_link"]
-    assert link["zugang"] == {"token": "aus-dem-link", "quelle": "link", "panel": False}
+    assert link["zugang"] == {"token": "", "quelle": "link", "panel": False, "code": "einmal-code"}
     assert link["getilgt"] == ["/haus3d/"]
-    assert link["sitzung"] == {"homepilot.haus3d.zugang": '{"token":"aus-dem-link"}'}
+    assert link["sitzung"] == {}
     # Dauerhaft liegt nur, was die Web-Fassung selbst hingelegt hat.
     assert list(link["dauerhaft"]) == ["homepilot.settings"]
+    # Ein Token im Fragment verschwindet aus der Adresszeile und gilt nicht:
+    # Es gilt, was ohne Link gälte.
+    token = bruecke["zugang"]["token_im_link"]
+    assert token["getilgt"] == ["/haus3d/"]
+    assert token["zugang"] == {"token": "aus-der-app", "quelle": "app", "panel": False}
+    assert token["sitzung"] == {}
+    ohne_app = bruecke["zugang"]["token_im_link_ohne_app"]
+    assert ohne_app["getilgt"] == ["/haus3d/"]
+    assert ohne_app["zugang"] == {"token": "", "quelle": "offen", "panel": False}
+    assert "aus-dem-link" not in json.dumps(ohne_app)
     # Auch ein kaputter Link verschwindet aus der Adresszeile - und gilt nicht.
     kaputt = bruecke["zugang"]["kaputter_link"]
     assert kaputt["getilgt"] == ["/haus3d/"]
@@ -1471,6 +1513,11 @@ def test_die_meldezeile_nennt_den_namen_nicht_doppelt_wenn_der_satz_ihn_schon_ne
         dienst["satz_nennt_nur_ein_wortstueck"]["meldung"]
         == "Stehlampe: Die Stehlampen-Gruppe antwortet nicht."
     )
+    # Auch wenn ein Wortstück früher im Satz steht als das echte Wort.
+    assert (
+        dienst["satz_nennt_den_namen_nach_einem_wortstueck"]["meldung"]
+        == "Die Stehlampen-Gruppe und die Stehlampe antworten nicht."
+    )
 
 
 def test_ein_abgelehnter_befehl_sperrt_nicht_das_ganze_haus(bruecke):
@@ -1675,12 +1722,16 @@ function seite({ imRahmen = false, hash = '' } = {}) {
     clearTimeout: (w) => { if (w) w.weg = true; },
     setInterval: () => 0,
     fetch: async (adresse, wahl) => {
-      const antwort = hub({
+      let antwort = hub({
         adresse: String(adresse),
         methode: wahl.method,
         inhalt: wahl.body === undefined ? null : JSON.parse(wahl.body),
         keepalive: wahl.keepalive === true,
+        kopf: wahl.headers,
       });
+      // Ein Hub, der erst später antwortet (die Probe gibt die Antwort frei, wann
+      // sie will): Nur dann wird gewartet - alle anderen Fälle bleiben im selben Takt.
+      if (antwort && typeof antwort.then === 'function') antwort = await antwort;
       if (antwort === null) throw new TypeError('Failed to fetch');
       // Der Körper kommt nicht: Er endet erst, wenn die Anfrage abgebrochen wird.
       const haengt = () =>
@@ -1729,6 +1780,7 @@ const laden = (welt) =>
 return {
   ${NAMEN.map((name) => `${name}: typeof ${name} === 'undefined' ? undefined : ${name}`).join(',\n  ')},
   alsPanel: (neu) => { panel = neu; },
+  alsLeitung: (neu) => { ws = neu; },
   alsPlanLeer: (wert) => { planLeer = wert; },
   alsNutzer: (neu) => { kern.user = neu; },
   alsGrundriss: (neu) => { grundriss = neu; },
@@ -1998,8 +2050,11 @@ const leerStand = { states: {}, entities: {}, devices: {}, areas: {}, config: {}
   }
 
   // ── Zweiter Link im selben Reiter (Befunde 10 und 15) ──
+  // Im Fragment steht ein Einmal-Code; die Brücke tauscht ihn beim Hub gegen das
+  // Token (``einloesen``) und lädt erst dann neu. Ein Hub, der den Code nicht
+  // kennt oder nicht antwortet, lässt alles, wie es ist.
   {
-    const wechsel = async ({ imRahmen = false, vorher = null, hash }) => {
+    const wechsel = async ({ imRahmen = false, vorher = null, hash, hub: antwortDesHubs = () => ({ status: 200, koerper: { token: 'neues-token' } }) }) => {
       const s = seite({ imRahmen });
       if (vorher) s.welt.sessionStorage.setItem('homepilot.haus3d.zugang', JSON.stringify({ token: vorher }));
       if (imRahmen) s.welt.localStorage.setItem('homepilot.settings', JSON.stringify({ url: HIER, token: 'aus-der-app' }));
@@ -2007,6 +2062,11 @@ const leerStand = { states: {}, entities: {}, devices: {}, areas: {}, config: {}
       b.start();
       await warten();
       const horcher = [...(s.hoerer.hashchange || [])];
+      const gefragt = [];
+      s.hubSetzen((frage) => {
+        gefragt.push({ ziel: frage.adresse.replace(/^.*\/api\/haus3d\//, ''), inhalt: frage.inhalt, kopf: frage.kopf });
+        return frage.adresse.endsWith('/einloesen') ? antwortDesHubs(frage) : null;
+      });
       s.location.hash = hash;
       s.gewesen.getilgt.length = 0;
       for (const tun of horcher) tun({});
@@ -2017,16 +2077,177 @@ const leerStand = { states: {}, entities: {}, devices: {}, areas: {}, config: {}
         hash: s.location.hash,
         sitzung: s.welt.sessionStorage.alles(),
         neu_geladen: s.gewesen.neuGeladen,
+        gefragt,
       };
     };
-    const gueltig = marke({ url: HIER, token: 'neues-token' });
+    const gueltig = marke({ url: HIER, code: 'code-neu' });
     aus.hashchange = {
       zweiter_link: await wechsel({ vorher: 'altes-token', hash: gueltig }),
       erster_link_im_leeren_reiter: await wechsel({ hash: gueltig }),
       kaputt: await wechsel({ vorher: 'altes-token', hash: '#zugang=%7Bhalb' }),
       ohne_marke: await wechsel({ vorher: 'altes-token', hash: '#irgendwas' }),
       im_rahmen: await wechsel({ imRahmen: true, hash: gueltig }),
+      // Der Eintrag aus dem Verlauf: Der Hub kennt den Code nicht mehr.
+      toter_code: await wechsel({ vorher: 'altes-token', hash: gueltig, hub: () => ({ status: 404, koerper: { detail: 'Dieser Code gilt nicht mehr.' } }) }),
+      hub_weg: await wechsel({ vorher: 'altes-token', hash: gueltig, hub: () => null }),
+      hub_kaputt: await wechsel({ vorher: 'altes-token', hash: gueltig, hub: () => ({ status: 500, koerper: undefined }) }),
+      antwort_ohne_token: await wechsel({ vorher: 'altes-token', hash: gueltig, hub: () => ({ status: 200, koerper: { ok: true } }) }),
+      // Ein Token im Fragment gilt nicht mehr: getilgt, nichts gefragt, nichts gemerkt.
+      nur_token: await wechsel({ vorher: 'altes-token', hash: marke({ url: HIER, token: 'neues-token' }) }),
     };
+  }
+
+  // ── Der Code beim Start: tauschen, merken, verbinden ──
+  // Die Seite wird aus der App geöffnet, im Fragment steht ein Einmal-Code. Die
+  // Brücke löst ihn über eine relative Adresse ein - ohne Zugang im Kopf, den
+  // Code im Körper - und legt erst das Token in den Speicher des Reiters.
+  {
+    const mit = async ({ hash, hub, einstellungen = null, gemerkt = null, danach = 0 }) => {
+      const s = seite({ hash });
+      // Jeder Satz, der auf der Tafel stand - nicht nur der letzte: Dass das Bündel in
+      // dieser Probe nicht lädt, schriebe zuletzt noch seine eigene Tafel darüber.
+      const tafelTexte = [];
+      {
+        const feld = s.finde('tafel-text');
+        let jetzt = feld.textContent;
+        Object.defineProperty(feld, 'textContent', { get: () => jetzt, set: (neuer) => { jetzt = neuer; tafelTexte.push(neuer); } });
+      }
+      if (einstellungen) s.welt.localStorage.setItem('homepilot.settings', JSON.stringify(einstellungen));
+      if (gemerkt) s.welt.sessionStorage.setItem('homepilot.haus3d.zugang', JSON.stringify({ token: gemerkt }));
+      const gefragt = [];
+      s.hubSetzen((frage) => {
+        gefragt.push({ ziel: frage.adresse.replace(/^.*\/api\/haus3d\//, ''), methode: frage.methode, inhalt: frage.inhalt, kopf: frage.kopf, adresse: frage.adresse });
+        return hub(frage);
+      });
+      const b = laden(s.welt);
+      b.start();
+      await warten(4);
+      const bericht = () => ({
+        tafel: [...tafelTexte],
+        gefragt: gefragt.map((f) => ({ ...f })),
+        sitzung: s.welt.sessionStorage.alles(),
+        getilgt: [...s.gewesen.getilgt],
+        wecker: s.wecker.filter((w) => !w.weg).map((w) => w.frist),
+      });
+      const erster = bericht();
+      return { s, b, gefragt, erster, bericht };
+    };
+    const code = marke({ url: 'https://anderswo.example', code: 'einmal-code' });
+    const stand = { status: 200, koerper: { states: {}, entities: {}, devices: {}, areas: {}, config: {}, user: { name: 'Livia', is_admin: false }, plan: { revision: 1, leer: true } } };
+    const wieDerHub = (einloesen) => (frage) => {
+      if (frage.adresse.endsWith('/einloesen')) return einloesen(frage);
+      if (frage.adresse.endsWith('/stand')) return frage.kopf.Authorization === 'Bearer livias-token' ? stand : { status: 401, koerper: { detail: 'Ungültiges Token' } };
+      return null;
+    };
+    aus.einloesen = {};
+    // Der Weg, der gelten soll: Code tauschen, Token merken, mit dem Token verbinden.
+    aus.einloesen.gut = (await mit({ hash: code, hub: wieDerHub(() => ({ status: 200, koerper: { token: 'livias-token' } })) })).erster;
+    // Der Hub kennt den Code nicht mehr (der Verlaufseintrag, wieder geöffnet): kein
+    // weiterer Anruf, nur die Tafel - und nichts im Speicher.
+    aus.einloesen.tot = (await mit({ hash: code, hub: wieDerHub(() => ({ status: 404, koerper: { detail: 'Dieser Code gilt nicht mehr.' } })) })).erster;
+    // Sonst gilt, was der Reiter oder die Web-Fassung hat - der tote Code stört nicht.
+    aus.einloesen.tot_mit_merker = (await mit({ hash: code, gemerkt: 'livias-token', hub: wieDerHub(() => ({ status: 404, koerper: {} })) })).erster;
+    aus.einloesen.tot_mit_app = (await mit({ hash: code, einstellungen: { url: HIER, token: 'livias-token' }, hub: wieDerHub(() => ({ status: 404, koerper: {} })) })).erster;
+    // Neuladen im selben Reiter: Das Fragment ist weg, das Token liegt im Reiter - kein zweites Einlösen.
+    aus.einloesen.neuladen = (await mit({ hash: '', gemerkt: 'livias-token', hub: wieDerHub(() => ({ status: 404, koerper: {} })) })).erster;
+    // Ein Token im Fragment (der alte Weg): getilgt, nicht gefragt, kein Zugang.
+    aus.einloesen.token_im_fragment = (await mit({ hash: marke({ url: HIER, token: 'livias-token' }), hub: wieDerHub(() => ({ status: 200, koerper: { token: 'x' } })) })).erster;
+    // Diese Adresse ist wegen falscher Tokens draussen: Tafel mit Frist, kein Verbinden.
+    aus.einloesen.gebremst = (await mit({ hash: code, hub: wieDerHub(() => ({ status: 429, koerper: { detail: 'Zu viele Fehlversuche. In 42 Sekunden wieder.' } })) })).erster;
+    // Der Hub antwortet nicht: Der Code steht noch, und der nächste Versuch löst ihn wieder ein.
+    {
+      let antwortet = false;
+      const lauf = await mit({ hash: code, hub: wieDerHub(() => (antwortet ? { status: 200, koerper: { token: 'livias-token' } } : null)) });
+      const vorher = lauf.bericht();
+      antwortet = true;
+      await lauf.b.verbinden();
+      await warten(2);
+      aus.einloesen.netz = { vorher, nachher: lauf.bericht() };
+    }
+    // Ein Fehler des Hubs (500) oder eine Antwort ohne Token: dasselbe wie «nicht erreichbar».
+    aus.einloesen.fehler_500 = (await mit({ hash: code, hub: wieDerHub(() => ({ status: 500, koerper: undefined })) })).erster;
+    aus.einloesen.ohne_token = (await mit({ hash: code, hub: wieDerHub(() => ({ status: 200, koerper: { ok: true } })) })).erster;
+    // Ein Hub ohne Benutzer: Der Code taugt, das Token ist leer - nichts zu merken, und der Stand geht ohne Zugang.
+    aus.einloesen.token_leer = (await mit({ hash: code, hub: (frage) => (frage.adresse.endsWith('/einloesen') ? { status: 200, koerper: { token: '' } } : frage.adresse.endsWith('/stand') ? stand : null) })).erster;
+
+    // Ein Hub, bei dem der Code genau einmal gilt - und dessen erste Antwort die
+    // Probe zurückhält, bis sie sie freigibt (ein WLAN, das stockt). Jeder weitere
+    // Anruf mit demselben Code bekommt, was der echte Hub antwortet: 404.
+    const einmalHub = () => {
+      let anrufe = 0;
+      let freigeben = () => {};
+      const erste = new Promise((fertig) => {
+        freigeben = () => fertig({ status: 200, koerper: { token: 'livias-token' } });
+      });
+      return {
+        hub: wieDerHub(() => {
+          anrufe += 1;
+          return anrufe === 1 ? erste : { status: 404, koerper: { detail: 'Dieser Code gilt nicht mehr.' } };
+        }),
+        freigeben: () => freigeben(),
+      };
+    };
+    // Zwei weitere Läufe (der Knopf «Jetzt versuchen», ein aufwachendes Tablet),
+    // während der erste Anruf noch hängt: Der Code gilt nur einmal, also darf nur
+    // ein einziger Anruf hinausgehen - alle drei Läufe warten auf dessen Antwort.
+    {
+      const h = einmalHub();
+      const lauf = await mit({ hash: code, hub: h.hub });
+      const vorher = lauf.bericht();
+      const weitere = [lauf.b.verbinden(), lauf.b.verbinden()];
+      await warten();
+      const waehrend = lauf.bericht();
+      h.freigeben();
+      await Promise.all(weitere);
+      await warten(3);
+      aus.einloesen.ueberlappung = { vorher, waehrend, nachher: lauf.bericht() };
+    }
+    // Der Lauf wird abgelöst, bevor der Hub antwortet (die Seite wandert in den
+    // Zwischenspeicher des Browsers, `pagehide` mit `persisted`), und die Antwort
+    // kommt trotzdem: Das Token darf nicht verloren sein, wenn die Seite
+    // zurückkehrt und wieder verbindet.
+    {
+      const h = einmalHub();
+      const lauf = await mit({ hash: code, hub: h.hub });
+      lauf.b.beimVerlassen({ persisted: true });
+      h.freigeben();
+      await warten(3);
+      const abgeloest = lauf.bericht();
+      await lauf.b.verbinden();
+      await warten(2);
+      aus.einloesen.laufwechsel = { abgeloest, nachher: lauf.bericht() };
+    }
+    // Derselbe Link noch einmal in den offenen Reiter eingefügt, während sein Code
+    // noch eingelöst wird: Auch der zweite Weg (`nachHashwechsel`) fragt den Hub
+    // nicht noch einmal nach einem Code, der schon unterwegs ist.
+    {
+      const h = einmalHub();
+      const lauf = await mit({ hash: code, hub: h.hub });
+      lauf.s.location.hash = code;
+      for (const tun of lauf.s.hoerer.hashchange || []) tun({});
+      await warten();
+      h.freigeben();
+      await warten(4);
+      aus.einloesen.derselbe_link_nochmal = lauf.bericht();
+    }
+    // Ein ANDERER Link (eine andere Person) im offenen Reiter, während der erste
+    // Code noch eingelöst wird: Er hat seinen eigenen Code und fragt für ihn - mit
+    // dem Anruf des ersten geteilt, bekäme er das Token der ersten Person.
+    {
+      let freigeben = () => {};
+      const erste = new Promise((fertig) => {
+        freigeben = () => fertig({ status: 200, koerper: { token: 'livias-token' } });
+      });
+      const lauf = await mit({
+        hash: code,
+        hub: wieDerHub((frage) => (frage.inhalt.code === 'einmal-code' ? erste : { status: 200, koerper: { token: 'stefans-token' } })),
+      });
+      lauf.s.location.hash = marke({ url: 'https://anderswo.example', code: 'anderer-code' });
+      for (const tun of lauf.s.hoerer.hashchange || []) tun({});
+      await warten(3);
+      aus.einloesen.anderer_link = { ...lauf.bericht(), neu_geladen: lauf.s.gewesen.neuGeladen };
+      freigeben();
+    }
   }
 
   // ── Eine Änderung der letzten 700 Millisekunden beim Schliessen des Fensters ──
@@ -2038,7 +2259,7 @@ const leerStand = { states: {}, entities: {}, devices: {}, areas: {}, config: {}
     const gross = (zeichen, anzahl) => ({ floors: [], settings: {}, notiz: zeichen.repeat(anzahl) });
     // Eine Seite mit einem «Haus», dessen Entfernen tut, was NeonPlan tut:
     // das Gehaltene sofort (ohne Warten) speichern.
-    const verlassen = async ({ persisted, haelt = gross('a', 10), art = 'neonplan3d/building/save', vorher = null, ohne_haus = false }) => {
+    const verlassen = async ({ persisted, haelt = gross('a', 10), art = 'neonplan3d/building/save', vorher = null, ohne_haus = false, mal = 1 }) => {
       const s = seite();
       const b = laden(s.welt);
       b.start();
@@ -2048,8 +2269,15 @@ const leerStand = { states: {}, entities: {}, devices: {}, areas: {}, config: {}
         if (frage.adresse.endsWith('/ruf')) gefragt.push({ art: frage.inhalt.msg.type, keepalive: frage.keepalive });
         return { status: 200, koerper: { ok: true, result: { revision: 8 } } };
       });
+      // Die Leitung steht offen, und ein Wiederverbinden ist gestellt (der Hub
+      // hat vorher nicht geantwortet): Beides muss mit der Seite zu Ende gehen.
+      const leitung = { zu: 0, close() { this.zu += 1; } };
+      b.alsLeitung(leitung);
+      const wartende = () => s.wecker.filter((w) => !w.weg && w.tun === b.verbinden).length;
+      const wartende_vorher = wartende();
       let entfernt = 0;
       let wirt = null;
+      let ausgang = null;
       if (!ohne_haus) {
         wirt = new s.Ding('neonplan3d-panel');
         s.orte.haus.append(wirt);
@@ -2057,7 +2285,15 @@ const leerStand = { states: {}, entities: {}, devices: {}, areas: {}, config: {}
         wirt.remove = () => {
           entfernt += 1;
           echt();
-          if (haelt) void b.callWS({ type: art, building: haelt, base_revision: 7 });
+          // Wie NeonPlan: das Gehaltene sofort speichern - und festhalten, wie
+          // es ausgeht, denn eine Absage legt dort den Entwurf im Browser an.
+          if (haelt) {
+            ausgang = 'offen';
+            b.callWS({ type: art, building: haelt, base_revision: 7 }).then(
+              () => { ausgang = { gut: true }; },
+              (fehler) => { ausgang = { gut: false, fehler }; },
+            );
+          }
         };
         b.alsPanel(wirt);
       }
@@ -2065,8 +2301,13 @@ const leerStand = { states: {}, entities: {}, devices: {}, areas: {}, config: {}
       const vor = gefragt.length;
       // Alle, die auf pagehide hören, wie der Browser sie ruft - und OHNE
       // dazwischen zu warten: Was nach dem Ereignis kommt, erlebt die Seite nicht mehr.
-      for (const tun of s.hoerer.pagehide || []) tun({ persisted });
+      for (let i = 0; i < mal; i += 1) for (const tun of s.hoerer.pagehide || []) tun({ persisted });
       const gleich = gefragt.slice(vor);
+      // Eine Absage, die schon beim Aufruf feststeht, kommt noch im Mikrotakt
+      // des Ereignisses an - ohne dass ein Netz oder ein Wecker dazwischen
+      // wäre. Nur so erlebt NeonPlan sie in seinem catch, bevor die Seite stirbt.
+      for (let i = 0; i < 20; i += 1) await Promise.resolve();
+      const ausgang_im_mikrotakt = ausgang;
       await warten(3);
       return {
         horcher: (s.hoerer.pagehide || []).length,
@@ -2074,6 +2315,11 @@ const leerStand = { states: {}, entities: {}, devices: {}, areas: {}, config: {}
         noch_im_dokument: wirt ? wirt.isConnected : null,
         gleich,
         gefragt_danach: gefragt.slice(vor).length,
+        ausgang,
+        ausgang_im_mikrotakt,
+        leitung_zu: leitung.zu,
+        wartende_vorher,
+        wartende_nachher: wartende(),
       };
     };
     aus.verlassen = {
@@ -2088,8 +2334,64 @@ const leerStand = { states: {}, entities: {}, devices: {}, areas: {}, config: {}
       anderer_befehl: await verlassen({ persisted: false, art: 'neonplan3d/image/set' }),
       ohne_gehaltenes: await verlassen({ persisted: false, haelt: null }),
       ohne_haus: await verlassen({ persisted: false, ohne_haus: true }),
+      // Das Ereignis kommt ein zweites Mal: Das Haus ist schon draussen, es gibt nichts mehr zu sichern.
+      zweimal: await verlassen({ persisted: false, mal: 2 }),
       // Ein Speichern vor dem Schliessen geht nicht mit keepalive hinaus.
       speichern_vorher: await verlassen({ persisted: true, vorher: { art: 'neonplan3d/building/save' } }),
+    };
+    // Die Seite kommt nach einem pagehide doch zurück (ein Browser, der sie
+    // behält): Das Haus, das `beimVerlassen` herausgenommen hat, muss wieder
+    // stehen - sonst bleibt «Wird geladen …» bis zum Neuladen.
+    const zurueck = async (wie, { verlassen_vorher = true, persisted = true } = {}) => {
+      const s = seite();
+      const b = laden(s.welt);
+      b.start();
+      await warten();
+      const gefragt = [];
+      s.hubSetzen((frage) => {
+        gefragt.push({ methode: frage.methode, ziel: frage.adresse.replace(/^.*\/api\/haus3d\//, ''), keepalive: frage.keepalive });
+        return frage.adresse.endsWith('/ruf') ? { status: 200, koerper: { ok: true, result: { revision: 8 } } } : null;
+      });
+      const wirt = new s.Ding('neonplan3d-panel');
+      s.orte.haus.append(wirt);
+      // Wie oft das Haus aus dem Dokument genommen wird: Ein Zurückholen, das
+      // nichts zurückzuholen hat, risse es heraus und hängte es wieder ein.
+      let entfernt = 0;
+      const echt = wirt.remove.bind(wirt);
+      wirt.remove = () => { entfernt += 1; echt(); };
+      b.alsPanel(wirt);
+      if (verlassen_vorher) for (const tun of s.hoerer.pagehide || []) tun({ persisted: false });
+      const nach_dem_verlassen = wirt.isConnected;
+      const entfernt_beim_verlassen = entfernt;
+      gefragt.length = 0;
+      if (wie === 'pageshow') for (const tun of s.hoerer.pageshow || []) tun({ persisted });
+      // Beim echten Verlassen kommt nach dem pagehide noch ein «hidden» - das
+      // ist kein Grund, das Haus zurückzuholen.
+      if (wie === 'versteckt') { s.dok.visibilityState = 'hidden'; for (const tun of (s.dok.hoerer || {}).visibilitychange || []) tun(); }
+      if (wie === 'sichtbar') for (const tun of (s.dok.hoerer || {}).visibilitychange || []) tun();
+      await warten(3);
+      const verbunden_neu = gefragt.some((f) => f.methode === 'GET' && f.ziel === 'stand');
+      gefragt.length = 0;
+      await b.callWS({ type: 'neonplan3d/building/save', building: gross('a', 10), base_revision: 7 });
+      return {
+        nach_dem_verlassen,
+        im_dokument: wirt.isConnected,
+        im_haus: s.orte.haus.kinder.filter((k) => k === wirt).length,
+        danach_entfernt: entfernt - entfernt_beim_verlassen,
+        verbunden_neu,
+        speichern: gefragt.filter((f) => f.ziel === 'ruf').map((f) => f.keepalive),
+      };
+    };
+    aus.zurueck = {
+      pageshow: await zurueck('pageshow'),
+      sichtbar: await zurueck('sichtbar'),
+      // Gegenproben: Wo nichts herausgenommen wurde, wird auch nichts doppelt eingehängt.
+      pageshow_ohne_verlassen: await zurueck('pageshow', { verlassen_vorher: false }),
+      sichtbar_ohne_verlassen: await zurueck('sichtbar', { verlassen_vorher: false }),
+      // Das erste Laden meldet auch ein ``pageshow`` - ohne ``persisted``, und ohne dass etwas neu verbunden wird.
+      pageshow_beim_laden: await zurueck('pageshow', { verlassen_vorher: false, persisted: false }),
+      // Die Seite stirbt wirklich: Nach dem pagehide kommt «hidden» - das Haus bleibt draussen.
+      versteckt: await zurueck('versteckt'),
     };
     const s = seite();
     const b = laden(s.welt);
@@ -2317,6 +2619,12 @@ def test_wer_das_fenster_schliesst_verliert_die_aenderung_der_letzten_700_millis
     # SOFORT, ohne dazwischen zu warten: Eine Anfrage, die erst nach dem
     # Ereignis ausgelöst wird, erlebt die Seite nicht mehr.
     assert v["gleich"] == [{"art": "neonplan3d/building/save", "keepalive": True}]
+    # Und es kommt als Erfolg an - die Oberfläche hält die Änderung dann für gesichert.
+    assert v["ausgang"] == {"gut": True}
+    # Kommt das Ereignis ein zweites Mal, wird nichts noch einmal gesichert.
+    z = bedienung["verlassen"]["zweimal"]
+    assert z["entfernt"] == 1
+    assert z["gleich"] == [{"art": "neonplan3d/building/save", "keepalive": True}]
 
 
 def test_kommt_die_seite_in_den_zwischenspeicher_bleibt_das_haus_stehen(bedienung):
@@ -2332,16 +2640,83 @@ def test_kommt_die_seite_in_den_zwischenspeicher_bleibt_das_haus_stehen(bedienun
     assert bedienung["verlassen"]["speichern_vorher"]["gefragt_danach"] == 0
 
 
-def test_ein_plan_ueber_dem_keepalive_limit_geht_ohne_keepalive_hinaus_statt_gar_nicht(bedienung):
+def test_beim_verlassen_wird_die_leitung_geschlossen_und_kein_wiederverbinden_mehr_gestellt(bedienung):
+    """Der Fall: Die Seite stirbt. Eine offene Leitung gehört dann sauber
+    geschlossen (der Hub merkt es, statt auf ein Ping zu warten), und ein
+    gestellter Wecker zum Wiederverbinden darf nicht mehr ablaufen - er
+    öffnete in der sterbenden Seite eine neue. Beides gilt auch für den
+    Zwischenspeicher: Die Rückkehr verbindet von sich aus neu."""
+    for fall in ("geschlossen", "zwischenspeicher", "ohne_haus"):
+        v = bedienung["verlassen"][fall]
+        # Vorbedingung, sonst misst der Fall nichts: Es war ein Wecker gestellt.
+        assert v["wartende_vorher"] == 1, fall
+        assert v["wartende_nachher"] == 0, fall
+        assert v["leitung_zu"] == 1, fall
+
+
+def test_kommt_die_seite_nach_dem_pagehide_doch_zurueck_steht_das_haus_wieder(bedienung):
+    """Der Fall: ``pagehide`` ohne ``persisted`` heisst «die Seite stirbt» -
+    die Brücke nimmt das Haus heraus, damit NeonPlan sichert. Behält ein
+    Browser die Seite trotzdem (gemessen: ``pageshow`` mit ``persisted``
+    nach einem ``pagehide`` ohne), blieb «Wird geladen …» bis zum Neuladen:
+    Das Element war weg, und nichts hängte es wieder ein. Jetzt tut es
+    ``hausZurueck`` - bei ``pageshow`` und wenn die Seite wieder sichtbar
+    wird -, verbindet neu und lässt das nächste Speichern wieder gewöhnlich
+    hinaus (nicht mit keepalive: Die Seite lebt ja)."""
+    z = bedienung["zurueck"]
+    for wie in ("pageshow", "sichtbar"):
+        v = z[wie]
+        # Vorbedingung: Es war wirklich herausgenommen.
+        assert v["nach_dem_verlassen"] is False, wie
+        assert v["im_dokument"] is True and v["im_haus"] == 1, wie
+        assert v["verbunden_neu"] is True, wie
+        assert v["speichern"] == [False], wie
+    # Gegenprobe: Wo nichts herausgenommen wurde, wird nichts doppelt eingehängt.
+    for wie in ("pageshow_ohne_verlassen", "sichtbar_ohne_verlassen", "pageshow_beim_laden"):
+        v = z[wie]
+        assert v["nach_dem_verlassen"] is True, wie
+        assert v["im_dokument"] is True and v["im_haus"] == 1, wie
+        assert v["danach_entfernt"] == 0, wie
+        assert v["speichern"] == [False], wie
+    assert z["pageshow_beim_laden"]["verbunden_neu"] is False
+    for wie in ("pageshow", "sichtbar"):
+        assert z[wie]["danach_entfernt"] == 0, wie
+    # Gegenprobe 2: Stirbt die Seite wirklich, kommt nach dem ``pagehide`` noch
+    # ein ``visibilitychange`` auf «hidden». Es holt das Haus nicht zurück und
+    # verbindet nicht neu - ein zurückgeholtes Haus gäbe NeonPlan eine zweite
+    # Runde in einer Seite, die gleich weg ist, und nähme dem Speichern das keepalive.
+    v = z["versteckt"]
+    assert v["nach_dem_verlassen"] is False
+    assert v["im_dokument"] is False and v["im_haus"] == 0
+    assert v["verbunden_neu"] is False
+    assert v["speichern"] == [True]
+
+
+def test_ein_plan_ueber_dem_keepalive_limit_wird_beim_schliessen_nicht_gesendet_sondern_sofort_abgelehnt(
+    bedienung,
+):
     """Der Fall: Der Browser lässt allen laufenden keepalive-Anfragen zusammen
     64 KiB (in Chromium gemessen: eine mit 65 523 Bytes geht, eine mit 65 587
-    nicht, und ``fetch`` wirft). Ein grösserer Plan wird deshalb nicht
-    abgelehnt, bevor er gesendet ist: Er geht als gewöhnliche Anfrage hinaus,
-    die das Neuladen vielleicht nicht überlebt - aber nicht sicher scheitert.
+    nicht). Eine gewöhnliche Anfrage überlebt das Neuladen nicht, und die
+    Ablehnung eines zu grossen keepalive-Körpers kommt beim Entladen nie im
+    JavaScript an (gemessen: kein ``catch`` läuft). Beides liess die Änderung
+    still verschwinden: nicht gesendet, kein Entwurf, keine Meldung. Die Brücke
+    sendet deshalb gar nichts und lehnt sofort ab - im selben Mikrotakt des
+    Ereignisses; NeonPlan legt dann selbst seinen Entwurf im Browser an und
+    bietet ihn beim nächsten Öffnen an («Übernehmen und speichern»). Auch kein
+    Senden «nebenher»: Käme die Anfrage doch an, bliebe der Entwurf veraltet
+    stehen und überschriebe später den Stand eines anderen Geräts.
     Gezählt wird in Bytes: 40000 Umlaute sind 80000."""
     v = bedienung["verlassen"]
-    assert v["gross"]["gleich"] == [{"art": "neonplan3d/building/save", "keepalive": False}]
-    assert v["umlaute"]["gleich"] == [{"art": "neonplan3d/building/save", "keepalive": False}]
+    for fall in ("gross", "umlaute"):
+        assert v[fall]["gleich"] == [] and v[fall]["gefragt_danach"] == 0, fall
+        absage = {"gut": False, "fehler": v[fall]["ausgang_im_mikrotakt"]["fehler"]}
+        assert v[fall]["ausgang_im_mikrotakt"] == absage, fall
+        assert v[fall]["ausgang"] == absage, fall
+        # Ein Code, den die Oberfläche als gewöhnlichen Fehler behandelt (nicht
+        # «stale_plan»: Das hiesse «ein anderes Gerät war schneller»), und ein
+        # Satz, der stimmt - er steht in ihrem «Speichern fehlgeschlagen: …».
+        assert absage["fehler"] == {"code": "not_connected", "message": "Die Seite wird gerade verlassen"}, fall
     assert v["knapp_darunter"]["gleich"] == [{"art": "neonplan3d/building/save", "keepalive": True}]
     u = bedienung["ueberleben"]
     assert u == {"klein": True, "grenze": True, "drueber": False, "umlaute": False, "kein_text": False}
@@ -2451,10 +2826,11 @@ def test_ein_gescheitertes_speichern_endet_im_band_nicht_mit_zwei_punkten(bedien
 def test_ein_zweiter_link_im_selben_reiter_wird_getilgt_und_gilt(bedienung):
     """Der Fall: Der Reiter ist schon im 3D-Haus, jemand öffnet denselben
     Link mit einem anderen ``#zugang=`` (Hash-Wechsel, die Seite lädt nicht
-    neu). Vorher blieb das Token in der Adresszeile stehen und galt nicht:
+    neu). Vorher blieb der Zugang in der Adresszeile stehen und galt nicht:
     Die Seite lief als die vorige Person weiter. Jetzt wird das Fragment
-    getilgt, das neue Token gemerkt und die Seite neu geladen - und nur bei
-    einem brauchbaren Link, sonst bliebe sie in einer Schleife."""
+    getilgt, sein Code beim Hub gegen das Token getauscht, das Token gemerkt
+    und die Seite neu geladen - und nur bei einem Code, der gegolten hat,
+    sonst bliebe sie in einer Schleife."""
     wechsel = bedienung["hashchange"]
     for fall in ("zweiter_link", "erster_link_im_leeren_reiter"):
         w = wechsel[fall]
@@ -2463,22 +2839,246 @@ def test_ein_zweiter_link_im_selben_reiter_wird_getilgt_und_gilt(bedienung):
         assert w["hash"] == "", fall
         assert w["sitzung"] == {"homepilot.haus3d.zugang": '{"token":"neues-token"}'}, fall
         assert w["neu_geladen"] == 1, fall
+        # Eine Anfrage, der Code im Körper - und kein Zugang im Kopf, auch nicht
+        # der der Person, die vorher im Reiter war.
+        assert w["gefragt"] == [
+            {"ziel": "einloesen", "inhalt": {"code": "code-neu"}, "kopf": {"Content-Type": "application/json"}}
+        ], fall
     # Ein kaputter Link verschwindet aus der Adresse - und ändert nichts.
     kaputt = wechsel["kaputt"]
     assert kaputt["getilgt"] == ["/haus3d/"]
     assert kaputt["hash"] == ""
     assert kaputt["sitzung"] == {"homepilot.haus3d.zugang": '{"token":"altes-token"}'}
     assert kaputt["neu_geladen"] == 0
+    assert kaputt["gefragt"] == []
     # Ein Fragment ohne unsere Marke gehört jemand anderem: unberührt.
     fremd = wechsel["ohne_marke"]
     assert fremd["getilgt"] == []
     assert fremd["hash"] == "#irgendwas"
     assert fremd["neu_geladen"] == 0
-    # Im Rahmen der App gilt nie ein Link: getilgt, nicht gemerkt, nicht neu geladen.
+    # Im Rahmen der App gilt nie ein Link: getilgt, nichts gefragt, nicht gemerkt, nicht neu geladen.
     rahmen = wechsel["im_rahmen"]
     assert rahmen["getilgt"] == ["/haus3d/"]
     assert rahmen["sitzung"] == {}
     assert rahmen["neu_geladen"] == 0
+    assert rahmen["gefragt"] == []
+
+
+def test_ein_toter_oder_unbeantworteter_code_im_offenen_reiter_aendert_nichts(bedienung):
+    """Der Fall: Jemand holt den Eintrag mit dem Code aus dem Verlauf des
+    Browsers in den offenen Reiter. Der Code ist eingelöst (der Hub sagt 404);
+    der Reiter bleibt, wer er war, und lädt nicht neu - sonst stünde dort
+    nach dem Neuladen eine Tafel «Öffne das 3D-Haus aus HomePilot.», und wer
+    gerade zeichnet, verlöre den Entwurf. Dasselbe gilt für einen Hub, der
+    nicht antwortet oder Unsinn schickt: Der Code ist dann vielleicht noch
+    gut, aber nichts spricht dafür, die Seite neu zu laden."""
+    wechsel = bedienung["hashchange"]
+    for fall in ("toter_code", "hub_weg", "hub_kaputt", "antwort_ohne_token"):
+        w = wechsel[fall]
+        assert w["getilgt"] == ["/haus3d/"], fall
+        assert w["hash"] == "", fall
+        assert w["sitzung"] == {"homepilot.haus3d.zugang": '{"token":"altes-token"}'}, fall
+        assert w["neu_geladen"] == 0, fall
+        assert [f["ziel"] for f in w["gefragt"]] == ["einloesen"], fall
+
+
+def test_ein_token_im_fragment_wird_getilgt_aber_nie_gefragt_oder_gemerkt(bedienung):
+    """Der alte Weg (eine App, die das Token ins Fragment schreibt): Die
+    Brücke tilgt es aus der Adresszeile, nimmt es aber nicht als Zugang -
+    weder im offenen Reiter noch beim Start."""
+    w = bedienung["hashchange"]["nur_token"]
+    assert w["getilgt"] == ["/haus3d/"]
+    assert w["gefragt"] == []
+    assert w["sitzung"] == {"homepilot.haus3d.zugang": '{"token":"altes-token"}'}
+    assert w["neu_geladen"] == 0
+    start = bedienung["einloesen"]["token_im_fragment"]
+    assert start["getilgt"] == ["/haus3d/"]
+    assert start["sitzung"] == {}
+    # Es gilt, was ohne Link gälte - hier nichts: Die Seite fragt ohne Token,
+    # und der Hub sagt Nein (401) - die Tafel steht.
+    assert [(f["ziel"], f["kopf"]) for f in start["gefragt"]] == [("stand", {})]
+    assert "Öffne das 3D-Haus aus HomePilot." in start["tafel"]
+    assert "livias-token" not in json.dumps(start)
+
+
+def test_beim_start_wird_der_code_eingeloest_und_erst_das_token_im_reiter_gemerkt(bedienung):
+    """Der Fall: Die App öffnet die Seite mit ``#zugang=`` und einem Code.
+    Die Brücke tauscht ihn über eine relative Adresse gegen das Token - die
+    Anfrage trägt keinen Zugang im Kopf und den Code im Körper, nie in der
+    Adresse -, merkt das Token im Reiter (nur dort) und fragt dann mit
+    diesem Token nach dem Stand. Der Code steht danach nirgends mehr."""
+    gut = bedienung["einloesen"]["gut"]
+    assert [f["ziel"] for f in gut["gefragt"]] == ["einloesen", "stand"]
+    einloesen, stand = gut["gefragt"]
+    assert einloesen["methode"] == "POST"
+    assert einloesen["adresse"] == "http://hub.test:8080/api/haus3d/einloesen"
+    assert einloesen["inhalt"] == {"code": "einmal-code"}
+    assert einloesen["kopf"] == {"Content-Type": "application/json"}
+    assert "einmal-code" not in einloesen["adresse"]
+    assert stand["kopf"] == {"Authorization": "Bearer livias-token"}
+    assert "einmal-code" not in stand["adresse"]
+    assert gut["sitzung"] == {"homepilot.haus3d.zugang": '{"token":"livias-token"}'}
+    assert gut["getilgt"] == ["/haus3d/"]
+    # Auf der Tafel stand nichts von «Öffne das 3D-Haus» oder «nicht erreichbar».
+    assert all("HomePilot" not in satz and "Versuch" not in satz for satz in gut["tafel"][:-1])
+    # Neuladen im selben Reiter: kein zweites Einlösen, das Token liegt im Reiter.
+    neu = bedienung["einloesen"]["neuladen"]
+    assert [f["ziel"] for f in neu["gefragt"]] == ["stand"]
+    assert neu["gefragt"][0]["kopf"] == {"Authorization": "Bearer livias-token"}
+
+
+def test_ein_toter_code_beim_start_ist_kein_fehlversuch_und_zeigt_nur_die_tafel(bedienung):
+    """Der Fall: Der Eintrag aus dem Verlauf, in einem neuen Reiter geöffnet.
+    Der Hub kennt den Code nicht mehr. Die Brücke fragt danach den Hub nichts
+    mehr: ein Stand ohne Token wäre ein 401 und ginge als Fehlversuch an die
+    Bremse - ein paar solche Einträge nacheinander sperrten das Gerät aus.
+    Die Tafel «Öffne das 3D-Haus aus HomePilot.» genügt."""
+    tot = bedienung["einloesen"]["tot"]
+    assert [f["ziel"] for f in tot["gefragt"]] == ["einloesen"]
+    assert tot["tafel"][0] == "Öffne das 3D-Haus aus HomePilot."
+    assert tot["sitzung"] == {}
+    assert tot["wecker"] == []
+    assert tot["getilgt"] == ["/haus3d/"]
+
+
+def test_ein_toter_code_beim_start_laesst_gelten_was_der_reiter_oder_die_web_fassung_hat(bedienung):
+    """Gilt noch ein im Reiter gemerkter Zugang (ein kopierter Reiter) oder
+    ist die Web-Fassung der App auf diesem Hub angemeldet, stört ein toter
+    Code nicht: Es geht weiter wie ohne Link."""
+    for fall, sitzung in (
+        ("tot_mit_merker", {"homepilot.haus3d.zugang": '{"token":"livias-token"}'}),
+        ("tot_mit_app", {}),
+    ):
+        w = bedienung["einloesen"][fall]
+        assert [f["ziel"] for f in w["gefragt"]] == ["einloesen", "stand"], fall
+        assert w["gefragt"][1]["kopf"] == {"Authorization": "Bearer livias-token"}, fall
+        assert w["sitzung"] == sitzung, fall
+        assert "Öffne das 3D-Haus aus HomePilot." not in w["tafel"], fall
+
+
+def test_ist_der_hub_beim_einloesen_nicht_da_bleibt_der_code_fuer_den_naechsten_versuch(bedienung):
+    """Der Fall: Das WLAN ist in genau dem Augenblick weg. Der Code steht
+    nicht mehr in der Adresse (getilgt), aber noch im Speicher der Seite: Der
+    nächste Versuch löst ihn ein - ``verbinden`` ist derselbe Weg, den auch
+    die Pause und der Knopf «Jetzt versuchen» nehmen. Ein Fehler des Hubs oder
+    eine Antwort ohne Token ist dasselbe wie «nicht erreichbar»."""
+    netz = bedienung["einloesen"]["netz"]
+    assert "Der nächste Versuch läuft von selbst." in netz["vorher"]["tafel"]
+    assert netz["vorher"]["wecker"] == [1000]
+    assert netz["vorher"]["sitzung"] == {}
+    assert [f["ziel"] for f in netz["nachher"]["gefragt"]] == ["einloesen", "einloesen", "stand"]
+    assert [f["inhalt"] for f in netz["nachher"]["gefragt"][:2]] == [{"code": "einmal-code"}] * 2
+    assert netz["nachher"]["sitzung"] == {"homepilot.haus3d.zugang": '{"token":"livias-token"}'}
+    for fall in ("fehler_500", "ohne_token"):
+        w = bedienung["einloesen"][fall]
+        assert "Der nächste Versuch läuft von selbst." in w["tafel"], fall
+        assert [f["ziel"] for f in w["gefragt"]] == ["einloesen"], fall
+        assert w["sitzung"] == {}, fall
+        assert w["wecker"] == [1000], fall
+
+
+def test_ein_leeres_token_aus_dem_einloesen_wird_nicht_gemerkt_und_der_stand_geht_ohne_zugang(bedienung):
+    """Ein Hub ohne Benutzer lässt jeden herein: Der Code taugt, das Token
+    darin ist leer. Im Speicher des Reiters bliebe damit ein Eintrag, der
+    nichts trägt - und der Stand geht ohne Zugang im Kopf."""
+    leer = bedienung["einloesen"]["token_leer"]
+    assert [f["ziel"] for f in leer["gefragt"]] == ["einloesen", "stand"]
+    assert leer["gefragt"][1]["kopf"] == {}
+    assert leer["sitzung"] == {}
+    assert all("HomePilot" not in satz and "Versuch" not in satz for satz in leer["tafel"][:-1])
+
+
+def test_ein_zweiter_verbindungsversuch_waehrend_der_erste_noch_einloest_fragt_den_hub_nicht_noch_einmal(
+    bedienung,
+):
+    """Der Fall: Der Hub antwortet auf das Einlösen langsam (ein WLAN, das
+    stockt). Wer in der Zeit «Jetzt versuchen» antippt oder das Tablet
+    aufweckt, startet ein zweites ``verbinden`` mit demselben Code. Der gilt
+    nur einmal: Der zweite Anruf bekam 404, die Brücke zeigte «Öffne das
+    3D-Haus aus HomePilot.» - und das Token, das der Hub dem ersten Anruf
+    längst herausgegeben hatte, warf der abgelöste Lauf weg. Jetzt geht für
+    einen Code genau ein Anruf hinaus, und alle Läufe warten auf seine Antwort;
+    der neueste setzt damit fort."""
+    lauf = bedienung["einloesen"]["ueberlappung"]
+    # Drei Läufe, auch kurz vor der Antwort: ein Anruf, noch kein Stand, keine Tafel.
+    assert [f["ziel"] for f in lauf["waehrend"]["gefragt"]] == ["einloesen"]
+    assert lauf["waehrend"]["sitzung"] == {}
+    assert "Öffne das 3D-Haus aus HomePilot." not in lauf["waehrend"]["tafel"]
+    # Danach geht es mit dem Token weiter, als wäre nichts gewesen.
+    nachher = lauf["nachher"]
+    assert [f["ziel"] for f in nachher["gefragt"]] == ["einloesen", "stand"]
+    assert nachher["gefragt"][0]["inhalt"] == {"code": "einmal-code"}
+    assert nachher["gefragt"][1]["kopf"] == {"Authorization": "Bearer livias-token"}
+    assert nachher["sitzung"] == {"homepilot.haus3d.zugang": '{"token":"livias-token"}'}
+    assert "Öffne das 3D-Haus aus HomePilot." not in nachher["tafel"]
+    assert "Anmeldung abgelaufen" not in nachher["tafel"]
+
+
+def test_ein_token_das_der_hub_herausgegeben_hat_geht_nicht_verloren_wenn_der_lauf_inzwischen_abgeloest_wurde(
+    bedienung,
+):
+    """Der Fall: Der Browser legt die Seite in seinen Zwischenspeicher
+    (``pagehide`` mit ``persisted``), während der Hub den Code einlöst. Der
+    Hub hat das Token herausgegeben, der Lauf ist aber abgelöst - und warf es
+    weg. Kehrt die Seite zurück (``pageshow``) und verbindet neu, steht der
+    Code noch im Speicher, der Hub sagt 404, und das Haus bleibt zu, obwohl
+    alles in Ordnung war. Ein Token, das der Hub herausgegeben hat, wird
+    gemerkt, auch wenn kein Lauf mehr darauf wartet."""
+    lauf = bedienung["einloesen"]["laufwechsel"]
+    # Der abgelöste Lauf macht nichts weiter (kein Stand, keine Tafel) - aber das Token ist gesichert.
+    assert [f["ziel"] for f in lauf["abgeloest"]["gefragt"]] == ["einloesen"]
+    assert lauf["abgeloest"]["sitzung"] == {"homepilot.haus3d.zugang": '{"token":"livias-token"}'}
+    assert "Öffne das 3D-Haus aus HomePilot." not in lauf["abgeloest"]["tafel"]
+    # Das nächste Verbinden löst nichts mehr ein, sondern fragt mit dem Token nach dem Stand.
+    nachher = lauf["nachher"]
+    assert [f["ziel"] for f in nachher["gefragt"]] == ["einloesen", "stand"]
+    assert nachher["gefragt"][1]["kopf"] == {"Authorization": "Bearer livias-token"}
+    assert "Öffne das 3D-Haus aus HomePilot." not in nachher["tafel"]
+
+
+def test_derselbe_link_noch_einmal_im_offenen_reiter_loest_einen_laufenden_code_nicht_zweimal_ein(
+    bedienung,
+):
+    """Der Fall: Der Code aus dem Link wird gerade eingelöst, und derselbe Link
+    wird noch einmal in die Adresszeile eingefügt. Beide Wege (der Start und
+    der Hashwechsel) fragen den Hub nach demselben Code - der zweite Anruf
+    bekäme 404 und der erste hinge als Verlierer da. Es geht ein einziger
+    Anruf hinaus."""
+    lauf = bedienung["einloesen"]["derselbe_link_nochmal"]
+    assert [f["ziel"] for f in lauf["gefragt"]] == ["einloesen", "stand"]
+    assert lauf["gefragt"][1]["kopf"] == {"Authorization": "Bearer livias-token"}
+    assert lauf["sitzung"] == {"homepilot.haus3d.zugang": '{"token":"livias-token"}'}
+    assert "Öffne das 3D-Haus aus HomePilot." not in lauf["tafel"]
+
+
+def test_ein_anderer_link_waehrend_ein_code_noch_eingeloest_wird_fragt_fuer_seinen_eigenen_code(
+    bedienung,
+):
+    """Der Fall: Der Reiter löst den Code des ersten Links noch ein, da kommt
+    ein zweiter Link mit einem anderen Code - ein anderer Mensch, der sich hier
+    anmeldet. Geteilt wird nur der Anruf für denselben Code. Der zweite fragt
+    für seinen eigenen und bekommt dessen Token; mit dem Anruf des ersten
+    geteilt, bekäme er das Token der ersten Person, und das Haus liefe mit
+    ihren Rechten."""
+    lauf = bedienung["einloesen"]["anderer_link"]
+    assert [(f["ziel"], f["inhalt"]) for f in lauf["gefragt"]] == [
+        ("einloesen", {"code": "einmal-code"}),
+        ("einloesen", {"code": "anderer-code"}),
+    ]
+    assert lauf["sitzung"] == {"homepilot.haus3d.zugang": '{"token":"stefans-token"}'}
+    assert lauf["neu_geladen"] == 1
+
+
+def test_eine_gebremste_adresse_loest_beim_start_nichts_ein_und_nennt_ihre_frist(bedienung):
+    gebremst = bedienung["einloesen"]["gebremst"]
+    # Nicht «der erste Satz»: In der Probe scheitert das Bündel immer und schreibt
+    # seine eigene Tafel - ob vor oder nach dem Satz der Bremse, hängt nur davon ab,
+    # wie viele Takte die Antwort des Hubs braucht, nicht vom Verhalten der Brücke.
+    assert any("Der Hub nimmt von diesem Gerät gerade nichts an." in satz for satz in gebremst["tafel"])
+    assert [f["ziel"] for f in gebremst["gefragt"]] == ["einloesen"]
+    assert gebremst["sitzung"] == {}
+    # Von selbst weiter, wenn die Frist um ist (60 s + 1 s Luft).
+    assert gebremst["wecker"] == [61000]
 
 
 def test_die_frist_einer_anfrage_gilt_bis_der_koerper_gelesen_ist(bedienung):

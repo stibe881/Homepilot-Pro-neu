@@ -6,13 +6,16 @@ import { HubSettings } from '../api/types';
 import { Card } from '../components/Card';
 import type { ConnectionStatus } from '../hooks/useHub';
 import {
-  HausBereitschaft,
+  HausVorbereitung,
   RAHMEN_MINDESTENS,
   drossel,
   hausAdresse,
-  hausFragen,
+  hausCodeErneuernNach,
+  hausCodeHolen,
+  hausCodeTaugt,
   hausImRahmen,
   hausRahmenAdresse,
+  hausVorbereiten,
   innersterFokus,
   rahmenFrei,
   rahmenHoehe,
@@ -403,14 +406,18 @@ function Karte({ settings }: { settings: HubSettings }) {
   const typ = useTyp();
   const styles = useMemo(() => makeStyles(colors, typ), [colors, typ]);
   // `null` heisst: Die Frage an den Hub läuft noch.
-  const [stand, setStand] = useState<HausBereitschaft | null>(null);
+  const [stand, setStand] = useState<HausVorbereitung | null>(null);
   const [versuch, setVersuch] = useState(0);
   const hilfe = hilfeFuer('haus3d');
 
+  // Mit der Frage zusammen holt die Karte den Einmal-Code für die Übergabe
+  // (lib/haus3d.ts, `hausCodeHolen`) - **vor** dem Tipp: `window.open`
+  // muss im Tipp selbst und ohne `await` davor laufen, sonst sperrt der
+  // Browser das neue Fenster als Werbung.
   useEffect(() => {
     let gilt = true;
     setStand(null);
-    void hausFragen({ url: settings.url, token: settings.token }).then((antwort) => {
+    void hausVorbereiten({ url: settings.url, token: settings.token }).then((antwort) => {
       if (gilt) setStand(antwort);
     });
     return () => {
@@ -418,13 +425,46 @@ function Karte({ settings }: { settings: HubSettings }) {
     };
   }, [settings.url, settings.token, versuch]);
 
+  // Ein Code gilt zwei Minuten und nur einmal: Die Karte ersetzt ihn von
+  // sich aus, lange bevor er verfällt, damit beim Tipp ein frischer
+  // bereitliegt. Gelingt das nicht, fragt sie von vorn und sagt, woran es
+  // liegt - statt einen toten Code zu verschenken.
+  const code = stand?.code ?? null;
+  useEffect(() => {
+    if (!code) return undefined;
+    let gilt = true;
+    const wartezeit = hausCodeErneuernNach(code, Date.now());
+    const uhr = setTimeout(() => {
+      void hausCodeHolen({ url: settings.url, token: settings.token }).then((antwort) => {
+        if (!gilt) return;
+        if (antwort.bereit && antwort.code) setStand(antwort);
+        else setVersuch((n) => n + 1);
+      });
+    }, wartezeit);
+    return () => {
+      gilt = false;
+      clearTimeout(uhr);
+    };
+  }, [code, settings.url, settings.token]);
+
   const bereit = stand?.bereit === true;
 
   const oeffnen = () => {
     if (!bereit) return;
-    // `noopener`: Das neue Fenster trägt den Zugang im Fragment und soll
+    // Zu alt geworden (der Reiter lag im Hintergrund, dort laufen Timer
+    // gedrosselt): nicht öffnen, sondern neu holen. Der nächste Tipp
+    // öffnet mit einem Code, der noch gilt.
+    if (!hausCodeTaugt(code, Date.now())) {
+      setVersuch((n) => n + 1);
+      return;
+    }
+    // `noopener`: Das neue Fenster trägt den Code im Fragment und soll
     // das hier nicht steuern können - und umgekehrt.
-    window.open(hausAdresse(settings), '_blank', 'noopener');
+    window.open(hausAdresse(settings, code?.code ?? null), '_blank', 'noopener');
+    // Der Code ist ab hier gebraucht (er gilt nur einmal): einen neuen
+    // holen. Das Rad dazwischen verhindert auch den zweiten Tipp mit dem
+    // alten.
+    if (code) setVersuch((n) => n + 1);
   };
 
   return (
