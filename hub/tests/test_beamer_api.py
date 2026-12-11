@@ -212,8 +212,12 @@ def test_opening_the_tab_teaches_the_hub_its_own_address():
     bis jemand zufällig eine Durchsage macht."""
     _, client = make()
     with client:
-        sicht = client.get("/api/beamer", headers=auth("t-owner")).json()
-        assert sicht["adresse"].startswith("http://testserver/beamer-display#key=")
+        # «testserver» ist seit Punkt 783 kein Heimnetz-Name mehr: Der Besitzer
+        # öffnet den Reiter unter einer Heimnetz-Adresse.
+        sicht = client.get(
+            "/api/beamer", headers={**auth("t-owner"), "Host": "192.168.1.20:8000"}
+        ).json()
+        assert sicht["adresse"].startswith("http://192.168.1.20:8000/beamer-display#key=")
         # Eine in den Einstellungen gesetzte Adresse sticht.
         client.put("/api/beamer/einstellungen", json={"adresse": "http://192.168.1.10:8123/"}, headers=auth("t-owner"))
         sicht = client.get("/api/beamer", headers=auth("t-owner")).json()

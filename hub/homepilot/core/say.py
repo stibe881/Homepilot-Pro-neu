@@ -101,9 +101,16 @@ def store_audio(folder: Path, text: str, audio: bytes) -> None:
         log.debug("Durchsage-Vorrat nicht schreibbar: %s", err)
 
 
-# Namen, die nur im Heimnetz auflösen. Ein einzelnes Wort (`homepilot`) gilt
-# ebenfalls: Es hat keine Domäne, die einem Fremden gehören könnte.
+# Namen, die nur im Heimnetz auflösen.
 LOKALE_ENDUNGEN = (".local", ".lan", ".home.arpa", ".internal", ".localdomain", ".fritz.box")
+
+# Einzelne Wörter ohne Domäne gelten nur aus dieser Liste (und der eigene
+# Rechnername). Früher galt *jedes* Wort ohne Punkt als lokal - mit der
+# Begründung, es habe «keine Domäne, die einem Fremden gehören könnte». Das
+# stimmt nicht: Wurzelnamen wie `ai` lösen im Internet auf, und die Schreibweisen
+# `134744072` und `0x08080808` liest ein Browser als 8.8.8.8. Wer den Hub
+# unter einem anderen Namen erreicht, stellt `push.public_url` ein.
+LOKALE_NAMEN = frozenset({"homepilot", "homepilot-hub", "hub", "raspberrypi"})
 
 # Der Adressraum, den Tailscale und andere VPNs benutzen (RFC 6598) - für
 # Python weder «privat» noch «öffentlich», für den Hub zuhause.
@@ -112,11 +119,22 @@ _VPN_ADRESSEN = ipaddress.ip_network("100.64.0.0/10")
 ADRESSE_UNBEKANNT = (
     "Die Hub-Adresse ist noch unbekannt - einmal die App als Besitzer im "
     "Heimnetz öffnen (oder push.public_url in der config.yaml setzen), "
-    "dann kennt der Hub sie."
+    "dann kennt der Hub sie. Wer den Hub nur über einen öffentlichen Namen "
+    "(DynDNS, MagicDNS) erreicht, setzt push.public_url."
 )
 
 
-def adresse_lernbar(url: str, public_url: str = "") -> bool:
+def _eigener_name() -> str:
+    """Der Rechnername dieses Hubs, kleingeschrieben - leer, wenn unbekannt."""
+    import socket
+
+    try:
+        return socket.gethostname().lower().strip()
+    except OSError:
+        return ""
+
+
+def adresse_lernbar(url: str, public_url: str = "", *, loopback: bool = False) -> bool:
     """Darf der Hub sich diese Adresse als *seine* merken? (rein, testbar)
 
     Die Boxen laden die Durchsage unter dieser Adresse. Sie kam bisher aus
@@ -126,12 +144,19 @@ def adresse_lernbar(url: str, public_url: str = "") -> bool:
     783). Darum gilt nur noch:
 
     - die in der config.yaml eingestellte Adresse (`push.public_url`), oder
-    - eine Adresse im Heimnetz: private, lokale und VPN-Adressen, `.local`
-      und Namen ohne Domäne.
+    - eine Adresse im Heimnetz: private und VPN-Adressen, `.local` und
+      Verwandte, ein paar feste Einzelnamen (`LOKALE_NAMEN`) und der
+      Rechnername des Hubs.
 
-    Alles andere - ein fremder Name, eine öffentliche IP, Zugangsdaten in
-    der Adresse, ein anderes Schema als http(s) - merkt sich der Hub
-    nicht."""
+    Alles andere - ein fremder Name, ein beliebiges Einzelwort, eine
+    öffentliche IP, Zugangsdaten in der Adresse, ein anderes Schema als
+    http(s) - merkt sich der Hub nicht. Auch nicht `localhost` und
+    Link-Local (169.254.x.x, fe80::): Keine Box erreicht den Hub unter
+    seiner Schleifenadresse, und wer sie lernte, überschriebe eine gute
+    Adresse, sobald der Besitzer die App über `localhost` öffnet. Nur das
+    Lesen einer schon gemerkten Adresse lässt die Schleife durch
+    (`loopback=True`): So rechnen Tests und Entwicklungsaufbauten, in denen
+    die Boxen auf demselben Rechner laufen."""
     try:
         teile = urlsplit(str(url or "").strip())
         host = (teile.hostname or "").lower().rstrip(".")
@@ -151,16 +176,22 @@ def adresse_lernbar(url: str, public_url: str = "") -> bool:
     try:
         ip = ipaddress.ip_address(host)
     except ValueError:
-        return "." not in host or host.endswith(LOKALE_ENDUNGEN)
-    if ip.is_unspecified or ip.is_multicast:
+        if "." not in host:
+            return host in LOKALE_NAMEN or (bool(_eigener_name()) and host == _eigener_name())
+        return host.endswith(LOKALE_ENDUNGEN)
+    if ip.is_unspecified or ip.is_multicast or ip.is_link_local:
         return False
-    return ip.is_private or ip.is_loopback or ip.is_link_local or (
-        ip.version == 4 and ip in _VPN_ADRESSEN
-    )
+    if ip.is_loopback:
+        return loopback
+    return ip.is_private or (ip.version == 4 and ip in _VPN_ADRESSEN)
 
 
 def _eingestellte_adresse(hub: Hub) -> str:
     return str((getattr(hub.config, "push", None) or {}).get("public_url") or "")
+
+
+# Adressen, über die base_url schon geklagt hat.
+_GEWARNT: set[str] = set()
 
 
 def base_url(hub: Hub) -> str | None:
@@ -174,13 +205,20 @@ def base_url(hub: Hub) -> str | None:
     for entry in hub.data.get("hub_base"):
         if isinstance(entry, dict) and entry.get("url"):
             adresse = str(entry["url"]).rstrip("/")
-            if adresse_lernbar(adresse, eingestellt):
+            if adresse_lernbar(adresse, eingestellt, loopback=True):
                 return adresse
-            log.warning(
-                "Gemerkte Hub-Adresse %r gilt nicht (weder Heimnetz noch "
-                "push.public_url) - sie wird nicht benutzt.",
-                adresse[:120],
-            )
+            # Einmal je Adresse: Dieser Weg läuft bei jeder Durchsage, jedem
+            # Klingelton und jedem Timer - eine Zeile je Aufruf füllte das Log.
+            if adresse not in _GEWARNT:
+                _GEWARNT.add(adresse)
+                log.warning(
+                    "Gemerkte Hub-Adresse %r gilt nicht (weder Heimnetz noch "
+                    "push.public_url) - sie wird nicht benutzt. Öffnet der "
+                    "Besitzer die App im Heimnetz, steht danach eine gültige "
+                    "da; wer den Hub nur über einen öffentlichen Namen "
+                    "erreicht, setzt push.public_url.",
+                    adresse[:120],
+                )
             return None
     return None
 

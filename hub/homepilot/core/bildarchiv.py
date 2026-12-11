@@ -85,6 +85,16 @@ def liste(folder: Path | None) -> list[dict[str, Any]]:
     return eintraege
 
 
+def metadaten(folder: Path | None, kennung: str) -> dict[str, Any] | None:
+    """Die Metadaten eines einzelnen Bildes - None, wenn es sie nicht gibt.
+
+    Dieselbe Ablage wie bei den Clips (eine JSON je Kennung), also auch
+    dieselbe Lesart. Die Routen brauchen sie für die Sichtbarkeit: Das
+    Bild gehört einer Kamera, und wer die nicht sehen darf, sieht auch
+    das Bild nicht."""
+    return cliparchiv.metadaten(folder, kennung)
+
+
 def lesen(folder: Path | None, kennung: str) -> bytes | None:
     if folder is None or not KENNUNG.fullmatch(kennung):
         return None

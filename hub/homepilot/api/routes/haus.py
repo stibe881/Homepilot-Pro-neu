@@ -36,6 +36,7 @@ from ...core import (
 from ...core import (
     throttle as throttle_module,
 )
+from ...core import timers as timers_module
 from ...core.config_edit import add_cast_device
 from ...core.errors import HomePilotError
 from ...core.source import as_source, user_source
@@ -313,18 +314,16 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         request: Request, user: Any, urteil: zugriff.Durchsageurteil, art: str
     ) -> None:
         """Wer hat welche Box angesprochen - ohne den Text: Was jemand ins
-        Haus ruft, gehört nicht ins Protokoll, nur dass und wohin."""
+        Haus ruft, gehört nicht ins Protokoll, nur dass und wohin.
+
+        Aufgerufen wird es **nach** dem Erfolg (oder im Testmodus statt
+        seiner): Eine Durchsage, die an der fehlenden Sprachausgabe oder
+        einer zu kurzen Aufnahme scheitert, hat niemanden angesprochen und
+        füllte sonst das Protokoll (Grenze 1000 Zeilen) mit Zeilen für
+        Durchsagen, die es nie gab. Die Boxen sind genau die, die das
+        Urteil nennt - im Testmodus auch dann nur die genannten."""
         testmodus = urteil.art == zugriff.TESTMODUS
-        wohin = (
-            say.lautsprecher(hub, urteil.ziele)
-            if not testmodus
-            else [
-                entity
-                for entity in hub.registry.all()
-                if "play_url" in entity.commands
-            ]
-        )
-        for entity in wohin:
+        for entity in say.lautsprecher(hub, urteil.ziele):
             hub.audit.record(
                 user.name,
                 entity,
@@ -362,13 +361,13 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         """
         user = require(request, Capability.CONTROL)
         urteil = durchsage_urteil(request, user, body.speakers)
-        durchsage_protokoll(request, user, urteil, "durchsage")
         if urteil.art == zugriff.TESTMODUS:
+            durchsage_protokoll(request, user, urteil, "durchsage")
             return probe_antwort(urteil)
         # Die Adresse merken - Abläufe brauchen sie für ihre Durchsagen.
         say.adresse_lernen(hub, user, str(request.base_url))
         try:
-            return await say.speak(
+            antwort = await say.speak(
                 hub,
                 body.text,
                 speakers=urteil.ziele,
@@ -378,6 +377,8 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
             )
         except HomePilotError as err:
             raise HTTPException(status_code=400, detail=str(err)) from err
+        durchsage_protokoll(request, user, urteil, "durchsage")
+        return antwort
 
     @app.get("/api/broadcast/{token}.mp3")
     async def broadcast_audio(token: str) -> Response:
@@ -413,8 +414,8 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         """
         user = require(request, Capability.CONTROL)
         urteil = durchsage_urteil(request, user, sprecher_der_anfrage(request))
-        durchsage_protokoll(request, user, urteil, "durchsage (Sprachnotiz)")
         if urteil.art == zugriff.TESTMODUS:
+            durchsage_protokoll(request, user, urteil, "durchsage (Sprachnotiz)")
             return probe_antwort(urteil)
         say.adresse_lernen(hub, user, str(request.base_url))
         audio = await request.body()
@@ -423,7 +424,7 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
             adresse = say.adresse_der_anfrage(hub, str(request.base_url))
             if not adresse:
                 raise HomePilotError(say.ADRESSE_UNBEKANNT)
-            return await say.play_audio(
+            antwort = await say.play_audio(
                 hub,
                 audio,
                 adresse,
@@ -433,6 +434,8 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
             )
         except HomePilotError as err:
             raise HTTPException(status_code=400, detail=str(err)) from err
+        durchsage_protokoll(request, user, urteil, "durchsage (Sprachnotiz)")
+        return antwort
 
     # ── Der Anrufbeantworter des Hauses (Punkt 259 der Werkbank) ───────────
     #
@@ -518,8 +521,31 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         Push an alle und - wo Boxen stehen - eine Durchsage."""
         user = require(request, Capability.CONTROL)
         say.adresse_lernen(hub, user, str(request.base_url))
+        # Der Text des Timers ist frei wählbar und klingt beim Ablauf auf den
+        # Boxen: Das darf nur, wer auch durchsagen darf (Punkt 783) - dann auf
+        # den Boxen, die er erreicht. Alle anderen bekommen die Push, nicht
+        # die Stimme.
+        urteil = zugriff.urteil_durchsage(user, hub.registry.all(), None)
         try:
-            entry = hub.timers.start(body.minutes, body.text, by=user.name)
+            if user.sandbox:
+                # Probierkonto: angenommen, nicht gestartet. Der Timer meldete
+                # sich sonst per Push bei allen im Haus - und mit seinem Text.
+                eintrag = timers_module.neuer_eintrag(
+                    body.minutes, body.text, user.name, time.time(), sprechen=False
+                )
+                return {
+                    "ok": True,
+                    "sandbox": True,
+                    "timer": eintrag,
+                    "timers": hub.timers.list(),
+                }
+            entry = hub.timers.start(
+                body.minutes,
+                body.text,
+                by=user.name,
+                sprechen=urteil.frei,
+                ziele=urteil.ziele,
+            )
         except HomePilotError as err:
             raise HTTPException(status_code=400, detail=str(err)) from err
         return {"ok": True, "timer": entry, "timers": hub.timers.list()}

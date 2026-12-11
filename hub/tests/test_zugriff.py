@@ -21,9 +21,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from homepilot.api import create_app
-from homepilot.core import cliparchiv, say, sprachnotiz, zugriff
+from homepilot.core import bildarchiv, cliparchiv, heimgruss, say, sprachnotiz, zugriff
+from homepilot.core import musik as musik_module
+from homepilot.core import timers as timers_module
 from homepilot.core.config import ApiConfig, HubConfig
 from homepilot.core.entity import Entity, EntityKind
+from homepilot.core.errors import HomePilotError
 from homepilot.core.hub import Hub
 from homepilot.core.users import User
 
@@ -38,6 +41,7 @@ TEILZEIT_OFFEN = "t-teilzeit-offen"
 TEILZEIT_ZU = "t-teilzeit-zu"
 BEWOHNER_ZIMMER = "t-bewohner-zimmer"
 BEWOHNER_GARTEN = "t-bewohner-garten"
+PROBE_ZIMMER = "t-probe-zimmer"
 
 KUECHE = "demo.speaker_kitchen"
 GRUPPE = "demo.speaker_group"
@@ -63,6 +67,9 @@ USERS = [
     {"name": "Putz2", "role": "bewohner", "token": TEILZEIT_ZU, "days": [_MORGEN]},
     {"name": "Hilfe", "role": "bewohner", "token": BEWOHNER_ZIMMER, "rooms": ["Kinderzimmer"]},
     {"name": "Garten", "role": "bewohner", "token": BEWOHNER_GARTEN, "rooms": ["Garten"]},
+    # Ein Probierkonto mit Raumschranke: Für es soll dieselbe Antwort gelten wie
+    # für ein echtes Konto mit derselben Schranke.
+    {"name": "ProbeZimmer", "role": "bewohner", "token": PROBE_ZIMMER, "sandbox": True, "rooms": ["Kinderzimmer"]},
 ]
 ROOMS = {
     "Küche": [KUECHE],
@@ -510,7 +517,9 @@ def test_wer_durchsagen_darf_gleich_welcher_weg(haus, spion, konto, erwartet):
     token = KONTEN[konto]
     for antwort in (
         durchsagen(client, token, [KUECHE]),
-        sprachnotiz_senden(client, token, [KUECHE]),
+        # Die Aufnahme braucht eine Adresse, unter der die Boxen laden
+        # («testserver» ist kein Heimnetz-Name mehr).
+        sprachnotiz_senden(client, token, [KUECHE], Host="192.168.1.20:8123"),
     ):
         assert antwort.status_code == erwartet, (konto, antwort.text)
         if erwartet == 403:
@@ -576,7 +585,7 @@ def test_eine_durchsage_an_eine_fremde_box_ist_fuer_ein_eingeschraenktes_konto_e
 def test_wer_alle_sagt_bekommt_mit_raumschranke_nur_die_sichtbaren_boxen(haus, spion):
     _hub, client = haus
     assert durchsagen(client, BEWOHNER_ZIMMER).status_code == 200
-    assert sprachnotiz_senden(client, BEWOHNER_ZIMMER).status_code == 200
+    assert sprachnotiz_senden(client, BEWOHNER_ZIMMER, Host="192.168.1.20:8123").status_code == 200
     assert [a["speakers"] for a in spion.aufrufe] == [[GRUPPE], [GRUPPE]]
 
 
@@ -690,13 +699,13 @@ def test_eine_frueher_eingeschleuste_adresse_in_der_datendatei_wird_nicht_mehr_b
         ("http://192.168.1.5:8123", True),
         ("http://10.10.1.20", True),
         ("http://172.16.0.4:8123", True),
-        ("http://127.0.0.1:8199", True),
+        ("http://127.0.0.1:8199", False),  # Schleife: keine Box erreicht den Hub dort
         ("http://100.101.102.103:8123", True),  # VPN (Tailscale)
-        ("http://[::1]:8123", True),
+        ("http://[::1]:8123", False),
         ("http://[fd00::1]:8123", True),
         ("http://homepilot.local:8123", True),
         ("http://homepilot:8123", True),
-        ("http://testserver", True),
+        ("http://testserver", False),  # ein beliebiges Einzelwort gilt nicht mehr
         ("https://hub.fritz.box", True),
         ("http://evil.example:80", False),
         ("http://8.8.8.8", False),
@@ -857,3 +866,523 @@ def test_die_befehlsroute_urteilt_wie_zuvor_fuer_jedes_konto(haus):
     )
     assert probe.json()["sandbox"] is True
     assert hub.registry.get("demo.light_livingroom").state["state"] == "on"
+
+
+# ── Archivierte Standbilder und Clips (Nachbesserung zu Punkt 783) ──────────
+#
+# Bis hierher prüften nur die Livebild-Wege und die Clip-Routen, wer eine
+# Kamera sieht. Das Ereignisblatt des Alarms listete Standbilder und Clips des
+# Zeitfensters ungefiltert, `/api/alarm/bild` und `/api/automations/bild`
+# gaben jedes Bild an jedes Konto mit dem Recht heraus - Probierkonto, Gast und
+# Kinder ausserhalb ihrer Zimmer eingeschlossen.
+
+
+def _bilder_ablegen(hub, jetzt):
+    """Ein Standbild je Kamera (Kinderzimmer, Flur) und ein Clip dazu."""
+    kennungen = {}
+    for kamera, raum in ((KAMERA, "Kinderzimmer"), (KAMERA_FLUR, "Flur")):
+        kennung = cliparchiv.neue_kennung(jetzt - (10 if raum == "Flur" else 20))
+        bildarchiv.ablegen(
+            bildarchiv.ordner(hub.config.data_file),
+            JPEG,
+            cliparchiv.eintrag(
+                kennung, kamera, "Bewegung", jetzt - 30, room=raum, integration="demo"
+            ),
+        )
+        clip = cliparchiv.neue_kennung(jetzt - (40 if raum == "Flur" else 50))
+        cliparchiv.ablegen(
+            cliparchiv.ordner(hub.config.data_file),
+            b"mp4",
+            cliparchiv.eintrag(
+                clip, kamera, "Bewegung", jetzt - 35, room=raum, integration="demo"
+            ),
+        )
+        kennungen[kamera] = (kennung, clip)
+    return kennungen
+
+
+@pytest.mark.parametrize("konto", sorted(KONTEN))
+def test_ein_archiviertes_standbild_hat_dieselbe_sichtbarkeit_wie_seine_kamera(haus, konto):
+    """Das Ereignisblatt und beide Bildwege fragen die Kamera, nicht nur das Recht
+    «schalten» oder «Verlauf lesen»; das Probierkonto sieht keines."""
+    import time
+
+    hub, client = haus
+    token = KONTEN[konto]
+    jetzt = time.time()
+    abgelegt = _bilder_ablegen(hub, jetzt)
+    blatt = client.get(f"/api/alarm/ereignis?at={jetzt}", headers=auth(token))
+    if blatt.status_code != 200:
+        # Ohne das Recht «schalten» gibt es das Blatt gar nicht.
+        assert konto == "teilzeit_offen" or blatt.status_code == 403, blatt.text
+        return
+    gelistet = {meta["id"] for meta in blatt.json()["bilder"]}
+    geclippt = {meta["id"] for meta in blatt.json()["clips"]}
+    for kamera, (bild, clip) in abgelegt.items():
+        sichtbar = client.get(f"/api/entities/{kamera}", headers=auth(token)).status_code == 200
+        soll = sichtbar and konto != "probe"
+        assert (bild in gelistet) is soll, (konto, kamera, "Blatt: Bild")
+        assert (clip in geclippt) is soll, (konto, kamera, "Blatt: Clip")
+        direkt = client.get(f"/api/alarm/bild/{bild}", headers=auth(token))
+        assert direkt.status_code == (200 if soll else 404), (konto, kamera, "alarm/bild")
+        ablauf = client.get(f"/api/automations/bild/{bild}", headers=auth(token))
+        if not soll:
+            assert ablauf.status_code != 200, (konto, kamera, "automations/bild")
+
+
+def test_das_probierkonto_sieht_kein_archiviertes_standbild_auf_keinem_weg(haus):
+    import time
+
+    hub, client = haus
+    jetzt = time.time()
+    (bild, _clip), _flur = _bilder_ablegen(hub, jetzt).values()
+    assert client.get(f"/api/alarm/bild/{bild}", headers=auth(PROBE)).status_code == 404
+    assert client.get(f"/api/automations/bild/{bild}", headers=auth(PROBE)).status_code == 404
+    blatt = client.get(f"/api/alarm/ereignis?at={jetzt}", headers=auth(PROBE)).json()
+    assert blatt["bilder"] == [] and blatt["clips"] == []
+    # Gegenprobe: Der Besitzer bekommt dasselbe Bild.
+    assert client.get(f"/api/alarm/bild/{bild}", headers=auth(BESITZER)).content == JPEG
+    assert client.get(f"/api/automations/bild/{bild}", headers=auth(BESITZER)).content == JPEG
+
+
+def test_ein_kind_im_kinderzimmer_sieht_nur_die_bilder_seines_zimmers(haus):
+    import time
+
+    hub, client = haus
+    jetzt = time.time()
+    abgelegt = _bilder_ablegen(hub, jetzt)
+    blatt = client.get(f"/api/alarm/ereignis?at={jetzt}", headers=auth(KIND_ZIMMER)).json()
+    assert [meta["id"] for meta in blatt["bilder"]] == [abgelegt[KAMERA][0]]
+    assert client.get(f"/api/alarm/bild/{abgelegt[KAMERA_FLUR][0]}", headers=auth(KIND_ZIMMER)).status_code == 404
+    assert client.get(f"/api/alarm/bild/{abgelegt[KAMERA][0]}", headers=auth(KIND_ZIMMER)).status_code == 200
+
+
+def test_ein_bild_ohne_metadaten_gibt_der_hub_nicht_heraus(haus):
+    """Ohne Metadaten liesse sich die Kamera nicht prüfen."""
+    hub, client = haus
+    ordner = bildarchiv.ordner(hub.config.data_file)
+    ordner.mkdir(parents=True, exist_ok=True)
+    kennung = cliparchiv.neue_kennung(1000.0)
+    (ordner / f"{kennung}.jpg").write_bytes(JPEG)
+    assert client.get(f"/api/alarm/bild/{kennung}", headers=auth(BESITZER)).status_code == 404
+
+
+def test_die_pruefung_der_archivierten_bilder_ist_die_der_clips():
+    """Dieselbe Funktion für beide: Wer eine Kamera nicht sehen darf, bekommt weder
+    ihr Bild noch ihren Clip."""
+    meta = cliparchiv.eintrag("k", KAMERA, "x", 1.0, room="Kinderzimmer", integration="demo")
+    assert zugriff.bild_sichtbar(_user(zugriff.Role.OWNER), meta)
+    assert not zugriff.bild_sichtbar(_user(zugriff.Role.OWNER, sandbox=True), meta)
+    assert not zugriff.bild_sichtbar(_user(zugriff.Role.RESIDENT, rooms=["Flur"]), meta)
+    assert zugriff.bild_sichtbar(_user(zugriff.Role.RESIDENT, rooms=["Kinderzimmer"]), meta)
+
+
+# ── Der Küchen-Timer, Jarvis: zwei weitere Türen zur Durchsage ──────────────
+
+
+def _timer_starten(client, token, text="Text vom Starter"):
+    return client.post(
+        "/api/timers", json={"minutes": 1, "text": text}, headers=auth(token)
+    )
+
+
+@pytest.mark.parametrize(
+    ("konto", "spricht"),
+    [
+        ("besitzer", True),
+        ("bewohner", True),
+        ("kind", False),
+        ("kind_zimmer", False),
+        ("gast", False),
+        ("gast_boxen", False),
+    ],
+)
+def test_ein_timer_sagt_seinen_text_nur_durch_wenn_der_starter_durchsagen_darf(haus, spion, konto, spricht):
+    """Der Text ist frei wählbar: Wer nicht durchsagen darf, darf es auch nicht über
+    den Eierwecker. Die Push an alle bleibt."""
+    hub, client = haus
+    assert _timer_starten(client, KONTEN[konto]).status_code == 200
+    (eintrag,) = hub.timers.list()
+    assert eintrag["sprechen"] is spricht
+    client.portal.call(hub.timers._announce, eintrag)
+    assert [a["art"] for a in spion.aufrufe] == (["speak"] if spricht else [])
+
+
+def test_der_timer_einer_raumschranke_spricht_nur_auf_den_sichtbaren_boxen(haus, spion):
+    hub, client = haus
+    assert _timer_starten(client, BEWOHNER_ZIMMER).status_code == 200
+    (eintrag,) = hub.timers.list()
+    client.portal.call(hub.timers._announce, eintrag)
+    assert [a["speakers"] for a in spion.aufrufe] == [[GRUPPE]]
+
+
+def test_das_probierkonto_startet_keinen_timer_und_nichts_geht_an_die_hausbewohner(haus, spion):
+    hub, client = haus
+    antwort = _timer_starten(client, PROBE)
+    assert antwort.status_code == 200 and antwort.json()["sandbox"] is True
+    assert hub.timers.list() == []
+    assert hub.data.get(timers_module.STORE_KEY) == []
+    assert spion.aufrufe == []
+
+
+def test_ein_timer_aus_der_zeit_vor_der_regel_spricht_weiter_wie_bisher(haus, spion):
+    hub, client = haus
+    import time
+
+    hub.data.set(
+        timers_module.STORE_KEY,
+        [{"id": "alt", "text": "Eier", "ends_at": time.time() + 600, "minutes": 10, "by": "Stefan"}],
+    )
+    client.portal.call(hub.timers.restore)
+    (eintrag,) = hub.timers.list()
+    assert eintrag["sprechen"] is True
+
+
+def test_ein_timer_eintrag_traegt_fest_ob_er_sprechen_darf():
+    stumm = timers_module.neuer_eintrag(5, " Eier ", "Gast", 1000.0, sprechen=False)
+    assert stumm["sprechen"] is False and stumm["ziele"] is None and stumm["text"] == "Eier"
+    laut = timers_module.neuer_eintrag(5, "", "Stefan", 1000.0, ziele=["a"])
+    assert laut["sprechen"] is True and laut["ziele"] == ["a"] and laut["ends_at"] == 1300.0
+    with pytest.raises(HomePilotError):
+        timers_module.neuer_eintrag(0, "x", "y", 0.0)
+
+
+def _jarvis_stub(hub, monkeypatch, werkzeuge, antwort="Hallo"):
+    """Das Sprachmodell durch ein Skript ersetzen: Es ruft die Werkzeuge auf, die
+    man ihm vorgibt - und meldet, was sie antworteten."""
+    ergebnisse: list[str] = []
+
+    async def fragen(text, sprecher, raum, entities, scenes, ausfuehren):
+        for name, eingabe in werkzeuge:
+            try:
+                ergebnisse.append(str(await ausfuehren(name, eingabe)))
+            except Exception as err:
+                ergebnisse.append(f"FEHLER {err}")
+        return {"antwort": antwort, "taten": []}
+
+    monkeypatch.setattr(hub.jarvis, "fragen", fragen)
+    return ergebnisse
+
+
+@pytest.mark.parametrize(
+    ("konto", "spricht"),
+    [("besitzer", True), ("bewohner", True), ("kind", False), ("kind_zimmer", False), ("gast", False), ("probe", False)],
+)
+def test_jarvis_sagt_nur_durch_wo_die_person_durchsagen_darf(haus, spion, monkeypatch, konto, spricht):
+    hub, client = haus
+    ergebnisse = _jarvis_stub(hub, monkeypatch, [("durchsage", {"text": "Hallo", "lautsprecher": [KUECHE]})])
+    antwort = client.post("/api/jarvis", json={"text": "sag Hallo"}, headers=auth(KONTEN[konto]))
+    assert antwort.status_code == 200, antwort.text
+    assert [a["art"] for a in spion.aufrufe] == (["speak"] if spricht else []), ergebnisse
+    if konto in ("kind", "kind_zimmer", "gast"):
+        assert ergebnisse[0].startswith("FEHLER Durchsagen machen die")
+
+
+def test_jarvis_durchsage_an_eine_unsichtbare_box_scheitert_mit_raumschranke(haus, spion, monkeypatch):
+    hub, client = haus
+    ergebnisse = _jarvis_stub(hub, monkeypatch, [("durchsage", {"text": "Hallo", "lautsprecher": [KUECHE]})])
+    client.post("/api/jarvis", json={"text": "x"}, headers=auth(BEWOHNER_ZIMMER))
+    assert spion.aufrufe == []
+    assert ergebnisse[0].startswith("FEHLER Unbekannte Entität")
+
+
+@pytest.mark.parametrize(
+    ("konto", "gesprochen"),
+    [("besitzer", True), ("bewohner", True), ("kind", False), ("gast", False), ("probe", False)],
+)
+def test_die_antwort_von_jarvis_klingt_nur_aus_einer_box_die_die_person_ansprechen_darf(
+    haus, spion, monkeypatch, konto, gesprochen
+):
+    hub, client = haus
+    _jarvis_stub(hub, monkeypatch, [])
+    antwort = client.post(
+        "/api/jarvis", json={"text": "x", "lautsprecher": KUECHE}, headers=auth(KONTEN[konto])
+    ).json()
+    assert antwort["gesprochen"] is gesprochen
+    assert len(spion.aufrufe) == (1 if gesprochen else 0)
+    if konto in ("kind", "gast"):
+        assert "Durchsagen" in antwort["sprechfehler"]
+    assert antwort["antwort"] == "Hallo"
+
+
+def test_die_antwort_von_jarvis_geht_nicht_auf_eine_box_ausserhalb_der_schranke(haus, spion, monkeypatch):
+    hub, client = haus
+    _jarvis_stub(hub, monkeypatch, [])
+    antwort = client.post(
+        "/api/jarvis", json={"text": "x", "lautsprecher": KUECHE}, headers=auth(BEWOHNER_ZIMMER)
+    ).json()
+    assert antwort["gesprochen"] is False and "sprechfehler" in antwort
+    assert spion.aufrufe == []
+
+
+# ── Die übrigen Wege der Musik: Einstellungen, Favoriten, Wecker ────────────
+
+
+def test_ein_gast_aendert_keine_einstellung_der_musik_fuers_ganze_haus(haus):
+    hub, client = haus
+    vorher = client.get("/api/media/settings", headers=auth(BESITZER)).json()["night"]
+    for token in (GAST, GAST_BOXEN):
+        nacht = client.put("/api/media/settings", json={"on": True, "max": 5, "wait": False}, headers=auth(token))
+        assert nacht.status_code == 403 and "Hausbewohner" in nacht.json()["detail"]
+        plan = client.put("/api/media/volumeplan", json={"plans": []}, headers=auth(token))
+        assert plan.status_code == 403
+        fav = client.post("/api/media/favorites", json={"kind": "station", "name": "x"}, headers=auth(token))
+        assert fav.status_code == 403
+    assert client.get("/api/media/settings", headers=auth(BESITZER)).json()["night"] == vorher
+
+
+def test_das_probierkonto_schreibt_in_der_musik_nichts_wirklich(haus):
+    hub, client = haus
+    vorher = client.get("/api/media/settings", headers=auth(BESITZER)).json()
+    nacht = client.put("/api/media/settings", json={"on": True, "max": 5, "wait": True}, headers=auth(PROBE))
+    assert nacht.status_code == 200 and nacht.json()["sandbox"] is True
+    assert client.get("/api/media/settings", headers=auth(BESITZER)).json() == vorher
+    plan = client.put("/api/media/volumeplan", json={"plans": []}, headers=auth(PROBE))
+    assert plan.status_code == 200 and plan.json()["sandbox"] is True
+    fav = client.post("/api/media/favorites", json={"kind": "station", "name": "Nur Probe"}, headers=auth(PROBE))
+    assert fav.status_code == 200 and fav.json()["sandbox"] is True
+    assert client.get("/api/media/favorites", headers=auth(BESITZER)).json()["favorites"] == []
+    # Auch im Testmodus wird geprüft: ein falscher Eintrag scheitert wie im Ernst.
+    falsch = client.post("/api/media/favorites", json={"kind": "unsinn", "name": "x"}, headers=auth(PROBE))
+    assert falsch.status_code == 400
+
+
+def test_das_probierkonto_loescht_keinen_favoriten_und_keinen_wecker(haus):
+    hub, client = haus
+    kennung = _favorit(client)
+    wecker = client.put(
+        "/api/media/alarms", json={"time": "07:00", "player": KUECHE}, headers=auth(BESITZER)
+    ).json()
+    assert client.delete(f"/api/media/favorites/{kennung}", headers=auth(PROBE)).json()["sandbox"] is True
+    assert client.delete(f"/api/media/alarms/{wecker['id']}", headers=auth(PROBE)).json()["sandbox"] is True
+    assert len(client.get("/api/media/favorites", headers=auth(BESITZER)).json()["favorites"]) == 1
+    assert len(client.get("/api/media/alarms", headers=auth(BESITZER)).json()["alarms"]) == 1
+    assert client.delete(f"/api/media/alarms/{wecker['id']}", headers=auth(BESITZER)).json() == {"ok": True}
+
+
+def test_ein_wecker_auf_einer_unsichtbaren_box_ist_fuer_diese_person_nicht_da(haus):
+    """Nicht in der Liste, nicht zu löschen, nicht per Kennung zu überschreiben."""
+    hub, client = haus
+    wecker = client.put(
+        "/api/media/alarms", json={"time": "07:00", "player": KUECHE}, headers=auth(BESITZER)
+    ).json()
+    kennung = wecker["id"]
+    zimmer = auth(BEWOHNER_ZIMMER)
+    assert client.get("/api/media/alarms", headers=zimmer).json()["alarms"] == []
+    assert client.delete(f"/api/media/alarms/{kennung}", headers=zimmer).status_code == 404
+    ueberschrieben = client.put(
+        "/api/media/alarms", json={"id": kennung, "time": "03:00", "player": GRUPPE}, headers=zimmer
+    )
+    assert ueberschrieben.status_code == 404
+    stand = client.get("/api/media/alarms", headers=auth(BESITZER)).json()["alarms"]
+    assert [(w["id"], w["time"], w["player"]) for w in stand] == [(kennung, "07:00", KUECHE)]
+    # Wer die Box sieht, darf: Der Wecker einer sichtbaren Box ist ihr eigener.
+    eigener = client.put(
+        "/api/media/alarms", json={"time": "06:00", "player": GRUPPE}, headers=zimmer
+    ).json()
+    assert client.delete(f"/api/media/alarms/{eigener['id']}", headers=zimmer).status_code == 200
+
+
+def test_ein_wecker_auf_einer_sichtbaren_box_mit_unsichtbarem_ziel_ist_ein_404(haus):
+    """Das Ziel (`device`) ist eine zweite Box: Wer sie nicht sieht, schickt die
+    Musik nicht dorthin."""
+    _hub, client = haus
+    koerper = {"time": "07:00", "player": GRUPPE, "device": KUECHE}
+    assert client.put("/api/media/alarms", json=koerper, headers=auth(BEWOHNER_ZIMMER)).status_code == 404
+    assert client.put("/api/media/alarms", json=koerper, headers=auth(BESITZER)).status_code == 200
+
+
+def test_favoriten_und_verlauf_nennen_nur_boxen_die_man_sieht(haus):
+    hub, client = haus
+    in_kueche = _favorit(client, KUECHE)
+    ohne_box = _favorit(client, "")
+    hub.data.set(
+        musik_module.VERLAUF_KEY,
+        [
+            {"track": "Küchenlied", "artist": "x", "player": KUECHE, "at": 1.0},
+            {"track": "Kinderlied", "artist": "x", "player": GRUPPE, "at": 2.0},
+        ],
+    )
+    sichtbar = lambda token: {  # noqa: E731
+        f["id"] for f in client.get("/api/media/favorites", headers=auth(token)).json()["favorites"]
+    }
+    assert sichtbar(BESITZER) == {in_kueche, ohne_box}
+    assert sichtbar(BEWOHNER_ZIMMER) == {ohne_box}
+    titel = lambda token: [  # noqa: E731
+        z["track"] for z in client.get("/api/media/history", headers=auth(token)).json()["history"]
+    ]
+    assert set(titel(BESITZER)) == {"Küchenlied", "Kinderlied"}
+    assert titel(BEWOHNER_ZIMMER) == ["Kinderlied"]
+    # Und löschen lässt sich der Favorit einer fremden Box auch nicht.
+    assert client.delete(f"/api/media/favorites/{in_kueche}", headers=auth(BEWOHNER_ZIMMER)).status_code == 404
+    legen = client.post(
+        "/api/media/favorites", json={"kind": "station", "name": "x", "player": KUECHE}, headers=auth(BEWOHNER_ZIMMER)
+    )
+    assert legen.status_code == 404
+
+
+def test_ein_wecker_prueft_auch_sein_ziel_nicht_nur_den_spieler(haus):
+    """Die Mutation «ziel_pruefen aus set_alarm» blieb ohne diesen Fall unbemerkt."""
+    _hub, client = haus
+    ziel = client.put(
+        "/api/media/alarms", json={"time": "07:00", "player": GRUPPE, "device": "demo.speaker_kitchen"},
+        headers=auth(KIND_ZIMMER),
+    )
+    assert ziel.status_code == 404
+
+
+def test_eine_nachricht_aufs_band_traegt_nur_die_geprueften_boxen(haus, spion):
+    """Beim Heimgruss wird später ohne Anfrage gespielt: Gespeichert wird, was das
+    Urteil erlaubt - bei «alle» die sichtbaren Boxen, nie eine leere Liste (die
+    Sprachausgabe läse sie als alle)."""
+    hub, client = haus
+    antwort = client.post(
+        "/api/heimgruss/voice", content=b"x" * 2000,
+        headers=auth(BEWOHNER_ZIMMER, **{"Content-Type": "audio/webm"}),
+    )
+    assert antwort.status_code == 200, antwort.text
+    (eintrag,) = hub.data.get(heimgruss.KEY)
+    assert eintrag["speakers"] == [GRUPPE]
+
+
+# ── Das Zugriffsprotokoll der Durchsage ─────────────────────────────────────
+
+
+def test_eine_durchsage_die_scheitert_steht_nicht_im_zugriffsprotokoll(haus, monkeypatch):
+    """Sie hat niemanden angesprochen; das Protokoll (Grenze 1000 Zeilen) füllte sich
+    sonst mit Durchsagen, die es nie gab."""
+    hub, client = haus
+
+    async def kaputt(*_args, **_kwargs):
+        raise HomePilotError("Sprachausgabe nicht installiert")
+
+    monkeypatch.setattr(say, "speak", kaputt)
+    monkeypatch.setattr(say, "play_audio", kaputt)
+    monkeypatch.setattr(sprachnotiz, "pruefen", lambda audio: None)
+    say.remember_base(hub, "http://10.0.0.5:8123")
+    assert durchsagen(client, BESITZER, [KUECHE]).status_code == 400
+    assert sprachnotiz_senden(client, BESITZER, [KUECHE]).status_code == 400
+    assert [z for z in hub.audit.entries() if "durchsage" in z["command"]] == []
+
+
+def test_im_testmodus_stehen_nur_die_genannten_boxen_im_protokoll(haus, spion):
+    hub, client = haus
+    assert durchsagen(client, PROBE, [KUECHE]).status_code == 200
+    zeilen = [z for z in hub.audit.entries() if "durchsage" in z["command"]]
+    assert {z["entity_id"] for z in zeilen} == {KUECHE}
+    assert all("(Testmodus)" in z["command"] for z in zeilen)
+
+
+def test_das_probierkonto_mit_raumschranke_bekommt_an_eine_fremde_box_dasselbe_404(haus, spion):
+    """Erst die Boxen, dann der Testmodus: Sonst lernte das Probierkonto «200» für
+    eine Box, die ein echtes Konto mit derselben Schranke nie erreicht."""
+    hub, client = haus
+    for weg in (
+        lambda token: durchsagen(client, token, [KUECHE]),
+        lambda token: sprachnotiz_senden(client, token, [KUECHE]),
+    ):
+        assert weg(BEWOHNER_ZIMMER).status_code == 404
+        assert weg(PROBE_ZIMMER).status_code == 404
+    assert durchsagen(client, PROBE_ZIMMER, [GRUPPE]).status_code == 200
+    assert [z for z in hub.audit.entries() if "durchsage" in z["command"]
+            and z["entity_id"] == KUECHE] == []
+
+
+# ── Die Adresse: Nachbesserungen ────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "adresse",
+    [
+        "http://evil",
+        "http://evil:8080",
+        "http://ai",
+        "http://134744072",  # liest ein Browser als 8.8.8.8
+        "http://0x08080808",
+        "http://0177.0.0.1",
+        "http://localhost:8123",  # keine Box erreicht den Hub dort
+        "http://127.0.0.1:8123",
+        "http://[::1]:8123",
+        "http://169.254.169.254",  # Link-Local, Metadaten-Dienst der Wolken
+        "http://[fe80::1]",
+    ],
+)
+def test_diese_adressen_merkt_sich_der_hub_nicht_auch_nicht_als_einzelnes_wort(adresse):
+    assert say.adresse_lernbar(adresse) is False
+
+
+@pytest.mark.parametrize("adresse", ["http://homepilot:8123", "http://homepilot-hub", "http://hub", "http://192.168.1.5"])
+def test_feste_einzelnamen_und_heimnetzadressen_bleiben_lernbar(adresse):
+    assert say.adresse_lernbar(adresse) is True
+
+
+def test_der_eigene_rechnername_ist_lernbar(monkeypatch):
+    monkeypatch.setattr(say, "_eigener_name", lambda: "wohnzimmer-pc")
+    assert say.adresse_lernbar("http://wohnzimmer-pc:8123")
+    assert not say.adresse_lernbar("http://anderer-pc:8123")
+
+
+def test_eine_gemerkte_schleifenadresse_gilt_weiter_aber_wird_nicht_gelernt(haus):
+    """Tests und Entwicklungsaufbauten, in denen die Boxen auf demselben Rechner
+    laufen, merken sich die Adresse roh - das Lesen lässt sie durch."""
+    hub, _client = haus
+    say.remember_base(hub, "http://127.0.0.1:18191")
+    assert say.base_url(hub) == "http://127.0.0.1:18191"
+    assert say.adresse_lernbar("http://127.0.0.1:18191", loopback=True)
+    assert not say.adresse_lernbar("http://127.0.0.1:18191")
+
+
+def test_ein_besitzer_ueber_localhost_ueberschreibt_die_gute_adresse_nicht(haus, spion):
+    hub, client = haus
+    assert durchsagen(client, BESITZER, [KUECHE], Host="192.168.1.20:8123").status_code == 200
+    assert say.base_url(hub) == "http://192.168.1.20:8123"
+    durchsagen(client, BESITZER, [KUECHE], Host="localhost:8123")
+    client.get("/api/me", headers=auth(BESITZER, Host="localhost:8123"))
+    assert say.base_url(hub) == "http://192.168.1.20:8123"
+    # Und für die einzelne Durchsage gilt die gemerkte, nicht die der Schleife.
+    assert spion.aufrufe[-1]["base"] == "http://192.168.1.20:8123"
+
+
+def test_das_probierkonto_lernt_auch_aus_einer_heimnetzadresse_nichts(haus, spion):
+    """Der Fall der Maskierung: Mit einer fremden Adresse scheiterte das Probierkonto
+    schon an der Adresse, nicht an seiner eigenen Regel."""
+    hub, client = haus
+    for aufruf in (
+        lambda: durchsagen(client, PROBE, [KUECHE], Host="192.168.1.20:8123"),
+        lambda: client.post("/api/timers", json={"minutes": 1, "text": "x"}, headers=auth(PROBE, Host="192.168.1.20:8123")),
+        lambda: client.get("/api/me", headers=auth(PROBE, Host="192.168.1.20:8123")),
+        lambda: client.get("/api/beamer", headers=auth(PROBE, Host="192.168.1.20:8123")),
+    ):
+        aufruf()
+    assert hub.data.get("hub_base") == []
+
+
+def test_der_besitzer_lernt_die_adresse_schon_beim_oeffnen_der_app(haus):
+    """Klingelton, Heimgruss und der Countdown der Alarmanlage sprechen ohne Anfrage:
+    Früher lernte jeder bei jeder Anfrage; jetzt lernt der Besitzer an `/api/me` -
+    nicht erst, wenn er zufällig einen Timer stellt."""
+    hub, client = haus
+    assert hub.data.get("hub_base") == []
+    for token in (BEWOHNER, KIND, GAST, PROBE, BEWOHNER_ZIMMER):
+        client.get("/api/me", headers=auth(token, Host="192.168.1.20:8123"))
+    assert hub.data.get("hub_base") == []
+    client.get("/api/me", headers=auth(BESITZER, Host="evil.example"))
+    assert hub.data.get("hub_base") == []
+    assert client.get("/api/me", headers=auth(BESITZER, Host="192.168.1.20:8123")).status_code == 200
+    assert say.base_url(hub) == "http://192.168.1.20:8123"
+
+
+def test_die_warnung_ueber_eine_ungueltige_gemerkte_adresse_kommt_einmal_nicht_bei_jedem_aufruf(haus, caplog):
+    hub, _client = haus
+    say._GEWARNT.clear()
+    hub.data.set("hub_base", [{"url": "http://evil.example:80"}])
+    with caplog.at_level("WARNING", logger="homepilot.core.say"):
+        for _ in range(5):
+            assert say.base_url(hub) is None
+    warnungen = [r for r in caplog.records if "Gemerkte Hub-Adresse" in r.getMessage()]
+    assert len(warnungen) == 1
+
+
+def test_der_satz_zur_unbekannten_adresse_nennt_die_wege_die_wirklich_lernen():
+    assert "push.public_url" in say.ADRESSE_UNBEKANNT
+    assert "öffentlichen Namen" in say.ADRESSE_UNBEKANNT

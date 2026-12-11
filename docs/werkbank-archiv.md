@@ -10048,23 +10048,39 @@ alten Wegen nicht galten. Wer sie umgehen wollte, nahm eine andere Route.
   Heimnetz-Adresse oder `push.public_url`; eine früher eingeschleuste
   Adresse gilt beim Lesen nicht mehr.
 - **Kamerabilder:** das Probierkonto sieht auf keinem Weg eins (Standbild,
-  Aufnahme, Livebild, Clip-Archiv).
+  Aufnahme, Livebild, Clip-Archiv, archivierte Standbilder).
+- **Nachbesserung (Prüfer der Stufe):** Das Ereignisblatt des Alarms listete
+  Standbilder und Clips ungefiltert, `/api/alarm/bild` und
+  `/api/automations/bild` gaben jedes archivierte Bild an jedes Konto mit dem
+  Recht heraus - Probierkonto, Gast und Kinder ausserhalb ihrer Zimmer
+  eingeschlossen. Jetzt gilt für Clips und Bilder dieselbe Funktion
+  (`zugriff.bild_sichtbar`, aus den Metadaten). Dazu: Der Küchen-Timer
+  spricht seinen Text nur noch, wenn der Starter durchsagen darf; Jarvis
+  (Werkzeug «durchsage» und `lautsprecher`) fragt dieselbe Stelle; Nachtruhe,
+  Lautstärkeplan und Favoriten sind für Gäste zu und für das Probierkonto
+  nur Test, Wecker und Verlauf nennen nur sichtbare Boxen; Boxen werden vor
+  dem Testmodus geprüft; das Protokoll schreibt nach dem Erfolg und nur die
+  genannten Boxen. Die Adresse: keine beliebigen Einzelwörter, keine
+  Schleife, kein Link-Local; der Besitzer lernt sie schon beim Öffnen der App
+  (`/api/me`); die Warnung kommt einmal je Adresse. Der Wächter gegen
+  Adresszuweisungen liest rekursiv, mehrzeilig und meldet Aliase. Die App
+  zeigt bei einem 404 den Satz des Hubs.
 - **Ehrlich gemacht:** `docs/haus3d.md` sagte, die Seite komme «nirgends
   hin als zum Hub». Das stimmt für Verbindungen, nicht für Navigation der
   obersten Ebene (gemessen: `location.href` erreichte einen fremden
   Server; `navigate-to` gibt es in keinem Browser). Ein Wächter
   (`tests/test_haus3d_waechter.py`) hält fest, dass keine eigene
   Brückendatei der Seite eine Adresse zuweist - ausser den zwei festen
-  Rückwegen in `zurueck()`.
+  Rückwegen in `zurueck()`. Er ist ein lexikalischer Schutz vor Versehen,
+  kein Beweis gegen Absicht.
 - **Bekannte Grenzen / offen:** Ein Kind ohne Raumliste sieht auf den alten
   Wegen weiter alle Kameras (der Entscheid «sieht keine» gehört zum
   Kamerablick und ändert die Kacheln der Kinder). Wer nur über eine
-  öffentliche Adresse bedient, braucht `push.public_url`. Küchen-Timer
-  (`/api/timers`) sprechen ihren Text weiter auf allen Boxen; Verlauf,
-  Wecker-Liste und Nachtruhe-Einstellungen der Musik sind weiter für jeden
-  mit «schalten» les- und schreibbar. Die Durchsage-Kachel der App zeigt
+  öffentliche Adresse bedient, braucht `push.public_url`; im Haus nach dem
+  Einspielen einmal prüfen, ob die gemerkte Adresse noch gilt. Nachtruhe
+  und Favoriten dürfen weiter Kinder ändern. Die Durchsage-Kachel der App zeigt
   Gästen und Kindern, die sie noch sehen, «Dafür fehlt die Berechtigung».
   Nur an Demo-Geräten mit abgefangener Sprachausgabe gemessen - nicht an
   echten Boxen, nicht in Safari.
 
-Stellen: `hub/homepilot/core/zugriff.py`, `core/say.py` (`adresse_lernbar`, `adresse_lernen`, `adresse_der_anfrage`, `lautsprecher`), `core/musik.py` (`favorit_ziel`), `api/routes/haus.py`, `api/routes/medien.py`, `api/routes/entities.py`, `api/routes/beamer.py`, `hub/tests/test_zugriff.py`, `hub/tests/test_haus3d_waechter.py`; Übersicht in `docs/haus3d.md`
+Stellen: `hub/homepilot/core/zugriff.py`, `core/say.py` (`adresse_lernbar`, `adresse_lernen`, `adresse_der_anfrage`, `lautsprecher`), `core/musik.py` (`favorit_ziel`), `api/routes/haus.py`, `api/routes/medien.py`, `api/routes/entities.py`, `api/routes/beamer.py`, `api/routes/alarm.py`, `api/routes/automations.py`, `api/routes/jarvis.py`, `core/timers.py`, `core/bildarchiv.py`, `app/src/api/client.ts`, `hub/tests/test_zugriff.py`, `hub/tests/test_haus3d_waechter.py`; Übersicht in `docs/haus3d.md`

@@ -48,6 +48,7 @@ SATZ_DURCHSAGE_GAST = "Durchsagen machen die Hausbewohner."
 SATZ_DURCHSAGE_KIND = "Durchsagen machen die Erwachsenen."
 SATZ_DURCHSAGE_TESTMODUS = "Testmodus: Die Durchsage wurde nicht gemacht."
 SATZ_KEINE_BOX = "Kein Lautsprecher erreichbar, der Durchsagen kann."
+SATZ_EINSTELLUNG_GAST = "Die Einstellungen der Musik ändern die Hausbewohner."
 SATZ_KAMERA_TESTMODUS = "Im Testmodus zeigt der Hub keine Kamerabilder."
 
 
@@ -175,6 +176,22 @@ def urteil_ziel(user: User, entities: Iterable[Any], ziel: str) -> Urteil:
     return urteil
 
 
+def urteil_haus_einstellung(user: User) -> Urteil:
+    """Darf diese Person etwas ändern, das für das ganze Haus gilt?
+    (rein, testbar)
+
+    Gilt für die Einstellungen der Musik (Nachtruhe, Lautstärkeplan) und für
+    die Favoriten: Sie gehören keinem Gerät, also hilft die Frage «sieht
+    diese Person das Gerät?» nicht. Ein Gast ändert nichts am Haus, das ihn
+    beherbergt (403); das Probierkonto wird angenommen und ändert nichts
+    (Testmodus), wie überall sonst."""
+    if user.role == Role.GUEST:
+        return Urteil(VERBOTEN, SATZ_EINSTELLUNG_GAST)
+    if user.sandbox:
+        return Urteil(TESTMODUS)
+    return Urteil(FREI)
+
+
 def kamerabild_erlaubt(user: User) -> bool:
     """Sieht diese Person überhaupt Kamerabilder? (rein, testbar)
 
@@ -184,6 +201,26 @@ def kamerabild_erlaubt(user: User) -> bool:
     sehen, wer vor der Haustüre steht. Welche Kamera jemand sehen darf,
     entscheidet weiter `sieht` (Raumschranke, Gast-Freigabe)."""
     return not user.sandbox
+
+
+def bild_sichtbar(user: User, meta: dict[str, Any]) -> bool:
+    """Darf diese Person das archivierte Bild oder den Clip mit diesen
+    Metadaten sehen? (rein, testbar)
+
+    Dieselbe Prüfung wie am Live-Bild - aus den Metadaten statt der
+    Registry, denn ein Archivstück überlebt seine Kamera (`room` und
+    `integration` reisen deshalb mit, siehe `cliparchiv.eintrag`).
+    Probierkonto: nie. Raumschranke und Gast-Freigaben: wie für die
+    Kamera selbst. Ein Standbild im Archiv ist dasselbe Bild wie das
+    Livebild - wer die Kamera nicht sehen darf, bekommt auch ihr
+    Archiv nicht, ob als Clip, als Standbild im Ereignisblatt oder
+    als Bild eines Ablaufs."""
+    return kamerabild_erlaubt(user) and user.may_see(
+        str(meta.get("camera") or ""),
+        "camera",
+        str(meta.get("integration") or ""),
+        meta.get("room"),
+    )
 
 
 def urteil_kamerabild(user: User, entity: Any, entity_id: str = "") -> Urteil:
@@ -245,20 +282,24 @@ def urteil_durchsage(
         return Durchsageurteil(VERBOTEN, SATZ_DURCHSAGE_GAST)
     if user.role == Role.KID and not kinder_erlaubt:
         return Durchsageurteil(VERBOTEN, SATZ_DURCHSAGE_KIND)
-    if user.sandbox:
-        return Durchsageurteil(TESTMODUS, SATZ_DURCHSAGE_TESTMODUS)
     if user.role == Role.KID and not kid_rooms(user.role, user.rooms, user.simple_rooms):
         # Erlaubt, aber ohne eigene Zimmer: «nur in die eigenen Räume»
         # heisst dann nirgends - nicht «überall», wie es bei einem Kind ohne
         # Schranke sonst gälte.
         return Durchsageurteil(KEINE_ZIELE, SATZ_KEINE_BOX)
 
+    # Erst die Boxen, dann der Testmodus: Das Probierkonto soll an eine
+    # fremde oder unbekannte Box dieselbe Antwort bekommen wie die Befehlsroute
+    # (404) - sonst lernt es ein Verhalten, das für ein echtes Konto nicht
+    # gilt, und das Zugriffsprotokoll bekäme Zeilen für Boxen, die es nie
+    # genannt hat.
     alle = list(entities)
     genannt = [kennung for kennung in (gewuenscht or []) if kennung]
     unbeschraenkt = hat_ganzes_haus(user)
+    ziele: list[str] | None
     if genannt:
         bekannt = {entity.id: entity for entity in alle}
-        ziele: list[str] = []
+        ziele = []
         for kennung in genannt:
             entity = bekannt.get(kennung)
             if entity is None:
@@ -271,14 +312,16 @@ def urteil_durchsage(
             if not sieht(user, entity):
                 return Durchsageurteil(UNSICHTBAR, unbekannt_satz(kennung))
             ziele.append(kennung)
-        return Durchsageurteil(FREI, ziele=ziele)
-    if unbeschraenkt:
-        return Durchsageurteil(FREI, ziele=None)
-    sichtbar = [
-        entity.id
-        for entity in alle
-        if "play_url" in getattr(entity, "commands", ()) and sieht(user, entity)
-    ]
-    if not sichtbar:
-        return Durchsageurteil(KEINE_ZIELE, SATZ_KEINE_BOX)
-    return Durchsageurteil(FREI, ziele=sichtbar)
+    elif unbeschraenkt:
+        ziele = None
+    else:
+        ziele = [
+            entity.id
+            for entity in alle
+            if "play_url" in getattr(entity, "commands", ()) and sieht(user, entity)
+        ]
+        if not ziele:
+            return Durchsageurteil(KEINE_ZIELE, SATZ_KEINE_BOX)
+    if user.sandbox:
+        return Durchsageurteil(TESTMODUS, SATZ_DURCHSAGE_TESTMODUS, ziele)
+    return Durchsageurteil(FREI, ziele=ziele)

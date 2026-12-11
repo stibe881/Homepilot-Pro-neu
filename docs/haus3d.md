@@ -213,38 +213,90 @@ benutzt sie auch, ein Test hält die Gleichheit fest):
   Gruppenmitglieder (`/members`) sieht nur, wer die Box sieht. Radio und
   Spotify haben keinen Raum: Wer eine Raumschranke hat, startet damit
   keinen Sender und keine Playlist.
-- **Durchsagen** (getippt, gesprochen, aufs Band): **kein Gast, kein Kind**
-  (403, «Durchsagen machen die Hausbewohner.»); wer eine Raumschranke hat,
-  erreicht nur die sichtbaren Boxen - eine fremde Box ist ein 404, «alle
-  Boxen» heisst dann «alle sichtbaren» und nie eine leere Liste (die die
-  Sprachausgabe als «alle» läse). Das **Probierkonto** macht keinen Ton und
-  ruft keine Box an: «Testmodus: Die Durchsage wurde nicht gemacht.»
-  (`sandbox: true`, `sent: []`). Ins Zugriffsprotokoll kommt, wer welche
-  Box angesprochen hat - **nie der Text**. Brand und Alarm rufen die
+- **Die Einstellungen der Musik fürs ganze Haus** (Nachtruhe, Lautstärkeplan,
+  Favoriten anlegen und löschen, Wecker löschen): Sie gehören keiner Box,
+  also gilt eine eigene Frage (`zugriff.urteil_haus_einstellung`). **Ein
+  Gast ändert nichts daran** (403, «Die Einstellungen der Musik ändern die
+  Hausbewohner.»); das **Probierkonto** wird angenommen und ändert nichts
+  (`sandbox: true`, ein falscher Favorit scheitert trotzdem mit 400). Kinder
+  dürfen wie bisher. Listen und Löschen folgen der Sichtbarkeit: Favoriten,
+  Wecker und der Verlauf nennen nur Boxen, die diese Person sieht; ein
+  Wecker einer unsichtbaren Box lässt sich weder löschen noch per `id`
+  überschreiben (404).
+- **Durchsagen** (getippt, gesprochen, aufs Band, **Küchen-Timer, Jarvis**):
+  **kein Gast, kein Kind** (403, «Durchsagen machen die Hausbewohner.»);
+  wer eine Raumschranke hat, erreicht nur die sichtbaren Boxen - eine
+  fremde Box ist ein 404, «alle Boxen» heisst dann «alle sichtbaren» und
+  nie eine leere Liste (die die Sprachausgabe als «alle» läse). Das
+  **Probierkonto** macht keinen Ton und ruft keine Box an: «Testmodus: Die
+  Durchsage wurde nicht gemacht.» (`sandbox: true`, `sent: []`); die Boxen
+  werden **vor** dem Testmodus geprüft, eine fremde Box ist für das
+  Probierkonto dasselbe 404 wie für ein echtes Konto mit derselben
+  Schranke. Ins Zugriffsprotokoll kommt, wer welche Box angesprochen hat -
+  **nie der Text**, und nur nach dem Erfolg (oder im Testmodus), nur die
+  genannten Boxen. Der **Küchen-Timer** hat einen frei wählbaren Text, der
+  beim Ablauf auf den Boxen klingt: Er spricht nur, wenn der Starter
+  durchsagen darf (`sprechen` im Eintrag; auf den Boxen, die er erreicht),
+  sonst bleibt es bei der Push an alle; das Probierkonto startet gar keinen
+  Timer (angenommen, nicht gestellt). Timer aus der Zeit vor der Regel
+  laufen weiter wie bisher. **Jarvis** fragt für sein Werkzeug «durchsage»
+  und für die Box, auf der die Antwort klingen soll (`lautsprecher`),
+  dieselbe Stelle: Kind und Gast bekommen die Antwort in der App
+  (`sprechfehler`), nicht aus der Box. Brand und Alarm rufen die
   Sprachausgabe weiter selbst und laufen an alledem vorbei: Eine
   Rauchmeldung hängt an keiner Rolle. Der Schalter «Kinder dürfen
   Durchsagen machen» (Entscheid: Standard aus, dann nur eigene Zimmer) steht
   in der Funktion bereit (`kinder_erlaubt`), wird aber erst mit dem
-  Durchsagen-Blatt angeboten; bis dahin gilt: Kinder nicht.
+  Durchsagen-Blatt angeboten; bis dahin gilt: Kinder nicht. Wer ihn
+  einführt, muss ihn an **drei** Stellen mitnehmen: `durchsage_urteil` in
+  `routes/haus.py`, den Timer-Start dort und die zwei Aufrufe in
+  `routes/jarvis.py`.
 - **Die Adresse der Boxen** (`hub_base`) stammte aus dem Host-Kopf jeder
   Anfrage - den schreibt der Absender. Jetzt merkt sich der Hub eine
   Adresse nur noch **vom Besitzer** (kein Probierkonto) und nur, wenn sie
-  eine **Heimnetz-Adresse** ist (private, lokale und VPN-Adressen,
-  `.local`, Namen ohne Domäne) oder die in `push.public_url`
-  eingestellte (`say.adresse_lernbar`). Auch die Adresse *einer*
-  Durchsage kommt nur aus der Anfrage, wenn sie so taugt, sonst aus der
-  gemerkten. Eine schon eingeschleuste Adresse in der Datendatei gilt beim
-  Lesen nicht mehr (Warnzeile im Log); sobald der Besitzer die App im
-  Heimnetz öffnet, steht wieder eine echte da. **Wer den Hub nur über eine
-  öffentliche Adresse bedient, setzt `push.public_url`** - sonst kennt er
-  seine Adresse nicht und die Durchsage meldet es.
-- **Kamerabilder** (Standbild, Aufnahme, Livebild samt Häppchen, Clip-Archiv):
-  **das Probierkonto sieht keine** (404, «Im Testmodus zeigt der Hub keine
-  Kamerabilder.»), auf allen Wegen, über eine Funktion. Wer eine Kamera
-  sehen darf, entscheidet weiter die Sichtbarkeit.
+  eine **Heimnetz-Adresse** ist (private und VPN-Adressen, `.local` und
+  Verwandte, die festen Einzelnamen `homepilot`, `homepilot-hub`, `hub`,
+  `raspberrypi` und der Rechnername des Hubs) oder die in `push.public_url`
+  eingestellte (`say.adresse_lernbar`). **Nicht** gelernt werden beliebige
+  Einzelwörter (Wurzelnamen wie `ai` lösen im Netz auf; `134744072` und
+  `0x08080808` liest ein Browser als 8.8.8.8), `localhost` und andere
+  Schleifenadressen (keine Box erreicht den Hub dort, und sie überschrieben
+  eine gute Adresse, sobald der Besitzer die App über `localhost` öffnet)
+  und Link-Local (169.254.x.x, fe80::). Auch die Adresse *einer* Durchsage
+  kommt nur aus der Anfrage, wenn sie so taugt, sonst aus der gemerkten.
+  Eine schon eingeschleuste oder nicht mehr taugliche Adresse in der
+  Datendatei gilt beim Lesen nicht (Warnzeile im Log, **einmal je
+  Adresse**); nur eine gemerkte Schleifenadresse bleibt lesbar, damit
+  Aufbauten, in denen die Boxen auf demselben Rechner laufen, weiter
+  rechnen. **Gelernt wird** beim Öffnen der App (`/api/me`), bei einer
+  Durchsage, einer Aufnahme fürs Band, einem Timer und im Beamer-Reiter -
+  immer nur vom Besitzer. Wer den Hub nur über einen **öffentlichen Namen**
+  (DynDNS, MagicDNS) bedient oder unter einem Einzelnamen erreicht, der nicht
+  in der Liste steht, **setzt `push.public_url`**: Sonst bleibt der Hub ohne
+  Adresse, und Alarm-Countdown, Klingelton, Heimgruss und Timer-Durchsage
+  melden «Adresse unbekannt». Nach dem Einspielen dieser Änderung im Haus
+  einmal prüfen, ob die gemerkte Adresse noch gilt (Log: «Gemerkte
+  Hub-Adresse … gilt nicht»); die App im Heimnetz zu öffnen genügt.
+- **Kamerabilder** (Standbild, Aufnahme, Livebild samt Häppchen, Clip-Archiv,
+  **archivierte Standbilder** des Alarms und der Abläufe): **das Probierkonto
+  sieht keine** (404, «Im Testmodus zeigt der Hub keine Kamerabilder.» an den
+  Livebild-Wegen), auf allen Wegen, über eine Funktion
+  (`zugriff.bild_sichtbar`: Probierkonto-Sperre plus die Sichtbarkeit der
+  Kamera aus den Metadaten des Archivstücks, denn es überlebt seine Kamera).
+  Das Ereignisblatt des Alarms listet Bilder und Clips nur, soweit die
+  Kamera sichtbar ist; `/api/alarm/bild/…` und `/api/automations/bild/…`
+  geben ein Bild nur heraus, wenn es das auch am Livebild gäbe - sonst 404,
+  nicht vom «gibt es nicht» zu unterscheiden. Ein Bild ohne Metadaten gibt
+  der Hub nicht heraus.
   Noch **nicht** geändert: Ein Kind ohne Raumliste sieht auf den alten
   Wegen weiter alle Kameras - der Entscheid «Kind ohne Raumliste sieht
   keine» gehört zum Kamerablick und verändert die Kacheln der Kinder.
+- **Die App** zeigt bei einem 404 mit Satz des Hubs («Diese Box kennt der Hub
+  nicht», «Dieses Bild gibt es nicht mehr») diesen Satz; nur FastAPIs eigenes
+  «Not Found» (eine Route, die es nicht gibt) bleibt bei «Ist er auf dem
+  neusten Stand?» (`fehlerMeldung` in `app/src/api/client.ts`). Eine
+  gespeicherte Boxenauswahl der App wird nicht an die sichtbaren Boxen
+  gebunden - sie zeigt nun wenigstens den richtigen Grund.
 
 ## Was gesperrt bleibt
 
@@ -282,8 +334,17 @@ gilt: Keine Datei, die HomePilot selbst neben `neonplan/` schreibt, weist
 der Seite eine Adresse zu (`location = …`, `location.href = …`,
 `location.assign/replace(…)`); die einzigen zwei Ausnahmen sind die
 Rückwege in die App in `zurueck()` von `bruecke.js`, beide auf feste
-Ziele. Ein Wächter prüft das für jede Datei im Ordner
-(`hub/tests/test_haus3d_waechter.py`); für NeonPlan selbst halten nur die
+Ziele. Ein Wächter prüft das für jede eigene Datei unter `haus3d/` (rekursiv,
+ohne `neonplan/`; `hub/tests/test_haus3d_waechter.py`). Er liest den Text
+ohne Kommentare als Ganzes (mehrzeilige Zuweisungen und Code hinter einem
+`/* … */` fallen auf) und meldet auch jedes Weiterreichen von `location`
+(Alias, `Object.assign(location, …)`, Zerlegung, `location.assign` als Wert);
+gelesen werden dürfen `href`, `pathname`, `search`, `hash`, `host`, `hostname`,
+`origin`, `protocol`, `port` und `reload()`. **Ehrlich:** Das ist ein
+lexikalischer Schutz vor Versehen, kein Beweis gegen Absicht - Regex-Literale,
+dynamisch gebaute Namen (`window['loc'+'ation']`) und andere Wege der
+Navigation (`window.open`, ein Formular, ein Anker mit `click()`) erkennt er
+nicht; für NeonPlan selbst halten nur die
 Prüfsummen und das Auffrischen von Hand die Linie - dort läuft fremder
 Code, und ein künftiger Stand könnte navigieren. Die Anfangsadresse der
 Seite fängt die Brücke ab (Verweise, `window.open`), Zuweisungen an

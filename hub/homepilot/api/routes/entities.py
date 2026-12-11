@@ -760,12 +760,7 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         """Dieselbe Prüfung wie am Live-Bild - aus den Metadaten statt der
         Registry, denn ein Clip überlebt seine Kamera. Das Probierkonto
         sieht auch hier keine Kamerabilder (core/zugriff.py)."""
-        return zugriff.kamerabild_erlaubt(user) and user.may_see(
-            str(meta.get("camera") or ""),
-            "camera",
-            str(meta.get("integration") or ""),
-            meta.get("room"),
-        )
+        return zugriff.bild_sichtbar(user, meta)
 
     def clip_meta_oder_404(user, kennung: str) -> dict[str, Any]:
         meta = cliparchiv.metadaten(clip_ordner(), kennung)

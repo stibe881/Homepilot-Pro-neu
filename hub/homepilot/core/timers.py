@@ -22,6 +22,7 @@ import asyncio
 import logging
 import secrets
 import time
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 from .errors import HomePilotError
@@ -43,6 +44,39 @@ STORE_KEY = "kitchen_timers"
 MAX_VERSPAETUNG = 3600.0
 
 
+def neuer_eintrag(
+    minutes: float,
+    text: str,
+    by: str,
+    jetzt: float,
+    sprechen: bool = True,
+    ziele: Sequence[str] | None = None,
+    kennung: str | None = None,
+) -> dict[str, Any]:
+    """Der Eintrag eines neuen Timers - ohne ihn zu starten (rein, testbar).
+
+    ``sprechen`` und ``ziele`` halten fest, ob der Timer beim Ablauf seinen
+    Text durchsagen darf und auf welchen Boxen. Das entscheidet, wer ihn
+    gestellt hat (`core/zugriff.py`, `urteil_durchsage`): Wer nicht
+    durchsagen darf, soll es auch nicht über den Eierwecker tun - der Text
+    ist frei wählbar und klänge sonst auf allen Boxen des Hauses."""
+    cleaned = (text or "").strip()[:MAX_TEXT]
+    if not (0 < minutes <= MAX_MINUTES):
+        raise HomePilotError(
+            f"Zwischen einer Minute und {MAX_MINUTES} Minuten - ein "
+            "Küchen-Timer ist kein Kalender."
+        )
+    return {
+        "id": kennung or secrets.token_urlsafe(8),
+        "text": cleaned or "Der Timer ist um.",
+        "ends_at": jetzt + minutes * 60,
+        "minutes": round(minutes),
+        "by": by,
+        "sprechen": bool(sprechen),
+        "ziele": list(ziele) if ziele is not None else None,
+    }
+
+
 class KitchenTimers:
     def __init__(self, hub: Hub) -> None:
         self.hub = hub
@@ -57,20 +91,15 @@ class KitchenTimers:
         ]
         return sorted(entries, key=lambda entry: entry["ends_at"])
 
-    def start(self, minutes: float, text: str, by: str) -> dict[str, Any]:
-        cleaned = (text or "").strip()[:MAX_TEXT]
-        if not (0 < minutes <= MAX_MINUTES):
-            raise HomePilotError(
-                f"Zwischen einer Minute und {MAX_MINUTES} Minuten - ein "
-                "Küchen-Timer ist kein Kalender."
-            )
-        entry: dict[str, Any] = {
-            "id": secrets.token_urlsafe(8),
-            "text": cleaned or "Der Timer ist um.",
-            "ends_at": time.time() + minutes * 60,
-            "minutes": round(minutes),
-            "by": by,
-        }
+    def start(
+        self,
+        minutes: float,
+        text: str,
+        by: str,
+        sprechen: bool = True,
+        ziele: Sequence[str] | None = None,
+    ) -> dict[str, Any]:
+        entry = neuer_eintrag(minutes, text, by, time.time(), sprechen, ziele)
         entry["task"] = asyncio.create_task(self._run(entry))
         self._timers[entry["id"]] = entry
         self._merken()
@@ -142,6 +171,10 @@ class KitchenTimers:
                 "ends_at": ends_at,
                 "minutes": int(roh.get("minutes") or 0),
                 "by": str(roh.get("by") or ""),
+                # Ein Timer aus der Zeit vor dieser Regel hat kein Feld: Er
+                # läuft wie bisher weiter (ein Eierwecker von gestern abend).
+                "sprechen": bool(roh.get("sprechen", True)),
+                "ziele": roh.get("ziele") if isinstance(roh.get("ziele"), list) else None,
             }
             if ends_at <= jetzt:
                 entry["text"] = f"{entry['text']} (verspätet - der Hub war kurz weg)"
@@ -176,7 +209,8 @@ class KitchenTimers:
         """Push an alle, Durchsage wo möglich - jeder Weg für sich.
 
         Ein Timer, der wegen fehlender Boxen auch die Push verschluckt,
-        wäre ein kaputter Wecker.
+        wäre ein kaputter Wecker. Die Durchsage gibt es nur, wenn der
+        Starter durchsagen darf (`sprechen`); sonst bleibt es bei der Push.
         """
         try:
             tokens = self.hub.push.recipients(self.hub.users.users, "all", "timer")
@@ -189,10 +223,12 @@ class KitchenTimers:
             )
         except Exception:
             log.exception("Timer-Push nicht zustellbar")
+        if not entry.get("sprechen", True):
+            return
         try:
             from . import say
 
-            await say.speak(self.hub, entry["text"])
+            await say.speak(self.hub, entry["text"], speakers=entry.get("ziele") or None)
         except Exception as err:
             # Keine Boxen, kein Internet, keine bekannte Adresse - alles
             # kein Grund zur Aufregung, die Push kam ja.

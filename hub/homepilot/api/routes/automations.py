@@ -18,7 +18,7 @@ from fastapi import (
     Response,
 )
 
-from ...core import ablaufpruefung, bildarchiv
+from ...core import ablaufpruefung, bildarchiv, zugriff
 from ...core import automation as automation_module
 from ...core import babysitter as babysitter_module
 from ...core import editversions as editversions_module
@@ -862,11 +862,17 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         """Das Standbild zu einem Lauf mit Kamera-Auslöser (Punkt 510).
 
         Dasselbe Archiv wie beim Alarm (core/bildarchiv.py), aber unter
-        dem Recht, den Verlauf zu sehen: Wer die Läufe lesen darf, darf
-        auch sehen, was die Kamera dabei gesehen hat.
+        dem Recht, den Verlauf zu sehen. Das reicht allein nicht: Den
+        Verlauf lesen darf auch ein Konto, das die Kamera selbst nicht
+        sehen darf (Probierkonto, Raumschranke) - das Bild folgt der
+        Kamera (`zugriff.bild_sichtbar`), nicht dem Verlauf.
         """
-        require(request, Capability.VIEW_AUTOMATIONS)
-        daten = bildarchiv.lesen(bildarchiv.ordner(hub.config.data_file), kennung)
+        user = require(request, Capability.VIEW_AUTOMATIONS)
+        folder = bildarchiv.ordner(hub.config.data_file)
+        meta = bildarchiv.metadaten(folder, kennung)
+        if meta is None or not zugriff.bild_sichtbar(user, meta):
+            raise HTTPException(status_code=404, detail="Dieses Bild gibt es nicht mehr")
+        daten = bildarchiv.lesen(folder, kennung)
         if daten is None:
             raise HTTPException(status_code=404, detail="Dieses Bild gibt es nicht mehr")
         return Response(

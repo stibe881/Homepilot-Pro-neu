@@ -43,6 +43,7 @@ from fastapi import (
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
+from ..core import say
 from ..core import throttle as throttle_module
 from ..core.hub import Hub
 from ..core.source import as_source, user_source
@@ -425,7 +426,14 @@ def create_app(hub: Hub) -> FastAPI:
     @app.get("/api/me")
     async def me(request: Request) -> dict[str, Any]:
         """Wer bin ich und was darf ich – die App richtet ihre Ansicht danach."""
-        return user_payload(current_user(request))
+        user = current_user(request)
+        # Hier lernt der Hub seine Adresse, wenn der Besitzer die App im
+        # Heimnetz öffnet: Klingelton, Heimgruss und der Countdown der
+        # Alarmanlage sprechen später ohne Anfrage und brauchen sie. Nur der
+        # Besitzer, nur eine taugliche Adresse (`say.adresse_lernen`) - jede
+        # andere Rolle und jeder fremde Host-Kopf lernt hier nichts.
+        say.adresse_lernen(hub, user, str(request.base_url))
+        return user_payload(user)
 
     @app.get("/api/system/status")
     async def system_status(request: Request) -> dict[str, Any]:

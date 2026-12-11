@@ -89,7 +89,8 @@ const EIGENER_SATZ = [401, 403, 404, 405];
  *
  * Bei 401/403/404/405 bleibt es beim eigenen Satz: Dort nennt der Hub
  * bloss «Not authenticated» oder «Not Found», und der eigene Satz sagt,
- * was als Nächstes zu tun ist. Und `detail` wird nur genommen, wenn es
+ * was als Nächstes zu tun ist. Ausnahme 404: Trägt es einen Satz der
+ * Anwendung (nicht FastAPIs «Not Found»), gilt dieser. Und `detail` wird nur genommen, wenn es
  * ein Text ist - FastAPI legt bei einer Formatprüfung eine ganze Liste
  * von Objekten hinein, und die will niemand lesen.
  *
@@ -104,11 +105,25 @@ async function fehlerMeldung(
   pfad: string
 ): Promise<{ text: string; giltAb: string | null }> {
   const eigener = EIGENER_SATZ.includes(antwort.status);
-  if (antwort.status < 500 && (!eigener || antwort.status === 403)) {
+  if (antwort.status < 500 && (!eigener || antwort.status === 403 || antwort.status === 404)) {
     try {
       const roh = await antwort.text();
       const detail = roh ? (JSON.parse(roh) as { detail?: unknown }).detail : null;
       if (!eigener && typeof detail === 'string' && detail.trim()) {
+        return { text: detail.trim(), giltAb: null };
+      }
+      // Ein 404 mit eigenem Satz des Hubs («Diese Box kennt der Hub nicht»,
+      // «Dieses Bild gibt es nicht mehr») ist eine Antwort der Anwendung, kein
+      // fehlender Weg: Der Hub sagt dann genau, was fehlt - etwa einer
+      // Raumschranke, die eine Box nicht zeigt. Nur FastAPIs eigenes
+      // «Not Found» für eine Route, die es nicht gibt, bleibt beim Satz
+      // «Ist er auf dem neusten Stand?».
+      if (
+        antwort.status === 404 &&
+        typeof detail === 'string' &&
+        detail.trim() &&
+        detail.trim() !== 'Not Found'
+      ) {
         return { text: detail.trim(), giltAb: null };
       }
       if (antwort.status === 403 && detail && typeof detail === 'object') {

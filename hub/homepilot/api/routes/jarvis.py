@@ -20,7 +20,7 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel
 
-from ...core import jarvis, say
+from ...core import jarvis, say, zugriff
 from ...core.errors import HomePilotError
 from ...core.source import user_source
 from ...core.users import Capability
@@ -127,12 +127,20 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
                 return await termine(user, str(eingabe.get("tag") or "heute"))
             if name == "durchsage":
                 boxen = [str(b) for b in (eingabe.get("lautsprecher") or [])]
-                if user.sandbox:
-                    return "Testmodus: Die Durchsage wurde nicht gemacht."
+                # Dieselbe Frage wie an der Durchsage-Route (Punkt 783): Wer
+                # nicht durchsagen darf, lässt es auch nicht durch das
+                # Sprachmodell tun; wer eine Raumschranke hat, erreicht nur
+                # die Boxen, die er sieht. Die Boxen wählt das Modell - es ist
+                # keine Person, der man eine fremde Kennung glauben müsste.
+                urteil = zugriff.urteil_durchsage(user, hub.registry.all(), boxen)
+                if urteil.art == zugriff.TESTMODUS:
+                    return urteil.satz
+                if not urteil.frei:
+                    raise HomePilotError(urteil.satz)
                 await say.speak(
                     hub,
                     str(eingabe.get("text") or ""),
-                    speakers=boxen or None,
+                    speakers=urteil.ziele,
                     source=user_source(user.name),
                 )
                 return "Durchsage gemacht."
@@ -164,12 +172,22 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         except HomePilotError as err:
             raise HTTPException(400, str(err)) from err
         ergebnis["gesprochen"] = False
-        if body.lautsprecher and not user.sandbox:
+        # Die Box, auf der die Antwort klingen soll, kommt vom Absender: Sie
+        # geht durch dieselbe Prüfung wie eine Durchsage - ein Kind oder
+        # Gast bekommt die Antwort in der App, aber nicht aus der Box.
+        sprechen = (
+            zugriff.urteil_durchsage(user, hub.registry.all(), [body.lautsprecher])
+            if body.lautsprecher
+            else None
+        )
+        if sprechen is not None and not sprechen.frei and sprechen.art != zugriff.TESTMODUS:
+            ergebnis["sprechfehler"] = sprechen.satz
+        elif sprechen is not None and sprechen.frei:
             try:
                 await say.speak(
                     hub,
                     ergebnis["antwort"],
-                    speakers=[body.lautsprecher],
+                    speakers=sprechen.ziele,
                     source=user_source(user.name),
                     limit=jarvis.ANTWORT_HOECHST,
                 )
