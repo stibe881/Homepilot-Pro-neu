@@ -46,6 +46,8 @@ KAFFEE = "demo.switch_coffee"
 KAFFEE_SCHALTER = "switch.demo_switch_coffee"
 KAFFEE_LICHT = "light.demo_switch_coffee"
 STUBE = "light.demo_light_livingroom"
+#: Die Eckpunkte eines Zimmers, wie der Editor sie ablegt: eine Liste von Zahlenpaaren.
+ZIMMER = [[0, 0], [4, 0], [4, 3], [0, 3]]
 
 
 def haus(*geraete, raeume=1, bereich=None, hintergrund=None, bilder=()):
@@ -53,9 +55,14 @@ def haus(*geraete, raeume=1, bereich=None, hintergrund=None, bilder=()):
     stockwerk = {
         "id": "eg",
         "name": "Erdgeschoss",
-        "rooms": [{"id": f"r{n}", "area_id": bereich} for n in range(raeume)],
+        # Mit Eckpunkten und Namen, Möbel mit Art: Ohne sie lädt die Oberfläche den Plan
+        # nicht, und der Hub nimmt ihn deshalb nicht mehr an (``haus3dplan._gestalt``).
+        "rooms": [
+            {"id": f"r{n}", "name": f"Raum {n + 1}", "area_id": bereich, "points": ZIMMER}
+            for n in range(raeume)
+        ],
         "placements": [{"id": f"g{n}", "entity_id": k} for n, k in enumerate(geraete)],
-        "furniture": [{"id": "rahmen", "pictures": [{"image": b} for b in bilder]}],
+        "furniture": [{"id": "rahmen", "type": "frame", "pictures": [{"image": b} for b in bilder]}],
         "openings": [],
     }
     if hintergrund:
@@ -1116,6 +1123,158 @@ async def test_eine_abgelehnte_sicherung_hinterlaesst_keinen_wiederherstellungsp
     assert await punkte(zuhause) == []
     assert (await ruf(zuhause, "building/get"))["revision"] == 1
     assert abbild(ordner) == vorher
+
+
+# ── Einspielen «nur wenn leer» (der Knopf der Brücke, Runde 3) ──
+#
+# Der Fall: Zwischen der letzten Frage der Brücke nach dem Plan und dem
+# Einspielen vergeht die Zeit einer Anfrage - ein anderes Gerät kann darin
+# zeichnen, und das Einspielen ersetzte seinen Plan. Verloren war nichts (der
+# Hub legt vorher einen Wiederherstellungspunkt an), aber schliessen kann dieses
+# Fenster nur der Hub unter seiner Sperre. Das Feld ist ein Zusatz der Brücke;
+# die mitgelieferte Oberfläche sendet es nie.
+
+
+async def test_nur_wenn_leer_lehnt_einen_belegten_plan_ab_und_aendert_nichts(zuhause, ordner):
+    await speichern(zuhause, haus(raeume=1))
+    vorher = abbild(ordner)
+    gehoert = mithoeren(zuhause)
+    fehler = await absage(
+        zuhause, "backup/import", building=haus(raeume=3), packs=[], nur_wenn_leer=True
+    )
+    assert fehler.code == "belegt"
+    assert fehler.message == p.SATZ_BELEGT
+    # Nichts geändert: derselbe Plan, dieselbe Revision, kein Punkt, keine Meldung, nichts auf der Platte.
+    assert await ruf(zuhause, "building/get") == {
+        "building": haus(raeume=1), "revision": 1, "plan": "main",
+    }
+    assert await punkte(zuhause) == []
+    assert gehoert == []
+    assert abbild(ordner) == vorher
+
+
+async def test_nur_wenn_leer_nimmt_den_ersten_an_und_lehnt_den_zweiten_ab(zuhause):
+    """Zwei Geräte spielen nacheinander ein: Der erste Plan bleibt."""
+    erster = await ruf(zuhause, "backup/import", building=haus(raeume=2), nur_wenn_leer=True)
+    assert erster["revision"] == 1
+    # Der Stand davor (das leere Haus) ist der einzige Punkt, den es gibt.
+    vorher = await punkte(zuhause)
+    assert [(q["revision"], q["rooms"]) for q in vorher] == [(0, 0)]
+    fehler = await absage(zuhause, "backup/import", building=haus(raeume=5), nur_wenn_leer=True)
+    assert fehler.code == "belegt"
+    assert (await ruf(zuhause, "building/get"))["building"] == haus(raeume=2)
+    assert (await ruf(zuhause, "building/get"))["revision"] == 1
+    # Die Absage legt keinen Punkt an: Es wurde ja nichts ersetzt.
+    assert await punkte(zuhause) == vorher
+
+
+async def test_zwei_gleichzeitige_einspielungen_nur_wenn_leer_gewinnt_genau_eine(zuhause):
+    """Genau gleichzeitig: Die Sperre des Dienstes entscheidet, nicht die Reihenfolge der Anfragen."""
+    erste, zweite = await asyncio.gather(
+        ruf(zuhause, "backup/import", building=haus(raeume=2), nur_wenn_leer=True),
+        ruf(zuhause, "backup/import", building=haus(raeume=7), nur_wenn_leer=True),
+        return_exceptions=True,
+    )
+    angenommen = [r for r in (erste, zweite) if isinstance(r, dict)]
+    abgelehnt = [r for r in (erste, zweite) if isinstance(r, PlanFehler)]
+    assert len(angenommen) == 1 and len(abgelehnt) == 1
+    assert abgelehnt[0].code == "belegt"
+    stand = await ruf(zuhause, "building/get")
+    assert stand["revision"] == 1
+    assert stand["building"] == angenommen[0]["building"]
+
+
+async def test_eine_etage_ohne_raeume_zaehlt_fuer_nur_wenn_leer_als_leer(zuhause):
+    """Dieselbe Regel wie die der Oberfläche («Noch kein Grundriss vorhanden»):
+    keine Etage mit einem Raum. Wer nur «Etage hinzufügen» getippt hat, hat
+    nichts gezeichnet - der Stand davor bekommt trotzdem seinen Punkt."""
+    await speichern(zuhause, haus(raeume=0))
+    antwort = await ruf(zuhause, "backup/import", building=haus(raeume=2), nur_wenn_leer=True)
+    assert antwort["revision"] == 2
+    assert [q["revision"] for q in await punkte(zuhause)] == [1]
+
+
+@pytest.mark.parametrize("wert", [False, None])
+async def test_ohne_nur_wenn_leer_ersetzt_das_einspielen_auch_einen_vollen_plan(zuhause, wert):
+    """So, wie es die mitgelieferte Oberfläche braucht: Ihr «Komplett-Backup
+    wiederherstellen» ersetzt das Haus immer."""
+    await speichern(zuhause, haus(raeume=1))
+    felder = {} if wert is None else {"nur_wenn_leer": wert}
+    antwort = await ruf(zuhause, "backup/import", building=haus(raeume=4), **felder)
+    assert antwort["revision"] == 2
+    assert (await ruf(zuhause, "building/get"))["building"] == haus(raeume=4)
+    assert [q["revision"] for q in await punkte(zuhause)] == [1]
+
+
+@pytest.mark.parametrize("wert", ["ja", 1, 0, [], {}])
+async def test_nur_wenn_leer_muss_wahr_oder_falsch_sein(zuhause, wert):
+    await speichern(zuhause, haus(raeume=1))
+    fehler = await absage(zuhause, "backup/import", building=haus(raeume=2), nur_wenn_leer=wert)
+    assert fehler.code == "invalid_format"
+    assert (await ruf(zuhause, "building/get"))["building"] == haus(raeume=1)
+
+
+async def test_ein_beschaedigter_plan_wird_vor_dem_einspielen_abgewiesen_und_hinterlaesst_nichts(
+    zuhause, ordner
+):
+    """Der Fall: Ein Raum ohne ``points`` bestand die Prüfung - das Haus warf
+    danach «… is not a function», und der Editor lud den Plan nicht mehr."""
+    await speichern(zuhause, haus(raeume=1))
+    vorher = abbild(ordner)
+    kaputt = haus(raeume=2)
+    del kaputt["floors"][0]["rooms"][0]["points"]
+    for befehl, felder in (
+        ("backup/import", {"packs": []}),
+        ("backup/import", {"packs": [], "nur_wenn_leer": True}),
+        ("building/save", {}),
+        ("building/save", {"base_revision": 1}),
+    ):
+        fehler = await absage(zuhause, befehl, building=kaputt, **felder)
+        assert fehler.code == "invalid_format"
+        assert "Raum 1" in fehler.message
+    assert await punkte(zuhause) == []
+    assert abbild(ordner) == vorher
+
+
+async def test_ein_beschaedigter_plan_auf_der_platte_wird_nach_dem_update_nicht_unbrauchbar(
+    tmp_path, ordner
+):
+    """Streng ist nur, was neu hereinkommt: Ein Plan, der schon da liegt, wird
+    weiter geladen (sonst führte der Hub das Haus leer), und ein
+    Wiederherstellungspunkt mit so einem Plan lässt sich weiter zurückholen."""
+    async with laufend(tmp_path) as hub:
+        await speichern(hub, haus(raeume=1))
+    alt = lesen(ordner / "plan-main.json")
+    del alt["building"]["floors"][0]["rooms"][0]["points"]
+    (ordner / "plan-main.json").write_text(json.dumps(alt), "utf-8")
+    async with laufend(tmp_path) as hub:
+        stand = await ruf(hub, "building/get")
+        assert stand["revision"] == 1
+        assert "points" not in stand["building"]["floors"][0]["rooms"][0]
+
+
+async def test_ein_wiederherstellungspunkt_mit_beschaedigtem_plan_laesst_sich_weiter_zurueckholen(
+    tmp_path, ordner
+):
+    """Der Fall: Die strenge Prüfung gilt nur für das, was neu hereinkommt. Ein Punkt, der
+    vor dem Update abgelegt wurde (Raum ohne Eckpunkte, Möbel ohne Art), ist der Weg zurück
+    aus genau so einem Plan - er darf nicht daran scheitern, dass der Hub inzwischen
+    strenger liest (``pruefen_von_platte`` statt ``pruefen``)."""
+    async with laufend(tmp_path) as hub:
+        await speichern(hub, haus(raeume=2))
+        await ruf(hub, "history/snapshot")
+        kennung = (await punkte(hub))[0]["id"]
+    datei = ordner / "verlauf" / f"{kennung}.json"
+    punkt = lesen(datei)
+    del punkt["building"]["floors"][0]["rooms"][0]["points"]
+    del punkt["building"]["floors"][0]["rooms"][1]["name"]
+    del punkt["building"]["floors"][0]["furniture"][0]["type"]
+    datei.write_text(json.dumps(punkt), "utf-8")
+    async with laufend(tmp_path) as hub:
+        assert await ruf(hub, "history/restore", snapshot_id=kennung) == {"revision": 2}
+        stand = await ruf(hub, "building/get")
+        raeume = stand["building"]["floors"][0]["rooms"]
+        assert "points" not in raeume[0] and "name" not in raeume[1]
 
 
 async def test_die_liste_der_plaene_nennt_den_einen_hauptplan(zuhause):

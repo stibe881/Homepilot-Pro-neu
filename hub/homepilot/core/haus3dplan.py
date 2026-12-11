@@ -135,7 +135,91 @@ def _zu_tief(wurzel: Any) -> bool:
     return False
 
 
-def pruefen(building: Any, *, max_zeichen: int | None = None) -> dict[str, Any]:
+def _ist_zahl(wert: Any) -> bool:
+    """Eine Zahl im Sinne von JSON - ``True`` ist in Python eine, in JSON nicht."""
+    return isinstance(wert, (int, float)) and not isinstance(wert, bool)
+
+
+def _ist_paar(punkt: Any) -> bool:
+    """Ein Punkt ``[x, z]`` (rein, testbar): zwei Zahlen, ein dritter Wert stört nicht."""
+    return isinstance(punkt, list) and len(punkt) >= 2 and _ist_zahl(punkt[0]) and _ist_zahl(punkt[1])
+
+
+def _sind_punkte(punkte: Any) -> bool:
+    """Eine Liste von Zahlenpaaren - die Eckpunkte eines Raums (rein, testbar).
+
+    Gelesen werden die ersten beiden Zahlen jedes Punkts (``[x, z]``); ein
+    dritter Eintrag stört die Oberfläche nicht. Eine Mindestzahl von Punkten
+    verlangt das nicht: Was der Editor selbst ablegen kann, geht durch. Ob die
+    Zahlen endlich sind, prüft ``json.dumps(allow_nan=False)`` weiter unten.
+    """
+    return isinstance(punkte, list) and all(_ist_paar(punkt) for punkt in punkte)
+
+
+def _gestalt(nummer: int, floor: dict[str, Any]) -> None:
+    """Woran die Oberfläche beim Laden noch bricht, auch wenn die vier Listen stimmen.
+
+    Beschädigt, aber formal gültig - ein Raum ohne ``points``, ``points`` als
+    Text, ``walls`` als Text: Das Haus wirft dann ``….map is not a function``,
+    und auch der Editor lädt den Plan nicht mehr. Der Hinweis unter dem
+    leeren Haus ist dann weg (der Plan ist nicht leer), und zurück geht es nur
+    über einen Wiederherstellungspunkt. Darum wird das **vor** dem Ablegen
+    gesagt. ``walls`` und ``outdoor`` setzt die Oberfläche selbst auf ``[]``,
+    wenn sie fehlen (``?? []``): Fehlen ist erlaubt, falsch sein nicht.
+
+    Verlangt wird nur, was der Editor bei jedem Eintrag selbst schreibt UND woran
+    Haus oder Editor ohne es nachweislich brechen (am laufenden Bild gemessen,
+    Punkt 782, Runde 4): die Eckpunkte jeder Aussenfläche (``points``, auch dort
+    - ohne sie bricht der Editor mit ``….map``), die Enden jeder freien Wand
+    (``a`` und ``b``), der Name jedes Raums und die Art jedes Möbels (beide
+    rufen ``.trim()`` bzw. ``.startsWith()``). Nicht verlangt wird, was ein
+    Eingabefeld des Editors selbst leer hinterlassen könnte - Höhe und Höhenlage
+    eines Stockwerks: Ein Hub, der dort strenger wäre als die Oberfläche, wiese
+    ein Speichern ab, das sie für gültig hält. Ebenso, was nur fehlt, ohne dass
+    etwas bricht (die Kennung oder der Name eines Stockwerks).
+    """
+    for feld in ("walls", "outdoor"):
+        liste = floor.get(feld)
+        if liste is None:
+            continue
+        if not isinstance(liste, list) or not all(isinstance(eintrag, dict) for eintrag in liste):
+            raise PlanFehler(
+                "invalid_format",
+                f"Stockwerk {nummer}: «{feld}» muss eine Liste von Objekten sein.",
+            )
+    for platz, raum in enumerate(floor["rooms"], start=1):
+        if not _sind_punkte(raum.get("points")):
+            raise PlanFehler(
+                "invalid_format",
+                f"Stockwerk {nummer}, Raum {platz}: «points» muss eine Liste von Zahlenpaaren sein.",
+            )
+        if not isinstance(raum.get("name"), str):
+            raise PlanFehler(
+                "invalid_format", f"Stockwerk {nummer}, Raum {platz}: «name» muss ein Text sein."
+            )
+    for platz, wand in enumerate(_liste(floor.get("walls")), start=1):
+        if not (_ist_paar(wand.get("a")) and _ist_paar(wand.get("b"))):
+            raise PlanFehler(
+                "invalid_format",
+                f"Stockwerk {nummer}, Wand {platz}: «a» und «b» müssen Zahlenpaare sein.",
+            )
+    for platz, flaeche in enumerate(_liste(floor.get("outdoor")), start=1):
+        if not _sind_punkte(flaeche.get("points")):
+            raise PlanFehler(
+                "invalid_format",
+                f"Stockwerk {nummer}, Aussenfläche {platz}: «points» muss eine Liste von "
+                "Zahlenpaaren sein.",
+            )
+    for platz, moebel in enumerate(floor["furniture"], start=1):
+        if not isinstance(moebel.get("type"), str):
+            raise PlanFehler(
+                "invalid_format", f"Stockwerk {nummer}, Möbel {platz}: «type» muss ein Text sein."
+            )
+
+
+def pruefen(
+    building: Any, *, max_zeichen: int | None = None, streng: bool = True
+) -> dict[str, Any]:
     """Darf das als Plan abgelegt werden? Wirft sonst ``PlanFehler`` (rein, testbar).
 
     Zurück kommt derselbe Plan, unverändert - nur weiss der Aufrufer
@@ -153,6 +237,16 @@ def pruefen(building: Any, *, max_zeichen: int | None = None) -> dict[str, Any]:
     durchging. ``max_zeichen`` ist die Grössengrenze; ohne Angabe gilt
     ``MAX_PLAN_ZEICHEN`` - zur Laufzeit gelesen, damit ein Test sie
     verstellen kann.
+
+    ``streng`` (ab Punkt 782, Runde 3) schaut zusätzlich in jeden Eintrag:
+    ``points`` jedes Raums und jeder Aussenfläche sind Zahlenpaare, ``walls``
+    und ``outdoor`` - wenn sie da sind - Listen von Objekten, jede Wand trägt
+    ``a`` und ``b``, Räume einen Namen, Möbel eine Art (``_gestalt``; Runde 4
+    ergänzte, was Haus oder Editor gemessen zum Absturz brachte).
+    Das gilt nur für das, was **neu hereinkommt** (Speichern, Einspielen):
+    Ein Plan, der schon auf der Platte liegt, soll nach einem Update nicht
+    «unbrauchbar» werden, weil wir inzwischen strenger lesen - der Hub
+    führte das Haus sonst leer (``pruefen_von_platte``, ``plan_brauchbar``).
     """
     grenze = MAX_PLAN_ZEICHEN if max_zeichen is None else max_zeichen
     if not isinstance(building, dict):
@@ -183,6 +277,8 @@ def pruefen(building: Any, *, max_zeichen: int | None = None) -> dict[str, Any]:
                 "invalid_format",
                 f"Stockwerk {nummer}: Ein platziertes Gerät nennt keine Kennung.",
             )
+        if streng:
+            _gestalt(nummer, floor)
     if _zu_tief(building):
         raise PlanFehler("invalid_format", "Der Plan ist zu tief verschachtelt.")
     try:
@@ -230,13 +326,18 @@ def pruefen_von_platte(building: Any) -> dict[str, Any]:
     der Oberfläche läuft weiter durch ``pruefen`` und sagt ehrlich, dass
     der Plan zu gross ist.
     """
-    return pruefen(building, max_zeichen=LADE_FAKTOR * MAX_PLAN_ZEICHEN)
+    return pruefen(building, max_zeichen=LADE_FAKTOR * MAX_PLAN_ZEICHEN, streng=False)
 
 
 def plan_brauchbar(building: Any) -> bool:
-    """``pruefen`` als Frage, für die Stellen, die nur wissen wollen ob (rein, testbar)."""
+    """``pruefen`` als Frage, für die Stellen, die nur wissen wollen ob (rein, testbar).
+
+    So nachsichtig wie beim Laden von der Platte (``streng=False``): Wer fragt,
+    ob etwas Vorhandenes noch zu gebrauchen ist, soll nicht dort Nein hören,
+    wo nur das Neue strenger geworden ist.
+    """
     try:
-        pruefen(building)
+        pruefen(building, streng=False)
     except PlanFehler:
         return False
     return True
@@ -263,6 +364,18 @@ def kennzahlen(building: Any) -> tuple[int, int, int]:
 def hat_stockwerke(building: Any) -> bool:
     """Ist schon etwas gezeichnet? (rein, testbar)"""
     return kennzahlen(building)[0] > 0
+
+
+def ist_leer(building: Any) -> bool:
+    """Noch kein Raum gezeichnet? (rein, testbar)
+
+    Nach derselben Regel, nach der die Oberfläche «Noch kein Grundriss
+    vorhanden» zeigt und die Brücke den Hinweis unter dem leeren Haus
+    (``planIstLeer``): keine Etage mit einem Raum. Eine Etage ohne Räume ist
+    also noch leer - ``hat_stockwerke`` sagt dazu ja.
+    """
+    floors = _liste(building.get("floors") if isinstance(building, dict) else None)
+    return not any(_liste(f.get("rooms")) for f in floors if isinstance(f, dict))
 
 
 # ── Bilder ──────────────────────────────────────────────────────────────
@@ -552,6 +665,14 @@ SATZ_ZEITREISE = "Die Zeitreise ist eine Erweiterung aus dem Shop - die gibt es 
 # Geräte einrichten darf» las, obwohl er genau das darf, erfuhr den wahren
 # Grund nicht. Dasselbe sagt die Brücke unter dem leeren Haus (bruecke.js).
 SATZ_KEIN_RECHT = "Den Plan des 3D-Hauses ändert nur, wer Geräte einrichten darf (im Testmodus nicht)."
+#: Der Code und der Satz, wenn ein Einspielen «nur wenn leer» (``nur_wenn_leer``)
+#: auf einen Plan trifft, in dem inzwischen etwas steht. Den Code kennt nur die
+#: Brücke; die mitgelieferte Oberfläche sendet das Feld nie.
+CODE_BELEGT = "belegt"
+SATZ_BELEGT = (
+    "Im Haus ist inzwischen etwas gezeichnet - es wurde nichts eingespielt "
+    "und nichts überschrieben."
+)
 # Das Fenster «Ortung einrichten» setzt die Antwort ungeprüft als Meldung in
 # jeden seiner vier Reiter: Mit dem blossen Befehlsnamen (so antwortet der Hub
 # auf alles Unbekannte) stand dort «neonplan3d/locate/config» und sonst nichts.
