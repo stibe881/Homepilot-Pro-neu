@@ -10156,12 +10156,22 @@ darauf baut, nichts in Gang.
   alle Ebenen an), ein Takt tickt nie schneller als einmal je Sekunde, die
   Gruppe «HomePilot» bricht um und bleibt auch mit fünf Knöpfen bei 390 und
   320 px im Fenster, der Pfadriegel der Brücke dekodiert den Abfrageteil
-  (`?%74oken=x`) und weist `?token` ohne `=` und `//` ab (mit der echten
-  Funktion getestet, nicht mit einer Abschrift), die Verdrahtung von 401/403/429
+  (`?%74oken=x`; ein wörtliches `%` im Wert wie `50%25` geht durch) und weist
+  `?token` ohne `=` und `//` ab (mit der echten Funktion getestet, nicht mit
+  einer Abschrift), die Verdrahtung von 401/403/429
   an den Erweiterungen hat einen Test, und die Wächter erkennen mehr
   Schreibweisen (Statuscodes, Packnamen, `DOMParser`).
+- **Nachgebessert nach der zweiten Prüfung** (Zwischenstand 3): Der Pfadriegel
+  dekodiert Paar für Paar und lässt ein wörtliches `%` im Wert durch
+  (`50%25`; vorher warf er dort, eine spätere Klang-Suche hätte bei «100 %»
+  nie angefragt), roh bleibt jedes `%` ohne Paar abgewiesen; der Bühnentest
+  hält den Riegel gegen einen zweiten Wecker (`neu()` im `zeichnen`) und
+  den Fehlerzähler beim Anhängen; die Wächter kennen `camera_wall`/`cameraWall`
+  und eine Statuszahl als Argument einer Hilfsfunktion (`_absage(429)`); die
+  Doku nennt die Dock-Breite je Knopfzahl, die Ruhelage der Ringe («unter
+  einem Pixel») und die Wurzel-Regel von `gehaengt`.
 - **Gemessen** (Chromium, zwei Etagen, 1180 × 820 / 820 × 1180 / 390 × 844,
-  Demo-Hub): Ringe pixelgenau auf den Pins (0,0 px in 95 Bildern); beim
+  Demo-Hub): Ringe auf den Pins (beim Gleiten 0 px, im Ruhezustand unter einem Pixel); beim
   Gleiten der Etage in 17 von 18 Bildern der Ist-Wert (nie das Ziel, das um
   bis zu 6 m danebenläge); «Alle Etagen» ohne Ring; Ebene und Dock
   überleben Editor → 3D; Dock ohne Überdeckung; verborgener Rahmen: in 60 s

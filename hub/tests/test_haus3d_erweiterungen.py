@@ -315,6 +315,15 @@ def statuszahlen(quelle: str) -> list[tuple[str, int, int]]:
                     wert = statuswert(arg, konstanten)
                     if index == stelle or wert in ZUTRITT_ODER_BREMSE:
                         melde(funktion, arg, wert)
+            elif isinstance(kind, ast.Call):
+                # Eine Hilfsfunktion der Datei (``_absage(429)``, ``fehler(403, …)``): Sie
+                # baut die Antwort selbst, und ihr Name sagt dem Wächter nichts. Eine der
+                # drei Zahlen als Argument genügt - eine Variable zählt hier nicht (jeder
+                # Aufruf hat welche), die fängt erst das Laufzeitnetz.
+                for arg in kind.args:
+                    wert = statuswert(arg, konstanten)
+                    if wert in ZUTRITT_ODER_BREMSE:
+                        melde(funktion, arg, wert)
             elif isinstance(kind, ast.Assign | ast.AnnAssign | ast.AugAssign):
                 ziele = kind.targets if isinstance(kind, ast.Assign) else [kind.target]
                 if kind.value is not None and any(isinstance(z, ast.Attribute) and z.attr == "status_code" for z in ziele):
@@ -379,6 +388,11 @@ def test_ein_anwendungsfehler_traegt_nie_401_403_oder_429():
         "def f(r):\n    r.status_code = 403",
         "def f(r):\n    r.status_code: int = 429",
         "@router.get('/x', status_code=401)\ndef f():\n    pass",
+        # Eine Hilfsfunktion der Datei baut die Antwort: Die Zahl als Argument verrät sie.
+        "def f():\n    return _absage(429)",
+        "def f():\n    raise _fehler(403, 'x')",
+        "ZAHL = 401\ndef f():\n    return _antwort(ZAHL, 'x')",
+        "def f():\n    return _antwort('x', status.HTTP_429_TOO_MANY_REQUESTS)",
         # Ein Wert, den der Wächter nicht lesen kann, zählt als Fund: Ein Mensch sieht hin.
         "def f(wert):\n    raise HTTPException(status_code=wert)",
         "def f(wert):\n    raise HTTPException(wert, 'x')",
@@ -404,6 +418,8 @@ def test_der_statuswaechter_erkennt_die_drei_zahlen_in_jeder_schreibweise(quelle
         "async def f(ws):\n    await ws.close(code=1008)",
         "def f():\n    raise RuntimeError(f'Die Route {1} fehlt.')",
         "def f():\n    return JSONResponse({'versuche': 429})",
+        "def f():\n    return _absage(409)",
+        "def f(wert):\n    return _absage(wert)",
     ],
 )
 def test_der_statuswaechter_laesst_andere_schreibweisen_der_anwendungscodes_in_ruhe(quelle):

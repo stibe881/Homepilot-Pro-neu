@@ -370,6 +370,20 @@ def test_ein_wurf_beim_anhaengen_trifft_nur_diese_ebene():
     assert r["ebenen"] == ["brave-ebene"], "nach drei Fehlern in Folge abgemeldet"
     assert r["boeseAufgeraeumt"] == ["abgemeldet"] and r["boeseZeichnungen"] == 0
     assert r["bravZeichnungen"] >= 2
+    # Auch der Fehler beim Anhängen zählt: Wer die Zahl ablesen will (Messungen,
+    # Fehlersuche), sieht sonst nur die Würfe im Zeichnen.
+    assert r["fehler"] == 3
+
+
+@braucht_node
+def test_eine_ebene_die_sich_im_zeichnen_neu_anstoesst_bekommt_keinen_zweiten_wecker():
+    """``neu()`` trägt mitten im Schritt schon einen Wecker ein; der Schritt legt
+    danach keinen zweiten daneben. Ohne den Riegel in ``naechsterSchritt`` bliebe
+    der erste herrenlos im Zeitgeber (gemessen: zwei offene Wecker statt einer)."""
+    r = szene("eine_ebene_die_im_zeichnen_neu_ruft_bekommt_keinen_zweiten_wecker")
+    assert r["laeuft"] is True
+    assert r["zeichnungen"] >= 13, "jedes ``neu()`` führt zu einer weiteren Zeichnung"
+    assert r["hoechstens"] == 1, "zu jeder Zeit höchstens ein offener Wecker"
 
 
 @braucht_node
@@ -539,6 +553,11 @@ ERLAUBTE_PFADE = [
     "klang/status?ort=Zimmer%201",
     # Prozentschreibung in einem Wert ist erlaubt, solange der Schlüssel kein Zugang ist.
     "x?a=%2574oken=1",
+    # Ein wörtliches Prozentzeichen im Wert (korrekt kodiert): kein Zugang, kein Fehler.
+    "klang/suche?q=50%25",
+    "klang/suche?q=100%25%25",
+    "klang/suche?q=Radio%20Z%C3%BCri",
+    "klang/suche?q=%2525",
 ]
 
 ABGEWIESENE_PFADE = [
@@ -569,6 +588,12 @@ ABGEWIESENE_PFADE = [
     # Nicht dekodierbar oder nach vier Runden noch immer Prozent: abgewiesen.
     "x?a=%zz",
     "x?a=%25252525252574oken",
+    # Roh muss jedes Prozentzeichen ein Paar einleiten: Freitext kommt kodiert.
+    "klang/suche?q=100%",
+    "klang/suche?q=50%2",
+    # Nach einem wörtlichen Prozentzeichen steht ein Zugang trotzdem im Weg.
+    "x?q=50%25&token=1",
+    "x?q=100%25%26%2574oken=1",
     # Doppelte Schrägstriche und ``..`` im Pfad.
     "a//b",
     "kamera//bild",

@@ -750,9 +750,11 @@ setzt keinen Zeitgeber, keinen Bildabruf und keinen Hörer in Gang).
   `/api/haus3d/` (Buchstaben, Ziffern, `_.-/`, kein Schema, kein `..`, kein
   `//`; ein Abfrageteil ohne Schlüssel `token`, `…token` oder `zugang` -
   mit und ohne `=` und **nach dem Dekodieren**, auch mehrfach: `?%74oken=x`
-  und `?token` gelten nicht; ein Prozentzeichen, das sich nicht dekodieren
-  lässt, auch nicht; `erweiterungPfadGueltig`, rein, mit der echten Funktion
-  getestet), Zugang im Kopf, Frist bis zum letzten Byte, und 401/403/429
+  und `?token` gelten nicht; roh muss jedes `%` ein Ziffernpaar einleiten
+  (`%zz` und ein nacktes `100%` gelten nicht - Freitext kommt kodiert in die
+  Adresse, `50%25` geht, oder gehört in den Körper), und was nach vier
+  Dekodierrunden noch Paare enthält, auch nicht; `erweiterungPfadGueltig`,
+  rein, mit der echten Funktion getestet), Zugang im Kopf, Frist bis zum letzten Byte, und 401/403/429
   deutet die Brücke hausweit aus (nachsehen,
   ob der Zugang noch gilt; Bremse). **Darum ist ein Anwendungsfehler der
   Erweiterungs-Routen nie 401, 403 oder 429, sondern 404, 409 oder 422**
@@ -760,10 +762,13 @@ setzt keinen Zeitgeber, keinen Bildabruf und keinen Hörer in Gang).
   `core/haus3d*dienst.py` als Syntaxbaum und lässt nur die Anmeldung selbst
   und die Bremse von `einloesen` zu). Er erkennt `status_code=`/`status=`,
   die Statusstelle in `HTTPException(401, …)` und `JSONResponse(x, 429)`,
-  `status.HTTP_429_…`, `HTTPStatus.FORBIDDEN`, Konstanten des Moduls und
-  Zuweisungen an `….status_code`; ein Wert, den er nicht lesen kann (eine
-  Variable), zählt als Fund und zwingt zum Hinsehen. **Grenze:** Ein Status,
-  der erst zur Laufzeit zusammengesetzt wird (`int(…)`, ein Wörterbuch),
+  `status.HTTP_429_…`, `HTTPStatus.FORBIDDEN`, Konstanten des Moduls,
+  Zuweisungen an `….status_code` und eine der drei Zahlen als Argument
+  jedes beliebigen Aufrufs (eine Hilfsfunktion wie `_absage(429)`); ein Wert, den er nicht lesen kann (eine
+  Variable) in einem Status-Aufruf, zählt als Fund und zwingt zum Hinsehen
+  (als Argument einer Hilfsfunktion nicht: Jeder Aufruf hat Variablen).
+  **Grenze:** Ein Status, der erst zur Laufzeit zusammengesetzt wird
+  (`int(…)`, ein Wörterbuch, eine Variable an einer Hilfsfunktion),
   fällt dem Quelltextwächter nicht auf - dafür steht das Laufzeitnetz: Jede
   Route bekommt feste Unsinn-Körper und darf nie mit den drei Zahlen
   antworten.
@@ -810,6 +815,12 @@ Ebene nie selbst nachbilden soll:
    jedem Schritt nach, ob ihre Knoten noch im Dokument stehen, hängt die
    Wurzeln der Ebenen und die Gruppe «HomePilot» an die neuen (und ruft
    `gehaengt` erneut). Ein `MutationObserver` am Panel weckt sie dafür.
+   **Fallstrick für die Ebenen:** Die Wurzel bleibt dieselbe und behält ihre
+   Kinder - nur sie wird umgehängt, nicht neu angelegt. `gehaengt(wurzel)`
+   dient dem Neuzeichnen und dem Aufräumen eigener Verweise, **nicht** dem
+   Neuanlegen von Knoten: Eine Ebene, die dort ihre Knoten-Tabelle leert und
+   neu baut, zeichnet doppelt (gemessen: sechs Ringe statt drei, die alten
+   Kinder blieben in der Wurzel).
 4. **Das Dock von NeonPlan** ist `.fp3d-overlay` in der Wurzel des Panels
    (ein Flex-Feld unten in der Mitte, das umbricht; Kinder «Anzeige ▾»,
    «Zurück», das gesperrte «Zeitreise»). Eigene Knöpfe hängen **in einer
@@ -822,8 +833,8 @@ Ebene nie selbst nachbilden soll:
    erscheint nie.** Eine Funktion, die nur dort erreichbar sein soll
    (Durchsage, Klang), hat im leeren Haus keinen Einstieg; eine Stufe, die
    das braucht, legt einen eigenen an. Die Gruppe **bricht um** (`flex-wrap`,
-   `max-width:100%`): Mit vier bis fünf Knöpfen ist sie rund 430 px breit
-   und ragte sonst auf dem Telefon aus dem Fenster.
+   `max-width:100%`): Mit vier Knöpfen ist sie rund 430 px breit, mit
+   fünf rund 550 px, und beides ragte sonst auf dem Telefon aus dem Fenster.
 
 **Die Probe.** Die Hilfe stützt sich auf `camera`, `devices`,
 `devicePins`, `viewKey`, `roomId`, `floorId`, `floorBase` und `floors` des
@@ -838,8 +849,11 @@ nur sich.
 Schritt trägt darum den nächsten **immer** ein (äusserstes `try`, danach im
 ruhigen Takt), und was Code einer Erweiterung berührt, hat sein eigenes
 `try`: `ms()` und `fn` eines Takts, das Anhängen und das Zeichnen einer
-Ebene (drei Fehler in Folge melden sie ab), `gehaengt`, `aufraeumen`. Ein
-Schritt, der trotzdem wirft, lässt die Ansicht als «geändert» gelten, damit
+Ebene (drei Fehler in Folge melden sie ab; auch ein Wurf beim Anhängen
+zählt in `zaehler.fehler`), `gehaengt`, `aufraeumen`. Ein Schritt trägt den
+nächsten Wecker nur ein, wenn nicht schon einer steht (eine Ebene, die sich
+im `zeichnen` mit `neu()` anstösst, legt sonst einen herrenlosen daneben).
+Ein Schritt, der trotzdem wirft, lässt die Ansicht als «geändert» gelten, damit
 der nächste nachholt, was nicht gezeichnet wurde. `diagnose().zaehler.fehler`
 zählt es.
 
@@ -918,8 +932,9 @@ Ringe an die Geräte der gewählten Etage zeichnet (1180 × 820, 820 × 1180,
 390 × 844, Chromium, Software-GL):
 
 - Die Ebene hängt in der Bühne zwischen dem 3D-Bild und den Etagenkarten;
-  ihre Ringe liegen **pixelgenau** auf den Pins von NeonPlan (Abstand
-  0,0 px in 95 gemessenen Bildern), im EG wie im OG.
+  ihre Ringe liegen **auf den Pins** von NeonPlan: beim Gleiten Abstand
+  0 px (120 Bilder), im Ruhezustand unter einem Pixel (gemessen 0,4 bis
+  0,6 px, grösster Wert 0,63 px nach dem Drehen), im EG wie im OG.
 - Beim Etagenwechsel EG → OG folgt sie dem Ist-Wert: in 17 von 18 Bildern
   des Gleitens genau der gezeichneten Höhe, im ersten (dem Bild, in dem
   die Bedienung das Ziel setzt) ein Bild dahinter; in **keinem** Bild mit

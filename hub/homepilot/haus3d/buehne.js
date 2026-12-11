@@ -43,7 +43,11 @@
  *   anmelden(name, ebene)      Eine Ebene in der Bühne. `ebene`:
  *                                zeichnen(z)       bei jeder Änderung der Ansicht
  *                                aufraeumen(grund) DOM und Speicher frei machen
- *                                gehaengt(wurzel)  die Wurzel hängt an einer (neuen) Bühne
+ *                                gehaengt(wurzel)  die Wurzel hängt an einer (neuen) Bühne.
+ *                                                  Es ist dieselbe Wurzel mit denselben Kindern:
+ *                                                  zum Neuzeichnen und Aufräumen eigener
+ *                                                  Verweise, NICHT zum Neuanlegen von Knoten
+ *                                                  (wer dort seine Tabelle leert, zeichnet doppelt)
  *                                schicht           'hinter' (unter dem Haus) | 'vor' (Standard: über
  *                                                  dem Haus, unter Etagenkarten, Knöpfen und Pins)
  *                                                  | 'oben' (über allem, mit z-index)
@@ -893,7 +897,8 @@ function schrittMachen() {
 // ═════════════════════════════════════════════════════════════════════════
 
 // Die Gruppe bricht um, statt aus dem Fenster zu laufen: Mit vier Knöpfen
-// (Kamerablick, Durchsage, Klang, Wetterlage) ist sie rund 430 px breit und
+// (Kamerablick, Durchsage, Klang, Wetterlage) ist sie rund 430 px breit (mit fünf
+// Knöpfen rund 550 px) und
 // ragte auf dem Telefon (390 px) und im schmalen Fenster (320 px) beidseitig
 // hinaus (gemessen). `max-width:100%` bezieht sich auf das Dock von NeonPlan
 // beziehungsweise - in der Ausweichleiste - auf die Bühne.

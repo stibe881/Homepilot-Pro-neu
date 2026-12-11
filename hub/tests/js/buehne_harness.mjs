@@ -1061,6 +1061,35 @@ const szenen = {
     return { vorher, waehrend, danach: s.zeichnungen.length, laeuft: m.diagnose().laeuft };
   },
 
+  async eine_ebene_die_im_zeichnen_neu_ruft_bekommt_keinen_zweiten_wecker() {
+    const m = await lade();
+    const haus = neuesHaus();
+    m.start(werkzeugFuer(haus));
+    // Eine Ebene, die sich in ihrem eigenen `zeichnen` neu anstösst (sie hat
+    // beim Zeichnen etwas gefunden, das erst im nächsten Bild stimmt): `neu()`
+    // trägt mitten im Schritt schon einen Wecker ein - der Schritt darf danach
+    // keinen zweiten danebenlegen, sonst bliebe der erste herrenlos im Zeitgeber.
+    let griff = null;
+    let noch = 12;
+    const s = schreiber();
+    const echt = s.ebene.zeichnen;
+    s.ebene.zeichnen = (z) => {
+      echt(z);
+      if (noch > 0) {
+        noch -= 1;
+        griff.neu();
+      }
+    };
+    griff = m.anmelden('probe-ebene', s.ebene);
+    let hoechstens = 0;
+    for (let i = 0; i < 60; i += 1) {
+      await tick(16);
+      hoechstens = Math.max(hoechstens, zeitgeber.size + bilder.size);
+    }
+    const d = m.diagnose();
+    return { zeichnungen: s.zeichnungen.length, hoechstens, laeuft: d.laeuft };
+  },
+
   async kein_takt_tickt_schneller_als_einmal_je_sekunde() {
     const m = await lade();
     const haus = neuesHaus();

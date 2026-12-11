@@ -414,7 +414,9 @@ REGELN: dict[str, re.Pattern[str]] = {
 #: antwortet auf sie oder ruft sie, und beides haben wir zugesagt zu lassen.
 GESPERRTE_NAMEN = re.compile(
     r"\b(?:setWeather|setScreens|setSound|lookThrough|setAnchors|frame_source|pictures)\b"
-    r"|camera-look|camera-wall"
+    # ``camera-wall``, ``camera_wall``, ``cameraWall`` - so heisst der Vertrag in jeder
+    # Schreibweise, in der man ihn als Bezeichner oder Nachricht antrifft.
+    r"|(?i:camera[-_]?(?:look|wall))"
     r"|\bviewer\s*\.\s*(?:weather|screens|sound|anchors)\b",
 )
 
@@ -597,6 +599,12 @@ def test_der_waechter_erkennt_jede_art_der_verletzung(regel, zeile):
         "api.setAnchors(x);",
         "if (art === 'camera-look') return;",
         "if (art === 'camera-wall-add') return;",
+        # Der Vertragsname in den anderen Schreibweisen (Bezeichner, Nachrichtenart).
+        "const q = camera_wall;",
+        "const q = cameraWall;",
+        "const q = camera_look;",
+        "const q = cameraLook;",
+        "const q = CAMERA_WALL;",
         "const a = frame_source;",
         "const a = pictures;",
         "// camera-look steht im Vertrag der gesperrten Erweiterung",

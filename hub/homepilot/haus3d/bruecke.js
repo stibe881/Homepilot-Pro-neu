@@ -3410,11 +3410,17 @@ const ERWEITERUNG_ZUGANG = /(^|[?&])(\w*token|zugang)(=|&|$)/i;
  * Darf eine Erweiterung diesen Pfad anfragen? (rein, testbar)
  *
  * Der Abfrageteil wird vor der Prüfung dekodiert, auch mehrfach: `%74oken=x`
- * ist `token=x`, und `%2574oken` wird es nach einer zweiten Runde. Ein
- * Prozentzeichen, das sich nicht dekodieren lässt (`%zz`) oder nach vier
- * Runden noch etwas ändert, weist der Pfad ab. Ohne das hielte der Riegel nur
- * für Klarschrift: Der Hub antwortete auf einen Zugang in der Adresse zwar mit
- * 401, aber die Brücke liest ein 401 als «Zutritt nachsehen», und wiederholte
+ * ist `token=x`, und `%2574oken` wird es nach einer zweiten Runde. Geprüft wird
+ * vor der ersten und nach jeder Runde. Dekodiert wird Paar für Paar (`%41`),
+ * nicht mit `decodeURIComponent`: Ein Wert wie `50%25` («50 %» korrekt
+ * kodiert) wird nach der ersten Runde zu `50%`, und ein einzelnes Prozentzeichen
+ * ohne Ziffernpaar ist dann Text und kein Fehler - die Funktion warf dort und
+ * wies jede Suche mit einem Prozentzeichen ab. Roh dagegen muss jedes `%` ein
+ * Paar einleiten (`%zz` und ein nacktes `100%` sind keine gültige Adresse;
+ * Freitext gehört kodiert oder in den Körper), und was nach vier Runden noch
+ * immer Paare enthält, weist der Pfad ab. Ohne das hielte der Riegel nur für
+ * Klarschrift: Der Hub antwortete auf einen Zugang in der Adresse zwar mit 401,
+ * aber die Brücke liest ein 401 als «Zutritt nachsehen», und wiederholte
  * zählen gegen die Bremse.
  */
 function erweiterungPfadGueltig(pfad) {
@@ -3423,15 +3429,14 @@ function erweiterungPfadGueltig(pfad) {
   const frage = pfad.indexOf('?');
   if (frage < 0) return true;
   let abfrage = pfad.slice(frage);
-  for (let runde = 0; abfrage.includes('%'); runde += 1) {
+  if (abfrage.replace(/%[0-9a-f]{2}/gi, '').includes('%')) return false;
+  for (let runde = 0; ; runde += 1) {
+    if (ERWEITERUNG_ZUGANG.test(abfrage)) return false;
+    const weiter = abfrage.replace(/%([0-9a-f]{2})/gi, (_paar, ziffern) => String.fromCharCode(parseInt(ziffern, 16)));
+    if (weiter === abfrage) return true;
     if (runde >= 4) return false;
-    try {
-      abfrage = decodeURIComponent(abfrage);
-    } catch {
-      return false;
-    }
+    abfrage = weiter;
   }
-  return !ERWEITERUNG_ZUGANG.test(abfrage);
 }
 
 /**
