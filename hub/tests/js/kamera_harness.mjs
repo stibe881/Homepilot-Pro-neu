@@ -685,6 +685,23 @@ const SZENEN = {
     return r;
   },
 
+  async ein_konto_ohne_kameras_bekommt_keinen_knopf_und_keinen_marker() {
+    const a = await mitAttrappe();
+    a.spur.antwort = HUB(ANTWORT({ kameras: [], spur: [] }));
+    a.m.start(a.werkzeug);
+    const vorDerAntwort = a.spur.knopf.hidden;
+    await a.spur.takte['kamera-lage'].fn();
+    await a.leer();
+    a.spur.ebenen['kamera-marker'].zeichnen(buehne());
+    const ohne = { verborgen: a.spur.knopf.hidden, marker: a.m.diagnose().marker };
+    a.spur.antwort = HUB();
+    await a.spur.takte['kamera-lage'].fn();
+    await a.leer();
+    const mit = { verborgen: a.spur.knopf.hidden, kameras: a.m.diagnose().kameras };
+    a.aufraeumen();
+    return { vorDerAntwort, ohne, mit };
+  },
+
   async marker_folgen_dem_haus_und_ein_marker_pro_kamera() {
     const a = await mitAttrappe();
     a.spur.antwort = HUB();

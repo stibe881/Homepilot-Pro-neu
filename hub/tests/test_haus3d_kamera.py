@@ -365,6 +365,16 @@ def test_eine_spaete_antwort_gibt_ihr_bild_frei_statt_in_ein_geleertes_fenster_z
 
 
 @braucht_node
+def test_ein_konto_ohne_kameras_bekommt_keinen_knopf_und_keinen_marker():
+    """Ein Kind ohne Raumliste: Der Hub nennt keine Kamera, und das Dock zeigt keinen Knopf,
+    der nur eine leere Wand öffnete. Vor der ersten Antwort bleibt der Knopf stehen."""
+    r = szene("ein_konto_ohne_kameras_bekommt_keinen_knopf_und_keinen_marker")
+    assert r["vorDerAntwort"] in (False, None, 0) or not r["vorDerAntwort"]
+    assert r["ohne"] == {"verborgen": True, "marker": 0}
+    assert r["mit"] == {"verborgen": False, "kameras": 2}
+
+
+@braucht_node
 def test_je_kamera_ein_marker_und_keiner_in_alle_etagen_oder_auf_anderen_etagen():
     r = szene("marker_folgen_dem_haus_und_ein_marker_pro_kamera")
     assert r["eins"] == r["zwei"] == [2, 2] and r["knoten"] == 2  # kein Knoten mehr bei jeder Zeichnung

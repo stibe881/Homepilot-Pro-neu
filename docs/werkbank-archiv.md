@@ -10343,14 +10343,24 @@ Blickfeld».
   `stand` und `kameras`, «Im Blickfeld» ohne Namen unsichtbarer Geräte, `?token=`
   401, Gast 403, Probierkonto kein Bild und kein Controller-Abruf, eine 404,
   Zugriffsprotokoll genau einmal je Öffnen, Antwort ohne Adresse und Kennung
-  im Hub, kein Weg zu `dispatch_command`) und 40 Seiten-Tests
+  im Hub, kein Weg zu `dispatch_command`) und 43 Seiten-Tests
   (`test_haus3d_kamera.py`, `kamera.js` in node mit der echten Datei und einer
   Attrappe der Bühnenhilfe: Einstellung, Antwort prüfen, Texte, Projektion,
   wann gefragt wird, Wand, Blatt, Protokoll genau einmal, Bilder aus,
   geteiltes Tablet, Leerlauf, Aufräumen, späte Antwort, verborgenes Haus;
   Paket: keine gesperrten Namen und Beschriftungen, kein `<img>`, keine
   `blob:`-Adresse, kein Zugang in einer Adresse, keine eigene Schleife).
-  @@MUT@@
+  Von 28 Mutationen im Wegwerf-Worktree (Kind ohne Raumliste sieht Kameras,
+  Bild fürs Probierkonto, Reihenfolge der Bildrechte, Protokoll ohne Dämpfung
+  oder fürs Probierkonto, Breite nicht gerundet, Erkennungen ewig frisch,
+  Spur ohne Bruch, Token in der Adresse, Controller-Abruf je Bild,
+  gespiegelte Richtung, Hörer am Fenster, geteiltes Tablet mit Markern,
+  Bitmaps nicht freigegeben, Token im Bildpfad, Haken nimmt Unbekannte,
+  Marker auf der Ziel- statt der Ist-Höhe, Marker in «Alle Etagen», `blob:`-Adresse)
+  wurden alle rot. Fünf waren zuerst nicht rot (Protokoll je Abfragerunde,
+  verborgenes Haus mit offener Wand, zu lange Leerlaufzeit, Token-Muster,
+  Knopf bei Konto ohne Kameras) und bekamen dafür je einen Test oder eine
+  schärfere Szene.
 - **Gemessen** (Chromium, Software-GL, Wegwerf-Hub mit vier Probe-Kameras,
   zwei Etagen, 1180 × 820 und 390 × 844): Marker gegen den Pin eines Geräts auf
   demselben Punkt in Ruhe, beim Zoomen und nach dem Drehen 0 bis 1 Pixel (beim
