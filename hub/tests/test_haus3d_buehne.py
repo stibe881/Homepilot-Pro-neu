@@ -558,6 +558,11 @@ ERLAUBTE_PFADE = [
     "klang/suche?q=100%25%25",
     "klang/suche?q=Radio%20Z%C3%BCri",
     "klang/suche?q=%2525",
+    # Zeichen, die encodeURIComponent unkodiert lässt: eine Suche nach «Radio (Zürich)»
+    # oder «It's» ist eine gültige Adresse, kein Fehler.
+    "klang/suche?q=Radio%20(Z%C3%BCrich)",
+    "klang/suche?q=It's",
+    "klang/suche?q=Wow!*~",
 ]
 
 ABGEWIESENE_PFADE = [
@@ -594,6 +599,9 @@ ABGEWIESENE_PFADE = [
     # Nach einem wörtlichen Prozentzeichen steht ein Zugang trotzdem im Weg.
     "x?q=50%25&token=1",
     "x?q=100%25%26%2574oken=1",
+    # Die zusätzlichen Zeichen machen den Zugangsriegel nicht blind.
+    "x?q=(a)&token=1",
+    "x?q=It's&zugang=1",
     # Doppelte Schrägstriche und ``..`` im Pfad.
     "a//b",
     "kamera//bild",

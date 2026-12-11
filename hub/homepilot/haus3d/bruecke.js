@@ -3400,8 +3400,11 @@ let erweiterungenStand = 'laeuft';
 // Ein Pfad relativ zu /api/haus3d/: Buchstaben, Ziffern und ein paar Zeichen,
 // nie ein Schema, nie `..`, nie doppelte Schrägstriche (beides prüft
 // `erweiterungPfadGueltig`). Nach dem Fragezeichen dürfen Werte stehen - aber
-// kein Zugang.
-const ERWEITERUNG_PFAD = /^[a-z0-9][a-z0-9_.\/-]{0,120}(\?[a-z0-9_.,=&%-]{0,300})?$/i;
+// kein Zugang. Die Zeichen `! ' ( ) * ~` stehen im Abfrageteil, weil
+// `encodeURIComponent` sie unkodiert lässt: Eine Suche nach «Radio (Zürich)»
+// oder «It's» ist sonst eine korrekt kodierte Adresse, die der Riegel
+// abweist. Der Zugangsriegel (`ERWEITERUNG_ZUGANG`) gilt unverändert.
+const ERWEITERUNG_PFAD = /^[a-z0-9][a-z0-9_.\/-]{0,120}(\?[a-z0-9_.,=&%!'()*~-]{0,300})?$/i;
 // Ein Schlüssel `token`, `…token` oder `zugang` im Abfrageteil - mit und ohne
 // Gleichheitszeichen (`?token` allein heisst für manche Server dasselbe).
 const ERWEITERUNG_ZUGANG = /(^|[?&])(\w*token|zugang)(=|&|$)/i;

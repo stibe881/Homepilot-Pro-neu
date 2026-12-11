@@ -752,7 +752,8 @@ setzt keinen Zeitgeber, keinen Bildabruf und keinen Hörer in Gang).
   mit und ohne `=` und **nach dem Dekodieren**, auch mehrfach: `?%74oken=x`
   und `?token` gelten nicht; roh muss jedes `%` ein Ziffernpaar einleiten
   (`%zz` und ein nacktes `100%` gelten nicht - Freitext kommt kodiert in die
-  Adresse, `50%25` geht, oder gehört in den Körper), und was nach vier
+  Adresse, `50%25` geht, ebenso `Radio%20(Z%C3%BCrich)` und `It's`: `! ' ( ) * ~`
+  lässt `encodeURIComponent` stehen, der Riegel auch), und was nach vier
   Dekodierrunden noch Paare enthält, auch nicht; `erweiterungPfadGueltig`,
   rein, mit der echten Funktion getestet), Zugang im Kopf, Frist bis zum letzten Byte, und 401/403/429
   deutet die Brücke hausweit aus (nachsehen,
