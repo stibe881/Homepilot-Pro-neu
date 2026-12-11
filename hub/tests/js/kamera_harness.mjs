@@ -165,6 +165,15 @@ const HUB = (lage = ANTWORT()) => (pfad) => {
 const pfade = (spur) => spur.anfragen.map((a) => a.pfad);
 
 const SZENEN = {
+  async konstanten() {
+    const m = await lade();
+    return {
+      abfrageMs: m.ABFRAGE_MS, wandMs: m.BILD_WAND_MS, blattMs: m.BILD_BLATT_MS, breiteWand: m.BREITE_WAND,
+      breiteBlatt: m.BREITE_BLATT, leerlaufMs: m.LEERLAUF_MS, maxKacheln: m.MAX_KACHELN, frischeS: m.FRISCHE_S,
+      gleichzeitig: m.MAX_GLEICHZEITIG, speicherKey: m.SPEICHER_KEY, arten: [...m.ARTEN],
+    };
+  },
+
   async laden_ohne_nebenwirkung() {
     const vorher = { ...gezaehlt };
     const m = await lade();
@@ -389,6 +398,9 @@ const SZENEN = {
     await a.spur.takte['kamera-bilder'].fn();
     await a.leer();
     await a.spur.takte['kamera-bilder'].fn();
+    await a.leer();
+    // Und die Lage kommt mehrmals neu: Auch daraus darf kein zweiter Eintrag werden.
+    for (let i = 0; i < 3; i += 1) await a.spur.takte['kamera-lage'].fn();
     await a.leer();
     const bilder = a.spur.anfragen.filter((x) => x.pfad.startsWith('kamerabild/'));
     const weitereProtokolle = a.spur.anfragen.filter((x) => x.pfad === 'kamerazugriff').length;
@@ -617,14 +629,27 @@ const SZENEN = {
     const a = await mitAttrappe();
     a.spur.antwort = HUB();
     a.m.start(a.werkzeug);
+    await a.spur.takte['kamera-lage'].fn();
+    await a.leer();
+    // Die Wand ist offen und ein Blatt aufgeschlagen - und dann wird das Haus verborgen.
+    a.spur.knopfTipp();
+    a.spur.mehrInfo('camera.garten');
+    await a.leer();
+    const davor = pfade(a.spur).length;
     a.spur.sichtbar = false;
     a.m.weiter();
     await a.spur.takte['kamera-bilder'].fn();
     await a.leer();
-    const verborgen = pfade(a.spur);
+    const verborgen = pfade(a.spur).slice(davor);
+    // Wieder sichtbar: dieselbe Funktion holt wieder.
+    a.spur.sichtbar = true;
+    await a.spur.takte['kamera-bilder'].fn();
+    await a.leer();
+    const wieder = pfade(a.spur).slice(davor);
     a.m.ende();
     const r = {
       verborgen,
+      wieder,
       takteNachEnde: Object.keys(a.spur.takte),
       hakenNachEnde: a.spur.mehrInfo,
       hoerer: a.spur.fensterHoerer.filter((h) => h.an).length,

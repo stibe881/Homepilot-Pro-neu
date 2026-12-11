@@ -10272,3 +10272,99 @@ Namen, im Dock der Knopf «Wetterlage» in der Gruppe «HomePilot».
   Hub-Log nachsehen), ein Wetter am Haus statt für Zell.
 
 Stellen: `hub/homepilot/core/haus3dwetter.py`, `hub/homepilot/integrations/weather.py`, `hub/homepilot/api/routes/haus3d.py` (`haus3d_wetter`, `EIGENE_SKRIPTE`), `hub/homepilot/haus3d/wetter.js`, `hub/homepilot/haus3d/buehne.js` (`SPEICHER_SCHLUESSEL`), `hub/homepilot/haus3d/bruecke.js` (`ERWEITERUNGEN`, `WERKZEUG`), `hub/tests/test_haus3dwetter.py`, `hub/tests/test_haus3d_wetter.py`, `hub/tests/js/wetter_harness.mjs`; Übersicht in `docs/haus3d.md` («Wetterlage im 3D-Haus»)
+
+### 786. Kamerablick im 3D-Haus (eigene Fassung) ✓ erledigt
+
+Die dritte der fünf eigenen Funktionen des 3D-Hauses (nach dem Gerüst,
+Punkt 784, und der Wetterlage, Punkt 785): wo die Kameras hängen, was sie
+zuletzt gemeldet haben und - auf Wunsch - ein Standbild. HomePilots eigene
+Fassung dessen, was NeonPlan als bezahltes Kamera-Cockpit verkauft; dessen
+Felder, Menüpunkte und Befehle (`camera-look`, `camera-wall-*`,
+`lookThrough`, `frame_source`, `pictures`) fasst die Datei nicht an und
+beantwortet sie nicht. Beschriftet ist mit eigenen Namen: im Dock der Knopf
+«Kamerablick» in der Gruppe «HomePilot», im Fenster «Zuletzt bewegt» und «Im
+Blickfeld».
+
+- **Übersetzung** (`core/haus3dkamera.py`, rein, in `mypy-sauber.txt`):
+  `ansicht` (Zustand, Bewegung, Erkennungen; eine Erkennung gilt höchstens
+  300 s, eine laufende ohne Zeitpunkt ist «jetzt»), `spur` (Kamerafolge, Bruch
+  bei mehr als 120 s Lücke, nichts Älteres als 300 s), `sichtfeld` (an den
+  Wänden der Etage gekappt; 90°/4,5 m, bei einer Deckenkamera 360°/3 m;
+  `dx = -sin(r)`, `dz = cos(r)`), `im_feld`, `bild_erlaubt` (Reihenfolge Gast,
+  nicht freigegeben, Probierkonto, offline, privat - wer die Kamera nicht
+  sehen darf, erfährt nichts über ihren Zustand), `kameraplaetze`,
+  `geraeteplaetze`, `im_blick` (Namen nur sichtbarer Geräte),
+  `kameras_sichtbar_fuer` (Gast nein, **Kind ohne Raumliste keine Kamera**),
+  `Protokollpause` (30 s je Konto, Kamera und Art).
+- **Bildablage** (`core/haus3dbild.py`): je Kamera ein Abruf beim Controller in
+  1,5 s, gleichzeitige Abrufe zusammengelegt, Breite nur auf feste Stufen
+  320/640/960/1280, ein neues Rohbild verwirft die alten Verkleinerungen,
+  höchstens 48 Kameras, nur JPEG/PNG bis 12 MB, Fehler nicht gemerkt,
+  Pillow nur wenn vorhanden (sonst geht das Original hinaus).
+- **Routen** (`api/routes/haus3d.py`): `GET /api/haus3d/kameras` (`no-store`),
+  `GET /api/haus3d/kamerabild/{kennung}?breite=` (**eine** 404 für «gibt es
+  nicht» und «nicht freigegeben»; **Probierkonto 403** mit dem Satz der übrigen
+  Bildwege - es sieht auf keinem Weg ein Bild; 409 offline/privat; `?token=`
+  401) und `POST /api/haus3d/kamerazugriff` (das Zugriffsprotokoll: einmal je
+  Öffnen, über `hub.audit`, 30 s gedämpft, kein Bild, kein Text; das
+  Probierkonto hinterlässt keine Spur). Dieselbe Sichtbarkeit wie der Stand
+  (`sichtbar()`, ein Test vergleicht die Mengen für Besitzer, Bewohner, Kind
+  mit und ohne Raumliste, Probierkonto und geteiltes Tablet). Kein
+  Anwendungsfehler ist 401/403/429; der Wächter von Punkt 784 kennt als
+  einzige 403-Stelle der neuen Routen das Probierkonto-Recht an der Bildroute
+  (`ERLAUBTE_STELLEN`). `plan_lesen()` am Dienst statt eines Griffs in
+  `hub.haus3d._building`.
+- **Seite** (`kamera.js`, neben `bruecke.js`, auf der Grundlage aus Punkt 784:
+  `anmelden`, Taktgeber, `sichtbar()`, die Gruppe «HomePilot»): Marker mit
+  Abzeichen (Person, Tier, Fahrzeug, Paket, nur solange frisch), Fächer und
+  Spur auf einer Ebene vor den Pins, Marker und Fenster oben; die Wand (Kacheln,
+  vier Schalter) und das Blatt (grosses Standbild, Zustand, Erkennungen mit Alter,
+  «Im Blickfeld», Spur mit ehrlichem Satz: die Reihenfolge der Meldungen, kein
+  gemessener Weg). Standbilder im Takt (Wand ~3 s, Blatt ~1,5 s) als Blob mit
+  `Authorization`-Kopf, mit `createImageBitmap` auf eine Zeichenfläche (kein
+  `<img>`, keine `blob:`-Adresse), die **Content-Security-Policy bleibt
+  unverändert**. Lage alle 5 s, nur wenn etwas gezeigt wird und nur sichtbar;
+  im verborgenen Rahmen null Anfragen und null Zeichnungen. Marker nach der
+  Ist-Höhe der Etage (`z.basis`), nicht dem Ziel von `floorBase`; Kegel und
+  Spur ruhen beim Ziehen. Geteiltes Wandtablet: alles aus; Wandgerät: Wand und
+  Blatt schliessen nach drei Minuten ohne Berührung, Hörer nur dort und nur
+  solange offen. «Livebild öffnen» an NeonPlans Kamerakachel öffnet das eigene
+  Blatt (`WERKZEUG.beiMehrInfo`, neuer Haken der Brücke). Einstellungen je
+  Gerät unter `homepilot.haus3d.kamera` (`SPEICHER_SCHLUESSEL`,
+  `docs/einstellungen.md`).
+- **Kachelbild in NeonPlans Raumblatt: nicht gebaut, bewusst.** Es ginge nur
+  über `entity_picture` in `kern.states` (gegengeprobt: mit einer `data:`-URL
+  zeigt die Kachel das Bild); «Livebild öffnen» führt aber ohne ein Bild im
+  Zustand in das eigene Blatt - das ist der Weg. Wer es doch will: Rechteprüfung
+  davor, nur `data:`, nur solange das Raumblatt offen ist.
+- **Tests.** 92 Hub-Tests (`test_haus3dkamera.py`: Fächer, Wände, Spur,
+  Erkennungen, Rechte, Bildablage mit und ohne Pillow, Protokollpause), 53
+  Routentests (`test_haus3d_kamerarouten.py`: sieben Konten, Gleichheit von
+  `stand` und `kameras`, «Im Blickfeld» ohne Namen unsichtbarer Geräte, `?token=`
+  401, Gast 403, Probierkonto kein Bild und kein Controller-Abruf, eine 404,
+  Zugriffsprotokoll genau einmal je Öffnen, Antwort ohne Adresse und Kennung
+  im Hub, kein Weg zu `dispatch_command`) und 40 Seiten-Tests
+  (`test_haus3d_kamera.py`, `kamera.js` in node mit der echten Datei und einer
+  Attrappe der Bühnenhilfe: Einstellung, Antwort prüfen, Texte, Projektion,
+  wann gefragt wird, Wand, Blatt, Protokoll genau einmal, Bilder aus,
+  geteiltes Tablet, Leerlauf, Aufräumen, späte Antwort, verborgenes Haus;
+  Paket: keine gesperrten Namen und Beschriftungen, kein `<img>`, keine
+  `blob:`-Adresse, kein Zugang in einer Adresse, keine eigene Schleife).
+  @@MUT@@
+- **Gemessen** (Chromium, Software-GL, Wegwerf-Hub mit vier Probe-Kameras,
+  zwei Etagen, 1180 × 820 und 390 × 844): Marker gegen den Pin eines Geräts auf
+  demselben Punkt in Ruhe, beim Zoomen und nach dem Drehen 0 bis 1 Pixel (beim
+  Gleiten der Etage 13 bis 16 Pixel hinterher, 600 ms danach wieder 0); Drehen,
+  Zoomen und Tipp gehen durch; «Alle Etagen»; Editor → 3D; Wand und Blatt auf
+  beiden Grössen (auf dem Telefon sass das Blatt zuerst auf dem Dock);
+  verborgener Rahmen 60 s: null Anfragen, null Zeichnungen; Rollenmatrix in API
+  und Browser; geteiltes Tablet mit Leerlauf nach 195 s; «Livebild öffnen»;
+  Last am Hub (12 Betrachter, 2160 Anfragen, 12 Abrufe beim Controller je
+  Kamera in 21 s); CSP 0 Verstösse, keine Seitenfehler, kein `?token=`.
+  **Nicht gemessen:** Safari/WebKit, echte Kameras und die Grössenparameter von
+  Protect, Wandtablets, ein echter Grundriss.
+- **Offen** (siehe `docs/haus3d.md`, «Grenzen»): Ein Kind ohne Raumliste sieht auf
+  den alten Wegen der App (Kacheln, Bildrouten) weiter alle Kameras - der
+  Entscheid gilt für das 3D-Haus.
+
+Stellen: `hub/homepilot/core/haus3dkamera.py`, `hub/homepilot/core/haus3dbild.py`, `hub/homepilot/core/haus3ddienst.py` (`plan_lesen`), `hub/homepilot/api/routes/haus3d.py` (`sichtbar`, `haus3d_kameras`, `haus3d_kamerabild`, `haus3d_kamerazugriff`, `EIGENE_SKRIPTE`), `hub/homepilot/haus3d/kamera.js`, `hub/homepilot/haus3d/buehne.js` (`SPEICHER_SCHLUESSEL`), `hub/homepilot/haus3d/bruecke.js` (`ERWEITERUNGEN`, `WERKZEUG.beiMehrInfo`), `hub/tests/test_haus3dkamera.py`, `hub/tests/test_haus3d_kamerarouten.py`, `hub/tests/test_haus3d_kamera.py`, `hub/tests/js/kamera_harness.mjs`; Übersicht in `docs/haus3d.md` («Kamerablick im 3D-Haus»)

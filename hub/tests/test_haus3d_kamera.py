@@ -57,6 +57,35 @@ def test_das_laden_der_datei_setzt_nichts_in_gang():
     assert {"start", "ruhen", "weiter", "ende", "diagnose"} <= set(r["exporte"])
 
 
+@braucht_node
+def test_die_festen_zahlen_sind_die_zugesagten_und_nicht_nur_dieselben_wie_im_code():
+    """Ein Test gegen die Konstante selbst fiele nie auf: Lage alle 5 Sekunden, Wandbilder
+    alle 3, Blattbilder alle 1,5, drei Minuten bis zum Leerlauf, höchstens 16 Kacheln,
+    Erkennungen höchstens 5 Minuten, und die Breiten sind Stufen des Hubs."""
+    r = szene("konstanten")
+    assert (r["abfrageMs"], r["wandMs"], r["blattMs"]) == (5000, 3000, 1500)
+    assert (r["breiteWand"], r["breiteBlatt"]) == (320, 960)
+    assert r["leerlaufMs"] == 180000 and r["maxKacheln"] == 16 and r["frischeS"] == 300
+    assert r["gleichzeitig"] == 4
+    assert r["speicherKey"] == "homepilot.haus3d.kamera"
+    assert r["arten"] == ["person", "vehicle", "animal", "package"]
+
+
+@braucht_node
+def test_die_breiten_der_seite_sind_stufen_des_hubs_und_die_frische_gleicht_der_des_hubs():
+    """Fragt die Seite eine Breite, die der Hub nicht kennt, rundet er auf - und ein Bild
+    wäre grösser als nötig; und zwei Zahlen für «frisch» liessen Marker und Hub
+    auseinanderlaufen."""
+    from homepilot.core import haus3dbild, haus3dkamera
+
+    r = szene("konstanten")
+    assert r["breiteWand"] in haus3dbild.STUFEN and r["breiteBlatt"] in haus3dbild.STUFEN
+    assert haus3dbild.stufe(r["breiteWand"]) == r["breiteWand"]
+    assert haus3dbild.stufe(r["breiteBlatt"]) == r["breiteBlatt"]
+    assert r["frischeS"] == haus3dkamera.FRISCHE_S
+    assert r["arten"] == list(haus3dkamera.PIN_ARTEN)
+
+
 # ── Einstellung und Standard ────────────────────────────────────────────────
 
 
@@ -239,7 +268,7 @@ def test_die_wand_holt_bilder_nur_offen_und_meldet_das_oeffnen_genau_einmal():
     r = szene("wand_holt_bilder_nur_offen_und_meldet_das_oeffnen_genau_einmal")
     assert r["zu"] == 0
     assert r["protokoll"] == [{"kameras": ["camera.eingang", "camera.garten"], "wie": "wand"}]
-    assert r["weitereProtokolle"] == 1  # zwei Bildrunden, ein Protokolleintrag
+    assert r["weitereProtokolle"] == 1  # zwei Bildrunden und drei neue Lagen, ein Protokolleintrag
     assert r["bilderPfade"] == ["kamerabild/camera.eingang?breite=320", "kamerabild/camera.garten?breite=320"]
     assert r["bilderAnzahl"] == 4
     assert r["frist"] == {"alsBlob": True, "frist": 8000}
@@ -324,7 +353,8 @@ def test_ruhen_schliesst_alles_gibt_bilder_frei_und_weiter_fragt_neu():
 @braucht_node
 def test_ein_verborgenes_haus_fragt_nicht_und_ende_traegt_alles_ab():
     r = szene("ein_verborgenes_haus_fragt_nicht_und_ende_traegt_alles_ab")
-    assert r["verborgen"] == []  # null Anfragen im verborgenen Rahmen
+    assert r["verborgen"] == []  # null Anfragen im verborgenen Rahmen, auch bei offener Wand und offenem Blatt
+    assert r["wieder"] == ["kamerabild/camera.garten?breite=960"]  # sichtbar: das Blatt holt sein Bild
     assert r["takteNachEnde"] == [] and r["hakenNachEnde"] is None and r["hoerer"] == 0
 
 
