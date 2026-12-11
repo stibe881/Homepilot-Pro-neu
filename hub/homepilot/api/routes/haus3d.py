@@ -698,8 +698,10 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         Gerät zu bedienen, und NeonPlans gesperrte Wetteranzeige springt davon
         nicht an.
 
-        Kinder sehen es auch mit Raumschranke - das Wetter hat keinen Raum
-        und ist nicht sensibel (``darf_wetter_sehen``). Die Ausnahme gilt für
+        Kinder sehen es auch mit Raumschranke - Entscheid des Nutzers: Das
+        Wetter hat keinen Raum und ist nicht sensibel (``darf_wetter_sehen``;
+        die App-Liste zeigt es einem Kind mit Raumliste *nicht* - hier ist es
+        bewusst anders). Die Ausnahme gilt für
         diese eine Art: Gesucht werden nur Wetter-Entitäten, und kein anderes
         Gerät kommt dadurch an der Schranke vorbei. Gäste sind wie überall im
         3D-Haus draussen (``bewohner``). Ein Anwendungsfehler gibt es hier

@@ -467,6 +467,16 @@ export function zeichenplan({ stufe, lage, blitzAn = true, wenigBewegung = false
   };
 }
 
+/**
+ * Liegt die Wolkenbank im Bild? (rein, testbar) Dieselbe Frage entscheidet,
+ * ob sie angezeigt wird **und** ob ihre Wanderung läuft: Eine Animation an
+ * einem Element mit ``display:none`` kann Chromium nicht auf den Kompositor
+ * legen, es tickt sie auf dem Hauptfaden weiter - gemessen 60 Stilberechnungen
+ * je Sekunde und 6 bis 8 % einer CPU bei klarem Himmel, ohne dass etwas zu
+ * sehen wäre. Wer die Bank verbirgt, muss darum auch ihre Animation anhalten.
+ */
+export const wolkenbankSichtbar = (plan, wolken) => Boolean(plan && plan.wolkenbank === true) && Number(wolken) > 0.05;
+
 /** Steht das Wandgerät so lange still, dass der Niederschlag aufhört? (rein, testbar) */
 export const imLeerlauf = (wandgeraet, jetztMs, letzteBeruehrungMs) =>
   wandgeraet === true && jetztMs - letzteBeruehrungMs > LEERLAUF_MS;
@@ -895,13 +905,14 @@ function bild(z) {
     hg.fillStyle = `rgba(${Math.round(70 + 40 * helle)},${Math.round(82 + 40 * helle)},${Math.round(100 + 30 * helle)},${ton.toFixed(3)})`;
     hg.fillRect(0, 0, z.breite, z.hoehe);
   }
-  k.wolken.style.display = plan.wolkenbank && ist.wolken > 0.05 ? '' : 'none';
+  const bank = wolkenbankSichtbar(plan, ist.wolken);
+  k.wolken.style.display = bank ? '' : 'none';
   const wf = `${Math.round(helle * 10)}:${Math.round(ist.wolken * 10)}`;
   if (wf !== wolkenSchluessel) {
     wolkenSchluessel = wf;
     wolkenBemalen(k.wolken, helle, ist.wolken);
   }
-  wolkenWandern(plan.wolkenWandern && plan.wolkenbank);
+  wolkenWandern(plan.wolkenWandern && bank);
 
   // Teilchen: in Weltkoordinaten, ein Volumen um den Blickpunkt.
   if (faellt) {
@@ -1071,7 +1082,11 @@ function teilchenZeichnen(z, w, plan, lage, dt, innen, hg, vg) {
   zaehl.ringe = ringe.length;
 }
 
-function blitzZeichnen(z, plan, lage, hg, vg) {
+/** Wo der Blitz gerade steht (nur zum Prüfen): `beginn` -1 ohne Blitz, `naechster` 0 ohne Plan. */
+export const blitzZustand = () => ({ beginn: blitzBeginn, naechster: blitzNaechster });
+
+/** `zeit`: Sekunden seit dem ersten Bild - nur die Prüfung setzt sie selbst. */
+export function blitzZeichnen(z, plan, lage, hg, vg, zeit = uhrZeit) {
   if (!plan.blitz) {
     // Ein Blitz, der gerade lief, wird nicht zu Ende gezeichnet: Der Schalter, «Bewegung
     // reduzieren», der Leerlauf und der Rundgang gelten sofort. Der nächste kommt
@@ -1082,20 +1097,20 @@ function blitzZeichnen(z, plan, lage, hg, vg) {
     return;
   }
   // Der erste Blitz eines Gewitters kommt nicht beim ersten Bild, sondern nach ein paar Sekunden.
-  if (blitzNaechster === 0) blitzNaechster = uhrZeit + 1.5 + Math.random() * 4;
-  if (blitzBeginn < 0 && uhrZeit >= blitzNaechster && uhrZeit - letzterBlitz >= BLITZ_ABSTAND_MIN) {
-    blitzBeginn = uhrZeit;
-    letzterBlitz = uhrZeit;
+  if (blitzNaechster === 0) blitzNaechster = zeit + 1.5 + Math.random() * 4;
+  if (blitzBeginn < 0 && zeit >= blitzNaechster && zeit - letzterBlitz >= BLITZ_ABSTAND_MIN) {
+    blitzBeginn = zeit;
+    letzterBlitz = zeit;
     blitzBahn = blitzBahnNeu(z.breite, z.hoehe);
     zaehl.blitze += 1;
   }
   if (blitzBeginn < 0) return;
-  const t = uhrZeit - blitzBeginn;
+  const t = zeit - blitzBeginn;
   const hell = blitzKurve(t);
   if (hell < 0.01 && t > 0.6) {
     blitzBeginn = -1;
     blitzBahn = null;
-    blitzNaechster = uhrZeit + blitzAbstand(lage.staerke, Math.random());
+    blitzNaechster = zeit + blitzAbstand(lage.staerke, Math.random());
     return;
   }
   hg.fillStyle = `rgba(215,228,255,${(BLITZ_HINTEN * hell).toFixed(3)})`;
@@ -1141,9 +1156,35 @@ async function abfragen() {
   fensterAktualisieren();
 }
 
-/** Soll der Takt gerade fragen? Mit der Stufe «aus» und geschlossenem Fenster wird nichts geholt. */
+/** Ohne Mass vom Dock: so weit steht das Fenster über dem unteren Rand der Bühne (px). */
+export const FENSTER_UNTEN = 112;
+/** Unter dieser Höhe (px) lässt das Fenster die Nebensätze weg. */
+export const FENSTER_KOMPAKT_UNTER = 300;
+
+/**
+ * Wo steht das Fenster über dem Dock, und wie hoch darf es werden? (rein,
+ * testbar) Das Dock von NeonPlan liegt über der Bühne - und damit über dem
+ * Fenster, das in der Bühne wohnt: Ragt es hinein, malt NeonPlans Knopf
+ * «Anzeige» über unsere Stufenzeile (gemessen auf 320 × 568). Darum sitzt das
+ * Fenster **über** der Oberkante des Docks. Auf niedrigen Telefonen bleibt dann
+ * wenig Höhe übrig (`kompakt`): Das Fenster scrollt, und die Nebensätze fallen
+ * weg. Kennt man das Dock nicht (`dockOben` fehlt oder liegt ausserhalb der
+ * Bühne), gilt der feste Abstand.
+ */
+export function fensterRaum({ buehneOben, buehneUnten, dockOben }) {
+  const hoehe = buehneUnten - buehneOben;
+  if (!Number.isFinite(hoehe) || !(hoehe > 0)) return { unten: FENSTER_UNTEN, maxHoehe: 0, kompakt: true };
+  const dockDa = Number.isFinite(dockOben) && dockOben > buehneOben && dockOben <= buehneUnten;
+  const unten = dockDa ? Math.max(12, Math.round(buehneUnten - dockOben + 8)) : FENSTER_UNTEN;
+  const maxHoehe = Math.max(0, Math.round(hoehe - unten - 12));
+  return { unten, maxHoehe, kompakt: maxHoehe < FENSTER_KOMPAKT_UNTER };
+}
+
+/** Soll der Takt fragen? Mit der Stufe «aus» und geschlossenem Fenster wird nichts geholt (rein, testbar). */
+export const abfrageNoetig = (stufeWahl, fensterIstOffen) => stufeWahl !== 'aus' || fensterIstOffen === true;
+
 function abfragenSinnvoll() {
-  return stufe !== 'aus' || fensterOffen();
+  return abfrageNoetig(stufe, fensterOffen());
 }
 
 // ═════════════════════════════════════════════════════════════════════════
@@ -1151,7 +1192,7 @@ function abfragenSinnvoll() {
 // ═════════════════════════════════════════════════════════════════════════
 
 const FENSTER_STIL =
-  'position:absolute;right:12px;bottom:112px;width:min(320px,calc(100% - 24px));max-height:calc(100% - 140px);overflow:auto;' +
+  `position:absolute;right:12px;bottom:${FENSTER_UNTEN}px;width:min(320px,calc(100% - 24px));max-height:calc(100% - 140px);overflow:auto;` +
   'box-sizing:border-box;padding:12px 14px;border-radius:16px;pointer-events:auto;' +
   'border:1px solid rgba(255,196,120,.45);background:rgba(14,21,38,.94);box-shadow:0 8px 30px rgba(0,0,0,.5);' +
   'color:#e6eefc;font:500 13px Figtree,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif';
@@ -1248,7 +1289,39 @@ function fensterBauen() {
       fensterZu();
     }
   });
-  return { wurzel, zeile, alter, stufen, stufeText, blitz, hinweis, vor };
+  return { wurzel, zeile, alter, stufen, stufeText, blitz, hinweis, vor, nebenher: [quelle, stufeText, hinweis] };
+}
+
+/**
+ * Die Oberkante des Docks von NeonPlan (px, Fenster), das Fenster darüber zu
+ * setzen: die Leiste, in der unsere Gruppe steht - nicht nur die Gruppe, denn
+ * «Anzeige» und «Zeitreise» liegen daneben und können darüber umbrechen. Ist
+ * unsere Gruppe stattdessen in der Bühne gelandet (kein Dock gefunden), ist
+ * der Elternknoten die Bühne selbst: dann zählt nur die Gruppe.
+ */
+function dockOberkante(buehneHoehe) {
+  try {
+    const gruppe = knopf && knopf.element && knopf.element.parentNode;
+    if (!gruppe || typeof gruppe.getBoundingClientRect !== 'function') return null;
+    const dock = gruppe.parentNode;
+    const dr = dock && typeof dock.getBoundingClientRect === 'function' ? dock.getBoundingClientRect() : null;
+    const gr = gruppe.getBoundingClientRect();
+    if (!(gr.height > 0)) return null;
+    return dr && dr.height > 0 && dr.height < buehneHoehe * 0.6 ? dr.top : gr.top;
+  } catch {
+    return null;
+  }
+}
+
+/** Das offene Fenster über das Dock setzen und bei wenig Höhe die Nebensätze weglassen. */
+function fensterLegen() {
+  if (!fensterOffen() || !ebeneFenster || !ebeneFenster.wurzel) return;
+  const r = ebeneFenster.wurzel.getBoundingClientRect();
+  if (!(r.height > 0)) return;
+  const raum = fensterRaum({ buehneOben: r.top, buehneUnten: r.bottom, dockOben: dockOberkante(r.height) });
+  fenster.wurzel.style.bottom = `${raum.unten}px`;
+  fenster.wurzel.style.maxHeight = `${raum.maxHoehe}px`;
+  for (const k of fenster.nebenher) k.style.display = raum.kompakt ? 'none' : '';
 }
 
 function fensterAuf() {
@@ -1257,6 +1330,7 @@ function fensterAuf() {
   if (!fenster.wurzel.isConnected) ebeneFenster.wurzel.append(fenster.wurzel);
   if (knopf) knopf.aktiv(true);
   fensterAktualisieren();
+  fensterLegen();
   // Frisch nachfragen, wenn die letzte Antwort nicht von eben ist.
   if (Date.now() - datenZeit > 60000) abfragen();
   try {
@@ -1392,7 +1466,8 @@ function einrichten() {
   // Das Fenster liegt ganz oben, mit Eingaben - nur es selbst, nicht die Fläche.
   ebeneFenster = anmelden('wetter-fenster', {
     schicht: 'oben',
-    zeichnen: () => {},
+    // Die Bühnenhilfe ruft das bei jeder Änderung der Grösse: Das Fenster rückt mit.
+    zeichnen: fensterLegen,
     aufraeumen: () => {
       fenster = null;
       if (knopf) knopf.aktiv(false);

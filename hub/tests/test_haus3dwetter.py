@@ -266,6 +266,19 @@ def test_die_raumschranke_der_kinder_gilt_fuer_das_wetter_nicht_aber_gaeste_sehe
     assert not haus3dwetter.darf_wetter_sehen(Role.GUEST)
 
 
+def test_die_app_zeigt_einem_kind_mit_raumliste_das_wetter_nicht_das_3d_haus_schon():
+    """Die Ausnahme im 3D-Haus ist ein Entscheid, keine Angleichung an die App: Dort
+    filtert ``may_see`` das raumlose Wetter für ein Kind mit Raumliste weg. Wer die
+    Begründung der Ausnahme je wieder mit «wie in der App» schreibt, stolpert hier."""
+    from homepilot.core.users import User
+
+    kind = User(name="Noah", role=Role.KID, token="t", rooms=["Flur"])
+    assert kind.may_see("probewetter.forecast", "weather", "probewetter", None) is False
+    assert haus3dwetter.darf_wetter_sehen(kind.role) is True
+    ohne_liste = User(name="Mia", role=Role.KID, token="t2")
+    assert ohne_liste.may_see("probewetter.forecast", "weather", "probewetter", None) is True
+
+
 # ── Die Quelle: Open-Meteo ──────────────────────────────────────────────────
 
 
@@ -379,6 +392,16 @@ def test_lehnt_der_dienst_die_neuen_felder_ab_fragt_der_hub_mit_dem_grundstock_n
     assert len(aufrufe) == 1 and aufrufe[0][1] is True
     assert aufrufe[0][0]["temperature"] == 8 and aufrufe[0][0]["now"] == {"code": 61}
     assert weg._erweitert is False
+
+
+def test_der_grundstock_der_abfrage_ist_temperatur_und_code_wie_seit_je():
+    """Wetterkarte, Vorwarnung, Giess-Erinnerung und Winterlage hängen an genau diesen
+    zwei Feldern: Fiele ``weather_code`` aus dem Grundstock, verlöre die Rückfallanfrage
+    nach einem 400 den Code - und mit ihm das ganze Wetter. Der Test vergleicht gegen den
+    Wortlaut, nicht gegen die Konstante."""
+    assert weather.CURRENT_GRUNDSTOCK == "temperature_2m,weather_code"
+    assert weather.CURRENT_ERWEITERT.startswith("temperature_2m,weather_code,")
+    assert {"cloud_cover", "wind_speed_10m", "wind_gusts_10m", "wind_direction_10m"} <= set(weather.CURRENT_ERWEITERT.split(","))
 
 
 def test_nach_einer_ablehnung_bleibt_es_beim_grundstock_ohne_erneutes_probieren():

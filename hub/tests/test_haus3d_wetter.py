@@ -130,6 +130,15 @@ def test_der_blickpunkt_ist_der_schnittpunkt_der_blickachse_mit_der_ebene():
 
 
 @braucht_node
+def test_ein_fast_waagerechter_blick_trifft_die_ebene_nicht_aber_ein_etwas_steilerer_schon():
+    """Die Grenze liegt bei 0,05 Neigung: Aus 1000 m Höhe wäre der Blickpunkt sonst
+    Kilometer entfernt - das Volumen um ihn herum ergäbe keinen Regen mehr."""
+    r = szene("blickpunkt")
+    assert r["fastWaagerecht"] is None
+    assert r["geradeSteilGenug"] is not None and r["geradeSteilGenug"]["d"] > 1000
+
+
+@braucht_node
 def test_die_projektion_der_wetterdatei_gleicht_der_der_buehnenhilfe():
     r = szene("projektion_gleicht_der_buehne")
     assert r["funktionen"] == "function"
@@ -166,9 +175,9 @@ def test_die_aufhellung_durch_blitze_ist_gedeckelt():
 def test_der_blitzabstand_wird_nach_jedem_blitz_und_beim_ersten_neu_gesetzt():
     """Quelltext-Probe: Der erste Blitz eines Gewitters kommt nach einer Weile, nicht
     beim ersten Bild, und jeder Blitz hält den Mindestabstand zum vorigen ein."""
-    assert "blitzNaechster = uhrZeit + 1.5" in WETTER
-    assert "uhrZeit - letzterBlitz >= BLITZ_ABSTAND_MIN" in WETTER
-    assert "blitzNaechster = uhrZeit + blitzAbstand(" in WETTER
+    assert "blitzNaechster = zeit + 1.5" in WETTER
+    assert "zeit - letzterBlitz >= BLITZ_ABSTAND_MIN" in WETTER
+    assert "blitzNaechster = zeit + blitzAbstand(" in WETTER
 
 
 # ── Tönung, Wind, Teilchen ──────────────────────────────────────────────────
@@ -362,3 +371,100 @@ def test_der_dock_knopf_heisst_wetterlage_und_gehoert_zur_gruppe_homepilot():
     assert "name: 'Wetterlage'" in WETTER
     buehne = (PAKET / "buehne.js").read_text(encoding="utf-8")
     assert "HomePilot" in buehne
+
+
+# ── Festgenagelte Zusagen (die Zahlen stehen auch in der Doku) ───────────────
+
+
+@braucht_node
+def test_die_festen_zahlen_sind_die_zugesagten_und_nicht_nur_dieselben_wie_im_code():
+    """Ein Test gegen die Konstante selbst fiele nie auf: Abfrage alle zwei Minuten,
+    zwanzig Bilder je Sekunde, drei Minuten bis zum Leerlauf, höchstens 600 Teilchen."""
+    r = szene("konstanten")
+    assert r["abfrageMs"] == 120000
+    assert r["bilderJeSekunde"] == 20
+    assert r["leerlaufMs"] == 180000
+    assert r["maxTeilchen"] == 600
+    assert r["fensterUnten"] == 112
+
+
+@braucht_node
+def test_die_wolkenbank_gilt_erst_ueber_fuenf_prozent_und_nie_ohne_plan():
+    r = szene("wolkenbank_und_abfrage")
+    assert r["klar"] is False and r["fastKlar"] is True and r["bewoelkt"] is True
+    assert r["ohneBankImPlan"] is False and r["keinPlan"] is False and r["unsinn"] is False
+
+
+def test_die_wolkenwanderung_haengt_an_derselben_frage_wie_die_anzeige_der_bank():
+    """Bei klarem Himmel ist die Bank mit ``display:none`` verborgen. Läuft ihre
+    Animation weiter, tickt Chromium sie auf dem Hauptfaden (gemessen: 60
+    Stilberechnungen je Sekunde, 6 bis 8 % einer CPU, bei null Zeichnungen).
+    Anzeige und Wanderung dürfen deshalb nicht verschieden entscheiden."""
+    bild = WETTER[WETTER.index("function bild("):]
+    assert "const bank = wolkenbankSichtbar(plan, ist.wolken);" in bild
+    assert "k.wolken.style.display = bank ? '' : 'none';" in bild
+    assert "wolkenWandern(plan.wolkenWandern && bank);" in bild
+    assert "wolkenWandern(plan.wolkenWandern && plan.wolkenbank)" not in WETTER
+
+
+@braucht_node
+def test_mit_stufe_aus_und_geschlossenem_fenster_fragt_der_takt_nicht():
+    r = szene("wolkenbank_und_abfrage")
+    assert r["abfrageAus"] is False
+    assert r["abfrageAusMitFenster"] is True and r["abfrageSparsam"] is True and r["abfrageVoll"] is True
+    # Auch am echten Takt: nichts geht an den Hub, solange nichts zu sehen und nichts offen ist.
+    f = szene("fenster_und_ruhen")
+    assert f["anfragenAusZu"] == 0
+    assert f["fensterOffen"] is True and f["anfragenAusOffen"] == 1
+
+
+@braucht_node
+def test_die_vorschau_verschwindet_mit_dem_fenster_und_ruhen_schliesst_es():
+    f = szene("fenster_und_ruhen")
+    assert f["vorschauGesetzt"] == "Regen"
+    assert f["nachSchliessen"] == {"offen": False, "vorschau": None, "knopfAn": False}
+    # Der Zugang pausiert (Abmeldung, Seite verborgen ...): kein offenes Fenster, kein Probelauf bleibt.
+    assert f["vorRuhen"] == {"offen": True, "vorschau": "Schnee"}
+    assert f["nachRuhen"] == {"offen": False, "vorschau": None, "knopfAn": False}
+
+
+@braucht_node
+def test_nach_dem_abschalten_beginnt_der_blitz_neu_und_nicht_mitten_im_schlag():
+    r = szene("blitz_zustand")
+    assert r["anfang"] == {"beginn": -1, "naechster": 0}
+    assert r["geplant"]["naechster"] == 1.5 and r["geplant"]["beginn"] == -1
+    assert r["laeuft"]["beginn"] == 2
+    # Schalter, «Bewegung reduzieren», Leerlauf und Rundgang gelten sofort.
+    assert r["abgeschaltet"] == {"beginn": -1, "naechster": 0}
+    assert r["neuGeplant"]["naechster"] == 21.5 and r["neuGeplant"]["beginn"] == -1
+
+
+# ── Das Fenster über dem Dock ────────────────────────────────────────────────
+
+
+@braucht_node
+def test_das_fenster_sitzt_ueber_der_oberkante_des_docks_und_ohne_dock_im_festen_abstand():
+    """NeonPlans Dock liegt über der Bühne: Ragt das Fenster hinein, malt «Anzeige»
+    über die Stufenzeile (gemessen 320 × 568)."""
+    r = szene("fenster_raum")
+    # Bühne 100 bis 900, Dock ab 840: 60 Schritte darüber plus 8 Abstand.
+    assert r["dockUnten"] == {"unten": 68, "maxHoehe": 720, "kompakt": False}
+    assert r["dockHoch"]["unten"] == 408
+    for ohne in ("ohneDock", "dockAusserhalb", "dockUeberBuehne", "dockNaN"):
+        assert r[ohne]["unten"] == 112, ohne
+    # Gemessen auf 320 × 568: Das Dock beginnt bei 424, die Bühne bei 267 bis 568.
+    assert r["niedrig"] == {"unten": 152, "maxHoehe": 137, "kompakt": True}
+
+
+@braucht_node
+def test_wenig_hoehe_laesst_die_nebensaetze_weg_und_die_grenze_liegt_bei_300():
+    r = szene("fenster_raum")
+    assert r["kompaktUnter"] == 300
+    assert r["grenzeGenau"] == {"unten": 188, "maxHoehe": 300, "kompakt": False}
+    assert r["grenzeKnapp"] == {"unten": 189, "maxHoehe": 299, "kompakt": True}
+    assert r["kaputteBuehne"]["kompakt"] is True and r["kaputteBuehne"]["maxHoehe"] == 0
+
+
+def test_das_fenster_wird_bei_jeder_aenderung_der_buehne_neu_gelegt():
+    assert "zeichnen: fensterLegen" in WETTER
+    assert "fensterLegen();" in WETTER[WETTER.index("function fensterAuf()"):]

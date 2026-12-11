@@ -10210,7 +10210,9 @@ Namen, im Dock der Knopf «Wetterlage» in der Gruppe «HomePilot».
 - **Route** `GET /api/haus3d/wetter`, lesend, `no-store`, Eingang wie
   `bewohner()` (Kopf Pflicht, `?token=` 401, Gast 403). Auch **ein Kind mit
   Raumschranke sieht das Wetter** (Entscheid des Nutzers; das Wetter hat
-  keinen Raum): `darf_wetter_sehen` gilt nur für die Art Wetter, die Route
+  keinen Raum und ist nicht sensibel - die Geräteliste der App zeigt es einem
+  solchen Kind **nicht**, das 3D-Haus bewusst schon, ein Test hält beides
+  fest): `darf_wetter_sehen` gilt nur für die Art Wetter, die Route
   sucht nur Wetter-Entitäten heraus, und ein Test hält fest, dass dasselbe
   Kind das Wohnzimmer weiterhin nicht sieht. Es wird nie ein Wetter
   erfunden: nicht erreichbar, älter als zwei Stunden oder unbekannter Code
@@ -10225,7 +10227,10 @@ Namen, im Dock der Knopf «Wetterlage» in der Gruppe «HomePilot».
   Dach-Gitter nach Etage (nur sichtbare, fast deckende Etagen, Ist-Höhe) mit
   Aufprallringen, im Rundgang und bei «Bewegung reduzieren» nur die
   Tönung, ein Wächter über die Zeichenzeit, 20 Bilder in der Sekunde,
-  Takt alle 120 s und nur sichtbar.
+  Takt alle 120 s und nur sichtbar. Die Wanderung der Wolkenbank läuft nur,
+  solange die Bank angezeigt wird (sonst tickte Chromium die Animation eines
+  `display:none`-Elements auf dem Hauptfaden: 6 bis 8 % einer CPU bei klarem
+  Himmel); das Fenster setzt sich über die Oberkante von NeonPlans Dock.
 - **Stufen und Fenster.** aus / sparsam / voll und der Schalter «Blitze»
   je Gerät im Speicher der Seite (`homepilot.haus3d.wetter`, in
   `SPEICHER_SCHLUESSEL` und `docs/einstellungen.md`); «sparsam» (Regen aus) als

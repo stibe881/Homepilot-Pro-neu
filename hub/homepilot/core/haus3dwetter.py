@@ -22,10 +22,15 @@ Vier Dinge, die man der Datei nicht ansieht:
   (``{"vorhanden": false}``): Eine Antwort, die beides trennt, verriete, was im
   Haus steht.
 - **Das Wetter hat keinen Raum** - und gehört darum nicht unter die
-  Raumschranke der Kinder. Wetter ist nicht sensibel, nichts daran wird
-  geschaltet, und die Wetterkarte der App zeigt es einem Kind mit
-  Raumliste ebenso (``darf_wetter_sehen``). Die Ausnahme gilt für diese eine
-  Art; für nichts anderes weicht sie die Schranke auf.
+  Raumschranke der Kinder. Das ist ein Entscheid des Nutzers, und er stützt
+  sich darauf, dass Wetter nicht sensibel ist und nichts daran geschaltet wird.
+  Er stützt sich **nicht** auf die App: Ein Kind mit Raumliste bekommt die
+  Wetter-Entität dort gar nicht (``User.may_see`` verlangt einen erlaubten
+  Raum, und ``darf_raum(None)`` ist dafür falsch) - das 3D-Haus zeigt ihm
+  also etwas, das die Wetterkarte der App ihm vorenthält (ein Test hält auch
+  das fest, damit es nicht wieder anders gelesen wird). Die Ausnahme gilt für
+  diese eine Art (``darf_wetter_sehen``); für nichts anderes weicht sie die
+  Schranke auf.
 
 Dazu die Frage, die ein Test festhält: Die Tabelle ``WMO_BILD`` kennt genau
 die Codes, die ``weather.WMO`` kennt - kommt einer dazu oder fällt einer weg,

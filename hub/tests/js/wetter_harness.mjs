@@ -5,6 +5,9 @@
 // Was das nicht misst: Zeichnen, Layout, Safari - das steht im Bericht der Stufe
 // (Messung im Chromium) und unter «Am Gerät zu prüfen» in docs/haus3d.md.
 
+import { mkdtempSync, copyFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const [, , pfad, szene] = process.argv;
@@ -100,6 +103,9 @@ const SZENEN = {
     aus.nachOben = m.fokus([0, 10, 10], [0, 0.5, -0.5], 0);
     aus.nan = m.fokus([NaN, 10, 10], [0, -1, 0], 0);
     aus.zuNah = m.fokus([0, 0.2, 0], [0, -1, 0], 0);
+    // Ein fast waagerechter Blick trifft die Ebene erst in grosser Ferne: zu flach gilt als «trifft nicht».
+    aus.fastWaagerecht = m.fokus([0, 1000, 0], [0, -0.04, -1], 0);
+    aus.geradeSteilGenug = m.fokus([0, 1000, 0], [0, -0.06, -1], 0);
     aus.weitMinimum = m.halbweite(0.1, 50, 1);
     aus.weitMaximum = m.halbweite(5000, 50, 2);
     aus.weitMitte = m.halbweite(20, 50, 1);
@@ -315,6 +321,157 @@ const SZENEN = {
       schluesselGleich: m.gitterSchluessel(etagen) === m.gitterSchluessel(m.etagenLesen(viewer, (id) => basis[id] + 0.3, (id) => id !== 'og')),
       schluesselAndersBeiGeist: m.gitterSchluessel(etagen) !== m.gitterSchluessel(m.etagenLesen(viewer, (id) => basis[id], () => false)),
     };
+  },
+
+  async konstanten() {
+    const m = await lade();
+    return {
+      abfrageMs: m.ABFRAGE_MS,
+      bilderJeSekunde: m.BILDER_JE_SEKUNDE,
+      leerlaufMs: m.LEERLAUF_MS,
+      maxTeilchen: m.MAX_TEILCHEN,
+      fensterUnten: m.FENSTER_UNTEN,
+    };
+  },
+
+  async wolkenbank_und_abfrage() {
+    const m = await lade();
+    const plan = (o) => ({ wolkenbank: true, wolkenWandern: true, ...o });
+    return {
+      klar: m.wolkenbankSichtbar(plan({}), 0.05),
+      fastKlar: m.wolkenbankSichtbar(plan({}), 0.051),
+      bewoelkt: m.wolkenbankSichtbar(plan({}), 0.7),
+      ohneBankImPlan: m.wolkenbankSichtbar(plan({ wolkenbank: false }), 0.9),
+      keinPlan: m.wolkenbankSichtbar(null, 0.9),
+      unsinn: m.wolkenbankSichtbar(plan({}), NaN),
+      abfrageAus: m.abfrageNoetig('aus', false),
+      abfrageAusMitFenster: m.abfrageNoetig('aus', true),
+      abfrageSparsam: m.abfrageNoetig('sparsam', false),
+      abfrageVoll: m.abfrageNoetig('voll', false),
+    };
+  },
+
+  async fenster_raum() {
+    const m = await lade();
+    const r = (o) => m.fensterRaum({ buehneOben: 100, buehneUnten: 900, dockOben: null, ...o });
+    return {
+      ohneDock: r({}),
+      dockUnten: r({ dockOben: 840 }),
+      dockHoch: r({ dockOben: 500 }),
+      dockAusserhalb: r({ dockOben: 950 }),
+      dockUeberBuehne: r({ dockOben: 50 }),
+      dockNaN: r({ dockOben: NaN }),
+      kaputteBuehne: m.fensterRaum({ buehneOben: 10, buehneUnten: 10, dockOben: 5 }),
+      niedrig: m.fensterRaum({ buehneOben: 267, buehneUnten: 568, dockOben: 424 }),
+      // Bühne 0 bis 500: Bei unten = 188 bleiben genau 300 px - das ist die Grenze.
+      grenzeGenau: m.fensterRaum({ buehneOben: 0, buehneUnten: 500, dockOben: 320 }),
+      grenzeKnapp: m.fensterRaum({ buehneOben: 0, buehneUnten: 500, dockOben: 319 }),
+      kompaktUnter: m.FENSTER_KOMPAKT_UNTER,
+    };
+  },
+
+  async blitz_zustand() {
+    const m = await lade();
+    const alt = Math.random;
+    Math.random = () => 0;
+    const ctx = { fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {} };
+    const z = { breite: 400, hoehe: 300 };
+    const lage = { staerke: 2 };
+    const gewitter = { blitz: true };
+    const ruhig = { blitz: false };
+    const spur = {};
+    spur.anfang = m.blitzZustand();
+    m.blitzZeichnen(z, gewitter, lage, ctx, ctx, 0);
+    spur.geplant = m.blitzZustand();
+    m.blitzZeichnen(z, gewitter, lage, ctx, ctx, 2);
+    spur.laeuft = m.blitzZustand();
+    m.blitzZeichnen(z, ruhig, lage, ctx, ctx, 2.1);
+    spur.abgeschaltet = m.blitzZustand();
+    // Nach dem Abschalten kommt der nächste Blitz nicht gleich: erst wieder nach 1,5 s.
+    m.blitzZeichnen(z, gewitter, lage, ctx, ctx, 20);
+    spur.neuGeplant = m.blitzZustand();
+    Math.random = alt;
+    return spur;
+  },
+
+  async fenster_und_ruhen() {
+    // wetter.js mit einer Attrappe der Bühnenhilfe: gerade genug Dokument, um das
+    // Fenster zu öffnen, zu schliessen und zu zählen, was es beim Hub anfragt.
+    const dir = mkdtempSync(join(tmpdir(), 'wetter-fenster-'));
+    copyFileSync(pfad, join(dir, 'wetter.js'));
+    writeFileSync(
+      join(dir, 'buehne.js'),
+      `
+      export const spur = { anfragen: 0, taktFn: null, knopfTipp: null, knopfAktiv: [], speicher: null, wurzeln: [] };
+      class K {
+        constructor() { this.kinder = []; this.style = { cssText: '', display: '' }; this.attr = {}; this.parent = null; this.hoerer = {}; this.textContent = ''; }
+        append(...k) { for (const x of k) { if (typeof x === 'string') continue; x.remove(); x.parent = this; this.kinder.push(x); } }
+        replaceChildren(...k) { this.kinder = []; this.append(...k); }
+        remove() { if (this.parent) { this.parent.kinder = this.parent.kinder.filter((x) => x !== this); this.parent = null; } }
+        get isConnected() { let k = this; while (k.parent) k = k.parent; return k.wurzel === true; }
+        setAttribute(n, w) { this.attr[n] = w; }
+        getAttribute(n) { return this.attr[n] ?? null; }
+        addEventListener(a, f) { (this.hoerer[a] ||= []).push(f); }
+        focus() {}
+        getBoundingClientRect() { return { width: 0, height: 0, top: 0, bottom: 0 }; }
+      }
+      globalThis.document = { createElement: () => new K() };
+      export const anmelden = () => { const wurzel = new K(); wurzel.wurzel = true; spur.wurzeln.push(wurzel); return { wurzel, neu() {}, abmelden() {} }; };
+      export const dockKnopf = (id, w) => { spur.knopfTipp = w.beiTipp; return { element: new K(), aktiv: (an) => spur.knopfAktiv.push(an), entfernen() {} }; };
+      export const takt = (n, ms, fn) => { spur.taktFn = fn; return { aendern() {}, abmelden() {} }; };
+      export const lesen = () => spur.speicher;
+      export const speichern = () => {};
+      export const sichtbar = () => true;
+      export const anfrage = async () => { spur.anfragen += 1; return { status: 503, json: async () => ({}) }; };
+    `,
+    );
+    const m = await import(pathToFileURL(join(dir, 'wetter.js')).href);
+    const b = await import(pathToFileURL(join(dir, 'buehne.js')).href);
+    const finde = (k, name, wert) => {
+      if (k.getAttribute(name) === wert) return k;
+      for (const kind of k.kinder) {
+        const r = finde(kind, name, wert);
+        if (r) return r;
+      }
+      return null;
+    };
+    const leer = () => new Promise((fertig) => setImmediate(fertig));
+    const klick = (k) => k.hoerer.click.forEach((f) => f({ stopPropagation() {} }));
+    const spur = b.spur;
+    const aus = {};
+
+    // Stufe «aus», Fenster zu: der Takt fragt nicht.
+    spur.speicher = JSON.stringify({ stufe: 'aus', blitz: true });
+    m.start({ wandgeraet: () => false });
+    await leer();
+    spur.taktFn();
+    await leer();
+    aus.anfragenAusZu = spur.anfragen;
+
+    // Mit offenem Fenster darf er fragen - das Fenster zeigt ja die Lage.
+    spur.knopfTipp();
+    await leer();
+    aus.fensterOffen = m.diagnose().fensterOffen;
+    const nachAuf = spur.anfragen;
+    spur.taktFn();
+    await leer();
+    aus.anfragenAusOffen = spur.anfragen - nachAuf;
+
+    // Vorschau gilt nur, solange das Fenster offen ist.
+    const fenster = spur.wurzeln[2];
+    klick(finde(fenster, 'data-hp-vorschau', 'Regen'));
+    aus.vorschauGesetzt = m.diagnose().vorschau;
+    spur.knopfTipp();
+    aus.nachSchliessen = { offen: m.diagnose().fensterOffen, vorschau: m.diagnose().vorschau, knopfAn: spur.knopfAktiv[spur.knopfAktiv.length - 1] };
+
+    // Der Zugang pausiert: Fenster zu, Vorschau weg.
+    spur.knopfTipp();
+    klick(finde(fenster, 'data-hp-vorschau', 'Schnee'));
+    aus.vorRuhen = { offen: m.diagnose().fensterOffen, vorschau: m.diagnose().vorschau };
+    m.ruhen();
+    aus.nachRuhen = { offen: m.diagnose().fensterOffen, vorschau: m.diagnose().vorschau, knopfAn: spur.knopfAktiv[spur.knopfAktiv.length - 1] };
+    rmSync(dir, { recursive: true, force: true });
+    return aus;
   },
 
   async glaetten_und_klemmen() {

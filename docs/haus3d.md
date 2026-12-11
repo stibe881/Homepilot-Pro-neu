@@ -979,8 +979,14 @@ bleiben, wie sie sind; beim Schliessen des Fensters ist die Vorschau weg.
   bei Regen dauernd.
 
 **Wer es sieht.** Jeder, der das 3D-Haus hat - **auch ein Kind mit
-Raumschranke**: Das Wetter hat keinen Raum, ist nicht sensibel und wird nie
-geschaltet; die Wetterkarte der App zeigt es einem Kind genauso. Die
+Raumschranke**. Das ist ein **Entscheid des Nutzers**; er stützt sich darauf,
+dass das Wetter keinen Raum hat, nicht sensibel ist und nie geschaltet wird.
+Er stützt sich **nicht** auf die App: Dort liefert die Geräteliste einem Kind
+mit Raumliste das Wetter gar nicht aus (`User.may_see` verlangt einen
+erlaubten Raum, `darf_raum(None)` ist dafür falsch) - das 3D-Haus zeigt dem
+Kind also etwas, das die Wetterkarte der App ihm vorenthält (ein Test hält
+beides fest, damit es nicht wieder anders gelesen wird). Ein Kind ohne
+Raumliste sieht es auch in der App. Die
 Ausnahme gilt für **diese eine Art** (`darf_wetter_sehen`; die Route sucht
 nur Wetter-Entitäten, und kein anderes Gerät kommt an der Schranke
 vorbei - ein Test mit einem Kind mit Raumliste hält es fest). Gäste kommen
@@ -1028,15 +1034,36 @@ inzwischen zwei Stunden alt wäre, wird nicht weiter gezeichnet.
   Fenster festzuhalten machte es schlimmer; ein Zug, der ganz im Fenster
   bleibt, lässt das Haus stehen.
 - **Kosten.** Gemessen auf dem Hauptfaden (Chromium, Software-GL, 1180 × 820,
-  je 10 s): Die Zeichenzeit je Bild liegt im Mittel bei rund 0,1 ms (grösster
-  Wert 3 ms; Starkregen 408 Teilchen), die Aufgabenzeit des Hauptfadens
-  aber bei rund 16 bis 18 % einer CPU im Niesel, Regen, Starkregen und
-  Schnee (Gewitter 12 %), bei Wolken, Nebel und Klar bei 5 bis 12 %, mit
-  «sparsam» bei 7 % - gegenüber 0,1 % ohne Wetter (Stufe «aus»). Darin stecken
+  **nach zwölf Sekunden Einschwingzeit**, dreimal drei Sekunden;
+  Aufgabenzeit des Hauptfadens in Prozent einer CPU): Stufe «aus» und
+  **klarer Himmel** 0,1 bis 0,2 % (null Zeichnungen, null Stilberechnungen);
+  **Wolken, Nebel** und «sparsam» bei Wolken oder Regen rund 1 % (7
+  Stilberechnungen in der Sekunde); mit «voll» Niesel, Regen und Starkregen
+  9 bis 12 %, Gewitter 9 bis 11 %, Schnee 14 bis 16 % (60 Stilberechnungen,
+  20 Zeichnungen in der Sekunde). Die Zeichenzeit je Bild liegt im Mittel bei
+  rund 0,1 ms (grösster Wert 3 ms; Starkregen 408 Teilchen). Darin steckt
   die Schleife der Bühnenhilfe (60 Schritte in der Sekunde, 20 davon
-  zeichnen) und das Zusammensetzen der Leinwände. Ein Wächter senkt die
+  zeichnen) und das Zusammensetzen der Leinwände. Die früheren Zahlen
+  (5 bis 12 % bei Klar und Wolken) waren vor dem Einschwingen gemessen
+  und enthielten die Wanderung der Wolkenbank bei klarem Himmel: Eine
+  Animation an einem Element mit `display:none` kann Chromium nicht auf
+  den Kompositor legen und tickt sie auf dem Hauptfaden (60
+  Stilberechnungen in der Sekunde, 6 bis 8 % einer CPU, ohne dass etwas zu
+  sehen wäre). Seither gilt für Anzeige **und** Wanderung dieselbe Frage
+  (`wolkenbankSichtbar`), ein Test hält es fest. Ein Wächter senkt die
   Menge der Teilchen, wenn die Zeichenzeit steigt (in der Messung nie nötig:
   Güte 1). Auf echten Geräten ist das **nicht gemessen**.
+- **Das Fenster liegt über dem Dock, nicht darauf.** NeonPlans Dock liegt
+  über der Bühne und damit über dem Fenster; ragte das Fenster hinein, malte
+  «Anzeige» über die Stufenzeile (gemessen auf 320 × 568). Das Fenster setzt
+  sich deshalb **über die Oberkante des Docks** (`fensterRaum`, neu gelegt bei
+  jeder Änderung der Bühnengrösse). Bleibt dabei weniger als 300 Pixel
+  Höhe (320 × 568: 137), scrollt es und lässt Quelle, Erklärung der Stufe
+  und Hinweise weg - die Bedienung bleibt. **Es überdeckt offen weiter**,
+  was in der Bühne darunter liegt: auf Telefonen die Etagenkarten (390 × 844:
+  die rechte Hälfte der Karten), auf 360 × 640, 375 × 667, 320 × 568 und
+  querformatig 844 × 390 den Knopf «Rundgang» und die Raumkarte oben links; das Fenster ist zum Schliessen da (×, Esc, der Knopf
+  «Wetterlage»). Auf dem iPad (1180 × 820) liegt es frei.
 
 ## Im Browser geprüft
 
@@ -1141,8 +1168,10 @@ OG kleiner; erfunden), Chromium, Software-GL:
   Schnee, Nebel unsichtbar, `frame` 0.
 - **Dock:** Die Gruppe «HomePilot» mit «Wetterlage» überdeckt auf 390 × 844,
   320 × 568, 820 × 1180 und 1180 × 820 keinen Knopf von NeonPlan (Rechtecke
-  gemessen); das Fenster steht darüber (Abstand zur oberen Pille auf dem
-  Telefon 16 Pixel), nicht darauf.
+  gemessen). Das offene Fenster berührt auf 390 × 844, 360 × 640, 375 × 667,
+  320 × 568 und 844 × 390 keinen Knopf des Docks («Anzeige», «Zeitreise»,
+  «HomePilot»); es überdeckt dort aber Etagenkarten und teils «Rundgang»
+  (siehe «Grenzen»).
 - Dabei keine Verletzung der Content-Security-Policy, kein Seitenfehler,
   kein Abruf an eine fremde Adresse, kein Token in einer Adresse.
 
@@ -1187,7 +1216,7 @@ und Wiederaufnehmen.
   stimmt einer nicht. Dann ob der Satz im Fenster zum Wetter vor der Tür
   passt (ein Modellwert für Zell, nicht am Haus gemessen), ob Regen und
   Blitze in **Safari/WebKit** und auf iPhone, iPad und einem **Wandtablet**
-  flüssig laufen (gemessen nur Chromium mit Software-GL, rund 16 bis 18 % einer
-  CPU im Regen), ob «Bewegung reduzieren» in iOS wirklich Teilchen und
+  flüssig laufen (gemessen nur Chromium mit Software-GL, nach dem Einschwingen
+  9 bis 16 % einer CPU im Niederschlag, rund 1 % bei Wolken, 0,1 % bei Klar), ob «Bewegung reduzieren» in iOS wirklich Teilchen und
   Blitze abstellt (in Chromium mit `reducedMotion` gemessen) und ob der
   Leerlauf des Wandtablets (drei Minuten) in der Praxis gefällt.
