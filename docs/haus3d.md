@@ -589,128 +589,18 @@ Verlauf, Sitzungen, Nutzungsstatistik).
   Browser. Das gilt für jede eigene Datei, auch für die künftigen.
 - **Das Gerüst zeigt selbst nichts.** Es lädt, hängt, hält an und räumt auf;
   von den fünf Funktionen (Kamerablick, Bildschirme, Wetterlage, Durchsage,
-  Klang) sind seit Punkt 785 die **Wetterlage** und seit Punkt 786 der
-  **Kamerablick** gebaut (siehe dort), die übrigen drei sind eigene, spätere
-  Stufen.
-- **Noch nicht gebaut:** Livevideo im Haus (der Kamerablick zeigt Standbilder,
-  das Livebild bleibt in der App), ein Bild in der Kamerakachel von NeonPlan,
-  Personen, Etagen aus dem Hub, der Grill. Von den fünf Funktionen
-  (Bildschirme, Durchsage, Klang) fehlen die drei genannten noch; sie bauen
-  auf dem gemeinsamen Gerüst (siehe «Die gemeinsame
+  Klang) sind seit Punkt 785 die **Wetterlage**, seit Punkt 786 der
+  **Kamerablick** und seit Punkt 787 das **Bildschirmbild** gebaut (siehe dort),
+  die übrigen zwei (Durchsage, Klang) sind eigene, spätere Stufen.
+- **Noch nicht gebaut:** Livevideo im Haus (Kamerablick und Bildschirmbild zeigen
+  Standbilder, das Livebild bleibt in der App), ein Bild in der Kamerakachel von
+  NeonPlan, Personen, Etagen aus dem Hub, der Grill, ein Cover aus dem Netz auf
+  den Bildschirmen (entschieden: nein). Von den fünf Funktionen fehlen Durchsage
+  und Klang; sie bauen auf dem gemeinsamen Gerüst (siehe «Die gemeinsame
   Grundlage der eigenen Erweiterungen»). Personen und Etagen aus dem Hub
   gehören nicht zu den fünf Funktionen und haben kein Gerüst. Das Wetter
   ist seit Punkt 785 als **eigene Wetterlage** da, nicht als NeonPlans
   gesperrtes Wetter (siehe «Wetterlage»).
-
-## Wo es liegt
-
-| Was | Wo |
-| --- | --- |
-| Übersetzung Hub ↔ Home-Assistant-Form (rein) | `hub/homepilot/core/haus3d.py` |
-| Plan: Prüfung, Grenzen, feste Antworten (rein) | `hub/homepilot/core/haus3dplan.py` |
-| Dateien neben der Datendatei | `hub/homepilot/core/haus3dablage.py` |
-| Dienst (`hub.haus3d`) | `hub/homepilot/core/haus3ddienst.py` |
-| Routen und WebSocket | `hub/homepilot/api/routes/haus3d.py` |
-| Seite und Brücke (von uns) | `hub/homepilot/haus3d/seite.html`, `bruecke.js`, `bruecke.css` |
-| Gemeinsame Grundlage der eigenen Erweiterungen (Punkt 784) | `hub/homepilot/haus3d/buehne.js` (und was später neben ihr dazukommt), Liste `ERWEITERUNGEN` in `bruecke.js`, `EIGENE_SKRIPTE` in `api/routes/haus3d.py`; Tests `hub/tests/test_haus3d_buehne.py` (mit `tests/js/buehne_harness.mjs`), `test_haus3d_erweiterungen.py`, `test_haus3d_waechter.py` |
-| Wetterlage (Punkt 785) | Hub: `hub/homepilot/core/haus3dwetter.py` (rein), `integrations/weather.py` (die Quelle), Route `GET /api/haus3d/wetter` in `api/routes/haus3d.py`; Seite: `hub/homepilot/haus3d/wetter.js`; Tests `hub/tests/test_haus3dwetter.py`, `hub/tests/test_haus3d_wetter.py` (mit `tests/js/wetter_harness.mjs`) |
-| Kamerablick (Punkt 786) | Hub: `hub/homepilot/core/haus3dkamera.py` (rein: Ansicht, Spur, Fächer, Rechte), `core/haus3dbild.py` (Bildablage), Routen `GET /api/haus3d/kameras`, `GET /api/haus3d/kamerabild/{kennung}`, `POST /api/haus3d/kamerazugriff` und `sichtbar()` in `api/routes/haus3d.py`, `plan_lesen` in `core/haus3ddienst.py`; Seite: `hub/homepilot/haus3d/kamera.js`, der Haken `WERKZEUG.beiMehrInfo` in `bruecke.js`; Tests `hub/tests/test_haus3dkamera.py`, `test_haus3d_kamerarouten.py`, `test_haus3d_kamera.py` (mit `tests/js/kamera_harness.mjs`) |
-| NeonPlan 3D (fremd, unverändert) | `hub/homepilot/haus3d/neonplan/` - Herkunft und Auffrischen in `HERKUNFT.md` daneben |
-| App | `app/src/screens/Haus3dScreen.tsx` / `.web.tsx`, `app/src/screens/dashboard/Haus3dBleibt.tsx` (der Rahmen, der nach dem ersten Besuch bleibt), `app/src/lib/haus3d.ts`, `app/src/lib/reiterordnung.ts` |
-
-Die Daten liegen im Ordner `haus3d` neben der Datendatei des Hubs:
-`plan-main.json`, `verlauf/` (höchstens 20 Wiederherstellungspunkte),
-`bilder/` und `kennungen.json`. Der Ordner reist in der Sicherung des
-Hubs mit. Grenzen: ein Bild höchstens 8 MiB, 200 Bilder, zusammen 64 MiB.
-
-Zwei Regeln schützen den Plan vor sich selbst:
-
-- **Lesefehler sind nicht «leer».** Eine Plandatei, die da ist und sich
-  nicht lesen lässt (Rechte, Platte), gilt nicht als «kein Plan»: Der
-  Dienst meldet «nicht geladen», und das Haus wird nicht überschrieben.
-  Früher hätte die nächste Speicherung den Plan ersetzt. Ist der *Inhalt*
-  kaputt (er besteht die Prüfung nicht), führt der Hub das Haus leer, die
-  Datei bleibt liegen (`plan_unlesbar` im Log), und erst ein neuer Plan
-  legt die alte beiseite: `plan-main.unlesbar.json`. Solange diese
-  Beiseite-Datei kein gültiges JSON ist, räumt der Hub keine Bilder weg
-  und schreibt bei jedem Start `beiseite_kein_json` - ansehen, richten
-  oder entfernen.
-- **Revisionen laufen nie zurück.** Neben dem Plan liegt eine leere Datei
-  `hoechststand-<n>` mit der höchsten Nummer, die je vergeben wurde. Wer
-  eine ältere Sicherung zurückspielt, bekommt trotzdem eine Nummer, die
-  jedes offene Tablet als neuer erkennt (`revision_nach_hoechststand`).
-  Der Plan selbst ist danach der zurückgespielte.
-
-### Kennungen
-
-NeonPlan erwartet Kennungen in der Form von Home Assistant
-(`light.wohnzimmer`). Der Hub rechnet sie aus seiner eigenen Kennung und
-der Art des Geräts: `<art>.<integration>_<name>`. Wer einem Gerät unter
-«Was ist das?» eine andere Art gibt, ändert damit den Teil vor dem
-Punkt - der Dienst merkt das und zieht den Plan und seine
-Wiederherstellungspunkte nach. Ein umbenanntes Zimmer zieht beim nächsten
-Start des Hubs mit.
-
-### Wie der Hub Geräte übersetzt - und wo er abweicht
-
-Die Übersetzung (`core/haus3d.py`) ist an den Befehlen der Integrationen
-ausgerichtet. Einige Eigenheiten, die sonst überraschen:
-
-- **Storen von Overkiz** bleiben fahrbar, auch wenn das Gateway sie als
-  abwesend meldet; Stellung und Zustand kommen aus `_store`.
-- **Der Weisston reist mit dem Einschalten**: «Ein» mit Farbtemperatur geht
-  als ein Befehl (`turn_on` mit `color_temp`). Helligkeit und Weisston in
-  einem Aufruf an eine ausgeschaltete Hue-Lampe gehen weiterhin als zwei
-  Befehle.
-- **Personen** (Klasse `presence`) stehen auf «an», wenn sie «home» sind.
-- **Szenen:** Tragen zwei Szenen dieselbe Kennung, zählt die erste. Eine
-  Szene mit einem Schloss darin steht nicht zur Wahl.
-- **Hängt ein Gerät,** halten die übrigen nicht an: Auf ein schweigendes
-  Gerät warten die anderen im selben Aufruf nur zwei Sekunden, der ganze
-  Aufruf endet nach zwanzig. Die Antwort lautet «Antwortet noch nicht -
-  der Hub versucht es weiter.»; der Befehl bleibt unterwegs. Die Zahl der
-  Ziele je Aufruf ist begrenzt.
-
-### Wer an der Brücke oder an NeonPlan arbeitet
-
-- **Anfragen der Brücke an den Hub** laufen über `anfrage()`: Die Frist gilt
-  bis zum letzten Byte des Körpers. Nie `fetch()` auf eigene Faust - eine
-  stockende Antwort hinge sonst ewig.
-- **Ein zweiter Link mit `#zugang=`** in einem schon offenen Reiter wird wie
-  beim Start behandelt: Fragment sofort tilgen, den Code einlösen, das
-  Token nur im Reiter merken, Seite neu laden (`fragmentNehmen`,
-  `nachHashwechsel`). Ein Fragment mit einem Token gilt nicht mehr als
-  Zugang, wird aber weiter getilgt. Zwei Einlösungen zugleich teilen sich
-  einen Anruf, damit die ältere nicht das Token der jüngeren verwirft. Ein
-  kaputter Link ändert nichts; im Rahmen der App gilt nie ein Link.
-- **`/api/haus3d/einloesen` ist ein offener Pfad** (ohne Anmeldung am
-  Hub) und gehört trotzdem **nicht ins Internet**: Nach draussen gehört
-  nur das Push-Bild (`docs/oeffentliche-adresse.md`, dort lässt der
-  nginx-Block `/api/haus3d/` zu 404 werden). Körper höchstens 1 KiB,
-  gedrosselt, jeder Code, der nicht gilt, bekommt dieselbe Absage.
-- **Das Speichern beim Schliessen** hängt an `beimVerlassen`
-  (`pagehide`, nicht bei `persisted`) und an `passtZumUeberleben`.
-  NeonPlan hört auf `pagehide` nur mit seiner Diagnose, die der Hub
-  abstellt; ein Test hält fest, dass es dabei bleibt - kommt ein zweiter
-  Hörer dazu, sichert NeonPlan selbst, und die Brücke sendete dasselbe
-  doppelt.
-- **In der Meldezeile** steht vor dem Satz des Hubs nur der Name eines
-  Geräts, das die Brücke kennt, und nur wenn der Satz ihn nicht schon als
-  ganzes Wort nennt (`nenntName`): nie die Kennung - der Hub lässt sie bei
-  einem Gerät, das ein Kind nicht sehen darf, bewusst aus dem Satz.
-- **Beim Speichern** entfernt die Brücke den Schlusspunkt des Fehlersatzes,
-  weil die Oberfläche ihn in ihren eigenen Satz setzt («Speichern
-  fehlgeschlagen: … Deine Änderungen …»). In der Brücke stehen keine
-  regulären Ausdrücke mit Rückschau - ältere Safari-Fassungen verwerfen
-  sonst die ganze Datei; ein Test hält das fest.
-- **Im Paket steht kein Verweis (Symlink):** `setuptools` folgt ihm beim
-  Packen, der Prüfsummen-Test nicht (`test_im_paket_steht_kein_verweis`).
-- **Neue Ortungsbefehle** in einer aufgefrischten NeonPlan-Fassung macht ein
-  Test sofort rot: Er liest die mitgelieferte Oberfläche und verlangt für
-  jeden gerufenen `neonplan3d/locate/…` eine feste Antwort oder Absage.
-- **Der Hinweis unter dem leeren Haus** nennt die Stelle im Editor so,
-  wie sie heisst («Vorlage (Grundriss-Bild)» im Fenster einer Etage, die
-  man vorher anlegt); ein Test hält die Beschriftung gegen das Bündel.
 
 ## Die gemeinsame Grundlage der eigenen Erweiterungen
 
@@ -791,7 +681,7 @@ festen Liste):
 | Name | Was |
 | --- | --- |
 | `anmelden(name, ebene)` | Eine **Ebene** in der Bühne (`div.fp3d-stage` im offenen Shadow-Root von `fp3d-view3d`). `ebene`: `zeichnen(z)` (bei jeder Änderung der Ansicht), `aufraeumen(grund)`, `gehaengt(wurzel)` (bei jeder neuen Bühne), `schicht` (`'hinter'` unter dem Haus, `'vor'` Standard: über dem Haus, unter Etagenkarten, Knöpfen und Pins, `'oben'`), `braucht` (weitere `viewer`-Felder). Gibt `{ wurzel, neu(), abmelden() }`. Die Wurzel hat `pointer-events:none`: Ziehen, Rad und Tippen gehen zum Haus durch. |
-| `takt(name, ms, fn)` | EIN Taktgeber für alle Abfragen. Läuft nur, wenn `sichtbar()`; `ms` darf eine Funktion sein (Klang 5 s bei offener Karte, sonst 30 s); ein Auftrag, der noch läuft, wird nicht zum zweiten Mal gestartet; was verborgen fällig wurde, wird nicht nachgeholt. Gibt `{ aendern(ms), abmelden() }`. **Kürzer als 1000 ms tickt kein Takt** (`ms` wird dort geklemmt, auch als Funktionswert und bei `aendern`): Ohne Untergrenze liess `takt('x', 0, …)` die Abfrage so oft laufen, wie die Schleife dreht. Wirft `ms()` oder `fn`, trifft das nur diesen Takt. Vorgesehen: Kamerablick 5 s, Bildschirme 15 s, Wetterlage 120 s, Klang 5/30 s. Genauigkeit: Die ruhende Schleife schläft in Schritten von 300 ms, ein Takt kommt höchstens so viel später, nie früher. |
+| `takt(name, ms, fn)` | EIN Taktgeber für alle Abfragen. Läuft nur, wenn `sichtbar()`; `ms` darf eine Funktion sein (Klang 5 s bei offener Karte, sonst 30 s); ein Auftrag, der noch läuft, wird nicht zum zweiten Mal gestartet; was verborgen fällig wurde, wird nicht nachgeholt. Gibt `{ aendern(ms), abmelden() }`. **Kürzer als 1000 ms tickt kein Takt** (`ms` wird dort geklemmt, auch als Funktionswert und bei `aendern`): Ohne Untergrenze liess `takt('x', 0, …)` die Abfrage so oft laufen, wie die Schleife dreht. Wirft `ms()` oder `fn`, trifft das nur diesen Takt. Vorgesehen und gebaut: Kamerablick 5 s, Bildschirmbild 5 s (Lage), 3 s und 5 s (Bilder), 1 s (Zustand), Wetterlage 120 s, Klang 5/30 s. Genauigkeit: Die ruhende Schleife schläft in Schritten von 300 ms, ein Takt kommt höchstens so viel später, nie früher. |
 | `sichtbar()` | Die eine Frage, die jede Ebene und jede Abfrage stellt: Dokument sichtbar **und** Bühne mit Fläche > 0 **und** `IntersectionObserver` sieht sie. |
 | `dockKnopf(id, {name, titel, beiTipp})` | Ein Knopf in der Gruppe **«HomePilot»** im Dock von NeonPlan. Gibt `{ element, aktiv(an), entfernen() }`. Die Gruppe zeigt sich erst mit dem ersten Knopf. |
 | `anfrage(pfad, wahl)`, `melden(text, art)` | Der Weg der Brücke zum Hub und zur Meldezeile. |
@@ -1404,6 +1294,187 @@ echte Berührung zurück, nicht ein Stand vom Hub). Einstellungen je Gerät:
   Eine echte Kamera mit Smart Codec antwortet nicht in 120 ms wie die
   Probe-Kamera.
 
+## Bildschirmbild im 3D-Haus
+
+Punkt 787. Ein Fernseher oder Monitor im gezeichneten Haus zeigt, was auf dem
+echten läuft: die Farbe der App, ihren Namen und die Titelzeile; ein Bildschirm
+kann stattdessen eine **gezeichnete Tafel** zeigen, wenn ein Fühler es verlangt
+(«Fenster zu» auf blauem Grund), oder ein **Kamera-Standbild**. Das ist
+**HomePilots eigene Fassung** (`bildschirm.js` neben `bruecke.js`), nicht
+NeonPlans gesperrte Bildschirm-Erweiterung: Deren Felder, Befehle und Menüpunkte
+fasst die Datei nicht an und beantwortet sie nicht (ein Wächter hält es fest).
+Beschriftet ist mit eigenen Namen: im Dock, in der Gruppe «HomePilot», der Knopf
+**Bildschirmbild**; im Fenster «Quelle», «Automatisch», «Kamera»,
+«Fühler-Regeln», «Aus». «Live», «Screens» und die Namen der Bezahl-Erweiterungen
+stehen nirgends als Aufschrift (ein Test hält es fest).
+
+**Was es tut.**
+
+- **Eine Ebene über dem Haus, kein Bild im Modell.** Für jeden Bildschirm legt
+  die Seite eine Zeichenfläche (320 Punkte breit, im Speicher doppelt so fein)
+  in die Bühne, **vor** `.fp3d-labels`, und stellt sie mit einer
+  `matrix3d`-Abbildung (einer Homographie) genau auf die Bildfläche des Möbels.
+  Die Ebene lässt jede Berührung durch (`pointer-events:none`): Drehen, Zoomen
+  und der Tipp gehen ans Haus. Gezeichnet wird nur, was NeonPlan **nicht** schon
+  hat - NeonPlans eigene Leuchtfläche bleibt darunter.
+- **Welche Fläche.** Die Seite liest die Möbel aus `viewer.floors[i].floor.furniture`
+  (mit einer Probe, ob die Felder da sind: fehlt eines, schaltet sich die Ebene
+  still ab, das Blatt bleibt) und rechnet die Bildfläche je Art mit den Massen von
+  NeonPlan 4.1.2, **gemessen** an dessen Möbeln: `tv_wall` (Breite und Höhe des
+  Möbels abzüglich 2 cm Rand, 3 mm vor der Vorderseite), `tv_board` (Breite
+  höchstens 1,45 m, Seitenverhältnis 1 : 0,56), `desk` (56 × 30 cm). Die vier Ecken
+  gehen mit der Ist-Höhe der Etage (nicht dem Ziel der Gleitfahrt) und der Drehung
+  des Möbels durch die Kamera von NeonPlan.
+- **Wann gezeichnet wird, je Bild.** Nur auf der gewählten Etage («Alle Etagen»
+  und andere Etagen zeigen nichts), nur von **vorn** (positive Fläche in
+  Bildschirmkoordinaten), nur wenn die Fläche im Bild liegt, nur in Ruhe und nur,
+  wenn nicht zu viel davor steht: Eine **Strahlenprobe** (7 × 5 Punkte,
+  `viewer.rayAt`) misst, wie viel verdeckt ist; **mehr als 15 Prozent
+  verdeckt = gar kein Bild** - ganz oder nicht, nie angeschnitten. Wo die Ebene
+  nichts zeichnen darf (Rückseite, verdeckt, ausserhalb), sagt es das Blatt.
+- **Nachführung.** Die Ebene folgt dem Haus bei jedem Bild der Bühne. Springt eine
+  Ecke um mehr als 8 Pixel, wird ausgeblendet und kommt 150 ms nach dem
+  Stillstand zurück (vorher kein Bild: ein Bild Rückstand beim Ziehen wäre
+  sichtbar). Nach «Editor → 3D» findet die Seite das neue Haus selbst wieder
+  (Auflösung von `viewer` und Bühne bei jedem Takt).
+- **Inhalt.**
+  - *Automatisch* (Standard): ein Fernseher, der läuft, zeigt die Farbe seiner App
+    (aus einer Tabelle der bekannten Apps, sonst stabil aus der Kennung gerechnet
+    und so weit abgedunkelt, dass weisse Schrift 4,5 : 1 erreicht), den **Namen**
+    der App und eine **Titelzeile**; steht ein Titel da, trägt die Fläche dazu seinen
+    **Anfangsbuchstaben** gross (so ist es bei Cast, Spotify und TuneIn). **Nie ein Bild von
+    aussen** (kein Cover, kein Proxy: Entscheid des Nutzers). Zwillinge (Cast plus
+    Android TV im selben Raum oder mit demselben Namen), Geisterbild und Konsolen
+    behandelt der Hub wie die Live-Karte auf dem Sperrbildschirm
+    (`core/livekarten.py`), nicht neu erfunden. Ein Schalter oder Licht ist an oder
+    aus; ein Lautsprecher ist an und zeigt nichts.
+  - *Kamera*: ein Standbild alle 5 Sekunden (320 Punkte), im offenen Blatt alle 3
+    Sekunden (640). Es kommt über die **vorhandene Bildablage** und die Route
+    `kamerabild` des Kamerablicks - dieselben Rechte, **keine zweite Ablage, keine
+    neue Bildroute**. Zeigen mehrere Bildschirme dieselbe Kamera, holt der Takt
+    **ein** Bild.
+  - *Fühler-Regeln*: bis zu 6 Regeln je Bildschirm («Fühler ist / über / unter
+    Wert → Tafel»), die **erste zutreffende** gilt. Die Tafel ist **gezeichnet**:
+    Farbe aus einer festen Palette, Symbol aus sechs (Ausrufezeichen, Haken,
+    Kreuz, Tür, Tropfen, Person), Text bis 24 Zeichen. Der Fühler ist ein
+    `sensor` oder `binary_sensor` - **nie ein Schloss, die Alarmanlage oder eine
+    Kamera** (Hub und Seite prüfen es beide).
+  - *Aus*: nichts.
+- **Das Blatt.** Ein Tipp auf einen Bildschirm im Haus meldet NeonPlan als
+  «mehr Info»; die Brücke reicht es an den **gemeinsamen Verteiler**
+  (`WERKZEUG.beiMehrInfo`, seit Punkt 786; jede Erweiterung meldet an, welche
+  Geräte sie beansprucht - der Kamerablick Kameras, das Bildschirmbild
+  Bildschirme, Lautsprecher können später folgen). Das Blatt zeigt eine grössere
+  Vorschau, was läuft, den Zustand und - für Berechtigte - den Abschnitt
+  «Quelle». **Das Blatt schaltet nichts.** Ein Bildschirm, an den im Plan kein
+  Gerät gebunden ist, erreicht das Blatt nur über die Liste im Fenster; ein Tipp
+  auf einen **nicht verknüpften** Fernseher geht an NeonPlans eigenes Gerät dort
+  (bestehendes Verhalten, nicht geändert).
+- **Fenster.** Ein Tipp auf «Bildschirmbild» im Dock öffnet eine Liste der
+  Bildschirme mit Zustand, dazu den Schalter für die Ebene. Das Fenster teilt den
+  Platz mit Wand und Wetterfenster (`fensterGruppe`).
+
+**Der Hub.**
+
+- `core/haus3dbildschirm.py` (rein, testbar, in `mypy-sauber.txt`): Farben und
+  Kontrast, `inhalt` (Zwillinge nur aus den Geräten, die das Konto sieht),
+  Fühler-Regeln, die Prüfung der Einstellung (höchstens **40 Bildschirme**, **6
+  Regeln** je Bildschirm, Texte bis **24 Zeichen**, Farbe nur aus der Palette,
+  Möbel muss im Plan stehen und `tv_wall`, `tv_board` oder `desk` sein, Gesamtgrösse
+  höchstens **16 KB**) und `bildschirm_moebel` (liest aus dem Plan nur `id`, `type`
+  und `entity`; was NeonPlans Erweiterung im selben Möbel ablegt, liest und
+  schreibt es nie; ein Möbel, das an ein Schloss, die Alarmanlage oder eine Kamera
+  gebunden ist, gilt als nicht gebunden).
+- **Ablage:** `bildschirme.json` im Ordner `haus3d` neben der Datendatei
+  (`core/haus3dablage.py`; Schlüssel ist die Möbelkennung, nicht die des Geräts;
+  0600, reist mit der Sicherung, `reste_wegraeumen` lässt sie stehen). Plan und
+  Möbel werden dafür nicht verändert. Fällt ein Möbel aus dem Plan, fällt seine
+  Einstellung beim nächsten Speichern heraus; beim Lesen wird sie wie beim
+  Speichern geprüft (die Datei kann aus einer Sicherung stammen).
+- `GET /api/haus3d/bildschirme` (`no-store`): je Bildschirm des Plans, den dieses
+  Konto sehen darf, `moebel`, `art`, `etage`, `entity` (Home-Assistant-Form), `an`,
+  `app`, `farbe`, `schrift`, `titel`, `zeichen`, `quelle`, `bild` (soll die Seite
+  ein Kamerabild holen?), die geltende `tafel` und `beobachten` (welche Geräte die
+  Seite im Auge behalten soll, damit sie bei einer Änderung vorzeitig fragt). Dazu
+  `geteilt`, `darf_einrichten`, `bilder`. **Ein Gerät, das das Konto nicht sieht,
+  kommt nicht vor** - kein leerer Eintrag. `regeln` und `auswahl` (Kameras,
+  Fühler, Palette, Symbole) nur für den, der einrichten darf, und auch dort ohne
+  Kameras und Fühler, die er nicht sieht.
+- `PUT` (und `POST`, weil die Brücke nur GET und POST kennt)
+  `/api/haus3d/bildschirme`: setzt die Einstellung, höchstens 16 KB, **nur wer den
+  Plan ändern darf** (`darf_zeichnen`: wer Geräte einrichten darf - Besitzer und Bewohner -
+  und kein Probierkonto; kein Kind, kein Gast). Genannte Bildschirme ersetzen ihre
+  Einstellung, `null` setzt zurück, die übrigen bleiben. Ein Körper, der nicht
+  passt, ist 422 mit einem Satz; ein Fehler beim Schreiben 503; **die einzige 403
+  ist die fehlende Berechtigung**.
+- `POST /api/haus3d/bildschirmblatt`: schreibt **einmal je geöffnetem Blatt** eine
+  Zeile ins Log (`haus3d ereignis=bildschirm_blatt wer=…`), nie je Bild, ohne
+  Kameranamen und Titel; ein Bildschirm, den das Konto nicht sieht, ist 404. Das
+  Speichern schreibt `haus3d ereignis=bildschirme_gesetzt wer=… anzahl=…`. Ein
+  Kamerabild im Blatt steht im Zugriffsprotokoll wie jedes andere
+  (`kamerazugriff` mit `wie: blatt`).
+- Die Bildschirme bleiben **gewöhnliche Geräte** im Stand: kein neuer Weg zu
+  `dispatch_command`, kein Eintrag in `DIENSTE` oder `ARTEN`, keine Änderung an
+  `packs/list` und `license/get`. **Auf den echten Fernseher kommt nie ein
+  Kamerabild:** Es gibt keinen Schaltweg und keinen Cast-Befehl dafür.
+
+**Wer es sieht** (alles am Hub entschieden):
+
+| Konto | Bildschirme | Kamera als Quelle | Einrichten |
+| --- | --- | --- | --- |
+| Besitzer, Bewohner | alle im Plan (Geräte, die er sieht) | ja | ja |
+| Kind **mit** Raumliste | nur Bildschirme an Geräten seiner Räume | nur Kameras seiner Räume | nein |
+| Kind **ohne** Raumliste | die, die es als Kachel sehen darf - **keine Kamera** | nein | nein |
+| Probierkonto | wie ein Bewohner, aber lesend | **kein Bild**: `kamerabild` 403, die Ebene zeichnet die Farbfläche, ohne Satz, der etwas verriete | **nein** (PUT 403) |
+| Gast | 403 (am Eingang) | nein | nein |
+| Geteiltes Wandtablet | von sich aus **aus**, einschaltbar | wie ein Bewohner | wie ein Bewohner |
+
+Eine Quelle, die der Betrachter nicht sehen darf, fällt **ohne Spur** auf
+«Automatisch» zurück - ein Hinweis wäre schon ein Leck. Dieselbe Menge nennt der
+Stand; ein Test vergleicht die Bildschirm-Mengen von `stand` und `bildschirme`
+für jedes dieser Konten. Auf dem **geteilten Wandtablet** (`geteilt`) ist die
+Ebene ohne eigene Wahl aus und nur über den Knopf einzuschalten; ein Wandgerät
+schliesst eine offene Ebene und ein offenes Blatt nach **drei Minuten ohne
+Berührung**; im verborgenen Rahmen gibt es **null Anfragen und null
+Zeichnungen**. Der Schalter liegt in der Seite (Dock-Knopf), die Einstellung je
+Gerät unter `homepilot.haus3d.bildschirme` (siehe `docs/einstellungen.md`); der
+Inhalt je Bildschirm (Quelle, Regeln) liegt beim Hub, nicht im Gerät.
+
+**Grenzen.**
+
+- **Kein Bild im Modell, sondern eine Ebene darüber.** NeonPlans Möbel bleiben
+  unverändert (Prüfsummen); die Fläche ist eine Rechnung, keine Auskunft von
+  NeonPlan. **Die Kopplung an NeonPlan 4.1.2** (Masse der Bildflächen, die
+  Felder `floors`, `camera`, `rayAt`, `floorBase`) hält ein Test gegen das
+  mitgelieferte Bündel fest; **bei jeder Auffrischung von NeonPlan braucht es die
+  Pixelprobe** (Fläche der Ebene gegen das gezeichnete Leuchten, am laufenden Bild: Ecken,
+  Fläche und gemalte Pixel gegeneinander legen). Ändert NeonPlan eine Masszahl, wird
+  der Test rot, nicht das Bild falsch.
+- **Teilverdeckung: alles oder nichts.** Mehr als 15 Prozent verdeckt ergibt kein
+  Bild; weniger zeigt es **ganz**, auch wenn ein Möbelstück ein Eck verdeckt. Die
+  Probe misst 35 Punkte, nicht Pixel.
+- **Standbilder statt Video.** Alle 5 Sekunden, im Blatt alle 3. Ein Strom bräuchte
+  `media-src`, das die Seite nicht erlaubt (die Content-Security-Policy bleibt
+  unverändert).
+- **Kein Cover.** Die Seite zeigt nie ein Bild von aussen; was auf einem Bildschirm
+  steht, sind Farbe, Name und Anfangsbuchstabe.
+- **Ein Bild Rückstand beim Ziehen.** Die Ebene folgt im Takt der Bühne; beim
+  schnellen Ziehen springt sie und wird ausgeblendet.
+- **Bis zu 5 Sekunden Verzug im Zustand.** Die Lage kommt alle 5 Sekunden, eine
+  Änderung eines verknüpften Geräts holt sie vorzeitig (frühestens alle 1,5 s).
+- **Nicht verknüpfte Bildschirme** erreichen das Blatt nur über die Liste im
+  Fenster; ihr Tipp im Haus geht an NeonPlans eigenes Gerät.
+- **Ein Geteiltes Tablet gilt als Bewohner:** `darf_einrichten` ist dort wahr.
+  Wer einrichtet und einen Fühler **nicht sehen darf**, verliert diese Regel beim
+  Speichern (er bekommt sie nie zu Gesicht).
+- **Schlösser und Alarmanlage kommen nirgends vor** - weder als Fühler noch als
+  verknüpftes Gerät eines Bildschirms.
+- **`variant` der Möbel** (Bauformen) ist nicht gemessen; Masse gelten für die
+  Grundform.
+- **Safari/WebKit** (Matrix3d, Reihenfolge der Bilder), **echte Fernseher und
+  echte Kameras**, **grosse Pläne** und die **Last im Leerlauf eines Wandtablets**
+  sind **nicht gemessen** (nur Chromium mit Software-GL).
+
 ## Im Browser geprüft
 
 Mit einem Demo-Hub und Chromium, gemessen statt angesehen: zeichnen im
@@ -1646,3 +1717,16 @@ und Wiederaufnehmen.
   Raumblatt in Safari so stehen wie in Chromium; ob das **Stundenbudget** von
   120 Protokollzeilen im Alltag reicht (Wandtablet mit Kamerawand: 16 Kameras je
   Öffnen).
+- Punkt 787 (Bildschirmbild): **Echte Fernseher und Konsolen**: ob die Farbe und
+  die Titelzeile zu dem passen, was läuft (gemessen nur an der Demo und an
+  erfundenen Zuständen), ob die Zwillinge aus Cast und Android TV am echten Gerät
+  richtig zusammenfallen. **Safari/WebKit** auf iPhone und iPad: ob `matrix3d`
+  auf einer Zeichenfläche die Ecken ebenso genau trifft (gemessen in Chromium:
+  0,015 Pixel bei 1180 × 820, 0,011 bei 390 × 844), ob die Strahlenprobe dort
+  gleich viel Zeit braucht, ob die Reihenfolge «NeonPlans Bild, dann unsere» trägt.
+  **Die Pixelprobe bei jeder Auffrischung von NeonPlan** (Fläche der Ebene gegen
+  das Leuchten). **Grosse Pläne** (viele Bildschirme auf mehreren Etagen), ein
+  **Wandtablet im Leerlauf** (Ebene aus nach drei Minuten, im Leerlauf mit
+  Bildern: Last nicht gemessen), und ob 15 Prozent Verdeckung im echten Haus die
+  richtige Grenze ist (gemessen: 57 Prozent weg, 8,6 Prozent da, an einem Schrank
+  vor einem Fernseher). Ob die Bildfläche für **Möbel mit `variant`** stimmt.

@@ -70,7 +70,7 @@ def test_weisse_schrift_auf_jeder_abgeleiteten_appfarbe_erreicht_vier_komma_fuen
     """Mit fester Helligkeit fielen gut 30 von 2000 Kennungen durch (Gelb, Grün)."""
     for n in range(2000):
         farbe = bs.app_farbe(f"app.nummer.{n}", None)
-        assert bs.kontrast(farbe, "#ffffff") >= bs.MIN_KONTRAST, (n, farbe)
+        assert bs.kontrast(farbe, "#ffffff") >= 4.5, (n, farbe)  # die Zahl steht hier fest, nicht als Name aus dem Modul
 
 
 def test_titel_aus_fremder_hand_verliert_steuerzeichen_und_wird_gekuerzt():
@@ -204,7 +204,7 @@ def test_trifft_keine_regel_zu_gibt_es_keine_tafel():
 
 def test_weisse_oder_dunkle_schrift_auf_jeder_palettenfarbe_ist_lesbar():
     for name, farbe in bs.PALETTE.items():
-        assert max(bs.kontrast(farbe, "#ffffff"), bs.kontrast(farbe, "#111111")) >= bs.MIN_KONTRAST, name
+        assert max(bs.kontrast(farbe, "#ffffff"), bs.kontrast(farbe, "#111111")) >= 4.5, name
 
 
 # ── Was ein Konto von einer Einstellung sieht ───────────────────────────
@@ -432,3 +432,8 @@ def test_moebel_mit_kaputter_kennung_oder_kaputtem_plan_werden_uebersprungen():
     assert [m["id"] for m in bs.bildschirm_moebel(p)] == ["ok"]
     assert bs.bildschirm_moebel({}) == []
     assert bs.bildschirm_moebel({"floors": None}) == []
+
+
+def test_die_mindestschwelle_der_lesbarkeit_ist_wcag_aa_vier_komma_fuenf():
+    """Eine Zahl im Modul, die jemand «lockert», darf die Farbtests nicht mitnehmen."""
+    assert bs.MIN_KONTRAST == 4.5
