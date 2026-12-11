@@ -513,7 +513,7 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
     @app.get("/api/timers")
     async def list_timers(request: Request) -> dict[str, Any]:
         require(request, Capability.CONTROL)
-        return {"timers": hub.timers.list()}
+        return {"timers": hub.timers.anzeigen()}
 
     @app.post("/api/timers")
     async def start_timer(body: TimerRequest, request: Request) -> dict[str, Any]:
@@ -536,8 +536,8 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
                 return {
                     "ok": True,
                     "sandbox": True,
-                    "timer": eintrag,
-                    "timers": hub.timers.list(),
+                    "timer": timers_module.oeffentlich(eintrag),
+                    "timers": hub.timers.anzeigen(),
                 }
             entry = hub.timers.start(
                 body.minutes,
@@ -548,14 +548,18 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
             )
         except HomePilotError as err:
             raise HTTPException(status_code=400, detail=str(err)) from err
-        return {"ok": True, "timer": entry, "timers": hub.timers.list()}
+        return {
+            "ok": True,
+            "timer": timers_module.oeffentlich(entry),
+            "timers": hub.timers.anzeigen(),
+        }
 
     @app.delete("/api/timers/{timer_id}")
     async def cancel_timer(timer_id: str, request: Request) -> dict[str, Any]:
         require(request, Capability.CONTROL)
         if not hub.timers.cancel(timer_id):
             raise HTTPException(status_code=404, detail="Diesen Timer gibt es nicht (mehr).")
-        return {"ok": True, "timers": hub.timers.list()}
+        return {"ok": True, "timers": hub.timers.anzeigen()}
 
     # Die zwei Griffe der Sperrbildschirm-Karte (Punkt 605 der Werkbank).
     # Als POST, obwohl es das DELETE oben schon gibt: Der Knopf auf der
@@ -567,7 +571,7 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         require(request, Capability.CONTROL)
         if not hub.timers.cancel(timer_id):
             raise HTTPException(status_code=404, detail="Diesen Timer gibt es nicht (mehr).")
-        return {"ok": True, "timers": hub.timers.list()}
+        return {"ok": True, "timers": hub.timers.anzeigen()}
 
     @app.post("/api/timers/{timer_id}/verlaengern")
     async def extend_timer(
@@ -584,7 +588,11 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
             raise HTTPException(status_code=400, detail=str(err)) from err
         if entry is None:
             raise HTTPException(status_code=404, detail="Diesen Timer gibt es nicht (mehr).")
-        return {"ok": True, "timer": entry, "timers": hub.timers.list()}
+        return {
+            "ok": True,
+            "timer": timers_module.oeffentlich(entry),
+            "timers": hub.timers.anzeigen(),
+        }
 
     # ── Gäste-WLAN ─────────────────────────────────────────────────────────
 

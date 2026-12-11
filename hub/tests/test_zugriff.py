@@ -21,7 +21,15 @@ import pytest
 from fastapi.testclient import TestClient
 
 from homepilot.api import create_app
-from homepilot.core import bildarchiv, cliparchiv, heimgruss, say, sprachnotiz, zugriff
+from homepilot.core import (
+    bildarchiv,
+    cliparchiv,
+    heimgruss,
+    klingelton,
+    say,
+    sprachnotiz,
+    zugriff,
+)
 from homepilot.core import musik as musik_module
 from homepilot.core import timers as timers_module
 from homepilot.core.config import ApiConfig, HubConfig
@@ -1386,3 +1394,407 @@ def test_die_warnung_ueber_eine_ungueltige_gemerkte_adresse_kommt_einmal_nicht_b
 def test_der_satz_zur_unbekannten_adresse_nennt_die_wege_die_wirklich_lernen():
     assert "push.public_url" in say.ADRESSE_UNBEKANNT
     assert "öffentlichen Namen" in say.ADRESSE_UNBEKANNT
+
+
+# ── Nachbesserung (3): die Wege, die die zweite Runde noch offen fand ───────
+
+
+def test_ein_favorit_hinter_einer_unsichtbaren_box_laesst_sich_nicht_per_kennung_ueberschreiben(haus):
+    """Beim Wecker war die Lücke zu; beim Favoriten fehlte dieselbe Prüfung: Ein
+    Kind mit Raumschranke machte aus dem Favoriten der Küchenbox einen eigenen."""
+    _hub, client = haus
+    kennung = _favorit(client, KUECHE)
+    antwort = client.post(
+        "/api/media/favorites",
+        json={"kind": "station", "name": "GEHACKT", "id": kennung},
+        headers=auth(KIND_ZIMMER),
+    )
+    assert antwort.status_code == 404
+    favoriten = client.get("/api/media/favorites", headers=auth(BESITZER)).json()["favorites"]
+    assert [(f["id"], f["name"], f["player"]) for f in favoriten] == [(kennung, "SRF 3", KUECHE)]
+    # Wer die Box sieht, überschreibt seinen eigenen - und das Probierkonto
+    # bekommt dieselbe Antwort wie ein echtes Konto derselben Schranke.
+    assert client.post(
+        "/api/media/favorites",
+        json={"kind": "station", "name": "Neu", "id": kennung, "player": KUECHE},
+        headers=auth(BESITZER),
+    ).status_code == 200
+    assert client.post(
+        "/api/media/favorites",
+        json={"kind": "station", "name": "x", "id": kennung},
+        headers=auth(PROBE_ZIMMER),
+    ).status_code == 404
+
+
+def test_das_probierkonto_bekommt_am_wecker_bei_falscher_uhrzeit_dasselbe_400_wie_ein_echtes_konto(haus):
+    """Sonst lernte es «25:99 geht» - ein Verhalten, das für echte Konten nicht gilt."""
+    _hub, client = haus
+    falsch = {"time": "25:99", "player": KUECHE}
+    echt = client.put("/api/media/alarms", json=falsch, headers=auth(BESITZER))
+    probe = client.put("/api/media/alarms", json=falsch, headers=auth(PROBE))
+    assert echt.status_code == probe.status_code == 400
+    assert echt.json()["detail"] == probe.json()["detail"]
+    gut = client.put("/api/media/alarms", json={"time": "07:00", "player": KUECHE}, headers=auth(PROBE))
+    assert gut.status_code == 200 and gut.json()["sandbox"] is True
+
+
+def test_ein_favorit_den_man_nicht_sieht_startet_mit_derselben_antwort_wie_ein_unbekannter(haus):
+    """Sonst verriete der Unterschied («Dafür bräuchte es Radio» gegen «gibt es nicht
+    mehr»), dass es die Kennung gibt."""
+    _hub, client = haus
+    fremd = _favorit(client, KUECHE)
+    antworten = {
+        kennung: client.post(f"/api/media/favorites/{kennung}/play", headers=auth(BEWOHNER_ZIMMER))
+        for kennung in (fremd, "gibt-es-nicht")
+    }
+    assert {a.status_code for a in antworten.values()} == {404}
+    assert antworten[fremd].json() == antworten["gibt-es-nicht"].json()
+
+
+def test_ein_favorit_mit_unsichtbarem_ziel_startet_nicht_obwohl_der_spieler_sichtbar_ist(haus):
+    """Ohne `ziel_pruefen` in `play_favorite` liefe die Musik auf einer Box, die diese
+    Person nicht bedienen darf."""
+    hub, client = haus
+    kennung = client.post(
+        "/api/media/favorites",
+        json={"kind": "station", "name": "x", "player": GRUPPE, "device": KUECHE},
+        headers=auth(BESITZER),
+    ).json()["id"]
+    # Der Favorit nennt eine fremde Box als Ziel: Er ist für diese Person unsichtbar.
+    assert client.post(f"/api/media/favorites/{kennung}/play", headers=auth(BEWOHNER_ZIMMER)).status_code == 404
+    # Der Favorit selbst ist sichtbar (Spieler im eigenen Zimmer, kein festes
+    # Ziel) - aber wer das Ziel nachreicht (`?device=`), schickt die Musik auf
+    # eine Box, die er nicht bedienen darf.
+    client.portal.call(
+        hub.registry.add,
+        Entity(
+            id="demo.radio_kinderzimmer",
+            kind=EntityKind.MEDIA_PLAYER,
+            name="Radio Kinderzimmer",
+            integration="demo",
+            state={"state": "idle"},
+            commands=["play_radio"],
+            room="Kinderzimmer",
+        ),
+    )
+    eigener = client.post(
+        "/api/media/favorites",
+        json={"kind": "station", "name": "y", "player": "demo.radio_kinderzimmer"},
+        headers=auth(BEWOHNER_ZIMMER),
+    ).json()["id"]
+    umleiten = client.post(
+        f"/api/media/favorites/{eigener}/play", params={"device": KUECHE}, headers=auth(BEWOHNER_ZIMMER)
+    )
+    assert umleiten.status_code == 404, umleiten.text
+
+
+def test_die_wartenden_lautstaerkewuensche_nennen_nur_boxen_die_man_sieht(haus):
+    """Jede Zeile trägt eine Kennung - die Liste verriet fremde Boxen."""
+    hub, client = haus
+    hub.data.set(
+        "ton_nachtrag",
+        [
+            {"entity_id": KUECHE, "volume": 20, "source": {}, "at": 1.0},
+            {"entity_id": GRUPPE, "volume": 30, "source": {}, "at": 2.0},
+        ],
+    )
+    assert [z["entity_id"] for z in hub.ton.nachtrag()] == [KUECHE, GRUPPE], "Aufbau des Tests"
+    kennungen = lambda token: [  # noqa: E731
+        z["entity_id"] for z in client.get("/api/media/settings", headers=auth(token)).json()["pending"]
+    ]
+    assert kennungen(BESITZER) == [KUECHE, GRUPPE]
+    assert kennungen(BEWOHNER_ZIMMER) == [GRUPPE]
+    antwort = client.put("/api/media/settings", json={"duck": True}, headers=auth(BEWOHNER_ZIMMER))
+    assert [z["entity_id"] for z in antwort.json()["pending"]] == [GRUPPE]
+
+
+# Die Klingelton-Probe: dieselbe Frage wie die Durchsage
+
+
+class _Klingelspion:
+    def __init__(self) -> None:
+        self.aufrufe: list[dict] = []
+
+    async def abspielen(self, sound=None, speakers=None, nacht=True):
+        self.aufrufe.append({"sound": sound, "speakers": speakers, "nacht": nacht})
+        return ["Box"]
+
+
+@pytest.fixture
+def klingel(haus, monkeypatch):
+    hub, client = haus
+    spion = _Klingelspion()
+    monkeypatch.setattr(hub.ton, "klingelton_abspielen", spion.abspielen)
+    return client, spion, hub
+
+
+@pytest.mark.parametrize(
+    ("konto", "erwartet"),
+    [
+        ("besitzer", 200),
+        ("bewohner", 200),
+        ("teilzeit_offen", 200),
+        ("kind", 403),
+        ("kind_zimmer", 403),
+        ("gast", 403),
+        ("gast_boxen", 403),
+        ("probe", 200),
+    ],
+)
+def test_die_klingeltonprobe_spielt_nur_fuer_wen_durchsagen_darf(klingel, konto, erwartet):
+    client, spion, _hub = klingel
+    antwort = client.post("/api/push/doorbell-sound/test", json={"speakers": [KUECHE]}, headers=auth(KONTEN[konto]))
+    assert antwort.status_code == erwartet, antwort.text
+    spielt = konto in ("besitzer", "bewohner", "teilzeit_offen")
+    assert [a["speakers"] for a in spion.aufrufe] == ([[KUECHE]] if spielt else [])
+    if konto == "probe":
+        assert antwort.json()["sandbox"] is True
+
+
+def test_die_klingeltonprobe_erreicht_mit_raumschranke_nur_die_sichtbaren_boxen(klingel):
+    client, spion, hub = klingel
+    fremd = client.post("/api/push/doorbell-sound/test", json={"speakers": [KUECHE]}, headers=auth(BEWOHNER_ZIMMER))
+    assert fremd.status_code == 404
+    unbekannt = client.post("/api/push/doorbell-sound/test", json={"speakers": ["gibt.es.nicht"]}, headers=auth(BEWOHNER_ZIMMER))
+    assert unbekannt.status_code == 404
+    assert spion.aufrufe == []
+    assert client.post("/api/push/doorbell-sound/test", json={"speakers": [GRUPPE]}, headers=auth(BEWOHNER_ZIMMER)).status_code == 200
+    # Ohne Angabe gilt die gespeicherte Wahl - und die wird ebenso geprüft.
+    hub.data.set(klingelton.DATA_KEY, [{"sound": klingelton.STANDARD, "speakers": [KUECHE]}])
+    spion.aufrufe.clear()
+    assert client.post("/api/push/doorbell-sound/test", json={}, headers=auth(BEWOHNER_ZIMMER)).status_code == 404
+    assert spion.aufrufe == []
+    # Das ganze Haus spielt wie bisher die gespeicherte Wahl (speakers=None).
+    assert client.post("/api/push/doorbell-sound/test", json={}, headers=auth(BESITZER)).status_code == 200
+    assert [a["speakers"] for a in spion.aufrufe] == [None]
+
+
+def test_die_klingeltonprobe_ohne_gewaehlte_box_bleibt_still_auch_im_testmodus(klingel):
+    """«Keine Box gewählt» heisst still, nicht alle (Kopf von klingelton.py)."""
+    client, spion, _hub = klingel
+    for token in (BESITZER, PROBE, BEWOHNER_ZIMMER):
+        antwort = client.post("/api/push/doorbell-sound/test", json={"speakers": []}, headers=auth(token))
+        assert antwort.status_code == 400, token
+    assert spion.aufrufe == []
+
+
+# Der Probealarm der Brandmeldeanlage
+
+
+class _Brandanlage:
+    name = "brand"
+
+    def __init__(self) -> None:
+        self.ausgeloest: list[str] = []
+
+    async def teardown(self) -> None:
+        return None
+
+    async def probealarm(self, by=""):
+        self.ausgeloest.append(by)
+        return {"ok": True}
+
+
+@pytest.mark.parametrize(
+    ("konto", "erwartet", "ausgeloest"),
+    [
+        ("besitzer", 200, True),
+        ("bewohner", 200, True),
+        ("teilzeit_offen", 200, True),
+        ("bewohner_zimmer", 200, True),
+        ("kind", 403, False),
+        ("kind_zimmer", 403, False),
+        ("gast", 403, False),
+        ("gast_boxen", 403, False),
+        ("probe", 200, False),
+    ],
+)
+def test_den_probealarm_loest_nur_ein_hausbewohner_aus_das_probierkonto_wird_angenommen(
+    haus, konto, erwartet, ausgeloest
+):
+    """Er weckt das ganze Haus: Push an alle, Ton auf allen Boxen, Schaltbefehle ohne
+    Kindersperre. Gast, Kind und Probierkonto lösten ihn bis dahin alle aus."""
+    hub, client = haus
+    anlage = _Brandanlage()
+    hub.integrations._integrations["brand"] = anlage
+    antwort = client.post("/api/brand/probealarm", headers=auth(KONTEN[konto]))
+    assert antwort.status_code == erwartet, antwort.text
+    assert bool(anlage.ausgeloest) is ausgeloest
+    if konto == "probe":
+        assert antwort.json()["sandbox"] is True
+
+
+def test_quittieren_und_stummschalten_der_brandanlage_bleiben_fuer_jeden_der_es_hoert(haus):
+    """Die Ausnahme gilt der Taste «Probealarm», nicht dem echten Fall: Wer nachts vom
+    Melder geweckt wird, muss quittieren können."""
+    hub, client = haus
+
+    class _Anlage(_Brandanlage):
+        async def quittieren(self, by=""):
+            return {"ok": True}
+
+        async def stumm(self, by=""):
+            return {"ok": True}
+
+    hub.integrations._integrations["brand"] = _Anlage()
+    for token in (KIND, GAST, BEWOHNER):
+        assert client.post("/api/brand/quittieren", headers=auth(token)).status_code == 200
+        assert client.post("/api/brand/stumm", headers=auth(token)).status_code == 200
+
+
+# Die Timer-Liste trägt keine Kennungen fremder Boxen
+
+
+def test_die_timerliste_der_app_nennt_keine_boxen_und_kein_sprechen(haus, spion):
+    """Der Eintrag trägt `ziele` (Kennungen der Boxen des Starters): Ein Gast oder
+    Kind sah so Boxen, die für sie unsichtbar sind."""
+    hub, client = haus
+    gestellt = client.post("/api/timers", json={"minutes": 5, "text": "Pasta"}, headers=auth(BEWOHNER_ZIMMER))
+    assert gestellt.status_code == 200, gestellt.text
+    assert "ziele" not in gestellt.json()["timer"] and "sprechen" not in gestellt.json()["timer"]
+    for token in (BESITZER, GAST, KIND, PROBE, BEWOHNER_ZIMMER):
+        liste = client.get("/api/timers", headers=auth(token))
+        assert liste.status_code == 200
+        assert liste.json()["timers"], token
+        for timer in liste.json()["timers"]:
+            assert "ziele" not in timer and "sprechen" not in timer, token
+    # Im Hub bleibt beides: Beim Ablauf spricht der Timer nur dort, wo er darf.
+    (innen,) = hub.timers.list()
+    assert innen["ziele"] == [GRUPPE] and innen["sprechen"] is True
+    (gespeichert,) = hub.data.get(timers_module.STORE_KEY)
+    assert gespeichert["ziele"] == [GRUPPE]
+    verlaengert = client.post(f"/api/timers/{innen['id']}/verlaengern", headers=auth(BESITZER))
+    assert "ziele" not in verlaengert.json()["timer"]
+    assert all("ziele" not in t for t in verlaengert.json()["timers"])
+
+
+def test_die_probe_eines_timers_nennt_keine_boxen(haus):
+    _hub, client = haus
+    antwort = client.post("/api/timers", json={"minutes": 5, "text": "x"}, headers=auth(PROBE))
+    assert antwort.json()["sandbox"] is True
+    assert "ziele" not in antwort.json()["timer"] and "sprechen" not in antwort.json()["timer"]
+
+
+def test_oeffentlich_nimmt_nur_die_felder_des_hubs_heraus():
+    eintrag = timers_module.neuer_eintrag(5, "x", "y", 0.0, sprechen=True, ziele=["a.b"])
+    assert set(eintrag) - set(timers_module.oeffentlich(eintrag)) == {"sprechen", "ziele"}
+
+
+# Die Hub-Adresse folgt nicht dem zuletzt öffnenden Gerät
+
+
+@pytest.mark.parametrize(
+    ("alt", "neu", "ersetzt"),
+    [
+        ("http://192.168.1.50:8000", "http://100.64.1.2:8000", False),  # Heimnetz vor VPN
+        ("http://100.64.1.2:8000", "http://192.168.1.50:8000", True),  # besser ersetzt schlechter
+        ("http://192.168.1.50:8000", "http://192.168.1.51:8000", True),  # gleich gut: aktuell gilt
+        ("http://100.64.1.2:8000", "http://100.64.9.9:8000", True),
+        ("http://192.168.1.50:8000", "https://haus.example.ch", False),  # Heimnetz vor eingestellt
+        ("https://haus.example.ch", "http://192.168.1.50:8000", True),
+        ("https://haus.example.ch", "http://100.64.1.2:8000", False),
+    ],
+)
+def test_eine_schlechtere_adresse_ersetzt_keine_bessere(tmp_path, alt, neu, ersetzt):
+    with laufend(tmp_path, push={"public_url": "https://haus.example.ch"}) as (hub, _client):
+        say.remember_base(hub, alt)
+        besitzer = hub.users.by_token(BESITZER)
+        say.adresse_lernen(hub, besitzer, neu)
+        assert say.base_url(hub) == (neu if ersetzt else alt)
+
+
+def test_ein_besitzer_der_zwischen_heimnetz_und_tailscale_wechselt_schreibt_die_datendatei_nicht_neu(haus, monkeypatch):
+    """Gemessen: LAN, VPN, LAN, VPN schrieb viermal `hub_base` - und unterwegs stand eine
+    Adresse da, die keine Box zuhause erreicht."""
+    hub, client = haus
+    schreibungen: list[str] = []
+    echt = hub.data.set
+
+    def merken(schluessel, wert):
+        if schluessel == "hub_base":
+            schreibungen.append(str(wert))
+        return echt(schluessel, wert)
+
+    monkeypatch.setattr(hub.data, "set", merken)
+    for host in ("192.168.1.50:8000", "100.64.1.2:8000", "192.168.1.50:8000", "100.64.1.2:8000"):
+        client.get("/api/me", headers=auth(BESITZER, Host=host))
+        assert say.base_url(hub) == "http://192.168.1.50:8000"
+    assert len(schreibungen) == 1
+
+
+def test_nur_der_besitzer_lernt_aus_einer_heimnetzadresse_jedes_andere_konto_nicht(haus):
+    """Die Rollenprüfung wird hier an einer *gültigen* Adresse bewiesen: Mit einem
+    fremden Host scheiterte jede Rolle schon an der Adresse und die Prüfung der Rolle
+    blieb ungeprüft."""
+    hub, client = haus
+    for name, token in KONTEN.items():
+        if name == "besitzer":
+            continue
+        hub.data.set("hub_base", [])
+        client.get("/api/me", headers=auth(token, Host="192.168.1.20:8123"))
+        client.post("/api/timers", json={"minutes": 1, "text": "x"}, headers=auth(token, Host="192.168.1.20:8123"))
+        assert hub.data.get("hub_base") == [], name
+    client.get("/api/me", headers=auth(BESITZER, Host="192.168.1.20:8123"))
+    assert say.base_url(hub) == "http://192.168.1.20:8123"
+
+
+def test_der_satz_zur_unbekannten_adresse_verspricht_nicht_dass_public_url_allein_genuegt():
+    assert "einmal als Besitzer" in say.ADRESSE_UNBEKANNT
+    assert "push.public_url" in say.ADRESSE_UNBEKANNT
+
+
+# Mutationen der zweiten Runde, die ungemerkt überlebten
+
+
+def test_jarvis_durchsage_ohne_nennung_erreicht_mit_raumschranke_nur_die_sichtbaren_boxen(haus, spion, monkeypatch):
+    """`speakers=urteil.ziele` statt `boxen or None`: Eine leere Liste hiesse für die
+    Sprachausgabe «alle» - ein Bewohner mit Raumschranke erreichte jede Box."""
+    hub, client = haus
+    _jarvis_stub(hub, monkeypatch, [("durchsage", {"text": "Hallo", "lautsprecher": []})])
+    client.post("/api/jarvis", json={"text": "x"}, headers=auth(BEWOHNER_ZIMMER))
+    assert [a["speakers"] for a in spion.aufrufe] == [[GRUPPE]]
+
+
+def test_das_probierkonto_stellt_mit_unbekanntem_spieler_keinen_wecker(haus):
+    """Probierkonto ohne Raumschranke: Der Spieler ist dem Hub unbekannt, das Urteil
+    der Box entfällt - der Wecker darf trotzdem nicht wirklich gestellt werden."""
+    _hub, client = haus
+    antwort = client.put("/api/media/alarms", json={"time": "07:00", "player": "gibt.es.nicht"}, headers=auth(PROBE))
+    assert antwort.status_code == 200 and antwort.json()["sandbox"] is True
+    assert client.get("/api/media/alarms", headers=auth(BESITZER)).json()["alarms"] == []
+
+
+def test_eine_durchsage_an_eine_unbekannte_kennung_ist_mit_schranke_dasselbe_404_wie_an_eine_fremde_box(haus, spion):
+    """Sonst unterschiede ein «400 Kein Lautsprecher» bekannte von unbekannter Box."""
+    _hub, client = haus
+    for token in (BEWOHNER_ZIMMER, PROBE_ZIMMER):
+        fremd = durchsagen(client, token, [KUECHE])
+        unbekannt = durchsagen(client, token, ["gibt.es.nicht"])
+        assert fremd.status_code == unbekannt.status_code == 404, token
+    assert spion.aufrufe == []
+
+
+# Die Senderliste des Hauses (TuneIn)
+
+
+def test_das_probierkonto_aendert_die_senderliste_nicht_und_ein_gast_auch_nicht(tmp_path):
+    with laufend(tmp_path, integrations=[{"integration": "demo"}, {"integration": "tunein", "stations": ["SRF 3"]}]) as (_hub, client):
+        namen = lambda token: [  # noqa: E731
+            s["name"] for s in client.get("/api/radio/stations", headers=auth(token)).json()["stations"]
+        ]
+        assert client.post("/api/radio/stations", json={"name": "Radio Pilatus"}, headers=auth(GAST)).status_code == 403
+        probe = client.post("/api/radio/stations", json={"name": "Radio Pilatus"}, headers=auth(PROBE))
+        assert probe.status_code == 200 and probe.json()["sandbox"] is True
+        assert namen(BESITZER) == ["SRF 3"]
+        # Geprüft wird trotzdem: ein Sender ohne Namen scheitert wie im Ernst.
+        assert client.post("/api/radio/stations", json={"name": " "}, headers=auth(PROBE)).status_code == 400
+        # Wirklich anlegen und löschen darf, wer hier wohnt.
+        assert client.post("/api/radio/stations", json={"name": "Radio Pilatus"}, headers=auth(BEWOHNER)).status_code == 200
+        assert namen(BESITZER) == ["SRF 3", "Radio Pilatus"]
+        assert client.delete("/api/radio/stations/Radio Pilatus", headers=auth(GAST)).status_code == 403
+        weg = client.delete("/api/radio/stations/Radio Pilatus", headers=auth(PROBE))
+        assert weg.status_code == 200 and weg.json()["sandbox"] is True
+        assert namen(BESITZER) == ["SRF 3", "Radio Pilatus"]
+        assert client.delete("/api/radio/stations/Nicht gemerkt", headers=auth(PROBE)).status_code == 404
+        assert client.delete("/api/radio/stations/Radio Pilatus", headers=auth(BEWOHNER)).status_code == 200
+        assert namen(BESITZER) == ["SRF 3"]

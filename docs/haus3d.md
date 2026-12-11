@@ -212,17 +212,43 @@ benutzt sie auch, ein Test hält die Gleichheit fest):
   Zugriffsprotokoll («… (Testmodus)») und erreicht keine Box. Die
   Gruppenmitglieder (`/members`) sieht nur, wer die Box sieht. Radio und
   Spotify haben keinen Raum: Wer eine Raumschranke hat, startet damit
-  keinen Sender und keine Playlist.
+  keinen Sender und keine Playlist. Beim Favoriten-Start kommt zuerst die
+  Frage «sieht diese Person den Favoriten?»: Ein unsichtbarer und ein
+  unbekannter Favorit sind beide dasselbe 404 (sonst verriete der
+  Unterschied, dass es die Kennung gibt). Auch das Probierkonto bekommt am
+  Wecker bei einer falschen Uhrzeit dasselbe 400 wie ein echtes Konto.
+  **Wecker stellen und löschen gehen den Weg der Box**, nicht den der
+  Einstellungen: Ein Gast mit Freigabe für eine Box darf dort einen Wecker
+  stellen und löschen, genau wie die Befehlsroute ihn die Box bedienen lässt.
 - **Die Einstellungen der Musik fürs ganze Haus** (Nachtruhe, Lautstärkeplan,
-  Favoriten anlegen und löschen, Wecker löschen): Sie gehören keiner Box,
-  also gilt eine eigene Frage (`zugriff.urteil_haus_einstellung`). **Ein
-  Gast ändert nichts daran** (403, «Die Einstellungen der Musik ändern die
-  Hausbewohner.»); das **Probierkonto** wird angenommen und ändert nichts
-  (`sandbox: true`, ein falscher Favorit scheitert trotzdem mit 400). Kinder
-  dürfen wie bisher. Listen und Löschen folgen der Sichtbarkeit: Favoriten,
-  Wecker und der Verlauf nennen nur Boxen, die diese Person sieht; ein
-  Wecker einer unsichtbaren Box lässt sich weder löschen noch per `id`
-  überschreiben (404).
+  Favoriten anlegen und löschen, **Senderliste von TuneIn**): Sie gehören
+  keiner Box, also gilt eine eigene Frage
+  (`zugriff.urteil_haus_einstellung`). **Ein Gast ändert nichts daran**
+  (403, «Die Einstellungen der Musik ändern die Hausbewohner.»; an der
+  Senderliste «Gäste können die Senderliste nicht ändern»); das
+  **Probierkonto** wird angenommen und ändert nichts (`sandbox: true`, ein
+  falscher Favorit oder ein Sender ohne Namen scheitert trotzdem mit 400).
+  Kinder dürfen wie bisher. Listen und Löschen folgen der Sichtbarkeit:
+  Favoriten, Wecker, der Verlauf und die wartenden Lautstärkewünsche
+  (`pending` in `/api/media/settings`) nennen nur Boxen, die diese Person
+  sieht; ein Wecker oder Favorit einer unsichtbaren Box lässt sich weder
+  löschen noch per `id` überschreiben (404). **Ausnahme:** Der
+  Lautstärkeplan nennt in seinen Plänen (`entities`) Boxen und wird nicht
+  gefiltert - ein Konto mit Raumschranke, das ihn zurückschriebe, löschte
+  sonst die ausgeblendeten Boxen aus dem Plan des ganzen Hauses.
+- **Die Klingelton-Probe** (`POST /api/push/doorbell-sound/test`) fragt die
+  Durchsage-Stelle: Gast und Kind 403, eine fremde oder unbekannte Box 404,
+  das Probierkonto wird angenommen und spielt nichts. Ohne Angabe gilt die
+  gespeicherte Wahl - auch die wird geprüft. Sie spielte bis dahin Ton und,
+  bei eingeschalteter Ansage, den gespeicherten Satz auf jeder Box des
+  Hauses, für jedes angemeldete Konto.
+- **Der Probealarm der Brandmeldeanlage** (`POST /api/brand/probealarm`) ist
+  eine Taste, keine Rauchmeldung: Er weckt das ganze Haus (Push an alle,
+  Durchsage auf allen Boxen, die eingestellten Schaltbefehle ohne
+  Kindersperre) und verlangt deshalb ein Hausbewohner-Recht
+  (`edit_devices`); Gast und Kind bekommen 403, das Probierkonto wird
+  angenommen und löst nichts aus. **Bewusst offen bleibt** der echte Fall:
+  Quittieren, Stummschalten und die Melder selbst hängen an keiner Rolle.
 - **Durchsagen** (getippt, gesprochen, aufs Band, **Küchen-Timer, Jarvis**):
   **kein Gast, kein Kind** (403, «Durchsagen machen die Hausbewohner.»);
   wer eine Raumschranke hat, erreicht nur die sichtbaren Boxen - eine
@@ -238,7 +264,10 @@ benutzt sie auch, ein Test hält die Gleichheit fest):
   beim Ablauf auf den Boxen klingt: Er spricht nur, wenn der Starter
   durchsagen darf (`sprechen` im Eintrag; auf den Boxen, die er erreicht),
   sonst bleibt es bei der Push an alle; das Probierkonto startet gar keinen
-  Timer (angenommen, nicht gestellt). Timer aus der Zeit vor der Regel
+  Timer (angenommen, nicht gestellt). `sprechen` und `ziele` (Kennungen der
+  Boxen) bleiben im Hub und in der Datendatei: Die Antworten der Routen
+  (`/api/timers`) geben sie nicht heraus, ein Gast sähe sonst Boxen, die für
+  ihn unsichtbar sind (`timers.oeffentlich`). Timer aus der Zeit vor der Regel
   laufen weiter wie bisher. **Jarvis** fragt für sein Werkzeug «durchsage»
   und für die Box, auf der die Antwort klingen soll (`lautsprecher`),
   dieselbe Stelle: Kind und Gast bekommen die Antwort in der App
@@ -274,7 +303,16 @@ benutzt sie auch, ein Test hält die Gleichheit fest):
   (DynDNS, MagicDNS) bedient oder unter einem Einzelnamen erreicht, der nicht
   in der Liste steht, **setzt `push.public_url`**: Sonst bleibt der Hub ohne
   Adresse, und Alarm-Countdown, Klingelton, Heimgruss und Timer-Durchsage
-  melden «Adresse unbekannt». Nach dem Einspielen dieser Änderung im Haus
+  melden «Adresse unbekannt». Auch mit `push.public_url` kennt der Hub die
+  Adresse erst, wenn der Besitzer die App einmal darunter geöffnet hat: Die
+  Einstellung macht eine Adresse nur *lernbar*, sie ersetzt das Lernen nicht.
+  **Gelernt wird nichts Schlechteres, als schon gemerkt ist**
+  (`say.adresse_rang`: Heimnetz vor `push.public_url` vor VPN): Öffnet der
+  Besitzer die App unterwegs über Tailscale (`100.x`), bleibt die
+  Heimnetz-Adresse stehen - die Boxen zuhause erreichen die VPN-Adresse nicht,
+  und Klingelton, Heimgruss und Alarm-Countdown blieben still, bis wieder
+  jemand im Heimnetz öffnet (gemessen: LAN, VPN, LAN, VPN schrieb viermal
+  `hub_base`). Nach dem Einspielen dieser Änderung im Haus
   einmal prüfen, ob die gemerkte Adresse noch gilt (Log: «Gemerkte
   Hub-Adresse … gilt nicht»); die App im Heimnetz zu öffnen genügt.
 - **Kamerabilder** (Standbild, Aufnahme, Livebild samt Häppchen, Clip-Archiv,
@@ -335,7 +373,9 @@ der Seite eine Adresse zu (`location = …`, `location.href = …`,
 `location.assign/replace(…)`); die einzigen zwei Ausnahmen sind die
 Rückwege in die App in `zurueck()` von `bruecke.js`, beide auf feste
 Ziele. Ein Wächter prüft das für jede eigene Datei unter `haus3d/` (rekursiv,
-ohne `neonplan/`; `hub/tests/test_haus3d_waechter.py`). Er liest den Text
+ohne `neonplan/`, mit jeder Endung ausser Stilen, Daten, Text, Schriften,
+Bildern und Python - also auch `.cjs`, `.jsx`, `.ts`, `.htm`, `.svg` und Dateien
+ohne Endung; `hub/tests/test_haus3d_waechter.py`). Er liest den Text
 ohne Kommentare als Ganzes (mehrzeilige Zuweisungen und Code hinter einem
 `/* … */` fallen auf) und meldet auch jedes Weiterreichen von `location`
 (Alias, `Object.assign(location, …)`, Zerlegung, `location.assign` als Wert);

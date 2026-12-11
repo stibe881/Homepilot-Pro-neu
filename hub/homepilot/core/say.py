@@ -116,11 +116,16 @@ LOKALE_NAMEN = frozenset({"homepilot", "homepilot-hub", "hub", "raspberrypi"})
 # Python weder «privat» noch «öffentlich», für den Hub zuhause.
 _VPN_ADRESSEN = ipaddress.ip_network("100.64.0.0/10")
 
+# `push.public_url` allein genügt dem Hub nicht: Er lernt seine Adresse nur aus
+# einer Anfrage des Besitzers (`adresse_lernen`), und eingestellte Adresse heisst
+# nur, dass sie dabei als gültig gilt. Wer den Hub über einen öffentlichen Namen
+# erreicht, stellt ihn ein *und* öffnet die App einmal als Besitzer darunter.
 ADRESSE_UNBEKANNT = (
     "Die Hub-Adresse ist noch unbekannt - einmal die App als Besitzer im "
-    "Heimnetz öffnen (oder push.public_url in der config.yaml setzen), "
-    "dann kennt der Hub sie. Wer den Hub nur über einen öffentlichen Namen "
-    "(DynDNS, MagicDNS) erreicht, setzt push.public_url."
+    "Heimnetz öffnen, dann kennt der Hub sie. Wer den Hub nur über einen "
+    "öffentlichen Namen (DynDNS, MagicDNS) erreicht, trägt ihn als "
+    "push.public_url in die config.yaml ein und öffnet die App einmal als "
+    "Besitzer unter diesem Namen."
 )
 
 
@@ -235,17 +240,50 @@ def remember_base(hub: Hub, url: str) -> None:
     hub.data.set("hub_base", [{"url": cleaned}])
 
 
+def adresse_rang(url: str, public_url: str = "") -> int:
+    """Wie gut erreichen die Boxen den Hub unter dieser Adresse? (rein, testbar)
+
+    3: eine Heimnetz-Adresse (privat, `.local`, Rechnername) - dort stehen
+    die Boxen auch. 2: die in der config.yaml eingestellte Adresse. 1: eine
+    VPN-Adresse (Tailscale, 100.64.0.0/10) - der Besitzer erreicht den Hub
+    darüber von unterwegs, die Boxen zuhause nicht.
+
+    Gelernt wird nie etwas Schlechteres, als schon gemerkt ist: Öffnet der
+    Besitzer die App unterwegs über Tailscale, soll danach nicht eine Adresse
+    in der Datendatei stehen, die kein Lautsprecher erreicht - Klingelton,
+    Heimgruss und der Countdown der Alarmanlage blieben still, bis zu Hause
+    wieder jemand die App öffnet (gemessen: LAN, VPN, LAN, VPN schrieb viermal)."""
+    try:
+        host = (urlsplit(str(url or "").strip()).hostname or "").lower().rstrip(".")
+        eingestellt = (urlsplit(str(public_url or "").strip()).hostname or "").lower().rstrip(".")
+    except ValueError:
+        return 0
+    if eingestellt and host == eingestellt:
+        return 2
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return 3
+    return 1 if ip.version == 4 and ip in _VPN_ADRESSEN else 3
+
+
 def adresse_lernen(hub: Hub, user: Any, url: str) -> bool:
-    """Die Adresse aus einer App-Anfrage merken - wenn sie taugt und die
-    Person dazu berechtigt ist. Gibt zurück, ob sie jetzt gemerkt ist.
+    """Die Adresse aus einer App-Anfrage merken - wenn sie taugt, die Person
+    dazu berechtigt ist und sie nicht schlechter ist als die gemerkte.
+    Gibt zurück, ob sie jetzt gemerkt ist.
 
     Nur der Besitzer, kein Probierkonto: Die Adresse gilt für alles, was der
     Hub später von sich aus ansagt, und das ist keine Sache jedes Kontos,
     das ein Token hat. Dazu muss die Adresse selbst taugen
-    (`adresse_lernbar`)."""
+    (`adresse_lernbar`) und darf nicht tiefer stehen als die gemerkte
+    (`adresse_rang`: Heimnetz vor eingestellter Adresse vor VPN)."""
     if user is None or getattr(user, "sandbox", False) or not user.can("edit_config"):
         return False
-    if not adresse_lernbar(url, _eingestellte_adresse(hub)):
+    eingestellt = _eingestellte_adresse(hub)
+    if not adresse_lernbar(url, eingestellt):
+        return False
+    bisher = base_url(hub)
+    if bisher and adresse_rang(url, eingestellt) < adresse_rang(bisher, eingestellt):
         return False
     remember_base(hub, url)
     return True

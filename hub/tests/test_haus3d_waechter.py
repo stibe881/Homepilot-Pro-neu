@@ -26,19 +26,36 @@ import pytest
 PAKET = Path(__file__).resolve().parents[1] / "homepilot" / "haus3d"
 
 
+#: Was kein Browser als Code ausführt: Stile, Daten, Text, Schriften, Bilder und
+#: Python. Alles andere - ``.cjs``, ``.jsx``, ``.ts``, ``.htm``, ein ``.svg`` mit
+#: ``<script>``, eine Datei ohne Endung - wird gelesen. Früher zählte eine
+#: Liste der Endungen, die man *kennt* (``.js``, ``.mjs``, ``.html``); eine neue
+#: Art Datei blieb damit ungesehen, obwohl die Doku «jede eigene Datei» sagt.
+KEIN_CODE = frozenset(
+    {
+        ".css", ".json", ".md", ".txt", ".py", ".pyc",
+        ".woff", ".woff2", ".ttf", ".otf",
+        ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".ico",
+    }
+)
+
+
 def eigene_dateien(ordner: Path = PAKET) -> list[Path]:
     """Alles, was HomePilot hier selbst schreibt - nie das, was NeonPlan mitbringt
     (dessen Unverändertheit halten die Prüfsummen fest).
 
-    Rekursiv: Eine Ebene in ``haus3d/ebenen/`` oder ein Lader in einem
-    Unterordner ist genauso eigener Code wie ``bruecke.js`` - ein flacher Glob
-    sähe sie nicht."""
-    gefunden = [
+    Rekursiv und nach dem Ausschlussprinzip: Eine Ebene in ``haus3d/ebenen/``,
+    ein Lader in einem Unterordner oder eine Datei mit ungewohnter Endung ist
+    genauso eigener Code wie ``bruecke.js`` - ein flacher Glob oder eine Liste
+    bekannter Endungen sähe sie nicht. Ausgenommen sind nur ``neonplan/`` und
+    Dateien, die ein Browser nicht ausführt (``KEIN_CODE``)."""
+    return [
         datei
-        for muster in ("*.js", "*.mjs", "*.html")
-        for datei in sorted(ordner.rglob(muster))
+        for datei in sorted(ordner.rglob("*"))
+        if datei.is_file()
+        and "neonplan" not in datei.relative_to(ordner).parts
+        and datei.suffix.lower() not in KEIN_CODE
     ]
-    return [datei for datei in gefunden if "neonplan" not in datei.relative_to(ordner).parts]
 
 
 #: Lesen darf die Seite ihre Adresse nach Belieben. Alles andere an
@@ -172,7 +189,7 @@ def test_keine_eigene_datei_weist_der_seite_eine_neue_adresse_zu_ausser_dem_ruec
     der Weg, auf dem Kamerabilder, Belegung und Titel hinausgereicht werden
     könnten. Neue Brückendateien weisen nie eine Adresse zu; ``bruecke.js`` nur
     an den zwei Stellen des Rückwegs."""
-    text = datei.read_text(encoding="utf-8")
+    text = datei.read_text(encoding="utf-8", errors="replace")
     gefunden = zuweisungen(text)
     assert gefunden == ERLAUBT.get(datei.name, []), (
         f"{datei.name} weist der Seite eine Adresse zu. Erlaubt ist nur der "
@@ -315,3 +332,23 @@ def test_auch_eine_datei_in_einem_unterordner_kommt_in_die_wacht(tmp_path):
     assert [datei.relative_to(tmp_path).as_posix() for datei in eigene_dateien(tmp_path)] == [
         "ebenen/regen.js"
     ]
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["neu.cjs", "neu.jsx", "neu.ts", "neu.tsx", "neu.svg", "neu.htm", "neu.xhtml", "neu.js.map", "ohne_endung", "NEU.JS"],
+)
+def test_jede_eigene_datei_kommt_in_die_wacht_auch_mit_ungewohnter_endung(tmp_path, name):
+    """Die Doku sagt «jede eigene Datei»; der Wächter las nur ``.js``, ``.mjs`` und
+    ``.html``. Eine ``neu.cjs`` oder ein ``.svg`` mit ``<script>`` und
+    ``location.href = …`` blieb grün."""
+    datei = tmp_path / name
+    datei.write_text('location.href = "x";', encoding="utf-8")
+    assert [d.name for d in eigene_dateien(tmp_path)] == [name]
+    assert zuweisungen(datei.read_text(encoding="utf-8")) == ["location.href ="]
+
+
+def test_stile_daten_schriften_und_bilder_sind_kein_code_und_bleiben_aussen_vor(tmp_path):
+    for name in ("a.css", "b.json", "c.md", "d.txt", "e.woff2", "f.png", "g.JPG", "h.py"):
+        (tmp_path / name).write_bytes(b"\xff\xd8 location.href = 'x'")
+    assert eigene_dateien(tmp_path) == []

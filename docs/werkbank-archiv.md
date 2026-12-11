@@ -10065,6 +10065,28 @@ alten Wegen nicht galten. Wer sie umgehen wollte, nahm eine andere Route.
   (`/api/me`); die Warnung kommt einmal je Adresse. Der Wächter gegen
   Adresszuweisungen liest rekursiv, mehrzeilig und meldet Aliase. Die App
   zeigt bei einem 404 den Satz des Hubs.
+- **Nachbesserung (zweite Runde):** Zwei Wege gingen noch an der Prüfung
+  vorbei und weckten das Haus: die Klingelton-Probe
+  (`/api/push/doorbell-sound/test`, Ton und Ansage auf jeder Box, für jedes
+  Konto) und der **Probealarm** der Brandmeldeanlage (Push an alle, Ton auf
+  allen Boxen, Schaltbefehle ohne Kindersperre, auch für Gast, Kind und
+  Probierkonto). Die Probe fragt jetzt die Durchsage-Stelle; der Probealarm
+  verlangt ein Hausbewohner-Recht, das Probierkonto wird dort nur
+  angenommen - der echte Alarm bleibt an keiner Rolle. Dazu: Ein Favorit
+  hinter einer unsichtbaren Box lässt sich nicht per `id` überschreiben (wie
+  der Wecker); der Favoriten-Start prüft zuerst die Sichtbarkeit des
+  Favoriten (kein Unterschied «unbekannt»/«fremd»); der Wecker prüft seine
+  Eingabe auch im Testmodus; `pending` nennt nur sichtbare Boxen; die
+  Senderliste von TuneIn nimmt das Probierkonto nur an; `/api/timers` gibt
+  `sprechen`/`ziele` nicht heraus; die Hub-Adresse wird nie durch eine
+  schlechtere ersetzt (Heimnetz vor `push.public_url` vor VPN) und der Satz
+  «Adresse unbekannt» sagt, dass auch mit `push.public_url` einmal als
+  Besitzer geöffnet werden muss; der Wächter liest jede eigene Datei ausser
+  Stilen, Daten, Schriften und Bildern. Vier Mutationen, die ungemerkt
+  überlebten, haben je einen Test (Jarvis ohne Nennung, Favoriten-Ziel,
+  Wecker des Probierkontos mit unbekanntem Spieler, unbekannte Kennung mit
+  Raumschranke). **Offen:** der Lautstärkeplan nennt Boxen und wird nicht
+  nach Sichtbarkeit gefiltert (siehe `docs/haus3d.md`).
 - **Ehrlich gemacht:** `docs/haus3d.md` sagte, die Seite komme «nirgends
   hin als zum Hub». Das stimmt für Verbindungen, nicht für Navigation der
   obersten Ebene (gemessen: `location.href` erreichte einen fremden
@@ -10083,4 +10105,4 @@ alten Wegen nicht galten. Wer sie umgehen wollte, nahm eine andere Route.
   Nur an Demo-Geräten mit abgefangener Sprachausgabe gemessen - nicht an
   echten Boxen, nicht in Safari.
 
-Stellen: `hub/homepilot/core/zugriff.py`, `core/say.py` (`adresse_lernbar`, `adresse_lernen`, `adresse_der_anfrage`, `lautsprecher`), `core/musik.py` (`favorit_ziel`), `api/routes/haus.py`, `api/routes/medien.py`, `api/routes/entities.py`, `api/routes/beamer.py`, `api/routes/alarm.py`, `api/routes/automations.py`, `api/routes/jarvis.py`, `core/timers.py`, `core/bildarchiv.py`, `app/src/api/client.ts`, `hub/tests/test_zugriff.py`, `hub/tests/test_haus3d_waechter.py`; Übersicht in `docs/haus3d.md`
+Stellen: `hub/homepilot/core/zugriff.py`, `core/say.py` (`adresse_lernbar`, `adresse_rang`, `adresse_lernen`, `adresse_der_anfrage`, `lautsprecher`), `core/musik.py` (`favorit_ziel`), `api/routes/haus.py`, `api/routes/medien.py`, `api/routes/entities.py`, `api/routes/beamer.py`, `api/routes/alarm.py`, `api/routes/automations.py`, `api/routes/jarvis.py`, `api/routes/push.py`, `api/routes/brand.py`, `api/routes/radio.py`, `core/timers.py`, `core/bildarchiv.py`, `app/src/api/client.ts`, `hub/tests/test_zugriff.py`, `hub/tests/test_haus3d_waechter.py`; Übersicht in `docs/haus3d.md`

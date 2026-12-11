@@ -153,6 +153,16 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
             user, eintrag.get("device")
         )
 
+    def nachtrag_sichtbar(user: Any, meister: Any) -> list[dict[str, Any]]:
+        """Die wartenden Lautstärkewünsche - nur für Boxen, die diese Person
+        sieht. Jede Zeile trägt eine Kennung (`entity_id`); die Liste zeigte
+        sonst jedem Konto mit Zugriff, welche fremden Boxen es gibt."""
+        return [
+            zeile
+            for zeile in meister.nachtrag()
+            if zugriff.sieht(user, hub.registry.get(str(zeile.get("entity_id"))))
+        ]
+
     def musik() -> Any:
         buch = getattr(hub, "musik", None)
         if buch is None:  # pragma: no cover - nur in Teststummeln
@@ -167,15 +177,16 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
 
     @app.get("/api/media/settings")
     async def media_settings(request: Request) -> dict[str, Any]:
-        current_user(request)
+        user = current_user(request)
         meister = ton()
         return {
             "night": meister.nachtruhe(),
             "duck": meister.daempfen_an(),
             "wait": meister.warten_an(),
             # Was gerade auf das Ende einer Wiedergabe wartet - damit die
-            # App erklären kann, warum eine Box noch alt dasteht.
-            "pending": meister.nachtrag(),
+            # App erklären kann, warum eine Box noch alt dasteht. Nur die
+            # Boxen, die diese Person sieht: Die Zeilen nennen Kennungen.
+            "pending": nachtrag_sichtbar(user, meister),
             # Damit die App zeigen kann, ob der Deckel gerade greift -
             # «ist eingeschaltet» und «gilt jetzt» sind zweierlei.
             "cap_now": meister.deckel(),
@@ -184,6 +195,7 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
     @app.put("/api/media/settings")
     async def set_media_settings(body: TonEinstellung, request: Request) -> dict[str, Any]:
         testmodus = haus_einstellung(request)
+        user = current_user(request)
         meister = ton()
         if testmodus:
             # Probierkonto: dieselbe Antwort wie sonst - mit dem, was gilt.
@@ -191,7 +203,7 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
                 "night": meister.nachtruhe(),
                 "duck": meister.daempfen_an(),
                 "wait": meister.warten_an(),
-                "pending": meister.nachtrag(),
+                "pending": nachtrag_sichtbar(user, meister),
                 "cap_now": meister.deckel(),
                 "sandbox": True,
             }
@@ -216,7 +228,7 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
             "night": nacht,
             "duck": duck,
             "wait": warten,
-            "pending": meister.nachtrag(),
+            "pending": nachtrag_sichtbar(user, meister),
             "cap_now": meister.deckel(),
         }
 
@@ -320,6 +332,16 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         # nichts ab.
         if not eintrag_sichtbar(user, body.model_dump()):
             raise HTTPException(status_code=404, detail=keine_box)
+        # Eine vorhandene Kennung überschreibt den Favoriten dahinter
+        # (`favorit_setzen`): Wer ihn nicht sieht, überschreibt ihn nicht - 404
+        # wie beim Löschen. Beim Wecker steht dieselbe Regel, und genau hier
+        # fehlte sie (Prüfung nach Punkt 783: ein Kind mit Raumschranke machte
+        # aus dem Favoriten einer fremden Box einen eigenen).
+        if body.id and any(
+            eintrag.get("id") == body.id and not eintrag_sichtbar(user, eintrag)
+            for eintrag in musik().favoriten()
+        ):
+            raise HTTPException(status_code=404, detail="Diesen Favoriten gibt es nicht")
         try:
             if testmodus:
                 # Geprüft wird trotzdem - ein falscher Eintrag soll im
@@ -354,6 +376,20 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         favorite_id: str, request: Request, device: str = ""
     ) -> dict[str, Any]:
         user = require(request, Capability.CONTROL)
+        # Erst: Sieht diese Person den Favoriten? Sonst hängt die Antwort davon
+        # ab, ob es die Kennung gibt («Dafür bräuchte es Radio» gegen «gibt es
+        # nicht mehr») - und eine Kennung liesse sich so erkennen. Unsichtbar
+        # und unbekannt sind beide dasselbe 404 wie beim Löschen.
+        sichtbar = next(
+            (
+                eintrag
+                for eintrag in musik().favoriten()
+                if eintrag.get("id") == favorite_id and eintrag_sichtbar(user, eintrag)
+            ),
+            None,
+        )
+        if sichtbar is None:
+            raise HTTPException(status_code=404, detail="Diesen Favoriten gibt es nicht")
         try:
             # Wer spielt, und wohin? Beides muss diese Person bedienen
             # dürfen - Radio und Spotify haben keinen Raum, ein Kind mit
@@ -443,9 +479,13 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
             for eintrag in musik().wecker()
         ):
             raise HTTPException(status_code=404, detail="Diesen Wecker gibt es nicht")
-        if testmodus or user.sandbox:
-            return {"ok": True, "sandbox": True}
         try:
+            if testmodus or user.sandbox:
+                # Geprüft wird trotzdem: Eine falsche Uhrzeit scheitert im
+                # Testmodus wie im Ernst, sonst lernte das Probierkonto ein
+                # Verhalten («25:99 geht»), das für echte Konten nicht gilt.
+                musik_module.wecker_pruefen(body.model_dump())
+                return {"ok": True, "sandbox": True}
             return musik().wecker_setzen(body.model_dump())
         except HomePilotError as err:
             raise HTTPException(status_code=400, detail=str(err)) from err

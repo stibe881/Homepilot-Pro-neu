@@ -77,6 +77,17 @@ def neuer_eintrag(
     }
 
 
+#: Felder, die nur der Hub braucht: wer beim Ablauf sprechen darf und auf
+#: welchen Boxen. `ziele` nennt Kennungen - für ein Konto, das diese Boxen nicht
+#: sieht, ein Verrat; die App braucht beides nicht.
+NUR_HUB = ("sprechen", "ziele")
+
+
+def oeffentlich(eintrag: dict[str, Any]) -> dict[str, Any]:
+    """Der Timer-Eintrag ohne die Felder, die nur der Hub liest (rein, testbar)."""
+    return {schluessel: wert for schluessel, wert in eintrag.items() if schluessel not in NUR_HUB}
+
+
 class KitchenTimers:
     def __init__(self, hub: Hub) -> None:
         self.hub = hub
@@ -84,12 +95,19 @@ class KitchenTimers:
         self._timers: dict[str, dict[str, Any]] = {}
 
     def list(self) -> list[dict[str, Any]]:
-        """Laufende Timer, der nächste zuerst - ohne die Task-Objekte."""
+        """Laufende Timer, der nächste zuerst - ohne die Task-Objekte.
+
+        So, wie sie in der Datendatei stehen: mit `sprechen` und `ziele`.
+        Für Antworten an die App gibt es `anzeigen`."""
         entries = [
             {key: value for key, value in entry.items() if key != "task"}
             for entry in self._timers.values()
         ]
         return sorted(entries, key=lambda entry: entry["ends_at"])
+
+    def anzeigen(self) -> Sequence[dict[str, Any]]:
+        """Die laufenden Timer, wie die App sie sehen darf."""
+        return [oeffentlich(eintrag) for eintrag in self.list()]
 
     def start(
         self,
