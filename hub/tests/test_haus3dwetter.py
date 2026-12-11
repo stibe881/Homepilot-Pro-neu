@@ -515,6 +515,21 @@ def test_ohne_wetter_im_haus_antwortet_die_route_mit_vorhanden_falsch(haus):
     assert antwort.json() == {"vorhanden": False, "geteilt": False}
 
 
+def test_bei_zwei_wetter_entitaeten_antwortet_die_route_mit_der_nach_kennung_ersten(haus):
+    """Die Auswahl ist festgelegt, nicht Zufall der Ablage: Zwei Wetterdienste dürfen das Haus
+    nicht von einem Lauf zum anderen zwischen zwei Lagen springen lassen."""
+    hub, client = haus
+    for kennung, name, zustand in (
+        ("weather.zweiter", "Zweiter", {"state": "Klar", "temperature": 20.0, "days": [], "now": {"code": 0, "cloud": 5, "wind_kmh": 5, "wind_dir": 0}}),
+        ("weather.erster", "Erster", {"state": "Leichter Regen", "temperature": 6.0, "days": [], "now": {"code": 61, "cloud": 90, "wind_kmh": 18, "wind_dir": 225}}),
+    ):
+        eintrag = Entity(id=kennung, kind=EntityKind.WEATHER, name=name, integration="weather", state={}, available=False)
+        client.portal.call(hub.registry.add, eintrag)
+        client.portal.call(lambda k=kennung, z=zustand: hub.registry.update_state(k, z, available=True))
+    daten = holen(client).json()
+    assert daten["lage"]["niederschlag"] == "regen"
+
+
 @pytest.mark.parametrize("token", [BESITZER, BEWOHNER, KIND, KIND_ZIMMER, PROBE])
 def test_jeder_der_ins_haus_darf_sieht_das_wetter_auch_ein_kind_mit_raumschranke(haus, token):
     hub, client = haus

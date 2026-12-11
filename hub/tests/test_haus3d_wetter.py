@@ -580,6 +580,21 @@ def test_die_hoerer_gehen_mit_der_pause_und_kommen_mit_weiter_zurueck_und_nur_am
     assert r["hoererGewoehnlich"] == 0
 
 
+@braucht_node
+def test_ein_stand_vom_hub_ist_keine_beruehrung_der_leerlauf_greift_auch_ohne_websocket():
+    """Ohne WebSocket kommt der Stand alle paar Sekunden per HTTP. Stellte jeder Stand die
+    Uhr zurück, gälte der Leerlauf des Wandtablets nur bei stehendem WebSocket."""
+    r = szene("beruehrung_am_wandgeraet")
+    assert r["uhrNachZehnStaenden"] is True
+    assert r["leerlaufNachVierMinuten"] is True
+
+
+@braucht_node
+def test_nach_der_pause_fragt_nur_der_erste_stand_nicht_jeder_weitere():
+    r = szene("weiter_fragt_nur_wenn_noetig")
+    assert r["folgendeStaende"] == 0
+
+
 # ── Welt und Fenster ─────────────────────────────────────────────────────────
 
 

@@ -553,6 +553,15 @@ const SZENEN = {
     m.weiter();
     await leer();
     aus.dannSichtbar = spur.anfragen;
+    // Nach der Pause fragt nicht jeder weitere Stand wieder: «pausiert» ist mit der
+    // ersten Abfrage erledigt (ohne diese Zeile fragte jedes weiter() erneut).
+    const vorFolgenden = spur.anfragen;
+    for (let i = 0; i < 10; i += 1) {
+      m.weiter();
+      uhr += 100;
+      await leer();
+    }
+    aus.folgendeStaende = spur.anfragen - vorFolgenden;
     aus.rein = {
       pausiertImmer: m.weiterFaellig(true, uhr, uhr),
       nochNieGefragt: m.weiterFaellig(false, 0, uhr),
@@ -695,6 +704,15 @@ const SZENEN = {
     aus.hoererNachRuhen = w.spur.fensterHoerer.filter((h) => h.an).length;
     w.m.weiter();
     aus.hoererNachWeiter = w.spur.fensterHoerer.filter((h) => h.an).length;
+    // Ein Stand ist keine Berührung: Ohne WebSocket kommt er alle paar Sekunden per HTTP,
+    // und die Leerlaufuhr des Wandgeräts darf davon nicht jedes Mal zurückgestellt werden.
+    const nachRueckkehr = w.m.diagnose().letzteBeruehrung;
+    for (let i = 0; i < 10; i += 1) {
+      uhr += 25_000;
+      w.m.weiter();
+    }
+    aus.uhrNachZehnStaenden = w.m.diagnose().letzteBeruehrung === nachRueckkehr;
+    aus.leerlaufNachVierMinuten = w.m.imLeerlauf(true, uhr, w.m.diagnose().letzteBeruehrung);
     w.aufraeumen();
 
     const g = await mitAttrappe();

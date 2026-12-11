@@ -1203,9 +1203,9 @@ export const WEITER_ABSTAND_MS = ABFRAGE_MS / 2;
 
 /**
  * Soll `weiter()` nachfragen? (rein, testbar) Die Brücke ruft `weiter` bei jedem
- * Stand, den der Hub schickt - über den WebSocket also ständig, und ohne
- * WebSocket (ein Proxy, der ihn nicht durchlässt) bei jeder HTTP-Abfrage des
- * Standes. Gefragt wird deshalb nur, wenn nach einer Pause die Lage fehlt
+ * Stand (`stand`), den sie vom Hub bekommt - über den WebSocket nur einmal je
+ * Verbindung, ohne WebSocket (ein Proxy, der ihn nicht durchlässt) aber bei
+ * jeder HTTP-Abfrage des Standes. Gefragt wird deshalb nur, wenn nach einer Pause die Lage fehlt
  * (`pausiert`), noch nie gefragt wurde oder die letzte Frage länger als
  * `WEITER_ABSTAND_MS` her ist; sonst bliebe «alle 120 Sekunden» ein Versprechen,
  * das nur bei stehendem WebSocket gilt.
@@ -1539,7 +1539,10 @@ export function ruhen() {
 export function weiter() {
   if (!werkzeug) return;
   hoererAnlegen();
-  letzteBeruehrung = Date.now();
+  // Die Berührungsuhr stellt nur eine Rückkehr aus der Pause zurück, nicht jeder Stand:
+  // Ohne WebSocket kommt der Stand alle paar Sekunden per HTTP, und das wäre sonst
+  // «Berührung» genug, damit der Leerlauf des Wandgeräts (Regen aus nach 3 Minuten) nie greift.
+  if (pausiert) letzteBeruehrung = Date.now();
   // `pausiert` löscht erst die Abfrage selbst: Ein Stand, der bei verborgenem Haus oder
   // abgeschalteter Anzeige eintrifft, soll die Lage nicht als «geholt» abhaken.
   if (sichtbar() && abfragenSinnvoll() && weiterFaellig(pausiert, letzteAbfrage, Date.now())) abfragen();

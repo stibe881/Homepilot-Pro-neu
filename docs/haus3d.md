@@ -982,7 +982,9 @@ bleiben, wie sie sind; beim Schliessen des Fensters ist die Vorschau weg.
 - **Leerlauf:** Auf einem Wandgerät hört der Niederschlag nach rund drei
   Minuten ohne Berührung auf (nur die Tönung bleibt), eine Berührung bringt
   ihn zurück - ein Tablet, das Tag und Nacht im Haus steht, zeichnet sonst
-  bei Regen dauernd.
+  bei Regen dauernd. Ein Stand vom Hub zählt **nicht** als Berührung (ohne
+  WebSocket kommt er alle paar Sekunden per HTTP); zurückgestellt wird die
+  Uhr nur durch eine echte Berührung oder die Rückkehr aus einer Pause.
 
 **Wer es sieht.** Jeder, der das 3D-Haus hat - **auch ein Kind mit
 Raumschranke**. Das ist ein **Entscheid des Nutzers**; er stützt sich darauf,
