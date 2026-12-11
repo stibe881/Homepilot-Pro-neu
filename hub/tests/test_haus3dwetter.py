@@ -21,7 +21,7 @@ from typing import Any
 import aiohttp
 import pytest
 
-from homepilot.core import haus3dwetter
+from homepilot.core import haus3d, haus3dwetter
 from homepilot.core.entity import Entity, EntityKind
 from homepilot.core.users import Role
 from homepilot.integrations import weather
@@ -484,6 +484,17 @@ def test_die_ausnahme_fuer_das_wetter_oeffnet_der_raumschranke_nichts_anderes(ha
     assert "light.demo_light_livingroom" not in stand["states"]
     assert not [k for k in stand["states"] if k.startswith(("weather.", "lock."))]
     assert holen(client, KIND_ZIMMER).status_code == 200
+
+
+def test_das_wetter_bleibt_aus_dem_stand_auch_fuer_den_besitzer(haus):
+    """Es gibt keinen Weg, das Wetter im 3D-Haus als Gerät zu bedienen, und NeonPlans
+    gesperrte Wetteranzeige springt davon nicht an: Es steht nicht im Stand."""
+    hub, client = haus
+    wetter_setzen(hub, client)
+    antwort = client.get("/api/haus3d/stand", headers=auth(BESITZER))
+    assert antwort.status_code == 200
+    assert not [k for k in antwort.json()["states"] if k.startswith("weather.")]
+    assert "weather" not in haus3d.ARTEN
 
 
 def test_die_wetterroute_schaltet_nichts_und_nimmt_nur_get(haus):

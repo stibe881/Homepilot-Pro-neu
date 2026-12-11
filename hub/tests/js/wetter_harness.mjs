@@ -55,7 +55,10 @@ const SZENEN = {
     const oben = [3, 6];
     const an = (x, z) => m.dachHoehe(g, oben, x, z, 0);
     const geist = m.dachGitter([{ raeume: [l], deckt: false }, { raeume: [rechteck(0, 0, 2, 2)], deckt: true }]);
+    // Ein Geist-Obergeschoss über einem deckenden Erdgeschoss: Das Dach liegt auf dem Erdgeschoss.
+    const geistDarueber = m.dachGitter([{ raeume: [rechteck(0, 0, 8, 8)], deckt: true }, { raeume: [rechteck(0, 0, 3, 3)], deckt: false }]);
     return {
+      geistDarueber: m.dachHoehe(geistDarueber, [3, 6], 1, 1, 0),
       leer: m.dachGitter([]).leer === true,
       nurGeist: m.dachGitter([{ raeume: [l], deckt: false }]).leer === true,
       imL: an(6, 1),

@@ -77,6 +77,8 @@ def test_eine_etage_die_nicht_deckt_faengt_keinen_regen():
     muss der Regen es auch."""
     r = szene("dach_gitter")
     assert r["leer"] is True and r["nurGeist"] is True
+    # Ein Geist-Obergeschoss über einem deckenden Erdgeschoss: Das Dach liegt auf dem Erdgeschoss (3), nicht auf dem Geist (6).
+    assert r["geistDarueber"] == 3
     assert r["geistOben"] == 0  # das Erdgeschoss ist Geist: ausserhalb des kleinen Raums nichts
     assert r["geistMitObergeschoss"] == 6
     assert r["keinGitter"] == 0.5  # ohne Gitter gilt der Boden
