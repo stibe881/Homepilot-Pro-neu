@@ -10181,3 +10181,67 @@ darauf baut, nichts in Gang.
   echten Browser (nur mit gefälschtem Dokument geprüft).
 
 Stellen: `hub/homepilot/haus3d/buehne.js`, `hub/homepilot/haus3d/bruecke.js` (Abschnitt «Eigene Erweiterungen», `ERWEITERUNGEN`, `WERKZEUG`, `erweiterungenRufen`), `hub/homepilot/api/routes/haus3d.py` (`EIGENE_SKRIPTE`), `hub/homepilot/haus3d/HERKUNFT.md`, `hub/tests/test_haus3d_buehne.py`, `hub/tests/js/buehne_harness.mjs`, `hub/tests/js/bruecke_erweiterung_harness.mjs`, `hub/tests/test_haus3d_erweiterungen.py`, `hub/tests/test_haus3d_waechter.py`, `hub/tests/test_haus3d_paket.py`, `hub/tests/test_haus3d_api.py`; Übersicht in `docs/haus3d.md` («Die gemeinsame Grundlage der eigenen Erweiterungen»)
+
+### 785. Wetterlage im 3D-Haus (eigene Fassung) ✓ erledigt
+
+Die zweite der fünf eigenen Funktionen des 3D-Hauses (nach dem Gerüst,
+Punkt 784): das Wetter draussen als Bild im Haus - HomePilots eigene
+Fassung dessen, was NeonPlan als bezahlte Erweiterung verkauft. NeonPlans
+Wetter-Felder und -Funktionen bleiben unberührt (am laufenden Bild:
+`viewer.weather` leer, sein Regen unsichtbar); beschriftet ist mit eigenen
+Namen, im Dock der Knopf «Wetterlage» in der Gruppe «HomePilot».
+
+- **Quelle.** `integrations/weather.py` fragt zusätzlich Bewölkung, Wind,
+  Böen und Windrichtung ab und legt einen Block `now` an (`jetzt_block`,
+  rein); alle bisherigen Schlüssel bleiben. Die Feldnamen stammen aus dem
+  Wissen über Open-Meteo, **nicht aus einem Abruf**: Lehnt der Dienst sie
+  mit 400 ab, fragt der Hub mit `temperature_2m,weather_code` allein nach
+  und schreibt eine Warnzeile - Wetterkarte, Regenvorwarnung, Giessen und
+  Winterlage fallen nicht aus, weil das Haus Wind zeichnen will (so schrieb
+  es die Gegenlesung vor; der Entwurf hatte die Abfrage nur erweitert).
+- **Übersetzung** (`core/haus3dwetter.py`, rein, in `mypy-sauber.txt`):
+  `WMO_BILD` kennt genau die Codes von `weather.WMO` (ein Test hält es
+  fest); es blitzt nur bei 95, 96, 99; 82 regnet stark ohne Blitz (die
+  Quelle ordnet ihm das Gewittersymbol zu); Hagel nur im Gewitter; die
+  Winter-Codes ergeben Schnee oder Eisregen. Dazu Windstärke, Richtung nach
+  Plan-Welt (gedreht um `settings.north`), ein Satz mit Temperatur und
+  Wind in Worten, und die Sonnenhöhe in Grad (die Koordinaten verlassen
+  den Hub nie).
+- **Route** `GET /api/haus3d/wetter`, lesend, `no-store`, Eingang wie
+  `bewohner()` (Kopf Pflicht, `?token=` 401, Gast 403). Auch **ein Kind mit
+  Raumschranke sieht das Wetter** (Entscheid des Nutzers; das Wetter hat
+  keinen Raum): `darf_wetter_sehen` gilt nur für die Art Wetter, die Route
+  sucht nur Wetter-Entitäten heraus, und ein Test hält fest, dass dasselbe
+  Kind das Wohnzimmer weiterhin nicht sieht. Es wird nie ein Wetter
+  erfunden: nicht erreichbar, älter als zwei Stunden oder unbekannter Code
+  heisst `lage: null` mit Grund, und die Seite zeichnet nichts. Nie
+  Koordinaten, Ortsname oder Kennung in der Antwort (Test); das Wetter
+  bleibt aus `stand`.
+- **Seite** (`wetter.js`, neben `bruecke.js`, auf der Grundlage aus Punkt
+  784: keine eigene Schleife, keine eigene Sichtbarkeitsprüfung, kein
+  eigenes Dock): zwei Leinwände hinter und vor dem Haus (`pointer-events:none`),
+  Himmelstönung, Wolkenbank, Nebel, Niesel, Regen, Starkregen, Schnee,
+  Eisregen, Blitze, Wind; höchstens 600 Teilchen in Weltkoordinaten, ein
+  Dach-Gitter nach Etage (nur sichtbare, fast deckende Etagen, Ist-Höhe) mit
+  Aufprallringen, im Rundgang und bei «Bewegung reduzieren» nur die
+  Tönung, ein Wächter über die Zeichenzeit, 20 Bilder in der Sekunde,
+  Takt alle 120 s und nur sichtbar.
+- **Stufen und Fenster.** aus / sparsam / voll und der Schalter «Blitze»
+  je Gerät im Speicher der Seite (`homepilot.haus3d.wetter`, in
+  `SPEICHER_SCHLUESSEL` und `docs/einstellungen.md`); «sparsam» (Regen aus) als
+  Voreinstellung auf Wandgeräten (`WERKZEUG.wandgeraet()`) und geteilten
+  Wandtablets; Leerlauf auf Wandgeräten nach drei Minuten; Vorschau nur auf
+  diesem Gerät; Blitze nur im Gewitter, mit Mindestabstand 6 s, höchstens
+  zwei Spitzen je Sekunde, Aufhellung gedeckelt (0,16 / 0,05).
+- **Gemessen** (Chromium, Software-GL, Wegwerf-Hub, zwei Etagen, 1180 × 820,
+  390 × 844, 320 × 568, 820 × 1180): alle Zustände, Drehen, Zoomen und
+  Pin-Tipp gehen durch die Leinwände, Editor → 3D hängt die Ebenen neu,
+  «Alle Etagen», Rundgang (nur Tönung), verborgener Rahmen 150 s: null
+  Zeichnungen, null Anfragen; Takt 120 s; Rollen (Kind mit Raumschranke ja,
+  Gast 403); Tag und Nacht; «Bewegung reduzieren»; Leerlauf; Blitzabstand
+  (13 Blitze in 150 s, kleinster Abstand 7 s); CSP 0 Verstösse, keine
+  Seitenfehler. **Nicht gemessen:** Safari/WebKit, echte Geräte und
+  Wandtablets, die echten Open-Meteo-Feldnamen (am ersten Lauf im Haus im
+  Hub-Log nachsehen), ein Wetter am Haus statt für Zell.
+
+Stellen: `hub/homepilot/core/haus3dwetter.py`, `hub/homepilot/integrations/weather.py`, `hub/homepilot/api/routes/haus3d.py` (`haus3d_wetter`, `EIGENE_SKRIPTE`), `hub/homepilot/haus3d/wetter.js`, `hub/homepilot/haus3d/buehne.js` (`SPEICHER_SCHLUESSEL`), `hub/homepilot/haus3d/bruecke.js` (`ERWEITERUNGEN`, `WERKZEUG`), `hub/tests/test_haus3dwetter.py`, `hub/tests/test_haus3d_wetter.py`, `hub/tests/js/wetter_harness.mjs`; Übersicht in `docs/haus3d.md` («Wetterlage im 3D-Haus»)

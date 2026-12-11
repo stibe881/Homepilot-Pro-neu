@@ -1151,7 +1151,7 @@ function abfragenSinnvoll() {
 // ═════════════════════════════════════════════════════════════════════════
 
 const FENSTER_STIL =
-  'position:absolute;right:12px;bottom:92px;width:min(320px,calc(100% - 24px));max-height:calc(100% - 110px);overflow:auto;' +
+  'position:absolute;right:12px;bottom:112px;width:min(320px,calc(100% - 24px));max-height:calc(100% - 140px);overflow:auto;' +
   'box-sizing:border-box;padding:12px 14px;border-radius:16px;pointer-events:auto;' +
   'border:1px solid rgba(255,196,120,.45);background:rgba(14,21,38,.94);box-shadow:0 8px 30px rgba(0,0,0,.5);' +
   'color:#e6eefc;font:500 13px Figtree,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif';
@@ -1239,6 +1239,9 @@ function fensterBauen() {
   for (const art of ['pointerdown', 'wheel', 'touchstart', 'mousedown']) {
     wurzel.addEventListener(art, (ereignis) => ereignis.stopPropagation(), { passive: true });
   }
+  // Grenze (gemessen): Ein Zug, der auf dem Fenster beginnt und ausserhalb weitergeht,
+  // dreht das Haus ab dem Verlassen des Fensters mit. Den Zeiger am Fenster festzuhalten
+  // (setPointerCapture) machte es schlimmer: Dann drehte auch ein Zug innerhalb.
   wurzel.addEventListener('keydown', (ereignis) => {
     if (ereignis.key === 'Escape') {
       ereignis.stopPropagation();

@@ -586,17 +586,18 @@ Verlauf, Sitzungen, Nutzungsstatistik).
   der obersten Ebene auf (`navigate-to` gibt es in keinem Browser); die
   Wächter (`test_haus3d_waechter.py`) halten es im Code fest, nicht im
   Browser. Das gilt für jede eigene Datei, auch für die künftigen.
-- **Das Gerüst zeigt nichts.** Es lädt, hängt, hält an und räumt auf; die
-  fünf Funktionen (Kamerablick, Bildschirme, Wetterlage, Durchsage, Klang)
-  sind eigene, spätere Stufen.
+- **Das Gerüst zeigt selbst nichts.** Es lädt, hängt, hält an und räumt auf;
+  von den fünf Funktionen (Kamerablick, Bildschirme, Wetterlage, Durchsage,
+  Klang) ist seit Punkt 785 die **Wetterlage** gebaut (siehe dort), die
+  übrigen vier sind eigene, spätere Stufen.
 - **Noch nicht gebaut:** Kamerabild im Kegel (das Livebild bleibt in der
-  App), Wetter, Personen, Etagen aus dem Hub, der Grill. Für die fünf
-  Funktionen (Kamerablick, Bildschirme, Wetterlage, Durchsage, Klang) steht
-  seit Punkt 784 das gemeinsame Gerüst (siehe «Die gemeinsame Grundlage der
-  eigenen Erweiterungen»); **die Funktionen selbst fehlen noch** - das
-  Gerüst lädt, hängt, hält an und räumt auf, es zeigt noch nichts. Personen
-  und Etagen aus dem Hub gehören nicht zu den fünf Funktionen und haben kein
-  Gerüst.
+  App), Personen, Etagen aus dem Hub, der Grill. Von den fünf Funktionen
+  (Kamerablick, Bildschirme, Durchsage, Klang) fehlen die vier genannten
+  noch; sie bauen auf dem gemeinsamen Gerüst (siehe «Die gemeinsame
+  Grundlage der eigenen Erweiterungen»). Personen und Etagen aus dem Hub
+  gehören nicht zu den fünf Funktionen und haben kein Gerüst. Das Wetter
+  ist seit Punkt 785 als **eigene Wetterlage** da, nicht als NeonPlans
+  gesperrtes Wetter (siehe «Wetterlage»).
 
 ## Wo es liegt
 
@@ -609,6 +610,7 @@ Verlauf, Sitzungen, Nutzungsstatistik).
 | Routen und WebSocket | `hub/homepilot/api/routes/haus3d.py` |
 | Seite und Brücke (von uns) | `hub/homepilot/haus3d/seite.html`, `bruecke.js`, `bruecke.css` |
 | Gemeinsame Grundlage der eigenen Erweiterungen (Punkt 784) | `hub/homepilot/haus3d/buehne.js` (und was später neben ihr dazukommt), Liste `ERWEITERUNGEN` in `bruecke.js`, `EIGENE_SKRIPTE` in `api/routes/haus3d.py`; Tests `hub/tests/test_haus3d_buehne.py` (mit `tests/js/buehne_harness.mjs`), `test_haus3d_erweiterungen.py`, `test_haus3d_waechter.py` |
+| Wetterlage (Punkt 785) | Hub: `hub/homepilot/core/haus3dwetter.py` (rein), `integrations/weather.py` (die Quelle), Route `GET /api/haus3d/wetter` in `api/routes/haus3d.py`; Seite: `hub/homepilot/haus3d/wetter.js`; Tests `hub/tests/test_haus3dwetter.py`, `hub/tests/test_haus3d_wetter.py` (mit `tests/js/wetter_harness.mjs`) |
 | NeonPlan 3D (fremd, unverändert) | `hub/homepilot/haus3d/neonplan/` - Herkunft und Auffrischen in `HERKUNFT.md` daneben |
 | App | `app/src/screens/Haus3dScreen.tsx` / `.web.tsx`, `app/src/screens/dashboard/Haus3dBleibt.tsx` (der Rahmen, der nach dem ersten Besuch bleibt), `app/src/lib/haus3d.ts`, `app/src/lib/reiterordnung.ts` |
 
@@ -746,7 +748,9 @@ setzt keinen Zeitgeber, keinen Bildabruf und keinen Hörer in Gang).
   fertig lädt, bekommt den Abriss nachgeholt.
 - **Was eine Erweiterung von der Brücke bekommt**, und nichts darüber
   hinaus (`WERKZEUG`): `anfrage(pfad, wahl)`, `melden(text, art)`,
-  `panel()`. `anfrage` ist der EINZIGE Weg zum Hub: nur Pfade relativ zu
+  `panel()` und seit Punkt 785 `wandgeraet()` (nur ein Ja oder Nein: ob die
+  App diese Seite als Wandgerät eingestellt hat - der Zugang selbst bleibt
+  bei der Brücke). `anfrage` ist der EINZIGE Weg zum Hub: nur Pfade relativ zu
   `/api/haus3d/` (Buchstaben, Ziffern, `_.-/`, kein Schema, kein `..`, kein
   `//`; ein Abfrageteil ohne Schlüssel `token`, `…token` oder `zugang` -
   mit und ohne `=` und **nach dem Dekodieren**, auch mehrfach: `?%74oken=x`
@@ -911,6 +915,129 @@ WebSocket-Route fällt durch, bis sie dort steht). Der Quelltextwächter gegen
 `dispatch_command`, `by_token`, `sessions.identity`, `scenes.activate` gilt
 für alle `api/routes/haus3d*.py` und `core/haus3d*dienst.py`.
 
+## Wetterlage im 3D-Haus
+
+Punkt 785. Das Haus zeigt, wie es draussen ist: getönten Himmel und Wolken,
+Nebel, Niesel, Regen, Starkregen, Schnee, Eisregen und bei Gewitter Blitze.
+Das ist **HomePilots eigene Fassung** (`wetter.js` neben `bruecke.js`), nicht
+NeonPlans gesperrte Wetteranzeige: Deren Felder und Funktionen fasst die
+Datei nicht an (ein Wächter hält es fest, und am laufenden Bild bleibt
+`viewer.weather` leer und ihr Regen unsichtbar). Beschriftet ist alles mit
+eigenen Namen: im Dock, in der Gruppe «HomePilot», der Knopf **Wetterlage**.
+
+**Was es tut.**
+
+- Der Hub kennt die Lage schon (`integrations/weather.py`, Open-Meteo, alle
+  30 Minuten) und fragt seit Punkt 785 zusätzlich Wolken, Wind, Böen und
+  Windrichtung ab. Daraus macht `core/haus3dwetter.py` (rein) ein **fertiges
+  Bild**: was fällt, wie stark, Nebel, Blitz, Hagel, Bewölkung, Wind (Stärke,
+  Böen, Richtung), dazu einen Satz fürs Fenster («Leichter Regen, 6 °C, Wind
+  aus Südwest»; Wind in Worten, keine Kilometer) und die Sonnenhöhe in Grad
+  (für Tag und Nacht - der Hub rechnet die Sonne selbst, die Koordinaten
+  verlassen ihn nie). `GET /api/haus3d/wetter`, lesend, mit
+  `Cache-Control: no-store`; die Seite fragt beim Start und dann alle 120
+  Sekunden, **nur wenn das Haus vor jemandem steht** (der gemeinsame Taktgeber).
+- Gezeichnet wird auf zwei Leinwänden: **hinter** dem Haus (Himmelstönung,
+  Wolkenbank, Nebel, Blitzschein) und **davor** (Tropfen, Flocken, dünner
+  Schleier, Aufprallringe auf den Dächern). Beide lassen jede Berührung
+  durch (`pointer-events:none`): Drehen, Zoomen und der Tipp auf ein Gerät
+  gehen ans Haus.
+- Die Teilchen leben in **Weltkoordinaten** (höchstens 600) und fallen durch
+  ein Volumen um den Blickpunkt. Sie kennen den Boden und die **Dächer**: Ein
+  Gitter über dem Grundriss sagt je Zelle, welche sichtbare, fast deckende
+  Etage dort das höchste Dach trägt (Ist-Höhe der Etage, nicht das Ziel -
+  beim Etagenwechsel gleitet sie eine Sekunde). Auf dem Dach löst sich der
+  Tropfen in einem Ring auf; eine ausgeblendete oder als Geist abgeblendete
+  Etage fängt nichts. Der Wind kommt aus der gemeldeten Richtung, gedreht um
+  `settings.north` des Plans.
+- **Im Rundgang** (die Kamera steht unter einem Dach) und bei «Bewegung
+  reduzieren» fällt nichts - es bleibt die Tönung. Blitze gibt es **nur im
+  Gewitter** (Code 95, 96, 99; 82 «heftige Schauer» regnet stark ohne
+  Blitz), nie bei «Bewegung reduzieren»: höchstens zwei Spitzen in einer
+  Sekunde, zwischen zwei Blitzen mindestens 6 Sekunden, die Aufhellung ist
+  gedeckelt (hinten 0,16, vorn 0,05).
+
+**Stufen und Fenster.** Ein Tipp auf «Wetterlage» öffnet ein kleines Fenster:
+die Zeile (mit «Stand: vor 2 Min.» und der Quelle «Wetterdienst, Zell»), die
+Stufe **aus / sparsam / voll**, der Schalter «Blitze bei Gewitter» und eine
+**Vorschau** (Klar, Wolken, Nebel, Niesel, Regen, Starkregen, Schnee,
+Gewitter, «Live»): nur das Bild dieses Geräts, der Hub und das Wetter
+bleiben, wie sie sind; beim Schliessen des Fensters ist die Vorschau weg.
+
+- «sparsam»: Tönung, Wolken und Nebel hinter dem Haus - nie ein Teilchen,
+  nie ein Blitz. «voll»: dazu der Niederschlag und bei Gewitter die Blitze.
+- Stufe und Blitze stehen **je Gerät** im Speicher der Seite
+  (`homepilot.haus3d.wetter`, siehe `docs/einstellungen.md`). Ohne
+  Einstellung gilt «voll» auf einem gewöhnlichen Gerät, **«sparsam» auf einem
+  Wandgerät** (die App hat die Seite als Wandgerät eingestellt) **und auf
+  einem geteilten Wandtablet** (`user.shared`): Dort ist der Regen von sich
+  aus aus, wer vorbeikommt, soll nicht von Regen begrüsst werden. Wer «voll»
+  wählt, bekommt es.
+- **Leerlauf:** Auf einem Wandgerät hört der Niederschlag nach rund drei
+  Minuten ohne Berührung auf (nur die Tönung bleibt), eine Berührung bringt
+  ihn zurück - ein Tablet, das Tag und Nacht im Haus steht, zeichnet sonst
+  bei Regen dauernd.
+
+**Wer es sieht.** Jeder, der das 3D-Haus hat - **auch ein Kind mit
+Raumschranke**: Das Wetter hat keinen Raum, ist nicht sensibel und wird nie
+geschaltet; die Wetterkarte der App zeigt es einem Kind genauso. Die
+Ausnahme gilt für **diese eine Art** (`darf_wetter_sehen`; die Route sucht
+nur Wetter-Entitäten, und kein anderes Gerät kommt an der Schranke
+vorbei - ein Test mit einem Kind mit Raumliste hält es fest). Gäste kommen
+wie überall ins 3D-Haus nicht hinein (403), ohne Anmeldung gibt es 401, und
+ein Token in der Adresse wird abgewiesen. Das Probierkonto sieht es wie
+alle (es ist nur lesend). Die Antwort trägt **nie** Koordinaten, den Namen
+des Ortes oder die Kennung der Entität; «gibt es nicht» und «darf man nicht
+sehen» sehen gleich aus. Das Wetter bleibt aus `stand`: Es gibt keinen Weg,
+es als Gerät zu bedienen.
+
+**Es wird nie ein Wetter erfunden.** Ist die Quelle nicht erreichbar
+(`nicht_erreichbar`), der Wert älter als zwei Stunden (`zu_alt`; auch ein Alter,
+das sich nicht belegen lässt) oder der Code unbekannt (`kein_code`), gibt es
+keine Lage, und die Seite zeichnet **nichts**; das Fenster nennt den Grund
+in einem Satz. Auch unterwegs gilt die Grenze: Ein Bild, dessen Antwort
+inzwischen zwei Stunden alt wäre, wird nicht weiter gezeichnet.
+
+**Grenzen.**
+
+- **Ein Modellwert für Zell, nicht am Haus gemessen.** Open-Meteo rechnet
+  für den Ort; ob es vor der Tür regnet, weiss es nicht. Ein Messwert der
+  Station am Haus, ein Regenmelder oder Blitzdaten kommen nicht vor.
+  **Kein Blitzmesswert:** Die Blitze sind Kulisse für den Code «Gewitter»,
+  kein Zeichen, dass es gerade blitzt.
+- **Keine Teilchen im 3D-Raum.** Tropfen und Flocken sind Streifen über dem
+  Bild, die Welt kennen sie nur als Ort, Boden und Dach (nicht die Wände).
+  Es gibt keine Pfützen, keinen Schnee auf den Dächern, keine nassen Flächen,
+  und in einem Fenster des Hauses sieht man den Regen nicht anders als auf
+  dem Dach.
+- **Der Himmel ist nur getönt**, nicht ersetzt: Sonne, Mond und Wolken von
+  NeonPlan bleiben, wie sie sind; die Wolkenbank ist gemalt.
+- **Die Feldnamen der neuen Wetterwerte sind ungeprüft.** `cloud_cover`,
+  `wind_speed_10m`, `wind_gusts_10m` und `wind_direction_10m` stammen aus dem
+  Wissen über Open-Meteo, nicht aus einem Abruf (dieser Stand wurde ohne
+  Netz gebaut). Lehnt der Dienst einen Namen mit 400 ab, fragt der Hub
+  gleich noch einmal mit `temperature_2m,weather_code` allein - Wetterkarte,
+  Regenvorwarnung, Giessen und Winterlage laufen weiter, das Haus
+  zeichnet dann ohne Wolken- und Windwerte (der Code allein trägt Regen,
+  Schnee, Nebel und Gewitter), und der Hub schreibt **eine Warnzeile**
+  («Open-Meteo lehnt die Felder … ab») ins Log. **Am ersten Lauf im Haus
+  im Hub-Log nachsehen**; steht die Zeile dort, den Namen in
+  `CURRENT_ERWEITERT` (`integrations/weather.py`) richtigstellen.
+- **Ein Zug, der auf dem Fenster beginnt und ausserhalb weitergeht, dreht
+  das Haus** ab dem Verlassen des Fensters mit (gemessen). Den Zeiger am
+  Fenster festzuhalten machte es schlimmer; ein Zug, der ganz im Fenster
+  bleibt, lässt das Haus stehen.
+- **Kosten.** Gemessen auf dem Hauptfaden (Chromium, Software-GL, 1180 × 820,
+  je 10 s): Die Zeichenzeit je Bild liegt im Mittel bei rund 0,1 ms (grösster
+  Wert 3 ms; Starkregen 408 Teilchen), die Aufgabenzeit des Hauptfadens
+  aber bei rund 16 bis 18 % einer CPU im Niesel, Regen, Starkregen und
+  Schnee (Gewitter 12 %), bei Wolken, Nebel und Klar bei 5 bis 12 %, mit
+  «sparsam» bei 7 % - gegenüber 0,1 % ohne Wetter (Stufe «aus»). Darin stecken
+  die Schleife der Bühnenhilfe (60 Schritte in der Sekunde, 20 davon
+  zeichnen) und das Zusammensetzen der Leinwände. Ein Wächter senkt die
+  Menge der Teilchen, wenn die Zeichenzeit steigt (in der Messung nie nötig:
+  Güte 1). Auf echten Geräten ist das **nicht gemessen**.
+
 ## Im Browser geprüft
 
 Mit einem Demo-Hub und Chromium, gemessen statt angesehen: zeichnen im
@@ -970,6 +1097,55 @@ Ringe an die Geräte der gewählten Etage zeichnet (1180 × 820, 820 × 1180,
   Konsole zeigt vier `THREE.BufferGeometry … NaN`-Meldungen von NeonPlan
   selbst; sie stehen genauso ohne `buehne.js`.
 
+**Die Wetterlage (Punkt 785)** ist am laufenden Bild gemessen, mit einem
+Demo-Hub mit nachgebauter Wetter-Entität (Zustand aus der echten
+`parse_forecast`, kein Netz), einem Haus mit zwei Etagen (EG als L-Form,
+OG kleiner; erfunden), Chromium, Software-GL:
+
+- **Alle Zustände** der Vorschau (Klar, Wolken, Nebel, Niesel, Regen,
+  Starkregen, Schnee, Gewitter, Live) zeichnen, was sie sollen: bei Klar,
+  Wolken und Nebel kein Teilchen, bei Starkregen 408, bei Schnee 164, nur im
+  Gewitter Blitze. Die Gründe (nicht erreichbar, zu alt, kein Code) zeichnen
+  **nichts** und sagen es im Fenster in einem Satz.
+- **Durchgriff:** Die Leinwände tragen `pointer-events:none`; Drehen mit
+  Maus und Finger, das Mausrad und der Tipp auf einen Pin (`hass-more-info`
+  für den Fernseher) gehen unter laufendem Starkregen ans Haus. Ein Zug,
+  der ganz im Fenster bleibt, lässt das Haus stehen; einer, der im Fenster
+  beginnt und draussen weitergeht, dreht es ab dem Verlassen mit (Grenze,
+  siehe oben).
+- **Etagen:** EG, OG und «Alle Etagen» zeichnen mit eigenem Gitter (1020,
+  308 und 1020 Zellen); im **Rundgang** (unter dem Dach) fällt nichts, nur
+  die Tönung; im **Editor** stehen die Zeichnungen (Zuwachs 0 in 3 s), nach
+  Editor → 3D hängen die drei Ebenen wieder an und zeichnen weiter.
+- **Verborgener Rahmen** (`display:none`, 150 s): null Zeichnungen, null
+  Anfragen (auch keine an `/wetter`); sichtbar 20 Zeichnungen in der Sekunde.
+  Der Takt: ein Abruf beim Start und je einer nach 120 und 240 s (am Hub
+  gezählt: 3 in 256 s).
+- **Rollen:** Besitzer, Kind mit Raumschranke, Probierkonto und geteiltes
+  Wandtablet bekommen 200 mit Lage und `no-store`, der Gast 403, ohne Token
+  401; im Browser zeigt das Kind mit Raumschranke das Wetter. Das geteilte
+  Tablet und ein Wandgerät (`panel: true`) starten auf «sparsam» (kein
+  Niederschlag), ein gewöhnliches Gerät auf «voll».
+- **Tag und Nacht** (Sonnenhöhe +45 und -30 Grad aus der Antwort): grauer
+  Himmel am Tag gegenüber dunkler Nacht. **«Bewegung reduzieren»** (Chromium
+  `reducedMotion`): im Live-Gewitter nach 12 s null Teilchen, null Blitze,
+  keine Animation an den Leinwänden.
+- **Blitze:** 13 in 150 s bei Stärke 3; der erste nach einigen Sekunden Anlauf (nicht beim ersten Bild), der
+  kleinste Abstand 7,1 s (Grenze 6 s), nie mehr als zwei Spitzen je Sekunde
+  (die Kurve, in node geprüft).
+- **Leerlauf** auf einem Wandgerät mit «voll»: nach 150 s noch Regen (210
+  Teilchen), nach 195 s keiner (Tönung bleibt), zwei Sekunden nach einer
+  Berührung wieder Regen.
+- **Kosten:** siehe «Grenzen». **NeonPlans eigene Wetterfelder** blieben
+  bei Starkregen und Gewitter unberührt: `viewer.weather` leer, Regen,
+  Schnee, Nebel unsichtbar, `frame` 0.
+- **Dock:** Die Gruppe «HomePilot» mit «Wetterlage» überdeckt auf 390 × 844,
+  320 × 568, 820 × 1180 und 1180 × 820 keinen Knopf von NeonPlan (Rechtecke
+  gemessen); das Fenster steht darüber (Abstand zur oberen Pille auf dem
+  Telefon 16 Pixel), nicht darauf.
+- Dabei keine Verletzung der Content-Security-Policy, kein Seitenfehler,
+  kein Abruf an eine fremde Adresse, kein Token in einer Adresse.
+
 Ohne Browser (`hub/tests/test_haus3d_buehne.py`, gefälschtes Dokument und
 Uhr): jeder Zweig der Schleife, die Probe für jedes der acht Felder, die
 drei Gründe für «nicht sichtbar», der Taktgeber über 60 Sekunden, Aufräumen
@@ -1005,3 +1181,13 @@ und Wiederaufnehmen.
 - Safari/WebKit: Alles Obige ist nur in Chromium (und im Hub-Test)
   gemessen. Ob Safari die Navigation der obersten Ebene anders behandelt,
   ist ungeprüft.
+- Punkt 785 (Wetterlage): **Die Feldnamen von Open-Meteo** (`cloud_cover`,
+  `wind_speed_10m`, `wind_gusts_10m`, `wind_direction_10m`) am ersten Lauf
+  im Haus: Steht im Hub-Log die Zeile «Open-Meteo lehnt die Felder … ab»,
+  stimmt einer nicht. Dann ob der Satz im Fenster zum Wetter vor der Tür
+  passt (ein Modellwert für Zell, nicht am Haus gemessen), ob Regen und
+  Blitze in **Safari/WebKit** und auf iPhone, iPad und einem **Wandtablet**
+  flüssig laufen (gemessen nur Chromium mit Software-GL, rund 16 bis 18 % einer
+  CPU im Regen), ob «Bewegung reduzieren» in iOS wirklich Teilchen und
+  Blitze abstellt (in Chromium mit `reducedMotion` gemessen) und ob der
+  Leerlauf des Wandtablets (drei Minuten) in der Praxis gefällt.

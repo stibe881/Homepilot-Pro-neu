@@ -94,6 +94,16 @@ Person:
   selbst steht (Browser-Fassung, vom Hub ausgeliefert); hat die Person das
   Haus ausgeblendet, bleibt das Panel auf der Startseite. Der Wandpanel-
   Modus speichert wie dieser Schalter sofort.
+- **Wetterlage im 3D-Haus** (Punkt 785): Stufe (aus / sparsam / voll)
+  und der Schalter «Blitze» stehen im Browser-Speicher der 3D-Seite unter
+  `homepilot.haus3d.wetter` - je Gerät und **nicht** in `usePrefs`: Die
+  Seite des Hauses ist NeonPlan plus unsere Brücke, nicht die App, und
+  ein Wandtablet im Flur soll anderes zeigen als das Telefon (auf einem
+  Wandgerät und auf einem geteilten Tablet ist der Regen von sich aus
+  aus). Der Schlüssel steht in `SPEICHER_SCHLUESSEL` in
+  `hub/homepilot/haus3d/buehne.js` - die Ausnahme von der Regel «nie in
+  den Speicher der App», und die einzige Stelle, an der diese Dateien
+  überhaupt in den Speicher schreiben dürfen.
 - **Ortung.** Die Erlaubnis dafür gibt das Betriebssystem je
   Installation; nach einer Neuinstallation muss man sie ohnehin neu
   erteilen.
