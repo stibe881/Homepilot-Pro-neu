@@ -324,9 +324,10 @@ def test_eine_antwort_ohne_die_neuen_felder_verhaelt_sich_wie_vorher():
 
 
 class FalscheAntwort:
-    def __init__(self, status: int, payload: dict[str, Any] | None = None) -> None:
+    def __init__(self, status: int, payload: dict[str, Any] | None = None, body: str = "") -> None:
         self.status = status
         self.payload = payload or {}
+        self.body = body
 
     async def __aenter__(self) -> FalscheAntwort:
         return self
@@ -340,6 +341,9 @@ class FalscheAntwort:
 
     async def json(self) -> dict[str, Any]:
         return self.payload
+
+    async def text(self) -> str:
+        return self.body
 
 
 class FalscheSitzung:
@@ -410,6 +414,51 @@ def test_nach_einer_ablehnung_bleibt_es_beim_grundstock_ohne_erneutes_probieren(
     asyncio.run(weg._refresh())
     asyncio.run(weg._refresh())
     assert sitzung.felder[-1] == weather.CURRENT_GRUNDSTOCK and len(sitzung.felder) == 3
+
+
+def test_die_warnzeile_nennt_den_abgelehnten_feldnamen_aus_dem_koerper_der_antwort(caplog):
+    """Die Doku verlangt, am ersten Lauf im Haus im Log nachzusehen: Der Reason-Satz von
+    aiohttp («Bad Request») nennt das Feld nicht, erst der Körper tut es."""
+    koerper = '{"error":true,"reason":"Cannot initialize WeatherVariable from invalid String value cloud_coverx for key current"}'
+    sitzung = FalscheSitzung(FalscheAntwort(400, body=koerper), FalscheAntwort(200, GUTE_ANTWORT))
+    weg, _ = integration(sitzung)
+    with caplog.at_level("WARNING"):
+        asyncio.run(weg._refresh())
+    zeilen = [r.getMessage() for r in caplog.records if "lehnt" in r.getMessage()]
+    assert len(zeilen) == 1
+    assert "invalid String value cloud_coverx" in zeilen[0]
+    assert "reason" not in zeilen[0] and "{" not in zeilen[0]  # der Satz, nicht das JSON
+
+
+def test_der_ablehnungsgrund_ist_der_reason_satz_gekuerzt_und_nie_ein_fehler():
+    assert weather.ablehnungsgrund('{"error":true,"reason":"Feld  x\\nunbekannt"}') == "Feld x unbekannt"
+    assert weather.ablehnungsgrund("  Bad\n  Request  ") == "Bad Request"
+    assert weather.ablehnungsgrund("") == "" and weather.ablehnungsgrund("{kaputt") == "{kaputt"
+    assert weather.ablehnungsgrund('{"reason": 5}') == '{"reason": 5}'
+    assert len(weather.ablehnungsgrund("x" * 5000)) == weather.ABLEHNUNG_MAX
+
+
+def test_ein_400_ohne_lesbaren_koerper_gibt_die_alte_zeile_und_die_rueckfallanfrage_laeuft_trotzdem():
+    sitzung = FalscheSitzung(FalscheAntwort(400), FalscheAntwort(200, GUTE_ANTWORT))
+    weg, aufrufe = integration(sitzung)
+    asyncio.run(weg._refresh())
+    assert aufrufe[0][1] is True and weg._erweitert is False
+
+
+def test_ein_ablehnungsgrund_wird_nur_bei_400_gelesen():
+    """Bei einem 500er steht im Körper eine Fehlerseite - die gehört nicht ins Log."""
+    antwort = FalscheAntwort(500, body="<html>Interner Fehler</html>")
+    sitzung = FalscheSitzung(antwort)
+    weg, _ = integration(sitzung)
+    gelesen: list[bool] = []
+
+    async def text() -> str:
+        gelesen.append(True)
+        return antwort.body
+
+    antwort.text = text  # type: ignore[method-assign]
+    asyncio.run(weg._refresh())
+    assert gelesen == []
 
 
 def test_ein_400_auch_beim_grundstock_macht_die_entitaet_nicht_erreichbar():

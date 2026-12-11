@@ -20,6 +20,7 @@ Minuten es anfängt (core/regen.py). «60 % heute» beantwortet die Frage
 from __future__ import annotations
 
 import asyncio
+import json
 import math
 from datetime import datetime, timedelta
 from typing import Any
@@ -42,6 +43,27 @@ CURRENT_GRUNDSTOCK = "temperature_2m,weather_code"
 #: «Open-Meteo lehnt …»). Siehe ``_refresh``: Lehnt der Dienst sie mit 400 ab,
 #: fragt der Hub mit dem Grundstock allein nach, und alles Übrige läuft weiter.
 CURRENT_ERWEITERT = CURRENT_GRUNDSTOCK + ",cloud_cover,wind_speed_10m,wind_gusts_10m,wind_direction_10m"
+
+ABLEHNUNG_MAX = 200
+
+
+def ablehnungsgrund(koerper: str) -> str:
+    """Der Grund einer Ablehnung (400) aus dem Körper der Antwort. (rein, testbar)
+
+    Open-Meteo antwortet mit ``{"error": true, "reason": "..."}``; der Satz nennt das
+    Feld (bei einem falschen Breitengrad auch dessen Wert - das Log bleibt im
+    Haus). Alles andere wird auf eine Zeile gekürzt. Höchstens
+    ``ABLEHNUNG_MAX`` Zeichen: Das Log bekommt eine Zeile, keine Seite.
+    """
+    text = koerper.strip()
+    if text.startswith("{"):
+        try:
+            roh = json.loads(text)
+        except ValueError:
+            roh = None
+        if isinstance(roh, dict) and isinstance(roh.get("reason"), str):
+            text = roh["reason"]
+    return " ".join(text.split())[:ABLEHNUNG_MAX]
 
 # WMO-Wettercodes → (Kurztext, Ionicons-Symbol). Bewusst zusammengefasst:
 # die App braucht ein erkennbares Bild, keine 28 Feinabstufungen.
@@ -409,7 +431,28 @@ class WeatherIntegration(Integration):
 
     async def _abrufen(self, params: dict[str, str | int | float]) -> dict[str, Any]:
         async with self._session.get(API, params=params) as response:
-            response.raise_for_status()
+            try:
+                response.raise_for_status()
+            except aiohttp.ClientResponseError as err:
+                if err.status != 400:
+                    raise
+                # Welches Feld Open-Meteo ablehnt, steht nur im Körper der
+                # Antwort - der Reason-Satz von aiohttp («Bad Request») sagt es
+                # nicht, und ohne den Namen liesse sich ein falsch geschriebenes
+                # Feld nicht finden (docs/haus3d.md, «Am Gerät zu prüfen»).
+                try:
+                    grund = ablehnungsgrund(await response.text())
+                except Exception:
+                    grund = ""
+                if not grund:
+                    raise
+                raise aiohttp.ClientResponseError(
+                    err.request_info,
+                    err.history,
+                    status=err.status,
+                    message=f"{err.message}: {grund}",
+                    headers=err.headers,
+                ) from err
             payload: dict[str, Any] = await response.json()
             return payload
 

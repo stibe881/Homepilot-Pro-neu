@@ -5,7 +5,7 @@
 // Was das nicht misst: Zeichnen, Layout, Safari - das steht im Bericht der Stufe
 // (Messung im Chromium) und unter «Am Gerät zu prüfen» in docs/haus3d.md.
 
-import { mkdtempSync, copyFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, copyFileSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -38,6 +38,81 @@ const nah = (a, b, eps = 1e-6) => Math.abs(a - b) <= eps;
 
 /** Eine kleine erfundene Etage: ein Rechteck. */
 const rechteck = (x0, z0, x1, z1) => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
+
+/**
+ * wetter.js mit einer Attrappe der Bühnenhilfe: gerade genug Dokument, um das
+ * Fenster zu öffnen, zu schliessen und zu zählen, was es beim Hub anfragt.
+ * `spur` ist die Fernbedienung der Attrappe: `antwort` (Antwort auf eine Anfrage,
+ * Standard 503), `sichtbar`, `rechtecke` (Masse je Knoten für das Fenster),
+ * `fenster` (die Hörer des Fensters des Browsers).
+ */
+async function mitAttrappe() {
+  const dir = mkdtempSync(join(tmpdir(), 'wetter-fenster-'));
+  copyFileSync(pfad, join(dir, 'wetter.js'));
+  writeFileSync(
+    join(dir, 'buehne.js'),
+    `
+    export const spur = {
+      anfragen: 0, taktFn: null, knopfTipp: null, knopfAktiv: [], speicher: null, wurzeln: [], knopf: null,
+      antwort: null, sichtbar: true, rechtecke: new Map(), fensterHoerer: [], gespeichert: [],
+    };
+    class K {
+      constructor() { this.kinder = []; this.style = { cssText: '', display: '' }; this.attr = {}; this.parent = null; this.hoerer = {}; this.textContent = ''; }
+      get parentNode() { return this.parent; }
+      append(...k) { for (const x of k) { if (typeof x === 'string') continue; x.remove(); x.parent = this; this.kinder.push(x); } }
+      replaceChildren(...k) { this.kinder = []; this.append(...k); }
+      remove() { if (this.parent) { this.parent.kinder = this.parent.kinder.filter((x) => x !== this); this.parent = null; } }
+      get isConnected() { let k = this; while (k.parent) k = k.parent; return k.wurzel === true; }
+      setAttribute(n, w) { this.attr[n] = w; }
+      getAttribute(n) { return this.attr[n] ?? null; }
+      addEventListener(a, f) { (this.hoerer[a] ||= []).push(f); }
+      focus() {}
+      getBoundingClientRect() { return spur.rechtecke.get(this) || { width: 0, height: 0, top: 0, bottom: 0 }; }
+    }
+    globalThis.document = { createElement: () => new K() };
+    globalThis.window = {
+      addEventListener: (art, fn) => spur.fensterHoerer.push({ art, fn, an: true }),
+      removeEventListener: (art, fn) => { const h = spur.fensterHoerer.find((x) => x.art === art && x.fn === fn && x.an); if (h) h.an = false; },
+    };
+    export const anmelden = () => { const wurzel = new K(); wurzel.wurzel = true; spur.wurzeln.push(wurzel); return { wurzel, neu() {}, abmelden() {} }; };
+    export const dockKnopf = (id, w) => { spur.knopfTipp = w.beiTipp; spur.knopf = new K(); return { element: spur.knopf, aktiv: (an) => spur.knopfAktiv.push(an), entfernen() {} }; };
+    export const takt = (n, ms, fn) => { spur.taktFn = fn; return { aendern() {}, abmelden() {} }; };
+    export const lesen = () => spur.speicher;
+    export const speichern = (k, w) => { spur.gespeichert.push(w); };
+    export const sichtbar = () => spur.sichtbar;
+    export const anfrage = async () => { spur.anfragen += 1; return spur.antwort ? spur.antwort() : { status: 503, json: async () => ({}) }; };
+  `,
+  );
+  const m = await import(pathToFileURL(join(dir, 'wetter.js')).href);
+  const b = await import(pathToFileURL(join(dir, 'buehne.js')).href);
+  const finde = (k, name, wert) => {
+    if (k.getAttribute(name) === wert) return k;
+    for (const kind of k.kinder) {
+      const r = finde(kind, name, wert);
+      if (r) return r;
+    }
+    return null;
+  };
+  const leer = () => new Promise((fertig) => setImmediate(fertig));
+  const klick = (k) => k.hoerer.click.forEach((f) => f({ stopPropagation() {} }));
+  const aufraeumen = () => rmSync(dir, { recursive: true, force: true });
+  return { m, spur: b.spur, finde, leer, klick, aufraeumen };
+}
+
+/** Eine gültige Antwort des Hubs (erfundene Werte), wie die Route sie gibt. */
+const GUTE_ANTWORT = (extra = {}) => ({
+  status: 200,
+  json: async () => ({
+    vorhanden: true,
+    grund: null,
+    alter_s: 30,
+    satz: 'Leichter Regen, 6 °C, Wind aus Südwest',
+    geteilt: false,
+    sonnenhoehe: 20,
+    lage: { niederschlag: 'regen', staerke: 1, nebel: 0.1, blitz: false, hagel: false, wolken: 0.6, wind: { staerke: 1, boeen: 0, woher: 225 } },
+    ...extra,
+  }),
+});
 
 const SZENEN = {
   async laden_ohne_nebenwirkung() {
@@ -331,6 +406,10 @@ const SZENEN = {
       leerlaufMs: m.LEERLAUF_MS,
       maxTeilchen: m.MAX_TEILCHEN,
       fensterUnten: m.FENSTER_UNTEN,
+      maxRinge: m.MAX_RINGE,
+      skalaVoll: m.SKALA_VOLL,
+      skalaSparsam: m.SKALA_SPARSAM,
+      weiterAbstandMs: m.WEITER_ABSTAND_MS,
     };
   },
 
@@ -395,49 +474,7 @@ const SZENEN = {
   },
 
   async fenster_und_ruhen() {
-    // wetter.js mit einer Attrappe der Bühnenhilfe: gerade genug Dokument, um das
-    // Fenster zu öffnen, zu schliessen und zu zählen, was es beim Hub anfragt.
-    const dir = mkdtempSync(join(tmpdir(), 'wetter-fenster-'));
-    copyFileSync(pfad, join(dir, 'wetter.js'));
-    writeFileSync(
-      join(dir, 'buehne.js'),
-      `
-      export const spur = { anfragen: 0, taktFn: null, knopfTipp: null, knopfAktiv: [], speicher: null, wurzeln: [] };
-      class K {
-        constructor() { this.kinder = []; this.style = { cssText: '', display: '' }; this.attr = {}; this.parent = null; this.hoerer = {}; this.textContent = ''; }
-        append(...k) { for (const x of k) { if (typeof x === 'string') continue; x.remove(); x.parent = this; this.kinder.push(x); } }
-        replaceChildren(...k) { this.kinder = []; this.append(...k); }
-        remove() { if (this.parent) { this.parent.kinder = this.parent.kinder.filter((x) => x !== this); this.parent = null; } }
-        get isConnected() { let k = this; while (k.parent) k = k.parent; return k.wurzel === true; }
-        setAttribute(n, w) { this.attr[n] = w; }
-        getAttribute(n) { return this.attr[n] ?? null; }
-        addEventListener(a, f) { (this.hoerer[a] ||= []).push(f); }
-        focus() {}
-        getBoundingClientRect() { return { width: 0, height: 0, top: 0, bottom: 0 }; }
-      }
-      globalThis.document = { createElement: () => new K() };
-      export const anmelden = () => { const wurzel = new K(); wurzel.wurzel = true; spur.wurzeln.push(wurzel); return { wurzel, neu() {}, abmelden() {} }; };
-      export const dockKnopf = (id, w) => { spur.knopfTipp = w.beiTipp; return { element: new K(), aktiv: (an) => spur.knopfAktiv.push(an), entfernen() {} }; };
-      export const takt = (n, ms, fn) => { spur.taktFn = fn; return { aendern() {}, abmelden() {} }; };
-      export const lesen = () => spur.speicher;
-      export const speichern = () => {};
-      export const sichtbar = () => true;
-      export const anfrage = async () => { spur.anfragen += 1; return { status: 503, json: async () => ({}) }; };
-    `,
-    );
-    const m = await import(pathToFileURL(join(dir, 'wetter.js')).href);
-    const b = await import(pathToFileURL(join(dir, 'buehne.js')).href);
-    const finde = (k, name, wert) => {
-      if (k.getAttribute(name) === wert) return k;
-      for (const kind of k.kinder) {
-        const r = finde(kind, name, wert);
-        if (r) return r;
-      }
-      return null;
-    };
-    const leer = () => new Promise((fertig) => setImmediate(fertig));
-    const klick = (k) => k.hoerer.click.forEach((f) => f({ stopPropagation() {} }));
-    const spur = b.spur;
+    const { m, spur, finde, leer, klick, aufraeumen } = await mitAttrappe();
     const aus = {};
 
     // Stufe «aus», Fenster zu: der Takt fragt nicht.
@@ -453,6 +490,7 @@ const SZENEN = {
     await leer();
     aus.fensterOffen = m.diagnose().fensterOffen;
     const nachAuf = spur.anfragen;
+    aus.anfragenBeimOeffnen = nachAuf;
     spur.taktFn();
     await leer();
     aus.anfragenAusOffen = spur.anfragen - nachAuf;
@@ -470,8 +508,272 @@ const SZENEN = {
     aus.vorRuhen = { offen: m.diagnose().fensterOffen, vorschau: m.diagnose().vorschau };
     m.ruhen();
     aus.nachRuhen = { offen: m.diagnose().fensterOffen, vorschau: m.diagnose().vorschau, knopfAn: spur.knopfAktiv[spur.knopfAktiv.length - 1] };
-    rmSync(dir, { recursive: true, force: true });
+    aufraeumen();
     return aus;
+  },
+
+  async weiter_fragt_nur_wenn_noetig() {
+    // Die Brücke ruft weiter() bei jedem Stand. Ohne WebSocket kommt der Stand per
+    // HTTP im Sekundentakt: Das Wetter darf davon nicht mitgeholt werden.
+    const { m, spur, leer, aufraeumen } = await mitAttrappe();
+    const jetzt = Date.now;
+    let uhr = 1_000_000;
+    Date.now = () => uhr;
+    const aus = {};
+    spur.antwort = () => GUTE_ANTWORT();
+    m.start({ wandgeraet: () => false });
+    await leer();
+    // Zehn Stände in einer Sekunde: einmal gefragt (das erste Mal), danach nicht mehr.
+    for (let i = 0; i < 10; i += 1) {
+      m.weiter();
+      uhr += 100;
+      await leer();
+    }
+    aus.zehnStaende = spur.anfragen;
+    // Nach dem halben Takt darf es wieder sein.
+    uhr += m.WEITER_ABSTAND_MS;
+    m.weiter();
+    await leer();
+    aus.nachMindestabstand = spur.anfragen;
+    // Eine Pause (ruhen) vergisst die Lage: Der nächste Stand holt sie sofort neu.
+    m.ruhen();
+    aus.nachRuhen = m.diagnose().hatDaten;
+    m.weiter();
+    await leer();
+    aus.nachPause = spur.anfragen;
+    aus.hatWiederDaten = m.diagnose().hatDaten;
+    // Verborgen: nichts, auch nicht nach einer Pause.
+    spur.sichtbar = false;
+    m.ruhen();
+    m.weiter();
+    await leer();
+    aus.verborgen = spur.anfragen;
+    // Wird das Haus wieder sichtbar, gilt die Pause noch: Der nächste Stand holt die Lage.
+    spur.sichtbar = true;
+    m.weiter();
+    await leer();
+    aus.dannSichtbar = spur.anfragen;
+    aus.rein = {
+      pausiertImmer: m.weiterFaellig(true, uhr, uhr),
+      nochNieGefragt: m.weiterFaellig(false, 0, uhr),
+      geradeGefragt: m.weiterFaellig(false, uhr - 1000, uhr),
+      knappDavor: m.weiterFaellig(false, uhr - m.WEITER_ABSTAND_MS + 1, uhr),
+      genau: m.weiterFaellig(false, uhr - m.WEITER_ABSTAND_MS, uhr),
+      abstand: m.WEITER_ABSTAND_MS,
+    };
+    Date.now = jetzt;
+    aufraeumen();
+    return aus;
+  },
+
+  async weiter_bei_stufe_aus_fragt_nicht() {
+    const { m, spur, leer, aufraeumen } = await mitAttrappe();
+    spur.speicher = JSON.stringify({ stufe: 'aus', blitz: true });
+    spur.antwort = () => GUTE_ANTWORT();
+    m.start({ wandgeraet: () => false });
+    await leer();
+    m.ruhen();
+    m.weiter();
+    await leer();
+    const aus = { anfragen: spur.anfragen };
+    aufraeumen();
+    return aus;
+  },
+
+  async abfrage_geteilt_sperre_und_fehler() {
+    const { m, spur, leer, klick, finde, aufraeumen } = await mitAttrappe();
+    const aus = {};
+    // Ein geteiltes Wandtablet: Die Antwort sagt es, die Stufe folgt (keine Wahl gespeichert).
+    spur.antwort = () => GUTE_ANTWORT({ geteilt: true });
+    m.start({ wandgeraet: () => false });
+    aus.vorher = m.diagnose().stufe;
+    spur.taktFn();
+    await leer();
+    aus.geteiltStufe = m.diagnose().stufe;
+    aus.geteiltMerker = m.diagnose().geteilt;
+    // Eine gespeicherte Wahl bleibt, auch auf einem geteilten Tablet.
+    aufraeumen();
+
+    const z = await mitAttrappe();
+    z.spur.speicher = JSON.stringify({ stufe: 'voll', blitz: true });
+    z.spur.antwort = () => GUTE_ANTWORT({ geteilt: true });
+    z.m.start({ wandgeraet: () => false });
+    z.spur.taktFn();
+    await z.leer();
+    aus.gewaehltBleibt = z.m.diagnose().stufe;
+    z.aufraeumen();
+
+    // Nicht geteilt: voll.
+    const n = await mitAttrappe();
+    n.spur.antwort = () => GUTE_ANTWORT({ geteilt: false });
+    n.m.start({ wandgeraet: () => false });
+    n.spur.taktFn();
+    await n.leer();
+    aus.nichtGeteilt = n.m.diagnose().stufe;
+    n.aufraeumen();
+
+    // Doppelabruf: Zwei Rufe, während die erste Antwort noch aussteht, sind eine Anfrage.
+    const d = await mitAttrappe();
+    let fertig;
+    d.spur.antwort = () => new Promise((f) => (fertig = f));
+    d.m.start({ wandgeraet: () => false });
+    d.spur.taktFn();
+    d.spur.taktFn();
+    d.spur.taktFn();
+    aus.doppel = d.spur.anfragen;
+    fertig(GUTE_ANTWORT());
+    await d.leer();
+    d.spur.taktFn();
+    await d.leer();
+    aus.nachAntwort = d.spur.anfragen;
+    d.aufraeumen();
+
+    // Ein Fehler lässt die letzte Lage stehen: sie altert von selbst aus.
+    const e = await mitAttrappe();
+    e.spur.antwort = () => GUTE_ANTWORT();
+    e.m.start({ wandgeraet: () => false });
+    e.spur.taktFn();
+    await e.leer();
+    aus.vorFehler = e.m.diagnose().hatDaten;
+    e.spur.antwort = () => {
+      throw new Error('kein Netz');
+    };
+    e.spur.taktFn();
+    await e.leer();
+    aus.nachFehler = { hatDaten: e.m.diagnose().hatDaten, fehler: e.m.diagnose().zaehler.abfragenFehler };
+    e.spur.antwort = () => ({ status: 503, json: async () => ({}) });
+    e.spur.taktFn();
+    await e.leer();
+    aus.nachFehlerStatus = { hatDaten: e.m.diagnose().hatDaten, fehler: e.m.diagnose().zaehler.abfragenFehler };
+    e.aufraeumen();
+
+    // Das Fenster fragt frisch nach, wenn die Lage älter als eine Minute ist - und nicht, wenn sie von eben ist.
+    const f = await mitAttrappe();
+    const jetzt = Date.now;
+    let uhr = 5_000_000;
+    Date.now = () => uhr;
+    f.spur.antwort = () => GUTE_ANTWORT();
+    f.m.start({ wandgeraet: () => false });
+    f.spur.knopfTipp();
+    await f.leer();
+    aus.fensterErstes = f.spur.anfragen;
+    f.spur.knopfTipp();
+    f.spur.knopfTipp();
+    await f.leer();
+    aus.fensterZweitesGleich = f.spur.anfragen;
+    f.spur.knopfTipp();
+    uhr += 61000;
+    f.spur.knopfTipp();
+    f.spur.knopfTipp();
+    await f.leer();
+    aus.fensterNachMinute = f.spur.anfragen;
+    Date.now = jetzt;
+    f.aufraeumen();
+    return aus;
+  },
+
+  async beruehrung_am_wandgeraet() {
+    const jetzt = Date.now;
+    let uhr = 7_000_000;
+    Date.now = () => uhr;
+    const aus = {};
+    // Ein Wandgerät hört auf fünf Arten von Berührung, ein gewöhnliches Gerät auf keine.
+    const w = await mitAttrappe();
+    w.m.start({ wandgeraet: () => true });
+    const an = w.spur.fensterHoerer.filter((h) => h.an).map((h) => h.art).sort();
+    aus.hoererWand = an;
+    aus.startZeit = w.m.diagnose().letzteBeruehrung;
+    const jeArt = {};
+    for (const art of an) {
+      uhr += 1000;
+      w.spur.fensterHoerer.find((h) => h.art === art && h.an).fn();
+      jeArt[art] = w.m.diagnose().letzteBeruehrung === uhr;
+    }
+    aus.jeArtSetztDieUhrZurueck = jeArt;
+    // Pause: Hörer ab; weiter: wieder an.
+    w.m.ruhen();
+    aus.hoererNachRuhen = w.spur.fensterHoerer.filter((h) => h.an).length;
+    w.m.weiter();
+    aus.hoererNachWeiter = w.spur.fensterHoerer.filter((h) => h.an).length;
+    w.aufraeumen();
+
+    const g = await mitAttrappe();
+    g.m.start({ wandgeraet: () => false });
+    aus.hoererGewoehnlich = g.spur.fensterHoerer.filter((h) => h.an).length;
+    g.aufraeumen();
+    Date.now = jetzt;
+    return aus;
+  },
+
+  async fenster_legt_sich_ueber_das_dock() {
+    // Bühne 267 bis 568 (Telefon 320 × 568), Dock-Gruppe ab 424: kompakt - die Nebensätze fallen weg.
+    const { m, spur, leer, aufraeumen } = await mitAttrappe();
+    m.start({ wandgeraet: () => false });
+    const buehne = spur.wurzeln[2];
+    spur.rechtecke.set(buehne, { top: 267, bottom: 568, height: 301, width: 320 });
+    // Das Dock: ein Elternknoten der Gruppe, die den Knopf trägt.
+    const dock = new buehne.constructor();
+    const gruppe = new buehne.constructor();
+    dock.append(gruppe);
+    gruppe.append(spur.knopf);
+    spur.rechtecke.set(gruppe, { top: 424, bottom: 470, height: 46, width: 200 });
+    spur.rechtecke.set(dock, { top: 424, bottom: 568, height: 144, width: 320 });
+    spur.knopfTipp();
+    await leer();
+    const fenster = spur.wurzeln[2].kinder[0];
+    const aus = {};
+    const nebenher = () => fenster.kinder.filter((k) => k.style.display === 'none').length;
+    aus.knapp = { bottom: fenster.style.bottom, maxHoehe: fenster.style.maxHeight, versteckt: nebenher() };
+    // Hohe Bühne (Telefon 390 × 844): genug Platz, die Nebensätze stehen wieder.
+    spur.rechtecke.set(buehne, { top: 0, bottom: 844, height: 844, width: 390 });
+    spur.rechtecke.set(dock, { top: 780, bottom: 844, height: 64, width: 390 });
+    spur.rechtecke.set(gruppe, { top: 790, bottom: 834, height: 44, width: 200 });
+    spur.knopfTipp();
+    spur.knopfTipp();
+    await leer();
+    const fenster2 = spur.wurzeln[2].kinder[0];
+    aus.hoch = { bottom: fenster2.style.bottom, maxHoehe: fenster2.style.maxHeight, versteckt: fenster2.kinder.filter((k) => k.style.display === 'none').length };
+    // Der Knopf hängt in keiner Gruppe: fester Abstand.
+    spur.knopf.remove();
+    spur.knopfTipp();
+    spur.knopfTipp();
+    await leer();
+    const fenster3 = spur.wurzeln[2].kinder[0];
+    aus.ohneDock = { bottom: fenster3.style.bottom };
+    aufraeumen();
+    return aus;
+  },
+
+  async ist_wandgeraet() {
+    // istWandgeraet() sitzt in bruecke.js hinter dem Zugang der Anmeldung und lässt sich nicht
+    // laden (die Brücke hängt an Dokument und Anmeldung). Wir holen den Quelltext der einen
+    // Funktion heraus und lassen sie gegen erfundene Zugänge laufen.
+    const quelle = readFileSync(pfad.replace('wetter.js', 'bruecke.js'), 'utf8');
+    const treffer = quelle.match(/function istWandgeraet\(\) \{([\s\S]*?)\n\}\n/);
+    if (!treffer) throw new Error('istWandgeraet nicht gefunden');
+    const frage = (zugang) => new Function('zugang', `${treffer[1]}`)(zugang);
+    return {
+      keinZugang: [frage(null), frage(undefined)],
+      ohneFeld: frage({ user: 'a' }),
+      falsch: frage({ panel: false }),
+      wahr: frage({ panel: true }),
+      truthy: [frage({ panel: 1 }), frage({ panel: 'ja' })],
+    };
+  },
+
+  async welt_grenzen() {
+    const m = await lade();
+    const etagen = [
+      { basis: -2.5, oben: 0, sichtbar: false },
+      { basis: 0, oben: 2.5, sichtbar: true },
+      { basis: 2.5, oben: 5, sichtbar: true },
+      { basis: 9, oben: 12, sichtbar: false },
+    ];
+    return {
+      sichtbare: m.weltGrenzen(etagen),
+      keine: m.weltGrenzen([{ basis: 0, oben: 1, sichtbar: false }]),
+      leer: m.weltGrenzen([]),
+    };
   },
 
   async glaetten_und_klemmen() {

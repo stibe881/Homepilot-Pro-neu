@@ -10238,20 +10238,28 @@ Namen, im Dock der Knopf «Wetterlage» in der Gruppe «HomePilot».
   Wandtablets; Leerlauf auf Wandgeräten nach drei Minuten; Vorschau nur auf
   diesem Gerät; Blitze nur im Gewitter, mit Mindestabstand 6 s, höchstens
   zwei Spitzen je Sekunde, Aufhellung gedeckelt (0,16 / 0,05).
-- **Tests.** 68 Hub-Tests (`test_haus3dwetter.py`: Tabelle gegen `weather.WMO`,
+- **Tests.** 74 Hub-Tests (`test_haus3dwetter.py`: Tabelle gegen `weather.WMO`,
   Lage, Satz, `wetterbild` mit allen Gründen, Quelle mit nachgebauter
   Antwort, mit und ohne die neuen Felder, Rückfallanfrage bei 400, Route mit
-  allen Rollen) und 32 Seiten-Tests (`test_haus3d_wetter.py`, `wetter.js` in
+  allen Rollen) und 55 Seiten-Tests (`test_haus3d_wetter.py`, `wetter.js` in
   node mit der echten Datei: Dach-Gitter, Blickpunkt, Blitzkurve und
   Abstand, Tönung, Windrichtung gegen den Hub, Zeichenplan, Antwort
   prüfen; Paket: keine gesperrten Namen, die gelesenen Felder kommen im
-  NeonPlan-Bündel vor). Zwanzig Mutationen im Wegwerf-Worktree wurden rot
+  NeonPlan-Bündel vor; mit einer Attrappe der Bühnenhilfe auch, was die Datei
+  beim Hub anfragt, wie sich das Fenster über das Dock legt und was eine
+  Berührung am Wandgerät tut). Zwanzig Mutationen im Wegwerf-Worktree wurden rot
   (u. a. Raumschranke für Kinder, 82 blitzt, Alter, Ortsname in der Antwort,
   Rückfallanfrage, Geist-Etagen im Gitter, Blitzabstand, «Bewegung
   reduzieren», Voreinstellung am Wandgerät, Teilchendeckel, Tönungsdeckel,
   Windrichtung, `setWeather` und `fetch` in der Datei, Wetter im Stand); zwei
   waren zuerst nicht rot (Geist-Etage über einem deckenden Stockwerk, Wetter
-  in `ARTEN` bei einem Besitzer) und bekamen dafür einen Test.
+  in `ARTEN` bei einem Besitzer) und bekamen dafür einen Test. Die zweite
+  Gegenprüfung fand vierzehn weitere, die grün blieben (u. a. `weiter` ohne
+  Abfrage oder bei jedem Stand, geteilte Tablets, Berührung, Doppelabruf,
+  Boden aus ausgeblendeter Etage, Nebensätze im kompakten Fenster); alle
+  achtundzwanzig der Nachbesserung sind jetzt rot. Und `weiter` fragte bei
+  jedem Stand nach (ohne WebSocket kein Takt von 120 s): nun nur nach einer
+  Pause oder frühestens nach 60 s.
 - **Gemessen** (Chromium, Software-GL, Wegwerf-Hub, zwei Etagen, 1180 × 820,
   390 × 844, 320 × 568, 820 × 1180): alle Zustände, Drehen, Zoomen und
   Pin-Tipp gehen durch die Leinwände, Editor → 3D hängt die Ebenen neu,

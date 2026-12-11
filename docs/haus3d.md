@@ -937,6 +937,12 @@ eigenen Namen: im Dock, in der Gruppe «HomePilot», der Knopf **Wetterlage**.
   verlassen ihn nie). `GET /api/haus3d/wetter`, lesend, mit
   `Cache-Control: no-store`; die Seite fragt beim Start und dann alle 120
   Sekunden, **nur wenn das Haus vor jemandem steht** (der gemeinsame Taktgeber).
+  Ausserdem fragt sie nach einer Pause (Abmeldung, verborgene Seite, Bremse)
+  beim nächsten Stand sofort neu, weil die Lage dabei vergessen wurde - sonst
+  höchstens alle 60 Sekunden (`weiterFaellig`): Die Brücke ruft `weiter` bei
+  **jedem** Stand, und ohne WebSocket (ein Proxy, der ihn nicht durchlässt)
+  kommt der Stand im Sekundentakt per HTTP; gemessen holte das 8 Wetterabrufe
+  in 100 s, wo der Takt einen gäbe.
 - Gezeichnet wird auf zwei Leinwänden: **hinter** dem Haus (Himmelstönung,
   Wolkenbank, Nebel, Blitzschein) und **davor** (Tropfen, Flocken, dünner
   Schleier, Aufprallringe auf den Dächern). Beide lassen jede Berührung
@@ -1026,7 +1032,10 @@ inzwischen zwei Stunden alt wäre, wird nicht weiter gezeichnet.
   Regenvorwarnung, Giessen und Winterlage laufen weiter, das Haus
   zeichnet dann ohne Wolken- und Windwerte (der Code allein trägt Regen,
   Schnee, Nebel und Gewitter), und der Hub schreibt **eine Warnzeile**
-  («Open-Meteo lehnt die Felder … ab») ins Log. **Am ersten Lauf im Haus
+  («Open-Meteo lehnt die Felder … ab») ins Log - mit dem Satz aus der Antwort
+  des Dienstes, der den abgelehnten Namen nennt (`ablehnungsgrund`: erst
+  «reason», auf 200 Zeichen gekürzt; der Reason-Satz von aiohttp allein,
+  «Bad Request», sagt es nicht). **Am ersten Lauf im Haus
   im Hub-Log nachsehen**; steht die Zeile dort, den Namen in
   `CURRENT_ERWEITERT` (`integrations/weather.py`) richtigstellen.
 - **Ein Zug, der auf dem Fenster beginnt und ausserhalb weitergeht, dreht
@@ -1062,7 +1071,7 @@ inzwischen zwei Stunden alt wäre, wird nicht weiter gezeichnet.
   und Hinweise weg - die Bedienung bleibt. **Es überdeckt offen weiter**,
   was in der Bühne darunter liegt: auf Telefonen die Etagenkarten (390 × 844:
   die rechte Hälfte der Karten), auf 360 × 640, 375 × 667, 320 × 568 und
-  querformatig 844 × 390 den Knopf «Rundgang» und die Raumkarte oben links; das Fenster ist zum Schliessen da (×, Esc, der Knopf
+  querformatig 844 × 390 den Knopf «Rundgang» (gemessen: nur ihn, nicht die Raumkarte); das Fenster ist zum Schliessen da (×, Esc, der Knopf
   «Wetterlage»). Auf dem iPad (1180 × 820) liegt es frei.
 
 ## Im Browser geprüft

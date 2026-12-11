@@ -386,6 +386,11 @@ def test_die_festen_zahlen_sind_die_zugesagten_und_nicht_nur_dieselben_wie_im_co
     assert r["leerlaufMs"] == 180000
     assert r["maxTeilchen"] == 600
     assert r["fensterUnten"] == 112
+    # Auflösung der Ebenen (Anteil der Bühne) und Aufprallringe: sie bestimmen, was das Zeichnen kostet.
+    assert (r["skalaVoll"], r["skalaSparsam"]) == (0.75, 0.6)
+    assert r["maxRinge"] == 40
+    # Nachfragen beim Stand: frühestens nach dem halben Takt.
+    assert r["weiterAbstandMs"] == 60000
 
 
 @braucht_node
@@ -468,3 +473,131 @@ def test_wenig_hoehe_laesst_die_nebensaetze_weg_und_die_grenze_liegt_bei_300():
 def test_das_fenster_wird_bei_jeder_aenderung_der_buehne_neu_gelegt():
     assert "zeichnen: fensterLegen" in WETTER
     assert "fensterLegen();" in WETTER[WETTER.index("function fensterAuf()"):]
+
+
+# ── Wann die Wetterdatei den Hub fragt ───────────────────────────────────────
+
+
+@braucht_node
+def test_zehn_staende_in_einer_sekunde_holen_das_wetter_nur_einmal():
+    """Die Brücke ruft ``weiter`` bei jedem Stand. Ohne WebSocket (Proxy ohne WS) kommt
+    der Stand per HTTP im Sekundentakt: gemessen holte das 8 Wetterabrufe in 100 s, wo
+    der Takt einen gäbe."""
+    r = szene("weiter_fragt_nur_wenn_noetig")
+    assert r["zehnStaende"] == 1
+    # Nach dem halben Takt darf es wieder sein, nicht früher.
+    assert r["nachMindestabstand"] == 2
+    assert r["rein"] == {
+        "pausiertImmer": True,
+        "nochNieGefragt": True,
+        "geradeGefragt": False,
+        "knappDavor": False,
+        "genau": True,
+        "abstand": 60000,
+    }
+
+
+@braucht_node
+def test_nach_einer_pause_holt_der_naechste_stand_die_vergessene_lage_sofort():
+    r = szene("weiter_fragt_nur_wenn_noetig")
+    assert r["nachRuhen"] is False  # die Lage ist vergessen ...
+    assert r["nachPause"] == 3 and r["hatWiederDaten"] is True  # ... und sofort wieder da
+
+
+@braucht_node
+def test_ein_verborgenes_haus_fragt_nicht_und_die_pause_gilt_danach_noch():
+    r = szene("weiter_fragt_nur_wenn_noetig")
+    assert r["verborgen"] == r["nachPause"]
+    assert r["dannSichtbar"] == r["verborgen"] + 1
+
+
+@braucht_node
+def test_bei_stufe_aus_und_geschlossenem_fenster_fragt_auch_weiter_nicht():
+    assert szene("weiter_bei_stufe_aus_fragt_nicht") == {"anfragen": 0}
+
+
+@braucht_node
+def test_die_antwort_geteilt_setzt_ohne_gespeicherte_wahl_die_stufe_sparsam():
+    """Die Verdrahtung, nicht nur ``standardStufe``: Ein geteiltes Wandtablet erfährt es
+    erst aus der Antwort des Hubs."""
+    r = szene("abfrage_geteilt_sperre_und_fehler")
+    assert (r["vorher"], r["geteiltStufe"], r["geteiltMerker"]) == ("voll", "sparsam", True)
+    assert r["nichtGeteilt"] == "voll"
+    # Wer gewählt hat, behält seine Wahl - auch auf einem geteilten Tablet.
+    assert r["gewaehltBleibt"] == "voll"
+
+
+@braucht_node
+def test_zwei_abrufe_zugleich_sind_eine_anfrage():
+    r = szene("abfrage_geteilt_sperre_und_fehler")
+    assert r["doppel"] == 1
+    assert r["nachAntwort"] == 2  # danach darf wieder gefragt werden
+
+
+@braucht_node
+def test_ein_fehler_beim_abruf_laesst_die_letzte_lage_stehen():
+    """Sie altert von selbst aus (``zu_alt``); ein kurzer Aussetzer löscht das Wetter nicht."""
+    r = szene("abfrage_geteilt_sperre_und_fehler")
+    assert r["vorFehler"] is True
+    assert r["nachFehler"] == {"hatDaten": True, "fehler": 1}
+    assert r["nachFehlerStatus"] == {"hatDaten": True, "fehler": 2}
+
+
+@braucht_node
+def test_das_oeffnen_des_fensters_fragt_frisch_nach_wenn_die_lage_aelter_als_eine_minute_ist():
+    r = szene("abfrage_geteilt_sperre_und_fehler")
+    assert r["fensterErstes"] == 1
+    assert r["fensterZweitesGleich"] == 1  # von eben: keine neue Anfrage
+    assert r["fensterNachMinute"] == 2
+    assert szene("fenster_und_ruhen")["anfragenBeimOeffnen"] == 1
+
+
+# ── Wandgeräte: was als Berührung gilt ───────────────────────────────────────
+
+
+@braucht_node
+def test_ein_wandgeraet_ist_nur_ein_zugang_mit_panel_genau_true():
+    """Ein Gerät ohne Angabe wäre sonst ein Wandgerät: Stufe «sparsam», Leerlauf nach
+    drei Minuten, Hörer auf jede Berührung."""
+    r = szene("ist_wandgeraet")
+    assert r["keinZugang"] == [False, False]
+    assert r["ohneFeld"] is False and r["falsch"] is False
+    assert r["truthy"] == [False, False]
+    assert r["wahr"] is True
+
+
+@braucht_node
+def test_jede_art_von_beruehrung_setzt_die_leerlaufuhr_zurueck():
+    r = szene("beruehrung_am_wandgeraet")
+    assert r["hoererWand"] == ["keydown", "pointerdown", "pointermove", "touchstart", "wheel"]
+    assert all(r["jeArtSetztDieUhrZurueck"].values()), r["jeArtSetztDieUhrZurueck"]
+
+
+@braucht_node
+def test_die_hoerer_gehen_mit_der_pause_und_kommen_mit_weiter_zurueck_und_nur_am_wandgeraet():
+    r = szene("beruehrung_am_wandgeraet")
+    assert r["hoererNachRuhen"] == 0 and r["hoererNachWeiter"] == 5
+    assert r["hoererGewoehnlich"] == 0
+
+
+# ── Welt und Fenster ─────────────────────────────────────────────────────────
+
+
+@braucht_node
+def test_der_boden_ist_die_tiefste_kante_der_sichtbaren_etagen():
+    r = szene("welt_grenzen")
+    # Ein ausgeblendetes Untergeschoss (-2,5) und ein ausgeblendetes Dachgeschoss (12) zählen nicht.
+    assert r["sichtbare"] == {"boden": 0, "oben": 5}
+    assert r["keine"] == {"boden": None, "oben": None}  # JSON: Infinity wird zu null
+
+
+@braucht_node
+def test_bei_wenig_hoehe_verbirgt_das_fenster_seine_nebensaetze_und_sonst_zeigt_es_sie():
+    """Gemessen auf 320 × 568: drei Nebensätze (Quelle, Stufentext, Hinweis) fallen weg,
+    auf 390 × 844 nicht."""
+    r = szene("fenster_legt_sich_ueber_das_dock")
+    assert r["knapp"] == {"bottom": "152px", "maxHoehe": "137px", "versteckt": 3}
+    assert r["hoch"]["versteckt"] == 0
+    assert r["hoch"]["bottom"] == "72px"  # Dock ab 780 in einer Bühne bis 844, plus 8
+    assert r["ohneDock"]["bottom"] == "112px"
+

@@ -543,6 +543,8 @@ let vorschau = null; // Name aus VORSCHAU oder null: Live
 let daten = null; // Ergebnis von antwortAuswerten (letzte gültige Antwort)
 let datenZeit = 0; // wann sie ankam (ms)
 let geteilt = false;
+let pausiert = false; // ruhen() lief, weiter() noch nicht: die Lage ist vergessen und muss neu geholt werden
+let letzteAbfrage = 0; // wann zuletzt gefragt wurde (ms), auch wenn es scheiterte
 let letzteBeruehrung = Date.now();
 let hoererAn = false;
 
@@ -688,6 +690,22 @@ function aufraeumenEbenen() {
 }
 
 /**
+ * Boden und Oberkante der Welt: die tiefste und die höchste Kante der **sichtbaren**
+ * Etagen (rein, testbar). Eine ausgeblendete Etage zählt nicht - sonst reichte der
+ * Regen durch das ausgeblendete Untergeschoss bis unter das Haus.
+ */
+export function weltGrenzen(etagen) {
+  let boden = Infinity;
+  let oben = -Infinity;
+  for (const e of etagen) {
+    if (!e.sichtbar) continue;
+    boden = Math.min(boden, e.basis);
+    oben = Math.max(oben, e.oben);
+  }
+  return { boden, oben };
+}
+
+/**
  * Die Welt des Hauses für das Dach-Gitter: die Etagen mit ihrer Ist-Höhe, der
  * Boden (die tiefste sichtbare Etage), die Oberkante, die Mitte. Das Raster wird
  * nur neu gerechnet, wenn sich etwas an den Räumen oder am Deckungszustand der
@@ -698,12 +716,7 @@ function weltRechnen(z) {
   const sichtbare = etagen.filter((e) => e.sichtbar);
   if (!sichtbare.length) return (welt = { leer: true });
   const schluessel = gitterSchluessel(etagen);
-  let boden = Infinity;
-  let oben = -Infinity;
-  for (const e of sichtbare) {
-    boden = Math.min(boden, e.basis);
-    oben = Math.max(oben, e.oben);
-  }
+  const { boden, oben } = weltGrenzen(etagen);
   if (!welt || welt.leer || welt.schluessel !== schluessel) {
     const t0 = jetztMs();
     const gitter = dachGitter(etagen);
@@ -1136,6 +1149,8 @@ let abfrageLaeuft = false;
 async function abfragen() {
   if (!werkzeug || abfrageLaeuft) return;
   abfrageLaeuft = true;
+  pausiert = false;
+  letzteAbfrage = Date.now();
   zaehl.abfragen += 1;
   try {
     const antwort = await anfrage('wetter', { frist: 10000 });
@@ -1182,6 +1197,24 @@ export function fensterRaum({ buehneOben, buehneUnten, dockOben }) {
 
 /** Soll der Takt fragen? Mit der Stufe «aus» und geschlossenem Fenster wird nichts geholt (rein, testbar). */
 export const abfrageNoetig = (stufeWahl, fensterIstOffen) => stufeWahl !== 'aus' || fensterIstOffen === true;
+
+/** Nach einer Pause frühestens so schnell wieder fragen, wenn nichts vergessen wurde (ms). */
+export const WEITER_ABSTAND_MS = ABFRAGE_MS / 2;
+
+/**
+ * Soll `weiter()` nachfragen? (rein, testbar) Die Brücke ruft `weiter` bei jedem
+ * Stand, den der Hub schickt - über den WebSocket also ständig, und ohne
+ * WebSocket (ein Proxy, der ihn nicht durchlässt) bei jeder HTTP-Abfrage des
+ * Standes. Gefragt wird deshalb nur, wenn nach einer Pause die Lage fehlt
+ * (`pausiert`), noch nie gefragt wurde oder die letzte Frage länger als
+ * `WEITER_ABSTAND_MS` her ist; sonst bliebe «alle 120 Sekunden» ein Versprechen,
+ * das nur bei stehendem WebSocket gilt.
+ */
+export function weiterFaellig(istPausiert, letzteAbfrageMs, jetzt) {
+  if (istPausiert === true) return true;
+  if (!(letzteAbfrageMs > 0)) return true;
+  return jetzt - letzteAbfrageMs >= WEITER_ABSTAND_MS;
+}
 
 function abfragenSinnvoll() {
   return abfrageNoetig(stufe, fensterOffen());
@@ -1494,6 +1527,7 @@ export function start(mitWerkzeug) {
 
 /** Der Zugang pausiert: Fenster zu, Vorschau weg, Lage vergessen. Die Bühnenhilfe räumt die Ebenen selbst ab. */
 export function ruhen() {
+  pausiert = true;
   fensterZu();
   vorschau = null;
   daten = null;
@@ -1506,7 +1540,9 @@ export function weiter() {
   if (!werkzeug) return;
   hoererAnlegen();
   letzteBeruehrung = Date.now();
-  if (sichtbar() && abfragenSinnvoll()) abfragen();
+  // `pausiert` löscht erst die Abfrage selbst: Ein Stand, der bei verborgenem Haus oder
+  // abgeschalteter Anzeige eintrifft, soll die Lage nicht als «geholt» abhaken.
+  if (sichtbar() && abfragenSinnvoll() && weiterFaellig(pausiert, letzteAbfrage, Date.now())) abfragen();
 }
 
 /** Der Zugang ist endgültig weg. */
@@ -1524,6 +1560,7 @@ export function diagnose() {
     blitzAn,
     vorschau,
     geteilt,
+    letzteBeruehrung,
     fensterOffen: fensterOffen(),
     hatDaten: Boolean(daten && daten.lage),
     grund: daten ? daten.grund : null,
