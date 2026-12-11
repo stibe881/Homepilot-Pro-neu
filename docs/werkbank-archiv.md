@@ -10444,3 +10444,120 @@ Blickfeld».
     (Bildgrenze nicht auf die Fläche gesetzt) und bekam eine Prüfung.
 
 Stellen: `hub/homepilot/core/haus3dkamera.py`, `hub/homepilot/core/haus3dbild.py`, `hub/homepilot/core/haus3ddienst.py` (`plan_lesen`), `hub/homepilot/api/routes/haus3d.py` (`sichtbar`, `haus3d_kameras`, `haus3d_kamerabild`, `haus3d_kamerazugriff`, `EIGENE_SKRIPTE`), `hub/homepilot/haus3d/kamera.js`, `hub/homepilot/haus3d/buehne.js` (`SPEICHER_SCHLUESSEL`), `hub/homepilot/haus3d/bruecke.js` (`ERWEITERUNGEN`, `WERKZEUG.beiMehrInfo`), `hub/tests/test_haus3dkamera.py`, `hub/tests/test_haus3d_kamerarouten.py`, `hub/tests/test_haus3d_kamera.py`, `hub/tests/js/kamera_harness.mjs`; Übersicht in `docs/haus3d.md` («Kamerablick im 3D-Haus»)
+
+### 787. Bildschirmbild im 3D-Haus (eigene Fassung) ✓ erledigt
+
+Die vierte der fünf eigenen Funktionen des 3D-Hauses (nach dem Gerüst,
+Punkt 784, der Wetterlage, Punkt 785, und dem Kamerablick, Punkt 786): Ein
+Fernseher oder Monitor im gezeichneten Haus zeigt, was auf dem echten läuft -
+die Farbe der App, ihren Namen und die Titelzeile; stattdessen eine
+**gezeichnete Tafel**, wenn ein Fühler es verlangt, oder ein
+**Kamera-Standbild**. HomePilots eigene Fassung dessen, was NeonPlan als
+bezahlte Bildschirm-Erweiterung verkauft; deren Felder und Befehle fasst die
+Datei nicht an und beantwortet sie nicht. Beschriftet ist mit eigenen Namen:
+im Dock der Knopf «Bildschirmbild» in der Gruppe «HomePilot», im Fenster
+«Quelle» mit «Automatisch», «Kamera», «Fühler-Regeln», «Aus».
+
+- **Kein Bild im Modell, eine Ebene darüber.** Je Bildschirm eine Zeichenfläche
+  in der Bühne vor `.fp3d-labels`, mit `matrix3d` (Homographie) auf die
+  Bildfläche gestellt, `pointer-events:none`: Drehen, Zoomen und Tippen gehen ans
+  Haus. Die Bildfläche je Möbelart (`tv_wall`, `tv_board`, `desk`) rechnet die
+  Seite mit den Massen von NeonPlan 4.1.2, gemessen an dessen Möbeln; ein Test
+  hält die drei Formeln gegen das mitgelieferte Bündel fest, damit eine
+  Auffrischung rot wird, nicht das Bild falsch. Sichtbar je Bild: gewählte Etage
+  (in «Alle Etagen» nichts), Vorderseite (positive Fläche), im Bild, in Ruhe, und
+  eine **Strahlenprobe** (7 × 5 Punkte, `viewer.rayAt`): **mehr als 15 Prozent
+  verdeckt = kein Bild**, ganz oder nicht. Bei Sprüngen über 8 Pixel wird
+  ausgeblendet, 150 ms nach dem Stillstand kommt das Bild zurück; nach
+  Editor → 3D findet die Seite das Haus selbst wieder. Fehlt ein Feld von
+  `viewer`, schaltet sich die Ebene still ab (das Blatt bleibt).
+- **Inhalt.** Automatisch: App-Farbe (Tabelle der bekannten Apps, sonst eine
+  stabile Hash-Farbe, abgedunkelt bis weisse Schrift 4,5 : 1 erreicht), App-Name,
+  Titelzeile und der **Anfangsbuchstabe des Titels**; **kein Cover aus dem Netz**,
+  kein Proxy (Entscheid des Nutzers). Zwillinge, Geisterbild und Konsolen wie bei
+  der Live-Karte (`core/livekarten.py`, wiederverwendet). Kamera: Standbild alle
+  5 s (im Blatt 3 s) über die **vorhandene Bildablage und die Route
+  `kamerabild`** des Kamerablicks, mit denselben Rechten, ein Bild je Kamera auch
+  bei mehreren Bildschirmen. Fühler-Regeln: bis 6 je Bildschirm, die erste
+  zutreffende gilt, die Tafel **gezeichnet** (Palette, sechs Symbole, Text bis 24
+  Zeichen), Fühler nur `sensor` und `binary_sensor` - nie Schloss, Alarmanlage
+  oder Kamera. **Kein Kamerabild auf dem echten Fernseher** (kein Schaltweg).
+- **Das Blatt** öffnet über den gemeinsamen Verteiler (`WERKZEUG.beiMehrInfo`,
+  Punkt 786; Kamera und Bildschirm hängen sich ein, Lautsprecher können
+  folgen): Vorschau, was läuft, Zustand, für Berechtigte der Abschnitt «Quelle».
+  Es schaltet nichts. Ein Tipp auf einen nicht verknüpften Fernseher geht an
+  NeonPlans eigenes Gerät (unverändert); solche Bildschirme erreichen das Blatt
+  über die Liste im Fenster.
+- **Hub** (`core/haus3dbildschirm.py`, rein, in `mypy-sauber.txt`; `bildschirme.json`
+  im Ordner `haus3d` über `core/haus3dablage.py`; `bildschirme_lesen` und
+  `bildschirme_setzen` am Dienst unter der Sperre des Plans): `GET
+  /api/haus3d/bildschirme` (`no-store`; **ein Gerät, das das Konto nicht sieht,
+  kommt nicht vor**; `regeln` und `auswahl` nur für Berechtigte), `PUT`/`POST`
+  `/api/haus3d/bildschirme` (höchstens 16 KB, **nur `darf_zeichnen`**, Probierkonto
+  403, 422 mit Satz bei falscher Form, 503 bei Plattenfehler - die einzige 403 ist
+  das Recht), `POST /api/haus3d/bildschirmblatt` (eine Logzeile je geöffnetem
+  Blatt, nie je Bild, ohne Namen und Titel; unsichtbarer Bildschirm 404).
+  Grenzen der Einstellung: 40 Bildschirme, 6 Regeln, Texte bis 24 Zeichen,
+  Farbe nur aus der Palette, das Möbel muss im Plan stehen. Plan und
+  `furniture` werden dafür weder gelesen noch geschrieben. Kein Eintrag in
+  `DIENSTE`/`ARTEN`, keine Änderung an `_abspieler`, `packs/list`, `license/get`.
+- **Rechte.** Probierkonto: **kein Kamerabild** (`kamerabild` 403, die Ebene zeichnet
+  die Farbfläche, ohne Satz), Speichern 403. Kind mit Raumliste: nur Bildschirme
+  und Kameras seiner Räume; Kind ohne Raumliste: keine Kamera. Eine Quelle, die
+  das Konto nicht sehen darf, fällt **ohne Spur** auf «Automatisch» zurück; ein
+  Zwilling, den es nicht sieht, spendet nichts. Gast 403. Geteiltes Wandtablet:
+  Ebene von sich aus **aus**, einschaltbar; ein Wandgerät schliesst Ebene und
+  Blatt nach drei Minuten ohne Berührung; im verborgenen Rahmen null Anfragen und
+  null Zeichnungen. Einstellung je Gerät unter `homepilot.haus3d.bildschirme`
+  (`SPEICHER_SCHLUESSEL`, `docs/einstellungen.md`).
+- **Tests.** 61 Hub-Tests des reinen Moduls (`test_haus3dbildschirm.py`), 52
+  Routentests (`test_haus3d_bildschirmrouten.py`: alle Konten, Gleichheit von
+  `stand` und `bildschirme` je Konto, `?token=` 401, Gast 403, Probierkonto kein
+  Bild, PUT nur mit Recht, ein Blatt - eine Logzeile), 64 Seiten- und Paket-Tests
+  (`test_haus3d_bildschirm.py` mit `tests/js/bildschirm_harness.mjs`: die echte
+  Datei in node, Fläche je Art mit festen Zahlen, Homographie, Vorderseite,
+  Urteile, Zeichnen, Blatt, Rechte, verborgenes Haus; Paket: keine gesperrten
+  Namen und Beschriftungen, keine Adresse nach aussen, kein Markup, kein `<img>`,
+  kein Token in einer Adresse, CSP unverändert, Prüfung des NeonPlan-Bündels
+  und der gelesenen `viewer`-Felder), dazu 5 Tests der Ablage und 6 des Dienstes.
+  **55 Mutationen** im Wegwerf-Worktree (15-Prozent-Grenze, Vorzeichen der
+  Vorderseite, drei Flächenformeln, Sprung, Ruhe, Leerlauf, Bildtakt, Haken
+  beansprucht alles, Probierkonto bekommt Bild, PUT ohne Recht, Quelle ohne
+  Sichtprüfung, Regeln ohne Sichtprüfung, Schloss als Fühler und als gebundenes
+  Gerät, Palette, Textlänge, Regelzahl, 16 KB, Kontrast, erste/letzte Regel,
+  Geisterbild, Zwillinge, `media-src`, Token, Markup, `eval`, `<img>`, direktes
+  `fetch`, Bezahlnamen, gesperrte Namen, Schaltweg, eigene Schleife, fehlende
+  Listeneinträge, Blatt je Aufruf und für fremden Bildschirm): 52 waren sofort
+  rot. Zwei blieben grün und bekamen einen Test (Kontrastschwelle stand nur als
+  Name im Test, eine fremde Adresse im Skript war nicht verboten), die dritte
+  (`bilderHolen` ohne eigene Sichtbarkeitsprüfung) ist ein gleichwertiger
+  Austausch, weil der Taktgeber dieselbe Prüfung schon macht - als doppelter
+  Boden gelassen.
+- **Gemessen** (Chromium, Software-GL, Wegwerf-Hub mit Demo und Probe-Kameras,
+  Plan mit zwei Etagen und je einem `tv_wall`, `tv_board`, `desk`; 1180 × 820 und
+  390 × 844): Ecken der Abbildung gegen die gerechneten höchstens 0,015 px
+  (iPad) und 0,011 px (Telefon); Fläche der Abbildung gegen die Formel 0,6 px²;
+  gemalte Pixel gegen das Polygon: Hüllrechteck innerhalb 1 px; Vorderseite über
+  fünf Drehungen 0 Abweichungen von 20; Etagenregel (EG, OG, «Alle Etagen»,
+  Raum); Verdeckung mit einem Schrank davor in neun Ansichten, Urteil gleich
+  der unabhängigen Probe (57 Prozent verdeckt: kein Bild, 8,6 und 0 Prozent:
+  Bild); Durchgriff (Drehen, Zoomen, Tipp meldet `hass-more-info`, das Blatt
+  öffnet, eine Protokollzeile); Editor → 3D dreimal; Bildabrufe je Kamera alle
+  5,07 s, zwei Kameras für drei Bildschirme, im Blatt alle 3 s; verborgener
+  Rahmen 60 s: null Anfragen, null Zeichnungen (auch mit offenem Fenster und
+  Blatt); Rollenmatrix in API und Browser (alle Konten); geteiltes Tablet mit
+  Ruhe nach 195 s; Nachführung: beim Ziehen keine Bilder, 1,7 s nach dem
+  Loslassen wieder alle vier (die Kamera von NeonPlan gleitet nach), beim Zoomen
+  nach 0,16 s; Leerlauf: 2,6 Prozent einer CPU mit Ebene und vier Bildern gegen
+  0,7 Prozent ohne; CSP 0 Verstösse, keine Seitenfehler, kein `?token=`.
+  **Nicht gemessen:** Safari/WebKit, echte Fernseher und Kameras, grosse
+  Pläne, Möbel mit `variant`, ein Wandtablet im Leerlauf.
+- **Entscheide, die vom Entwurf abweichen.** Die Bildbreite ist 320 statt 240
+  (der Hub rastet auf 320/640/960/1280; 240 hätte dasselbe Bild geliefert und
+  teilt sich so die Stufe mit der Kamerawand). Ein gebundenes Gerät, das nicht
+  sichtbar ist, lässt den ganzen Eintrag weg. Wer einrichtet und einen Fühler
+  nicht sehen darf, verliert diese Regel beim Speichern.
+- **Offen** (siehe `docs/haus3d.md`, «Grenzen» und «Am Gerät zu prüfen»): die
+  Pixelprobe bei jeder Auffrischung von NeonPlan, Safari/WebKit, echte Geräte.
+
+Stellen: `hub/homepilot/core/haus3dbildschirm.py`, `hub/homepilot/core/haus3dablage.py` (`bildschirme_lesen`, `bildschirme_schreiben`), `hub/homepilot/core/haus3ddienst.py` (`bildschirme_lesen`, `bildschirme_setzen`), `hub/homepilot/api/routes/haus3d.py` (`bildschirm_lage`, `haus3d_bildschirme`, `haus3d_bildschirme_setzen`, `haus3d_bildschirmblatt`, `EIGENE_SKRIPTE`), `hub/homepilot/haus3d/bildschirm.js`, `hub/homepilot/haus3d/buehne.js` (`SPEICHER_SCHLUESSEL`), `hub/homepilot/haus3d/bruecke.js` (`ERWEITERUNGEN`), `hub/tests/test_haus3dbildschirm.py`, `hub/tests/test_haus3d_bildschirmrouten.py`, `hub/tests/test_haus3d_bildschirm.py`, `hub/tests/js/bildschirm_harness.mjs`; Übersicht in `docs/haus3d.md` («Bildschirmbild im 3D-Haus»)

@@ -638,6 +638,13 @@ def test_bildschirm_js_setzt_nie_markup_und_baut_nie_eine_adresse_mit_token():
     assert "fillText(" in BILDSCHIRM and "textContent" in BILDSCHIRM
 
 
+def test_bildschirm_js_nennt_keine_adresse_nach_aussen_und_kein_cover():
+    """Nichts verlässt das Haus: kein Cover aus dem Netz (Entscheid des Nutzers), keine fremde Adresse."""
+    assert not re.search(r"https?://|wss?://|(?<![:\w])//[a-z0-9.-]+\.[a-z]{2,}", BILDSCHIRM)
+    for roh in ("artwork", "entity_picture", "albumart", "media_image"):
+        assert roh not in BILDSCHIRM.lower(), roh
+
+
 def test_bildschirm_js_schaltet_nichts_und_nennt_weder_befehlsroute_noch_dienst():
     """Das Blatt schaltet NICHTS (Entscheid des Hausherrn); kein eigener Weg zu einem Befehl."""
     for roh in ("dispatch", "/ruf", "'ruf'", "call_service", "callService", "turn_on", "turn_off", "/dienst", "befehl"):
