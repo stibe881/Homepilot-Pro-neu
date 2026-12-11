@@ -633,14 +633,36 @@ class Haus3dDienst:
         # ``main`` (Name, Symbol und Lage des Hauptplans) wird nicht
         # ausgewertet: In dieser Fassung gibt es nichts, wo es stünde.
         uebergangen = haus3dplan.uebergangen(msg)
+        # Ein Zusatz nur der Brücke (der Knopf unter dem leeren Haus): «nur
+        # wenn noch nichts gezeichnet ist». Die mitgelieferte Oberfläche sendet
+        # das Feld nie - ihr «Komplett-Backup wiederherstellen» ersetzt das
+        # Haus wie bisher, auch ein volles.
+        nur_wenn_leer = msg.get("nur_wenn_leer")
+        if nur_wenn_leer is not None and not isinstance(nur_wenn_leer, bool):
+            raise PlanFehler("invalid_format", "«nur_wenn_leer» muss wahr oder falsch sein.")
         return await self._geschuetzt(
-            self._sicherung_einspielen_ablauf(building, uebergangen, benutzer)
+            self._sicherung_einspielen_ablauf(
+                building, uebergangen, benutzer, nur_wenn_leer=nur_wenn_leer is True
+            )
         )
 
     async def _sicherung_einspielen_ablauf(
-        self, building: dict[str, Any], uebergangen: list[dict[str, str]], benutzer: str
+        self,
+        building: dict[str, Any],
+        uebergangen: list[dict[str, str]],
+        benutzer: str,
+        *,
+        nur_wenn_leer: bool = False,
     ) -> dict[str, Any]:
         async with self._sperre:
+            # Hier und nicht in der Brücke: Zwischen ihrer letzten Frage nach
+            # dem Plan und dem Einspielen vergeht die Zeit einer Anfrage, und
+            # ein anderes Gerät kann darin zeichnen. Unter der Sperre des
+            # Dienstes gibt es dieses Fenster nicht - und es wird nichts
+            # geändert, auch kein Wiederherstellungspunkt angelegt.
+            if nur_wenn_leer and not haus3dplan.ist_leer(self._building):
+                log.info("haus3d ereignis=einspielen_abgelehnt grund=belegt benutzer=%s", benutzer)
+                raise PlanFehler(haus3dplan.CODE_BELEGT, haus3dplan.SATZ_BELEGT)
             # Immer ein Punkt davor, auch wenn der letzte jung ist: Eine
             # eingespielte Sicherung ersetzt das ganze Haus auf einmal.
             await self._punkt_anlegen(self.uhr())

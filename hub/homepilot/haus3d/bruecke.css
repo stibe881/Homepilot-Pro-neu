@@ -174,6 +174,121 @@ body {
   white-space: nowrap;
 }
 
+/* Eine Zeile mit Knöpfen (der Hinweis unter dem leeren Haus): Der Satz steht
+   über den Knöpfen und nicht daneben - eine lange Aufschrift und ein Satz
+   passen auf kein Telefon in eine Reihe. Die Knöpfe brechen um.
+
+   Das Kreuz steht in jeder Breite oben rechts in der Ecke, nicht am Ende der
+   Reihe: Mit dem Dateiknopf (233 Punkte) und dem 2D-Grundriss (277 Punkte)
+   füllen die Knöpfe schon die 560 Punkte der Zeile - ab 481 Punkten Breite
+   stand das Kreuz allein in einer dritten Reihe (193 statt 140 Punkte Höhe),
+   und auf einem schmalen Telefon (ein iPhone SE ist 320 Punkte breit) obendrein
+   unter «Editor öffnen». Der Satz lässt dem Kreuz Platz; im Dokument steht es
+   weiter hinter den Knöpfen, die Tab-Taste geht also, wie sie ging. */
+.zeile.stapel {
+  flex-wrap: wrap;
+  position: relative;
+}
+
+.zeile.stapel span {
+  flex: 1 1 100%;
+}
+
+/* Platz fürs Kreuz nur neben den ersten Zeilen: Ein Rand rechts für den
+   ganzen Satz machte ihn länger als zuvor. */
+.zeile.stapel span::before {
+  content: '';
+  float: right;
+  width: 34px;
+  height: 38px;
+}
+
+.zeile.stapel .zu {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  margin-left: 0;
+}
+
+/* Ein niedriges Fenster (ein Telefon quer, ein 7-Zoll-Wandpanel): Die Zeile
+   stand als Stapel aus Satz und zwei Knöpfen 193 Punkte hoch und deckte
+   «Editor öffnen» zu, den Knopf von NeonPlan mitten im leeren Haus. Zwei
+   Stufen:
+
+   1. Unter 520 Punkten Höhe wird alles enger: kleinere Schrift, weniger Rand
+      unten (jeder Punkt Abstand zählt).
+   2. Ist das Fenster dabei auch breit genug (ab 640 Punkten), steht alles in
+      einer Reihe - der Satz links, die Knöpfe rechts, deren Aufschrift umbricht
+      - und die Zeile darf breiter sein als sonst. Das Kreuz behält seine Ecke;
+      der Rand rechts hält ihm den Platz frei. Gemessen: iPhone quer und
+      7-Zoll-Wandpanel decken «Editor öffnen» nicht mehr zu (70 und 89 Punkte
+      hoch, mit 2D-Grundriss 89).
+
+   Die Reihe gilt NUR ab 640 Punkten Breite: Ohne Umbruch bleibt dem Satz neben
+   zwei Knöpfen unter etwa 560 Punkten keine Breite mehr - er wurde zur Säule,
+   bei 412 mal 360 Punkten 2873 Punkte hoch, das Kreuz ausserhalb des Bildschirms
+   (gemessen mit 2D-Grundriss; die erste Fassung dieser Regel galt in jeder
+   Breite). Schmale und niedrige Fenster bleiben beim Stapel. Übrig bleibt, was
+   die Höhe nicht hergibt: ein iPhone SE hoch (320 mal 568 Punkte, höher als 520)
+   deckt «Editor öffnen» zu. */
+@media (max-height: 520px) {
+  #meldungen {
+    bottom: max(8px, env(safe-area-inset-bottom, 0px));
+  }
+
+  .zeile.stapel span {
+    font-size: 13px;
+    line-height: 1.3;
+  }
+
+  /* Die Knöpfe teilen sich die Reihe unter dem Satz, statt je einen eigenen
+     Streifen zu füllen: Ihre Aufschrift darf dafür umbrechen. */
+  .zeile.stapel .knopf {
+    flex: 1 1 140px;
+    white-space: normal;
+    text-align: center;
+  }
+}
+
+@media (max-height: 520px) and (min-width: 640px) {
+  .zeile.stapel {
+    flex-wrap: nowrap;
+    max-width: min(860px, 100%);
+    padding: 8px 52px 8px 12px;
+    gap: 10px;
+  }
+
+  .zeile.stapel span {
+    flex: 1 1 0;
+  }
+
+  .zeile.stapel span::before {
+    display: none;
+  }
+
+  .zeile.stapel .knopf {
+    flex: 0 1 150px;
+    white-space: normal;
+    text-align: center;
+  }
+}
+
+/* Am Finger (iPad, Wandpanel): die Knöpfe der Zeilen so hoch wie das, was
+   Apple für eine Fläche zum Tippen vorsieht (44 Punkte) - in jeder Zeile, auch
+   in der mit nur einem Knopf: Der Dateiknopf unter dem leeren Haus ist die
+   erste Handlung dort, und ein Knopf, der kleiner wäre als sein Nachbar,
+   würde verfehlt. */
+@media (pointer: coarse) {
+  .zeile .knopf {
+    min-height: 44px;
+  }
+
+  .zeile .zu {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
 .zeile .zu {
   appearance: none;
   border: 0;

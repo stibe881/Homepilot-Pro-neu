@@ -114,6 +114,57 @@ Blickwinkel merkt sich jedes Gerät für sich. Das Handbuch von NeonPlan
 (<https://neonplan.app/de/anleitung/>) beschreibt den Editor im Einzelnen -
 was dort von Home Assistant handelt, gilt sinngemäss für den Hub.
 
+### Einen fertigen Plan einspielen
+
+Wer den Grundriss schon als Datei hat - eine **Sicherung**
+(`….neonplan.json` aus Einstellungen → Sicherung, auch mit Vorlage) oder eine
+einfache **Plandatei** -, braucht den Editor nicht. Unter dem leeren Haus
+steht der Knopf **Grundriss aus Datei einspielen …**; ihn sieht, wer
+zeichnen darf, und nur, solange noch nichts gezeichnet ist. Er geht denselben
+Weg wie «Komplett-Backup wiederherstellen» im Editor, nur ohne die drei
+Schritte dorthin (Brücke: `dateiKnopfGetippt`, `dateiEinspielen` in
+`bruecke.js`).
+
+- **Die Datei bleibt auf dem Gerät.** Sie wird dort gelesen und geht nur an
+  den eigenen Hub. Packs nimmt der Knopf nie mit. Dateien über 72 MB liest
+  er gar nicht erst.
+- **Eine Sicherung bringt ihre Vorlage mit** (Bilder bis 8 MiB je Bild, 200
+  Bilder, 64 MiB zusammen), eine Plandatei hat keine: Dort steht die Vorlage
+  auf «keine».
+- **Er überschreibt nie einen Plan, in dem schon etwas steht.** Der Hub prüft
+  das unter seiner Sperre selbst (Feld `nur_wenn_leer` bei
+  `neonplan3d/backup/import`): Hat inzwischen ein anderes Gerät gezeichnet,
+  steht «Inzwischen ist im Haus etwas gezeichnet - es wurde nichts
+  eingespielt und nichts überschrieben», und nichts ist geändert. Die
+  mitgelieferte Oberfläche von NeonPlan sendet das Feld nie; das Einspielen
+  im Editor ersetzt weiter auch einen vollen Plan. «Eine Etage ohne Raum»
+  zählt als leer.
+- **Der Hub legt vor dem Einspielen immer einen Wiederherstellungspunkt
+  an.** Wurde zwischen dem letzten Nachsehen und dem Einspielen doch noch
+  etwas gespeichert (etwa eine Etage ohne Raum), sagt es die Bestätigung:
+  «Zwischendurch wurde im Haus noch etwas gespeichert - dieser Stand ist
+  jetzt ersetzt und liegt unter Einstellungen → Sicherung als
+  Wiederherstellungspunkt.»
+- **Was die Oberfläche nicht laden könnte, geht gar nicht erst hinaus.** Die
+  Brücke prüft vor dem Senden dieselbe Form wie der Hub (siehe Grenzen) und
+  sagt, wo es hakt: «Die Plandatei ist beschädigt - Etage 1, Raum 3: …». Ein
+  Plan ohne Raum, eine zu grosse oder eine leere Datei gibt es als kurzen
+  Satz, und am Plan ändert sich nichts. Im Editor gezeichnete Pläne gehen
+  immer durch.
+- **Bei einer Absage räumt er auf, bei Unklarem nicht.** Sagt der Hub klar
+  nein, nimmt die Brücke die Bilder wieder weg, die sie eben abgelegt hat -
+  ausser denen, die der jetzige Plan nennt (sie liest ihn vorher). Bleibt
+  offen, ob der Hub angewendet hat (Netz weg, 5xx, unlesbare Antwort), steht
+  «Der Hub hat nicht eindeutig geantwortet - ob der Grundriss angekommen
+  ist, zeigt das Haus» und es wird nichts gelöscht: Ein Bild zu viel kostet
+  nichts, eines zu wenig die Vorlage. Der Hub räumt Unbenutztes beim Start
+  nach einem Tag selbst weg.
+- **Fällt nur die Vorlage aus,** wird der Plan trotzdem eingespielt, und die
+  Bestätigung sagt, dass sich die Vorlage über das Einspielen derselben
+  Datei im Editor nachholen lässt (Einstellungen → Sicherung).
+- **Zurück** geht es über Einstellungen → Sicherung → Wiederherstellungspunkt.
+  Einen «Rückgängig»-Knopf gibt es nicht.
+
 ## Wer was darf
 
 Der Hub entscheidet, nicht die Oberfläche:
@@ -219,6 +270,10 @@ Verlauf, Sitzungen, Nutzungsstatistik).
 | «Antwortet noch nicht - der Hub versucht es weiter.» | Das Gerät schweigt. Der Befehl bleibt unterwegs, die übrigen Geräte im selben Aufruf laufen. |
 | «Die Ortung von Personen gibt es in HomePilot nicht.» | «Ortung einrichten» im Editor: Das braucht Home Assistant. |
 | Unter dem leeren Haus: «Noch nichts gezeichnet - das kann, wer Geräte einrichten darf (im Testmodus nicht).» | Wer kein Gerät bearbeiten darf oder im Probierkonto ist, sieht den Editor nicht. |
+| «Die Plandatei ist beschädigt - Etage 1, Raum 3: …» (mit «Am Plan hat sich nichts geändert.») | Die Datei ist von Hand verändert oder abgeschnitten: Ein Raum ohne Eckpunkte, eine Wand ohne Anfang, ein Möbel ohne Art. Der Knopf schickt sie nicht an den Hub, weil das Haus und der Editor daran abstürzten. |
+| «Inzwischen ist im Haus etwas gezeichnet - es wurde nichts eingespielt und nichts überschrieben.» | Ein anderes Gerät war schneller. Die Datei lässt sich im Editor unter Einstellungen → Sicherung einspielen - das ersetzt den Plan, mit Wiederherstellungspunkt. |
+| «Der Hub hat nicht eindeutig geantwortet - ob der Grundriss angekommen ist, zeigt das Haus.» | Ein Proxy oder das Netz hat die Antwort verschluckt. Das Haus zeigt, ob der Plan liegt; steht der Hinweis noch, noch einmal einspielen. |
+| «Ein Bild wurde nicht abgelegt: …» | Die Vorlage fehlt, der Plan steht. Bei einem Netzfehler gilt der Satz zum Nachholen, bei einer Ablehnung des Hubs (zu gross, kein Bild) nicht. |
 
 ## Grenzen
 
@@ -280,6 +335,70 @@ Verlauf, Sitzungen, Nutzungsstatistik).
 - **Zeichen am Rand der Ablage.** Ein unlesbarer Wiederherstellungspunkt
   oder Ordner steht als `punkt_unlesbar`, `verlauf_unlesbar` oder
   `ordner_unlesbar` im Log; das Haus selbst läuft weiter.
+- **Form der Pläne, die neu hereinkommen** (Einspielen, Speichern). Der Hub
+  (`haus3dplan._gestalt`, streng) und die Brücke (`planGestaltSatz`)
+  verlangen je Raum `points` als Liste von Zahlenpaaren und `name` als Text,
+  je freier Wand `a` und `b` als Zahlenpaare, je Aussenfläche `points` als
+  Liste von Zahlenpaaren (die Liste darf leer sein), je Möbel `type` als
+  Text; `walls` und `outdoor` müssen - wenn vorhanden - Listen von Objekten
+  sein. Jede dieser Angaben schreibt der Editor bei jedem Eintrag selbst;
+  fehlte eine, brachen Haus oder Editor ab (am laufenden Bild gemessen).
+  Eine Mindestzahl von Punkten gibt es nicht.
+  - **Nicht geprüft** werden Höhe, Höhenlage und Kennung eines Stockwerks:
+    Ein Hub, der strenger ist als die Oberfläche, wiese ein Speichern ab,
+    das sie für gültig hält, und eine fehlende Kennung verursacht keinen
+    Fehler. Fehlt `height` oder `elevation`, stürzt das 3D-Haus mit
+    «createRadialGradient» ab, der Editor lädt den Plan aber; der Weg zurück
+    führt über Einstellungen → Sicherung.
+  - **Was schon auf der Platte liegt** (`pruefen_von_platte`,
+    `plan_brauchbar`, Wiederherstellungspunkte), liest der Hub weiter
+    nachsichtig (`streng=False`): Ein gespeicherter Plan soll nach einem
+    Update nicht «unbrauchbar» sein, und ein Wiederherstellungspunkt mit
+    einem solchen Plan lässt sich zurückholen. Ein anschliessendes
+    Speichern desselben Plans lehnt der Hub dagegen ab. Der Editor kann ihn
+    ohnehin nicht öffnen.
+  - **Wer die Prüfung an einer Stelle ändert, zieht sie an der anderen
+    nach:** Ein Test füttert dieselben Pläne (`KAPUTTE_GESTALT`,
+    `KAPUTTE_LISTEN`, `GUTE_GESTALT` in `tests/test_haus3dplan.py`) durch Hub
+    und Brücke und verlangt dasselbe Urteil.
+- **Die Hinweiszeile unter dem leeren Haus.** Kommt der 2D-Grundriss spät,
+  wird die stehende Zeile um den zweiten Knopf erweitert (`zeileErweitern`),
+  nicht neu gebaut: Der Dateiknopf behält Fokus und Tastatur. Wo die
+  Knöpfe untereinander stehen (Telefon, schmale Fenster), rückt er dabei um
+  eine Knopfhöhe; ein Tipp, der genau mit dem Eintreffen zusammenfällt,
+  trifft dann den anderen Knopf oder gar keinen - einmal neu tippen genügt.
+  Auf dem iPad quer springt nichts.
+- **Niedrige und schmale Fenster.** Unter 520 Punkten Höhe bleibt die Zeile
+  ein Stapel mit kleinerem Satz; Satz und Knöpfe in einer Reihe gibt es erst
+  ab 640 Punkten Breite (eine Reihe ohne Umbruch machte den Satz in schmalen
+  niedrigen Fenstern zu einer Säule von bis zu 2873 Punkten, das Kreuz
+  ausserhalb des Bildes; ein Test hält die Mindestbreite fest). Gemessen:
+  70 Punkte hoch ohne und 89 mit 2D-Grundriss auf dem Telefon quer und dem
+  7-Zoll-Wandpanel, 137 auf dem iPad quer. **Grenzen:** Das iPhone SE
+  hochkant (320 × 568), Fenster unter etwa 400 Punkten Höhe und der
+  Editor-Reiter auf dem Telefon: Dort deckt die Zeile «Editor öffnen» und
+  Teile von NeonPlan ganz oder teilweise zu. Das Kreuz liegt immer im Bild,
+  der Dateiknopf bleibt antippbar, und nach dem Einspielen ist die Zeile
+  weg. Von mehreren Bildern, die ein Plan nennt, nennt die Zeile höchstens
+  zwei.
+- **Zwei Geräte, dieselbe Datei.** Zwischen dem Lesen des Plans und dem
+  Löschen eines Bildes nach einer Absage bleibt ein Fenster von
+  Millisekunden, in dem ein anderes Gerät dieselbe Datei einspielen
+  könnte; dann fehlt dort die Vorlage, der Plan bleibt, und sie lässt sich
+  über das Einspielen im Editor nachholen. Schliessen liesse es nur der Hub
+  (`image/delete` schützt heute nur Bilder von Wiederherstellungspunkten).
+- **Last.** Ein Plan mit 1 MB und 3000 Räumen lässt den Reiter etwa 50
+  Sekunden einfrieren (gemessen mit Software-Rendering, übertrieben; die
+  Last liegt im Aufbau von NeonPlan), und die Grenze des Hubs
+  (`HUB_PLAN_ZEICHEN`, 4 000 000 Zeichen) lässt rund 13 000 Räume zu. Eine
+  endliche, riesige Zahl wie `1e308` ist für Hub und Brücke kein Fehler,
+  friert aber den fremden Editor-Tab ein. Wer einen unverdaulichen Plan
+  eingespielt hat, kommt über Einstellungen → Sicherung (Wiederherstellungspunkt)
+  oder `history/restore` am Hub zurück.
+- **Nur in Chromium gemessen.** Safari und die Dateien-App auf dem iPad
+  (zeigt sie `.json`?) sind Handarbeit am Gerät; im Browser ist belegt,
+  dass die Dateiauswahl synchron im Tipp aufgeht (`accept` =
+  `.json,application/json`).
 - **Braucht Home Assistant und fehlt deshalb:** Sprachsteuerung,
   Zeitreise und Verläufe, Ortung von Personen, Übernahme aus dem
   Energie-Dashboard, Dashboard-Karten.
@@ -401,7 +520,11 @@ fahren, Szene, Bild hochladen, Sicherung ausgeben und einspielen,
 Wiederherstellungspunkt, zweites Fenster sieht die Änderung des ersten,
 Neustart des Hubs bei offener Seite, Gast, Kind, Probierkonto,
 Benutzerwechsel, Wandpanel in Echtzeit (ein Tipp im Rahmen hält es wach),
-iPad quer, niedriges Fenster, Telefonbreite. Dabei kein Abruf an eine
+iPad quer, niedriges Fenster, Telefonbreite. Der Dateiknopf dazu: Sicherung
+mit und ohne Vorlage und einfache Plandatei (Berührung, iPad quer), zwei
+Geräte mit derselben Datei, ein Hub, der nach dem Schreiben mit 502
+antwortet, beschädigte Dateien, Pläne, die vom Editor gespeichert werden
+und danach wieder einspielbar sind. Dabei kein Abruf an eine
 fremde Adresse, kein Verstoss gegen die Content-Security-Policy und kein
 Token in einer Adresse.
 
@@ -409,6 +532,9 @@ Token in einer Adresse.
 
 - Safari auf iPhone und iPad: ob das Haus flüssig zeichnet, ob der Weg
   aus der App in den Browser und zurück (`homepilot://`) trägt.
+- Safari und die Dateien-App auf dem iPad: ob unter «Grundriss aus Datei
+  einspielen …» die `.json`-Datei zur Auswahl steht und das Feld im Tipp
+  aufgeht (im Browser gemessen, nicht dort).
 - Ein echtes Wandpanel: Berührung im Rahmen, Nachtschleier.
 - Echte Geräte statt der Demo: Hue-Lampen mit Farbe, Storen mit Lamellen,
   Zigbee-Kontakte, die Sonos-Boxen. Die Übersetzung ist an den Befehlen

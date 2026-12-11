@@ -9973,6 +9973,28 @@ für Home Assistant gebaut; hier gibt es keinen.
   und keinen doppelten Namen mehr; die Warnung vor dem Shop ist auch mit
   Shop-Pfad gegen Nachbar-Hosts festgehalten. Bekannte Grenzen stehen in
   `docs/haus3d.md` (veralteter Entwurf, verlorene Antwort beim Einlösen).
+- **Dritte Runde: ein fertiger Plan lässt sich einspielen (Version
+  1.5.42):** Ein leeres Haus bot nur den Editor an; wer den Grundriss
+  schon als Datei hatte (Sicherung oder einfache Plandatei), musste
+  über Editor, Einstellungen und Sicherung gehen. Unter dem leeren Haus
+  steht jetzt «Grundriss aus Datei einspielen …» (nur wer zeichnen darf,
+  nur solange nichts gezeichnet ist; `dateiKnopfGetippt`, `dateiEinspielen`
+  in `bruecke.js`). Die Datei wird auf dem Gerät gelesen, Bilder gehen
+  zuerst, dann `backup/import`, nie mit Packs. Der Hub entscheidet unter
+  seiner Sperre, ob der Plan noch leer ist (Feld `nur_wenn_leer`, Code
+  `belegt`); die mitgelieferte Oberfläche sendet es nie. Was die Gegenprüfung
+  in zwei Runden fand: Ein offener Ausgang (5xx, unlesbare Antwort) galt als
+  «nichts geändert» und nahm die Vorlage weg, obwohl der Plan lag; das
+  Aufräumen nach «belegt» konnte das Bild eines fremden Plans löschen; ein
+  beschädigter, formal gültiger Raum machte Haus und Editor unbenutzbar -
+  der Hub (`haus3dplan._gestalt`) und die Brücke (`planGestaltSatz`) prüfen
+  seither dieselbe Form, nur für Neues; Aussenflächen ohne Eckpunkte,
+  Wände ohne Anfang, Räume ohne Namen und Möbel ohne Art gingen erst in
+  der zweiten Runde ins Netz. Eine Kompaktregel für niedrige Fenster
+  machte die Zeile in schmalen Fenstern bis 2873 Punkte hoch. Bekannte
+  Grenzen stehen in `docs/haus3d.md` (Stockwerkshöhe nicht geprüft, sehr
+  niedrige Fenster, zwei Geräte mit derselben Datei, Last im fremden
+  Editor).
 - **Offen geblieben, ausserhalb des 3D-Hauses:** Eine unmögliche Zahl von
   einem Gerät (zum Beispiel 10^401) wirft ausserhalb des Hauses einen
   `OverflowError` (Wächterrunde, Kurzverlauf, Ereignisprotokoll,
