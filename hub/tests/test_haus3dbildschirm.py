@@ -437,3 +437,84 @@ def test_moebel_mit_kaputter_kennung_oder_kaputtem_plan_werden_uebersprungen():
 def test_die_mindestschwelle_der_lesbarkeit_ist_wcag_aa_vier_komma_fuenf():
     """Eine Zahl im Modul, die jemand «lockert», darf die Farbtests nicht mitnehmen."""
     assert bs.MIN_KONTRAST == 4.5
+
+
+# ── Nachbesserung (Punkt 787): Surrogate, nicht endliche Zahlen, gewählte Quellen müssen es geben ──
+
+
+@pytest.mark.parametrize("text", ["\ud800", "Rauch \udfff", "ab\udc00cd"])
+def test_ein_einzelnes_surrogat_im_text_ist_ein_deutscher_satz_und_nicht_pythons_utf8_meldung(text):
+    """JSON lässt ``"\\ud800"`` zu; als UTF-8 lässt es sich nicht schreiben. Ohne die Prüfung
+    stand in der 422 «'utf-8' codec can't encode character … surrogates not allowed» - englisch
+    und dem Einrichtenden im Blatt angezeigt."""
+    roh = {"bildschirme": {"tv1": {"quelle": {"art": "fuehler"}, "regeln": [regel(wert=text)]}}}
+    with pytest.raises(ValueError) as fehler:
+        bs.einstellung_pruefen(roh, MOEBEL)
+    assert "codec" not in str(fehler.value)
+    assert "ungültiges Zeichen" in str(fehler.value)
+    with pytest.raises(ValueError, match="ungültiges Zeichen"):
+        bs.regel_pruefen(regel(text=text))
+
+
+def test_ein_surrogat_in_der_titelzeile_vom_zuspieler_bleibt_nicht_stehen():
+    """Titel kommen von jedem Sender im Heimnetz: Ein einzelnes Surrogat darf nicht in die
+    Antwort, die der Hub als UTF-8 schreibt (sonst eine 500 für alle Betrachter)."""
+    assert bs.kuerzen("Tat\ud800ort") == "Tat ort"
+    antwort = bs.inhalt(tv("tv", app="Netflix", track="Tat\ud800ort"), [])
+    json.dumps(antwort, ensure_ascii=False).encode("utf-8")
+
+
+@pytest.mark.parametrize("wert", ["nan", "inf", "-inf", "Infinity", "1e999", "1_000", "0x10", "1,5", "12abc"])
+def test_ueber_und_unter_nehmen_nur_endliche_zahlen_wie_die_seite_sie_liest(wert):
+    """Die Seite lehnt «nan» und «inf» ab (``Number.isFinite``); der Hub nahm sie an, mit
+    Pythons ``float``, und die Regel traf dann nie."""
+    for vergleich in ("ueber", "unter"):
+        with pytest.raises(ValueError, match="Zahl"):
+            bs.regel_pruefen(regel("sensor.t", vergleich, wert))
+
+
+@pytest.mark.parametrize("wert", ["21.5", "-3", "+4", "1e3", ".5", "7."])
+def test_gewoehnliche_zahlen_bleiben_gueltig(wert):
+    assert bs.regel_pruefen(regel("sensor.t", "ueber", wert))["wert"] == wert
+
+
+def test_ein_fuehler_der_inf_meldet_trifft_keine_ueber_regel():
+    assert not bs.regel_trifft(regel("sensor.t", "ueber", "25"), "inf")
+    assert not bs.regel_trifft(regel("sensor.t", "unter", "25"), "-inf")
+    assert not bs.regel_trifft(regel("sensor.t", "ueber", "25"), "nan")
+    assert bs.regel_trifft(regel("sensor.t", "ueber", "25"), "26")
+
+
+def test_eine_gewaehlte_kamera_die_es_fuer_den_einrichtenden_nicht_gibt_wird_abgelehnt():
+    """Beim Lesen fällt eine unbekannte Kamera still auf «Automatisch» zurück; wer einrichtet,
+    soll es merken, statt dass sein Bildschirm nie tut, was er gewählt hat."""
+    roh = {"bildschirme": {"tv1": {"quelle": {"art": "kamera", "id": "camera.nix"}}}}
+    with pytest.raises(ValueError, match="Kamera gibt es nicht"):
+        bs.einstellung_pruefen(roh, MOEBEL, kamera_ok=lambda k: k == "camera.flur")
+    ok = {"bildschirme": {"tv1": {"quelle": {"art": "kamera", "id": "camera.flur"}}}}
+    assert bs.einstellung_pruefen(ok, MOEBEL, kamera_ok=lambda k: k == "camera.flur")["tv1"]["quelle"]["id"] == "camera.flur"
+
+
+def test_ein_gewaehlter_fuehler_den_es_fuer_den_einrichtenden_nicht_gibt_wird_abgelehnt():
+    roh = {"bildschirme": {"tv1": {"quelle": {"art": "fuehler"}, "regeln": [regel("sensor.nix")]}}}
+    with pytest.raises(ValueError, match="Fühler gibt es nicht"):
+        bs.einstellung_pruefen(roh, MOEBEL, fuehler_ok=lambda f: f == "sensor.da")
+    ok = {"bildschirme": {"tv1": {"quelle": {"art": "fuehler"}, "regeln": [regel("sensor.da")]}}}
+    assert bs.einstellung_pruefen(ok, MOEBEL, fuehler_ok=lambda f: f == "sensor.da")["tv1"]["regeln"]
+
+
+def test_die_bisherige_einstellung_wird_nicht_noch_einmal_nach_kamera_und_fuehler_gefragt():
+    """Eine Kamera kann kurz fehlen (Integration startet neu): Was schon gespeichert ist und
+    nicht angefasst wird, bleibt gespeichert."""
+    bisher = {"tv2": {"quelle": {"art": "kamera", "id": "camera.flur"}, "regeln": []}}
+    neu = bs.einstellung_pruefen(
+        {"bildschirme": {"tv1": {"quelle": {"art": "aus"}}}}, MOEBEL, bisher, kamera_ok=lambda _k: False, fuehler_ok=lambda _f: False
+    )
+    assert neu["tv2"] == bisher["tv2"]
+    assert neu["tv1"]["quelle"] == {"art": "aus"}
+
+
+def test_ohne_frage_prueft_die_einstellung_nur_die_form_wie_beim_lesen_vom_datentraeger():
+    roh = {"bildschirme": {"tv1": {"quelle": {"art": "kamera", "id": "camera.nix"}}}}
+    assert bs.einstellung_pruefen(roh, MOEBEL)["tv1"]["quelle"]["id"] == "camera.nix"
+    assert bs.gespeichert_lesen(roh, MOEBEL)["tv1"]["quelle"]["id"] == "camera.nix"

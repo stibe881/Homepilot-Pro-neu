@@ -89,7 +89,7 @@ async function mitAttrappe() {
       addEventListener(a, f) { (this.hoerer[a] ||= []).push(f); }
       removeEventListener() {}
       focus() {}
-      getContext() { return new Proxy({}, { get: (_t, n) => (n === 'measureText' ? () => ({ width: 10 }) : () => {}), set: () => true }); }
+      getContext() { return new Proxy({}, { get: (_t, n) => (n === 'measureText' ? () => ({ width: 10 }) : () => { if (n === 'drawImage') spur.bildGemalt = (spur.bildGemalt || 0) + 1; }), set: () => true }); }
       getBoundingClientRect() { return { width: 1000, height: 700, top: 0, bottom: 700, left: 0, right: 1000 }; }
     }
     globalThis.document = { createElement: (t) => new K(t), createDocumentFragment: () => new K('frag') };
@@ -108,8 +108,17 @@ async function mitAttrappe() {
     export const anfrage = async (pfad, wahl) => { spur.anfragen.push({ pfad, wahl }); return spur.antwort ? spur.antwort(pfad, wahl) : { status: 503, json: async () => ({}), blob: async () => ({}) }; };
   `,
   );
+  // Die Uhr gehört dem Prüfstand (``zeit.vor``), und ein Zeitgeber läuft nie von selbst: ``spur.uhren``
+  // sammelt ihn, die Szene ruft ihn, wann sie will.
+  const uhr = { jetzt: 1_700_000_000_000 };
+  Date.now = () => uhr.jetzt;
   const m = await import(pathToFileURL(join(dir, 'bildschirm.js')).href);
   const b = await import(pathToFileURL(join(dir, 'buehne.js')).href);
+  b.spur.uhren = [];
+  globalThis.setTimeout = (fn, ms) => {
+    b.spur.uhren.push({ fn, ms });
+    return b.spur.uhren.length;
+  };
   const leer = async () => {
     for (let i = 0; i < 8; i += 1) await new Promise((fertig) => setImmediate(fertig));
   };
@@ -124,7 +133,59 @@ async function mitAttrappe() {
     },
     panel: () => null,
   };
-  return { m, spur: b.spur, leer, aufraeumen, werkzeug };
+  const zeit = {
+    vor: (ms) => {
+      uhr.jetzt += ms;
+    },
+  };
+  return { m, spur: b.spur, leer, aufraeumen, werkzeug, zeit };
+}
+
+/**
+ * Ein Zustand ``z`` der Bühnenhilfe, wie ``ebenenZeichnen`` ihn baut, mit einer Kamera, die frontal auf
+ * die Wand schaut (Weltpunkt → Pixel linear, alles vor der Kamera). Möbel je Etage; ``basis`` je Etage.
+ */
+function buehnenZustand(a, wahl = {}) {
+  const etagen = wahl.etagen || { eg: [TV_WAND] };
+  const basis = wahl.basis || { eg: 0, og: 2.6 };
+  const rechteck = () => ({ left: 0, top: 0, width: 1000, height: 700, right: 1000, bottom: 700 });
+  const viewer = {
+    floors: Object.entries(etagen).map(([id, furniture]) => ({ floor: { id, furniture } })),
+    viewKey: [1, 2, 3],
+    scene: { updateMatrixWorld() {}, traverse() {} },
+    renderer: { domElement: { getBoundingClientRect: rechteck } },
+    camera: { position: { x: 3, y: 1.3, z: 5 } },
+  };
+  if (wahl.rayAt !== null) {
+    viewer.rayAt = wahl.rayAt || (() => ({ intersectObjects: () => [] }));
+  }
+  const aufrufe = { basis: [] };
+  const z = {
+    buehne: { isConnected: true, getBoundingClientRect: rechteck },
+    breite: 1000,
+    hoehe: 700,
+    etage: wahl.etage === undefined ? 'eg' : wahl.etage,
+    raum: null,
+    ruhig: wahl.ruhig !== false,
+    basis: (id) => {
+      aufrufe.basis.push(id);
+      return basis[id] ?? null;
+    },
+    etageSichtbar: wahl.etageSichtbar || (() => true),
+    projiziere: (x, y) => ({ x: 100 + x * 150, y: 650 - y * 150, vor: true }),
+    viewer,
+  };
+  const ebene = () => a.spur.ebenen['bildschirm-ebene'];
+  return {
+    z,
+    aufrufe,
+    zeichnen: () => ebene().zeichnen(z),
+    /** Der Zeitgeber, den die letzte Zeichnung gestellt hat: Strahlenprobe und Wiedereinblenden. */
+    ruhe: () => {
+      const letzter = a.spur.uhren[a.spur.uhren.length - 1];
+      if (letzter) letzter.fn();
+    },
+  };
 }
 
 /** Eine Antwort des Hubs, wie die Route sie gibt (erfundene Werte). */
@@ -158,6 +219,8 @@ const pfade = (spur) => spur.anfragen.map((a) => a.pfad);
 
 const TV_WAND = { id: 'a', type: 'tv_wall', x: 3, z: 0.1, rotation: 0, w: 1.2, d: 0.1, h: 0.7 };
 const TV_BRETT = { id: 'b', type: 'tv_board', x: 5.2, z: 0.4, rotation: 0, w: 1.4, d: 0.4, h: 0.9 };
+// Ein Pult, das von vorn zu sehen ist (das gewöhnliche ``PULT`` ist gedreht und steht mit dem Rücken zur Kamera).
+const PULT_VORN = { id: 'c', type: 'desk', x: 1.5, z: 0.5, rotation: 0, w: 1.4, d: 0.7, h: 0.75 };
 const PULT = { id: 'c', type: 'desk', x: 1, z: 3.2, rotation: 180, w: 1.4, d: 0.7, h: 0.75 };
 
 const SZENEN = {
@@ -169,6 +232,7 @@ const SZENEN = {
       ruheMs: m.RUHE_MS, fruehAbstandMs: m.FRUEH_ABSTAND_MS, flaecheB: m.FLAECHE_B, spalten: m.PROBE_SPALTEN, zeilen: m.PROBE_ZEILEN,
       toleranzM: m.PROBE_TOLERANZ_M, verdecktAnteil: m.VERDECKT_ANTEIL, maxText: m.MAX_TEXT, maxRegeln: m.MAX_REGELN,
       speicherKey: m.SPEICHER_KEY, arten: [...m.ARTEN],
+      alterMaxMs: m.BILD_ALTER_MAX_MS, spielraumMs: m.BILD_SPIELRAUM_MS, maxAuswahl: m.MAX_AUSWAHL, symbole: [...m.SYMBOLE],
     };
   },
 
@@ -512,9 +576,9 @@ const SZENEN = {
       },
       quelle: {
         auto: m.quelleText({ quelle: { art: 'auto' } }, auswahl),
-        kamera: m.quelleText({ quelle: { art: 'kamera', id: 'camera.flur' } }, auswahl),
-        kameraUnbekannt: m.quelleText({ quelle: { art: 'kamera', id: 'camera.fremd' } }, auswahl),
-        kameraOhneAuswahl: m.quelleText({ quelle: { art: 'kamera', id: 'camera.flur' } }, null),
+        kamera: m.quelleText({ quelle: { art: 'kamera', id: 'camera.flur' }, bild: true }, auswahl),
+        kameraUnbekannt: m.quelleText({ quelle: { art: 'kamera', id: 'camera.fremd' }, bild: true }, auswahl),
+        kameraOhneAuswahl: m.quelleText({ quelle: { art: 'kamera', id: 'camera.flur' }, bild: true }, null),
         fuehler: m.quelleText({ quelle: { art: 'fuehler' } }, null),
         aus: m.quelleText({ quelle: { art: 'aus' } }, null),
         nichts: m.quelleText(null, null),
@@ -710,6 +774,486 @@ const SZENEN = {
     }
   },
 
+
+  // ── Nachbesserung (Punkt 787) ─────────────────────────────────────────
+
+  async nachbesserung_rechnungen() {
+    const m = await lade();
+    const kam = (id, extra) => ({ moebel: id, quelle: { art: 'kamera', id: `camera.${id}` }, bild: true, ...extra });
+    const roh = {
+      bildschirme: [{ moebel: 'x', art: 'desk', tafel: { farbe: '#c62828', schrift: '#ffffff', symbol: 'ausruf', text: 'T'.repeat(9999) } }],
+      ausgelassen: 7,
+    };
+    return {
+      frisch: [m.bildFrisch(0, 1e12), m.bildFrisch(1e12 - m.BILD_ALTER_MAX_MS, 1e12), m.bildFrisch(1e12 - m.BILD_ALTER_MAX_MS - 1, 1e12)],
+      faellig: {
+        nieGeholt: m.bildFaellig({ blatt: false, geholt: 0, jetzt: 10 }),
+        normalZuFrueh: m.bildFaellig({ blatt: false, geholt: 1000, jetzt: 1000 + m.BILD_MS - m.BILD_SPIELRAUM_MS - 1, breite: 320, geholtBreite: 320 }),
+        normalGenau: m.bildFaellig({ blatt: false, geholt: 1000, jetzt: 1000 + m.BILD_MS - m.BILD_SPIELRAUM_MS, breite: 320, geholtBreite: 320 }),
+        // Im Blatt-Takt (3 s) ist ein anderes Bild nach 3 s noch nicht dran, das Bild des Blatts schon.
+        andereNachDrei: m.bildFaellig({ blatt: false, geholt: 1000, jetzt: 1000 + m.BILD_BLATT_MS, breite: 320, geholtBreite: 320 }),
+        blattNachDrei: m.bildFaellig({ blatt: true, geholt: 1000, jetzt: 1000 + m.BILD_BLATT_MS, breite: 640, geholtBreite: 640 }),
+        blattZuFrueh: m.bildFaellig({ blatt: true, geholt: 1000, jetzt: 1000 + m.BILD_BLATT_MS - m.BILD_SPIELRAUM_MS - 1, breite: 640, geholtBreite: 640 }),
+        blattGroesserSofort: m.bildFaellig({ blatt: true, geholt: 1000, jetzt: 1001, breite: 640, geholtBreite: 320 }),
+      },
+      verdecktAus: {
+        keinErgebnis: m.verdecktAus(null),
+        undefiniert: m.verdecktAus(undefined),
+        frei: m.verdecktAus({ frei: 35, gesamt: 35 }),
+        zuVielVerdeckt: m.verdecktAus({ frei: 10, gesamt: 35 }),
+      },
+      wirksameQuelle: {
+        auto: m.wirksameQuelle({ quelle: { art: 'auto' }, bild: false }),
+        kameraMitBild: m.wirksameQuelle(kam('a')),
+        kameraOhneBild: m.wirksameQuelle(kam('a', { bild: false })),
+        fuehler: m.wirksameQuelle({ quelle: { art: 'fuehler' }, bild: false }),
+        nichts: m.wirksameQuelle(null),
+      },
+      quelleText: {
+        kameraMitBild: m.quelleText(kam('flur'), { kameras: [{ id: 'camera.flur', name: 'Flur' }] }),
+        // Das Probierkonto: kein Satz über eine Kamera, die es nicht sieht.
+        kameraOhneBild: m.quelleText(kam('flur', { bild: false }), { kameras: [{ id: 'camera.flur', name: 'Flur' }] }),
+        kameraOhneBildUndAuswahl: m.quelleText(kam('flur', { bild: false }), null),
+      },
+      saetze: {
+        keine: [m.ausgelassenText(0), m.ausgelassenText(undefined), m.ausgelassenText(-3), m.ausgelassenText(1.5)],
+        eins: m.ausgelassenText(1),
+        mehrere: m.ausgelassenText(9),
+        auswahlKeine: m.auswahlAusgelassenText('fuehler', 0),
+        auswahlFuehler: m.auswahlAusgelassenText('fuehler', 12),
+        auswahlKameras: m.auswahlAusgelassenText('kameras', 3),
+      },
+      auswerten: {
+        ausgelassen: m.antwortAuswerten(roh).ausgelassen,
+        ausgelassenUnsinn: [m.antwortAuswerten({ bildschirme: [], ausgelassen: 'viele' }).ausgelassen, m.antwortAuswerten({ bildschirme: [], ausgelassen: -2 }).ausgelassen, m.antwortAuswerten({ bildschirme: [] }).ausgelassen],
+        // Ein Text auf der Tafel wird auf der Seite gekürzt, auch wenn der Hub mehr schickte.
+        tafelTextLaenge: m.antwortAuswerten(roh).bildschirme[0].tafel.text.length,
+        auswahlAusgelassen: m.antwortAuswerten({ bildschirme: [], darf_einrichten: true, auswahl: { kameras: [], fuehler: [], ausgelassen: { kameras: 2, fuehler: 40, boese: 1 }, palette: [] } }).auswahl.ausgelassen,
+        auswahlAusgelassenUnsinn: m.antwortAuswerten({ bildschirme: [], darf_einrichten: true, auswahl: { kameras: [], fuehler: [], ausgelassen: { kameras: 'x', fuehler: -1 }, palette: [] } }).auswahl.ausgelassen,
+        auswahlGekappt: m.antwortAuswerten({ bildschirme: [], darf_einrichten: true, auswahl: { kameras: [], fuehler: Array.from({ length: 300 }, (_x, i) => ({ id: `sensor.s${i}`, name: `S${i}` })), palette: [] } }).auswahl.fuehler.length,
+      },
+      ziele: {
+        blattFlag: m.kameraZiele({ bildschirme: [kam('a'), kam('b')], gezeigt: new Set(['a', 'b']), blattId: 'a' }),
+        geteilteKameraBlattGewinnt: m.kameraZiele({ bildschirme: [kam('a'), { ...kam('a'), moebel: 'b' }], gezeigt: new Set(['a', 'b']), blattId: 'b' }),
+      },
+    };
+  },
+
+  async ein_eingefrorenes_kamerabild_wird_nach_dreissig_sekunden_nicht_mehr_gezeigt() {
+    const a = await mitAttrappe();
+    try {
+      const lage = LAGE();
+      lage.bildschirme[0].quelle = { art: 'kamera', id: 'camera.eingang' };
+      lage.bildschirme[0].bild = true;
+      a.spur.antwort = HUB(lage);
+      a.m.start(a.werkzeug);
+      a.spur.takte['bildschirm-lage'].fn();
+      await a.leer();
+      a.spur.mehrInfo('media_player.fernseher');
+      await a.leer();
+      const frisch = a.m.diagnose().kameraBilder.map((k) => k.mitBild);
+      // Der Controller hängt: nur noch 502.
+      const haengt = (pfad) => (pfad.startsWith('kamerabild/') ? { status: 502, json: async () => ({}), blob: async () => ({}) } : HUB(lage)(pfad));
+      a.spur.antwort = haengt;
+      a.zeit.vor(10000);
+      await a.spur.takte['bildschirm-bilder'].fn();
+      await a.leer();
+      const nachZehn = a.m.diagnose().kameraBilder.map((k) => k.mitBild);
+      a.zeit.vor(25000);
+      await a.spur.takte['bildschirm-bilder'].fn();
+      await a.leer();
+      const nachFuenfunddreissig = a.m.diagnose().kameraBilder.map((k) => k.mitBild);
+      // Die Kamera meldet sich wieder: Das neue Bild gilt.
+      a.spur.antwort = HUB(lage);
+      a.zeit.vor(5000);
+      await a.spur.takte['bildschirm-bilder'].fn();
+      await a.leer();
+      const wieder = a.m.diagnose().kameraBilder.map((k) => k.mitBild);
+      return { frisch, nachZehn, nachFuenfunddreissig, wieder, geschlossen: a.spur.geschlossen };
+    } finally {
+      a.aufraeumen();
+    }
+  },
+
+  async ein_bild_das_beim_malen_zu_alt_ist_wird_nicht_mehr_gemalt_auch_ohne_neuen_abruf() {
+    const a = await mitAttrappe();
+    try {
+      const lage = LAGE({ bildschirme: [LAGE().bildschirme[0]] });
+      lage.bildschirme[0].quelle = { art: 'kamera', id: 'camera.eingang' };
+      lage.bildschirme[0].bild = true;
+      a.spur.antwort = HUB(lage);
+      a.m.start(a.werkzeug);
+      a.spur.takte['bildschirm-lage'].fn();
+      await a.leer();
+      a.spur.mehrInfo('media_player.fernseher');
+      await a.leer();
+      const b = buehnenZustand(a, { etagen: { eg: [{ ...TV_WAND, id: 'tv1' }] } });
+      a.spur.bildGemalt = 0;
+      b.zeichnen();
+      const frisch = a.spur.bildGemalt;
+      // Kein Takt, kein Abruf: nur die Zeit vergeht, dann zeichnet die Bühne neu (Kamera dreht sich).
+      a.zeit.vor(40000);
+      a.spur.bildGemalt = 0;
+      b.zeichnen();
+      return { frisch, nachVierzig: a.spur.bildGemalt, mitBild: a.m.diagnose().kameraBilder.map((k) => k.mitBild) };
+    } finally {
+      a.aufraeumen();
+    }
+  },
+
+  async ein_zeitueberschreitung_beim_bildabruf_laesst_das_bild_hoechstens_dreissig_sekunden_stehen() {
+    const a = await mitAttrappe();
+    try {
+      const lage = LAGE();
+      lage.bildschirme[0].quelle = { art: 'kamera', id: 'camera.eingang' };
+      lage.bildschirme[0].bild = true;
+      a.spur.antwort = HUB(lage);
+      a.m.start(a.werkzeug);
+      a.spur.takte['bildschirm-lage'].fn();
+      await a.leer();
+      a.spur.mehrInfo('media_player.fernseher');
+      await a.leer();
+      a.spur.antwort = (pfad) => {
+        if (pfad.startsWith('kamerabild/')) throw new Error('Zeitüberschreitung');
+        return HUB(lage)(pfad);
+      };
+      a.zeit.vor(35000);
+      await a.spur.takte['bildschirm-bilder'].fn();
+      await a.leer();
+      const d = a.m.diagnose();
+      return { mitBild: d.kameraBilder.map((k) => k.mitBild), bildFehler: d.zaehler.bildFehler };
+    } finally {
+      a.aufraeumen();
+    }
+  },
+
+  async im_blatt_takt_holt_nur_das_bild_des_blatts_so_oft() {
+    const a = await mitAttrappe();
+    try {
+      const lage = LAGE();
+      lage.bildschirme[0].quelle = { art: 'kamera', id: 'camera.garten' };
+      lage.bildschirme[0].bild = true;
+      a.spur.antwort = HUB(lage);
+      a.m.start(a.werkzeug);
+      a.spur.takte['bildschirm-lage'].fn();
+      await a.leer();
+      // Beide Bildschirme sind im Haus zu sehen: erst zeichnen, dann Strahlenprobe, dann wieder zeichnen.
+      const b = buehnenZustand(a, { etagen: { eg: [{ ...TV_WAND, id: 'tv1' }, { ...PULT_VORN, id: 'pult' }] } });
+      b.zeichnen();
+      b.ruhe();
+      b.zeichnen();
+      const gezeigt = a.m.diagnose().flaechen.filter((f) => f.zeigt).map((f) => f.id).sort();
+      const holungen = () => pfade(a.spur).filter((p) => p.startsWith('kamerabild/'));
+      await a.spur.takte['bildschirm-bilder'].fn();
+      await a.leer();
+      const ohneBlatt = holungen().slice();
+      // Das Blatt von tv1 öffnet: Das grosse Bild kommt sofort, das andere nicht.
+      a.spur.mehrInfo('media_player.fernseher');
+      await a.leer();
+      const nachOeffnen = holungen().slice(ohneBlatt.length);
+      a.zeit.vor(3000);
+      await a.spur.takte['bildschirm-bilder'].fn();
+      await a.leer();
+      const nachDrei = holungen().slice(ohneBlatt.length + nachOeffnen.length);
+      a.zeit.vor(2000);
+      await a.spur.takte['bildschirm-bilder'].fn();
+      await a.leer();
+      const nachFuenf = holungen().slice(ohneBlatt.length + nachOeffnen.length + nachDrei.length);
+      return { gezeigt, ohneBlatt: ohneBlatt.sort(), nachOeffnen, nachDrei, nachFuenf: nachFuenf.sort(), blattMs: a.m.BILD_BLATT_MS };
+    } finally {
+      a.aufraeumen();
+    }
+  },
+
+  async ein_ruhendes_geraet_raeumt_nur_einmal_auf() {
+    const a = await mitAttrappe();
+    try {
+      a.spur.speicher = JSON.stringify({ an: true });
+      a.spur.antwort = HUB(LAGE({ geteilt: true }));
+      a.m.start(a.werkzeug);
+      a.spur.takte['bildschirm-lage'].fn();
+      await a.leer();
+      a.zeit.vor(195000);
+      a.spur.takte['bildschirm-lage'].fn();
+      const nachEinem = a.m.diagnose().zaehler.leerlauf;
+      for (let i = 0; i < 4; i += 1) a.spur.takte['bildschirm-lage'].fn();
+      await a.leer();
+      const d = a.m.diagnose();
+      return { nachEinem, nachMehreren: d.zaehler.leerlauf, schlaeft: d.schlaeft, ebeneAn: d.ebeneAn, abfragen: d.zaehler.abfragen };
+    } finally {
+      a.aufraeumen();
+    }
+  },
+
+  async die_ruhe_gilt_am_wandgeraet_am_geteilten_tablet_und_sonst_nicht() {
+    const lauf = async ({ wand, geteilt }) => {
+      const a = await mitAttrappe();
+      try {
+        a.spur.speicher = JSON.stringify({ an: true });
+        a.spur.antwort = HUB(LAGE({ geteilt }));
+        a.werkzeug.wandgeraet = () => wand;
+        a.m.start(a.werkzeug);
+        a.spur.takte['bildschirm-lage'].fn();
+        await a.leer();
+        const vorher = a.m.diagnose();
+        a.zeit.vor(a.m.LEERLAUF_MS + 1000);
+        a.spur.takte['bildschirm-lage'].fn();
+        await a.leer();
+        const nachher = a.m.diagnose();
+        const anfragenVorBeruehrung = a.spur.anfragen.length;
+        // Eine Berührung weckt es wieder und fragt neu.
+        const hoerer = a.spur.fensterHoerer.find((h) => h.art === 'pointerdown' && h.an);
+        if (hoerer) hoerer.fn();
+        await a.leer();
+        const geweckt = a.m.diagnose();
+        return {
+          gilt: vorher.leerlaufGilt, schlaeftVorher: vorher.schlaeft, schlaeftNachher: nachher.schlaeft, ebeneAnNachher: nachher.ebeneAn,
+          leerlauf: nachher.zaehler.leerlauf, hoerer: Boolean(hoerer), geweckt: !geweckt.schlaeft, ebeneWiederAn: geweckt.ebeneAn,
+          neueAnfrageNachBeruehrung: a.spur.anfragen.length > anfragenVorBeruehrung,
+        };
+      } finally {
+        a.aufraeumen();
+      }
+    };
+    return {
+      wandgeraet: await lauf({ wand: true, geteilt: false }),
+      geteiltOhneWandgeraet: await lauf({ wand: false, geteilt: true }),
+      gewoehnlich: await lauf({ wand: false, geteilt: false }),
+    };
+  },
+
+  async beruehrungshoerer_haengen_nur_dort_wo_die_ruhe_gilt() {
+    const lauf = async ({ wand, geteilt, blatt = false, speicher = null }) => {
+      const a = await mitAttrappe();
+      try {
+        a.spur.speicher = speicher;
+        a.spur.antwort = HUB(LAGE({ geteilt }));
+        a.werkzeug.wandgeraet = () => wand;
+        a.m.start(a.werkzeug);
+        a.spur.takte['bildschirm-lage'].fn();
+        await a.leer();
+        if (blatt) {
+          a.spur.mehrInfo('media_player.fernseher');
+          await a.leer();
+        }
+        const an = () => a.spur.fensterHoerer.filter((h) => h.an).length;
+        const mit = an();
+        a.m.ruhen();
+        return { mit, nachRuhen: an() };
+      } finally {
+        a.aufraeumen();
+      }
+    };
+    return {
+      gewoehnlich: await lauf({ wand: false, geteilt: false }),
+      gewoehnlichMitBlatt: await lauf({ wand: false, geteilt: false, blatt: true }),
+      wandgeraet: await lauf({ wand: true, geteilt: false }),
+      geteiltMitSchalter: await lauf({ wand: false, geteilt: true, speicher: JSON.stringify({ an: true }) }),
+      // Geteilt, aber die Ebene ist nicht gewollt und kein Fenster offen: nichts hängt am Fenster.
+      geteiltOhneWahl: await lauf({ wand: false, geteilt: true }),
+    };
+  },
+
+  async der_knopf_ist_ohne_bildschirm_und_ohne_recht_verborgen() {
+    const lauf = async (lage) => {
+      const a = await mitAttrappe();
+      try {
+        a.spur.antwort = HUB(lage);
+        a.m.start(a.werkzeug);
+        const vorDerLage = a.spur.knopf.hidden;
+        a.spur.takte['bildschirm-lage'].fn();
+        await a.leer();
+        return { vorDerLage, danach: a.spur.knopf.hidden };
+      } finally {
+        a.aufraeumen();
+      }
+    };
+    return {
+      leerOhneRecht: await lauf(LAGE({ bildschirme: [], darf_einrichten: false })),
+      leerMitRecht: await lauf(LAGE({ bildschirme: [], darf_einrichten: true })),
+      mitBildschirmen: await lauf(LAGE()),
+    };
+  },
+
+  async eine_verlorene_blattmeldung_wird_dreimal_versucht_eine_404_gar_nicht_wiederholt() {
+    const lauf = async (status, kamera = false) => {
+      const a = await mitAttrappe();
+      try {
+        const lage = LAGE();
+        if (kamera) {
+          lage.bildschirme[0].quelle = { art: 'kamera', id: 'camera.eingang' };
+          lage.bildschirme[0].bild = true;
+        }
+        a.spur.antwort = (pfad, wahl) => (pfad === 'bildschirmblatt' ? { status, json: async () => ({}) } : HUB(lage)(pfad, wahl));
+        a.m.start(a.werkzeug);
+        a.spur.takte['bildschirm-lage'].fn();
+        await a.leer();
+        a.spur.mehrInfo('media_player.fernseher');
+        await a.leer();
+        for (let i = 0; i < 6; i += 1) {
+          a.spur.takte['bildschirm-lage'].fn();
+          await a.leer();
+        }
+        return { blatt: pfade(a.spur).filter((p) => p === 'bildschirmblatt').length, kamera: pfade(a.spur).filter((p) => p === 'kamerazugriff').length };
+      } finally {
+        a.aufraeumen();
+      }
+    };
+    return { fehler500: await lauf(500), nichtGefunden404: await lauf(404), ok200: await lauf(200), mitKamera500: await lauf(500, true) };
+  },
+
+  async eine_aenderung_am_zustand_holt_die_lage_vorzeitig_aber_nicht_zu_oft() {
+    const a = await mitAttrappe();
+    try {
+      const zustaende = { 'media_player.fernseher': { state: 'playing' } };
+      a.werkzeug.panel = () => ({ hass: { states: zustaende } });
+      a.spur.antwort = HUB();
+      a.m.start(a.werkzeug);
+      a.spur.takte['bildschirm-lage'].fn();
+      await a.leer();
+      const lagen = () => pfade(a.spur).filter((p) => p === 'bildschirme').length;
+      const start = lagen();
+      a.zeit.vor(2000);
+      a.spur.takte['bildschirm-zustand'].fn();
+      await a.leer();
+      const ohneAenderung = lagen() - start;
+      zustaende['media_player.fernseher'] = { state: 'off' };
+      a.spur.takte['bildschirm-zustand'].fn();
+      await a.leer();
+      const nachAenderung = lagen() - start;
+      // Gleich noch eine Änderung, aber vor Ablauf der Frist: Sie wartet.
+      zustaende['media_player.fernseher'] = { state: 'playing' };
+      a.zeit.vor(500);
+      a.spur.takte['bildschirm-zustand'].fn();
+      await a.leer();
+      const zuFrueh = lagen() - start;
+      return { ohneAenderung, nachAenderung, zuFrueh, fruehMs: a.m.FRUEH_ABSTAND_MS };
+    } finally {
+      a.aufraeumen();
+    }
+  },
+
+  async jede_anfrage_der_seite_hat_eine_frist() {
+    const a = await mitAttrappe();
+    try {
+      const lage = LAGE({ darf_einrichten: true, auswahl: { kameras: [{ id: 'camera.eingang', name: 'Eingang' }], fuehler: [], palette: [] } });
+      lage.bildschirme[0].quelle = { art: 'kamera', id: 'camera.eingang' };
+      lage.bildschirme[0].bild = true;
+      a.spur.antwort = HUB(lage);
+      a.m.start(a.werkzeug);
+      a.spur.takte['bildschirm-lage'].fn();
+      await a.leer();
+      a.spur.mehrInfo('media_player.fernseher');
+      await a.leer();
+      const frist = {};
+      for (const x of a.spur.anfragen) {
+        const art = x.pfad.startsWith('kamerabild/') ? 'kamerabild' : x.pfad;
+        frist[art] = x.wahl && x.wahl.frist;
+      }
+      return frist;
+    } finally {
+      a.aufraeumen();
+    }
+  },
+
+  async die_bildflaeche_folgt_etage_basis_und_ruhe_der_buehne() {
+    const lauf = async (wahl, moebel = { eg: [{ ...TV_WAND, id: 'tv1' }] }) => {
+      const a = await mitAttrappe();
+      try {
+        a.spur.antwort = HUB(LAGE({ bildschirme: [LAGE().bildschirme[0]] }));
+        a.m.start(a.werkzeug);
+        a.spur.takte['bildschirm-lage'].fn();
+        await a.leer();
+        const b = buehnenZustand(a, { etagen: moebel, ...wahl });
+        b.zeichnen();
+        b.ruhe();
+        b.zeichnen();
+        const d = a.m.diagnose();
+        return { flaechen: d.flaechen.map((f) => ({ id: f.id, zeigt: f.zeigt, grund: f.grund, ecken: f.ecken && f.ecken.map((q) => q.map((v) => gerundet(v, 1))) })), urteile: d.urteile, basisAufrufe: b.aufrufe.basis, proben: d.zaehler.proben, probenFehler: d.zaehler.probenFehler };
+      } finally {
+        a.aufraeumen();
+      }
+    };
+    const og = { eg: [], og: [{ ...TV_WAND, id: 'tv1' }] };
+    return {
+      normal: await lauf({}),
+      etageNichtSichtbar: await lauf({ etageSichtbar: () => false }),
+      moebelAufAndererEtage: await lauf({ etage: 'eg', etageSichtbar: () => true }, og),
+      moebelAufGewaehlterEtageOben: await lauf({ etage: 'og' }, og),
+      alleEtagen: await lauf({ etage: null }),
+      etageGleitet: await lauf({ ruhig: false }),
+    };
+  },
+
+  async eine_strahlenprobe_die_nicht_geht_heisst_kein_bild() {
+    const lauf = async (wahl) => {
+      const a = await mitAttrappe();
+      try {
+        a.spur.antwort = HUB(LAGE({ bildschirme: [LAGE().bildschirme[0]] }));
+        a.m.start(a.werkzeug);
+        a.spur.takte['bildschirm-lage'].fn();
+        await a.leer();
+        const b = buehnenZustand(a, { etagen: { eg: [{ ...TV_WAND, id: 'tv1' }] }, ...wahl });
+        b.zeichnen();
+        b.ruhe();
+        b.zeichnen();
+        const d = a.m.diagnose();
+        const f = d.flaechen.find((x) => x.id === 'tv1');
+        return { zeigt: f.zeigt, grund: f.grund, verdeckt: d.urteile.map((u) => u.verdeckt), proben: d.zaehler.proben, probenFehler: d.zaehler.probenFehler };
+      } finally {
+        a.aufraeumen();
+      }
+    };
+    return {
+      frei: await lauf({}),
+      werfendesRayAt: await lauf({ rayAt: () => { throw new Error('Szene weg'); } }),
+      ohneRayAt: await lauf({ rayAt: null }),
+      etwasDavor: await lauf({ rayAt: () => ({ intersectObjects: () => [{ distance: 0.5 }] }) }),
+      etwasDahinter: await lauf({ rayAt: () => ({ intersectObjects: () => [{ distance: 99 }] }) }),
+    };
+  },
+
+
+  async das_fenster_sagt_was_gekappt_ist_und_nichts_ueber_eine_quelle_die_der_betrachter_nicht_sieht() {
+    const texte = (k, aus = []) => {
+      if (k.textContent) aus.push(k.textContent);
+      for (const kind of k.kinder || []) texte(kind, aus);
+      return aus;
+    };
+    const lauf = async (lage, oeffnen) => {
+      const a = await mitAttrappe();
+      try {
+        a.spur.antwort = HUB(lage);
+        a.m.start(a.werkzeug);
+        a.spur.takte['bildschirm-lage'].fn();
+        await a.leer();
+        a.spur.knopfTipp();
+        if (oeffnen) {
+          a.spur.mehrInfo(oeffnen);
+          await a.leer();
+        }
+        return texte(a.spur.wurzeln['bildschirm-fenster']);
+      } finally {
+        a.aufraeumen();
+      }
+    };
+    const einrichter = LAGE({
+      darf_einrichten: true, ausgelassen: 3,
+      auswahl: { kameras: [{ id: 'camera.eingang', name: 'Eingang' }], fuehler: [{ id: 'sensor.a', name: 'A' }], ausgelassen: { kameras: 2, fuehler: 40 }, palette: [{ name: 'rot', farbe: '#c62828', schrift: '#ffffff' }] },
+    });
+    einrichter.bildschirme[0].quelle = { art: 'fuehler' };
+    einrichter.bildschirme[1].quelle = { art: 'kamera', id: 'camera.eingang' };
+    const probe = LAGE({ bilder: false });
+    probe.bildschirme[0].quelle = { art: 'kamera', id: 'camera.eingang' };
+    probe.bildschirme[0].bild = false;
+    return {
+      listeMitAusgelassenen: await lauf(LAGE({ ausgelassen: 3 }), null),
+      listeOhne: await lauf(LAGE(), null),
+      blattFuehler: await lauf(einrichter, 'media_player.fernseher'),
+      probeBlatt: await lauf(probe, 'media_player.fernseher'),
+    };
+  },
+
   async eine_absage_des_hubs_wirft_das_kamerabild_weg() {
     const a = await mitAttrappe();
     try {
@@ -724,6 +1268,7 @@ const SZENEN = {
       await a.leer();
       const mit = a.m.diagnose().kameraBilder.map((k) => k.mitBild);
       a.spur.antwort = (pfad) => (pfad.startsWith('kamerabild/') ? { status: 403, json: async () => ({}), blob: async () => ({}) } : HUB(lage)(pfad));
+      a.zeit.vor(5000);
       await a.spur.takte['bildschirm-bilder'].fn();
       await a.leer();
       const d = a.m.diagnose();

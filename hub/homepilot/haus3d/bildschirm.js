@@ -58,6 +58,15 @@ export const ABFRAGE_MS = 5000;
 export const BILD_MS = 5000;
 export const BILD_BLATT_MS = 3000;
 /**
+ * Ein Kamerabild, das älter ist, wird nicht mehr gezeigt (ms): Hängt der Controller und antwortet nur noch
+ * mit Fehlern, bliebe das letzte Bild sonst stehen und sähe auf dem Fernseher aus wie das jetzige. Dann
+ * lieber die ruhige Fläche. Sechs Takte lang darf eine Kamera schweigen; der Kamerablick (Stufe 3) zeigt
+ * das Alter, hier gibt es dafür keine Stelle.
+ */
+export const BILD_ALTER_MAX_MS = 30000;
+/** Ein Takt darf so viel früher kommen, als er nach seinem Abstand dürfte (ms): Takte schwanken um einige Zehntel. */
+export const BILD_SPIELRAUM_MS = 250;
+/**
  * Breite der Bilder (px): auf dem Bildschirm und im Blatt. Der Hub rastet sie auf 320/640/960/1280 -
  * 240 bekäme dasselbe Bild wie 320 und wäre nur eine Zahl, die etwas anderes verspricht. Mit 320
  * teilt die Ebene ausserdem die Stufe (und damit den Zwischenspeicher) mit der Kamerawand.
@@ -70,6 +79,8 @@ export const LEERLAUF_MS = 3 * 60 * 1000;
 export const MAX_GLEICHZEITIG = 4;
 /** Höchstens so viele Bildschirme zeichnet die Ebene: Der Hub schickt weniger. */
 export const MAX_BILDSCHIRME = 40;
+/** Höchstens so viele Kameras und Fühler nennt die Auswahl im Blatt - wie im Hub (``MAX_AUSWAHL``). */
+export const MAX_AUSWAHL = 200;
 /** Springt eine Ecke um mehr als so viele Pixel, wird ausgeblendet (px). */
 export const SPRUNG_PX = 8;
 /** So lange nach dem letzten Zeichnen gilt die Ansicht als ruhig (ms): dann Strahlenprobe und Wiedereinblenden. */
@@ -101,7 +112,7 @@ const GRUND_TEXT = Object.freeze({
   pruefung: 'Die Ansicht muss kurz stillstehen.',
   plan: 'Er steht nicht im gezeichneten Haus.',
 });
-const SYMBOLE = Object.freeze(['ausruf', 'haken', 'kreuz', 'tuer', 'tropfen', 'person']);
+export const SYMBOLE = Object.freeze(['ausruf', 'haken', 'kreuz', 'tuer', 'tropfen', 'person']);
 const SYMBOL_TEXT = Object.freeze({ ausruf: 'Ausrufezeichen', haken: 'Haken', kreuz: 'Kreuz', tuer: 'Tür', tropfen: 'Tropfen', person: 'Person' });
 const SCHRIFT = 'system-ui,-apple-system,"Segoe UI",Roboto,sans-serif';
 
@@ -429,10 +440,13 @@ function bildschirmLesen(b) {
 
 function auswahlLesen(a) {
   if (!a || typeof a !== 'object') return null;
-  const liste = (l) => (Array.isArray(l) ? l.slice(0, 200).filter((x) => x && typeof x.id === 'string').map((x) => ({ id: text(x.id, 120), name: text(x.name, 80) || text(x.id, 120) })) : []);
+  const liste = (l) => (Array.isArray(l) ? l.slice(0, MAX_AUSWAHL).filter((x) => x && typeof x.id === 'string').map((x) => ({ id: text(x.id, 120), name: text(x.name, 80) || text(x.id, 120) })) : []);
+  const aus = a.ausgelassen && typeof a.ausgelassen === 'object' ? a.ausgelassen : {};
+  const mehr = (n) => (Number.isInteger(n) && n > 0 ? Math.min(n, 1e6) : 0);
   return {
     kameras: liste(a.kameras),
     fuehler: liste(a.fuehler),
+    ausgelassen: { kameras: mehr(aus.kameras), fuehler: mehr(aus.fuehler) },
     palette: Array.isArray(a.palette)
       ? a.palette.slice(0, 16).filter((p) => p && typeof p.name === 'string' && farbe(p.farbe)).map((p) => ({ name: text(p.name, 20), farbe: farbe(p.farbe), schrift: farbe(p.schrift) || '#ffffff' }))
       : [],
@@ -452,6 +466,7 @@ export function antwortAuswerten(roh) {
     darfEinrichten: roh.darf_einrichten === true,
     bilder: roh.bilder === true,
     bildschirme: roh.bildschirme.slice(0, MAX_BILDSCHIRME).map(bildschirmLesen).filter(Boolean),
+    ausgelassen: Number.isInteger(roh.ausgelassen) && roh.ausgelassen > 0 ? Math.min(roh.ausgelassen, 1e6) : 0,
     auswahl: roh.darf_einrichten === true ? auswahlLesen(roh.auswahl) : null,
   };
 }
@@ -500,9 +515,38 @@ export function kameraZiele({ bildschirme, gezeigt, blattId }) {
     if (!imBlatt && !(gezeigt && gezeigt.has(e.moebel))) continue;
     const breite = imBlatt ? BREITE_BLATT : BREITE_BILD;
     const bisher = ziele.get(e.quelle.id);
-    if (!bisher || breite > bisher.breite) ziele.set(e.quelle.id, { id: e.quelle.id, breite });
+    if (!bisher) ziele.set(e.quelle.id, { id: e.quelle.id, breite, blatt: imBlatt });
+    else ziele.set(e.quelle.id, { id: e.quelle.id, breite: Math.max(breite, bisher.breite), blatt: imBlatt || bisher.blatt });
   }
   return [...ziele.values()];
+}
+
+/**
+ * Ist es Zeit, dieses Bild zu holen? (rein, testbar) Der Takt läuft mit dem kürzesten Abstand, den ein
+ * Ziel braucht: Solange ein Blatt offen ist, alle drei Sekunden - aber nur das Bild **des Blatts** holt
+ * so oft, die übrigen bleiben bei ihren fünf. `geholt` ist der Beginn des letzten Abrufs (0: noch nie),
+ * `geholtBreite` seine Breite: Verlangt das Blatt ein grösseres Bild als das zuletzt geholte, kommt es
+ * sofort - sonst sähe man beim Öffnen bis zu fünf Sekunden lang das kleine.
+ */
+export function bildFaellig({ blatt, geholt, jetzt, breite = 0, geholtBreite = 0 }) {
+  if (!(geholt > 0)) return true;
+  if (breite > geholtBreite) return true;
+  const abstand = blatt === true ? BILD_BLATT_MS : BILD_MS;
+  return jetzt - geholt >= abstand - BILD_SPIELRAUM_MS;
+}
+
+/** Ist das Bild frisch genug, um es zu zeigen? (rein, testbar) `zeit` ist, wann es ankam (0: noch keines). */
+export function bildFrisch(zeit, jetzt) {
+  return zeit > 0 && jetzt - zeit <= BILD_ALTER_MAX_MS;
+}
+
+/**
+ * Das Urteil der Strahlenprobe (rein, testbar): `true`, wenn zu viel verdeckt ist **oder die Probe nicht
+ * ging** (kein Ergebnis: eine aufgefrischte NeonPlan-Fassung ohne `rayAt`, ein Wurf in der Szene).
+ * Eine Probe, die nicht geht, heisst: kein Bild - lieber nichts als ein Bild auf einem Schrank.
+ */
+export function verdecktAus(ergebnis) {
+  return ergebnis ? verdecktUrteil(ergebnis) : true;
 }
 
 /** Das Zeichen, an dem sich der Zustand eines Geräts und seiner Fühler erkennen lässt (rein, testbar). */
@@ -793,14 +837,39 @@ export function fensterRaum({ buehneOben, buehneUnten, dockOben }) {
   return { unten, maxHoehe, kompakt: maxHoehe < FENSTER_KOMPAKT_UNTER };
 }
 
+/**
+ * Die Quelle, wie sie **für diesen Betrachter** gilt (rein, testbar): Eine Kamera, deren Bild er nicht
+ * bekommt (`bild` ist nicht wahr - das Probierkonto), zeichnet die Ebene als Farbfläche «Automatisch»,
+ * und das Blatt sagt dasselbe: kein Satz über eine Quelle, die er nicht sieht.
+ */
+export function wirksameQuelle(e) {
+  const art = e && e.quelle ? e.quelle.art : 'auto';
+  return art === 'kamera' && !(e && e.bild === true) ? 'auto' : art;
+}
+
 /** Der Satz zur Quelle eines Bildschirms (rein, testbar). */
 export function quelleText(e, auswahl) {
   if (!e || !e.quelle) return QUELLE_TEXT.auto;
+  if (wirksameQuelle(e) === 'auto') return QUELLE_TEXT.auto;
   if (e.quelle.art === 'kamera') {
     const k = auswahl && auswahl.kameras ? auswahl.kameras.find((x) => x.id === e.quelle.id) : null;
     return k ? `Kamera «${k.name}»` : QUELLE_TEXT.kamera;
   }
   return QUELLE_TEXT[e.quelle.art] || QUELLE_TEXT.auto;
+}
+
+/** Der Satz, wenn der Hub mehr Bildschirme meldet, als die Liste fasst (rein, testbar) - leer, wenn nichts fehlt. */
+export function ausgelassenText(n) {
+  return Number.isInteger(n) && n > 0 ? `Es gibt ${n} Bildschirm${n === 1 ? '' : 'e'} mehr, als die Liste führt (höchstens ${MAX_BILDSCHIRME}).` : '';
+}
+
+/** Der Satz, wenn die Auswahl im Editor gekappt ist (rein, testbar) - leer, wenn nichts fehlt. */
+export function auswahlAusgelassenText(art, n) {
+  if (!(Number.isInteger(n) && n > 0)) return '';
+  // «Kameras» als ganzes Wort in Anführungszeichen wäre die Aufschrift eines gesperrten Menüpunkts von NeonPlan
+  // (der Wächter sucht sie): hier ist es ein Satzteil mit Zahl.
+  const was = art === 'kameras' ? `Kamera${n === 1 ? '' : 's'}` : 'Fühler';
+  return `Es gibt ${n} ${was} mehr, als die Liste zeigt (die ersten ${MAX_AUSWAHL}, nach Kennung geordnet).`;
 }
 
 /** Der Satz zum Zustand (rein, testbar): was läuft. */
@@ -966,12 +1035,21 @@ function bilderLeeren() {
   kameraBilder.clear();
 }
 
+/** Das Kamerabild dieses Bildschirms, wenn es eines geben darf und es frisch genug ist - sonst `null`. */
+function frischesBild(e) {
+  if (!(e.quelle.art === 'kamera' && e.bild)) return null;
+  const kamera = kameraBilder.get(e.quelle.id);
+  return kamera && kamera.bitmap && bildFrisch(kamera.zeit, Date.now()) ? kamera : null;
+}
+
 /** Ein Standbild holen. Ein Fehler lässt das letzte stehen und merkt sich den Satz. */
 async function bildHolen(ziel) {
-  const eintrag = kameraBilder.get(ziel.id) || { bitmap: null, zeit: 0, laeuft: false };
+  const eintrag = kameraBilder.get(ziel.id) || { bitmap: null, zeit: 0, geholt: 0, geholtBreite: 0, laeuft: false };
   kameraBilder.set(ziel.id, eintrag);
   if (eintrag.laeuft) return;
   eintrag.laeuft = true;
+  eintrag.geholt = Date.now();
+  eintrag.geholtBreite = ziel.breite;
   zaehl.bildAbrufe += 1;
   const lauf = generation;
   try {
@@ -1001,6 +1079,12 @@ async function bildHolen(ziel) {
   } finally {
     eintrag.laeuft = false;
   }
+  // Ein Netzfehler, ein 502 oder eine Zeitüberschreitung lässt das letzte Bild kurz stehen - aber nicht
+  // länger als ``BILD_ALTER_MAX_MS``: Ein eingefrorenes Bild gälte sonst als das jetzige.
+  if (eintrag.bitmap && !bildFrisch(eintrag.zeit, Date.now())) {
+    bitmapFreigeben(eintrag);
+    eintrag.bitmap = null;
+  }
   if (lauf === generation) {
     neuZeichnen();
     fensterAktualisieren();
@@ -1011,7 +1095,11 @@ async function bildHolen(ziel) {
 async function bilderHolen() {
   if (!sichtbar() || !daten || pausiert || schlaeft) return;
   const gezeigt = new Set([...flaechen].filter(([, f]) => f.zeigt).map(([id]) => id));
-  const ziele = kameraZiele({ bildschirme: daten.bildschirme, gezeigt: ebeneGewollt() ? gezeigt : new Set(), blattId });
+  const jetzt = Date.now();
+  const ziele = kameraZiele({ bildschirme: daten.bildschirme, gezeigt: ebeneGewollt() ? gezeigt : new Set(), blattId }).filter((ziel) => {
+    const eintrag = kameraBilder.get(ziel.id);
+    return bildFaellig({ blatt: ziel.blatt, geholt: eintrag ? eintrag.geholt : 0, jetzt, breite: ziel.breite, geholtBreite: eintrag ? eintrag.geholtBreite : 0 });
+  });
   for (let i = 0; i < ziele.length; i += MAX_GLEICHZEITIG) {
     await Promise.all(ziele.slice(i, i + MAX_GLEICHZEITIG).map(bildHolen));
   }
@@ -1218,7 +1306,7 @@ function flaechenZeichnen(z) {
 
 /** Den Inhalt eines Bildschirms neu malen - nur, wenn er sich geändert hat. */
 function inhaltMalen(f, e) {
-  const kamera = e.quelle.art === 'kamera' && e.bild ? kameraBilder.get(e.quelle.id) : null;
+  const kamera = frischesBild(e);
   const art = inhaltsArt(e, { bitmapDa: Boolean(kamera && kamera.bitmap) });
   const schluessel = inhaltsSchluessel(e, art, kamera ? kamera.zeit : 0);
   if (schluessel === f.schluessel) return;
@@ -1300,8 +1388,8 @@ function ruheArbeit() {
     } catch {
       zaehl.probenFehler += 1;
     }
-    // Eine Probe, die nicht geht, heisst: kein Bild. Lieber nichts als ein Bild auf einem Schrank.
-    const verdeckt = ergebnis ? verdecktUrteil(ergebnis) : true;
+    // Eine Probe, die nicht geht, heisst: kein Bild (``verdecktAus``).
+    const verdeckt = verdecktAus(ergebnis);
     urteile.set(e.moebel, { verdeckt, ansicht });
     if (!alt || alt.verdeckt !== verdeckt) geaendert = true;
   }
@@ -1490,6 +1578,8 @@ function listeBauen() {
     const liste = el('div', 'display:grid;gap:2px');
     for (const e of daten.bildschirme) liste.append(zeileBauen(e));
     box.append(liste);
+    const satz = ausgelassenText(daten.ausgelassen);
+    if (satz) box.append(el('div', `${KLEIN};margin-top:8px`, satz));
   }
   return box;
 }
@@ -1497,7 +1587,7 @@ function listeBauen() {
 // ── Das Blatt ───────────────────────────────────────────────────────────
 
 function vorschauMalen(flaeche, e) {
-  const kamera = e.quelle.art === 'kamera' && e.bild ? kameraBilder.get(e.quelle.id) : null;
+  const kamera = frischesBild(e);
   const art = inhaltsArt(e, { bitmapDa: Boolean(kamera && kamera.bitmap) });
   try {
     const g = flaeche.getContext('2d');
@@ -1588,9 +1678,13 @@ function editorBauen(e) {
       const k = auswahlFeld(auswahl.kameras.map((x) => [x.id, x.name]), entwurf.kamera, (w) => { entwurf.kamera = w; }, 'Kamera wählen');
       box.append(k);
       if (!auswahl.kameras.length) box.append(el('div', KLEIN, 'Es gibt keine Kamera, die du sehen darfst.'));
+      const mehrKameras = auswahlAusgelassenText('kameras', auswahl.ausgelassen && auswahl.ausgelassen.kameras);
+      if (mehrKameras) box.append(el('div', KLEIN, mehrKameras));
     }
     if (entwurf.art === 'fuehler') {
       box.append(el('div', KLEIN, `Die erste Regel, die zutrifft, bestimmt die Tafel (höchstens ${MAX_REGELN}). Ohne Treffer läuft das Automatische.`));
+      const mehrFuehler = auswahlAusgelassenText('fuehler', auswahl.ausgelassen && auswahl.ausgelassen.fuehler);
+      if (mehrFuehler) box.append(el('div', KLEIN, mehrFuehler));
       entwurf.regeln.forEach((r, nr) => box.append(regelBauen(r, nr, auswahl, neuBauen)));
       if (entwurf.regeln.length < MAX_REGELN) {
         box.append(chip('Regel hinzufügen', () => {
@@ -1678,7 +1772,7 @@ function blattBauen(e) {
   const grund = el('div', `${KLEIN};margin-top:4px`);
   box.append(laeuft, quelle, grund);
   if (daten.darfEinrichten && entwurf) box.append(editorBauen(e));
-  else if (e.quelle.art !== 'auto') box.append(el('div', `${KLEIN};margin-top:8px`, 'Die Quelle richtet ein, wer den Plan ändern darf.'));
+  else if (wirksameQuelle(e) !== 'auto') box.append(el('div', `${KLEIN};margin-top:8px`, 'Die Quelle richtet ein, wer den Plan ändern darf.'));
   else box.append(el('div', `${KLEIN};margin-top:8px`, 'Das Blatt zeigt nur an - geschaltet wird an der Kachel im Raum.'));
   return { box, vorschau, laeuft, quelle, grund };
 }
@@ -1693,7 +1787,7 @@ function fensterAktualisieren() {
   if (!e) {
     fenster.titel.textContent = 'Bildschirmbild';
     // Die Liste ändert sich mit jeder Lage: neu bauen, wenn sie anders aussieht.
-    const schluessel = `liste|${ebeneGewollt()}|${geteilt}|${daten.bildschirme.map((b) => `${b.moebel}:${b.an}:${b.app}:${b.titel}:${b.quelle.art}`).join(';')}`;
+    const schluessel = `liste|${ebeneGewollt()}|${geteilt}|${daten.ausgelassen}|${daten.bildschirme.map((b) => `${b.moebel}:${b.an}:${b.app}:${b.titel}:${b.quelle.art}`).join(';')}`;
     if (fenster.blattSchluessel !== schluessel) {
       fenster.blattSchluessel = schluessel;
       fenster.vorschau = null;
@@ -1752,6 +1846,8 @@ function beruehrt() {
 
 /** Ruhen alle drei Minuten ohne Berührung: Fenster zu, Ebene aus, keine Anfragen mehr, bis jemand das Gerät anfasst. */
 function leerlaufPruefen() {
+  // Wer schon ruht, ruht: Sonst räumte jeder Takt von neuem auf und der Zähler stimmte nicht.
+  if (schlaeft) return;
   if (!(fensterOffen || ebeneGewollt())) return;
   if (!leerlaufVorbei({ gilt: leerlaufGilt(), letzteBeruehrung, jetzt: Date.now() })) return;
   zaehl.leerlauf += 1;

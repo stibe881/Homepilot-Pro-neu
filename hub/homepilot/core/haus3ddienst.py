@@ -415,7 +415,15 @@ class Haus3dDienst:
         moebel = {m["id"]: m["art"] for m in haus3dbildschirm.bildschirm_moebel(self._building)}
         return haus3dbildschirm.gespeichert_lesen(self._bildschirme_roh, moebel)
 
-    async def bildschirme_setzen(self, roh: Any, *, admin: bool, benutzer: str) -> dict[str, dict[str, Any]]:
+    async def bildschirme_setzen(
+        self,
+        roh: Any,
+        *,
+        admin: bool,
+        benutzer: str,
+        kamera_ok: Callable[[str], bool] | None = None,
+        fuehler_ok: Callable[[str], bool] | None = None,
+    ) -> dict[str, dict[str, Any]]:
         """Die Einstellung der Bildschirm-Ebene setzen: genannte Bildschirme ersetzen ihre
         bisherige Einstellung, ``None`` setzt zurück, die übrigen bleiben.
 
@@ -423,19 +431,31 @@ class Haus3dDienst:
         setzt der Dienst es durch und verlässt sich nicht darauf, dass die Seite die
         Knöpfe ausblendet. Wirft ``ValueError`` mit einem deutschen Satz, wenn die
         Einstellung nicht passt (die Route macht daraus 422), und ``PlanFehler`` ohne
-        Recht oder bei Plattenfehler. Unter derselben Sperre wie der Plan: Zwischen
-        «steht das Möbel noch im Plan?» und dem Schreiben speichert sonst jemand
-        einen Plan ohne es."""
+        Recht oder bei Plattenfehler. ``kamera_ok`` und ``fuehler_ok`` fragen, ob es die
+        gewählte Kamera und die gewählten Fühler für den Einrichtenden gibt (die Route
+        reicht sie herein; der Dienst kennt die Geräte nicht). Unter derselben Sperre
+        wie der Plan: Zwischen dem Lesen des bisherigen Stands und dem Schreiben darf
+        kein zweiter Aufruf dazwischenkommen - er läse denselben Stand, und einer der
+        beiden schriebe die Änderung des anderen weg; und der Plan, gegen den geprüft
+        wird, bleibt bis zum Schreiben der, der er war."""
         if not admin:
             raise PlanFehler("unauthorized", haus3dplan.SATZ_KEIN_RECHT)
         await self._sicher_geladen()
-        return await self._geschuetzt(self._bildschirme_ablauf(roh, benutzer))
+        return await self._geschuetzt(self._bildschirme_ablauf(roh, benutzer, kamera_ok, fuehler_ok))
 
-    async def _bildschirme_ablauf(self, roh: Any, benutzer: str) -> dict[str, dict[str, Any]]:
+    async def _bildschirme_ablauf(
+        self,
+        roh: Any,
+        benutzer: str,
+        kamera_ok: Callable[[str], bool] | None,
+        fuehler_ok: Callable[[str], bool] | None,
+    ) -> dict[str, dict[str, Any]]:
         async with self._sperre:
             moebel = {m["id"]: m["art"] for m in haus3dbildschirm.bildschirm_moebel(self._building)}
             bisher = haus3dbildschirm.gespeichert_lesen(self._bildschirme_roh, moebel)
-            neu = haus3dbildschirm.einstellung_pruefen(roh, moebel, bisher)
+            neu = haus3dbildschirm.einstellung_pruefen(
+                roh, moebel, bisher, kamera_ok=kamera_ok, fuehler_ok=fuehler_ok
+            )
             inhalt = {"bildschirme": neu}
             await self._auf_platte(self._ablage.bildschirme_schreiben, inhalt)
             self._bildschirme_roh = inhalt

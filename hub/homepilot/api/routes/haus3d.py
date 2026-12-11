@@ -65,6 +65,7 @@ import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
@@ -1010,17 +1011,14 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
 
     blattpause = haus3dkamera.Protokollpause(pause_s=30.0)
 
-    def bildschirm_lage(user: User) -> dict[str, Any]:
-        """Was dieses Konto von den Bildschirmen des Hauses sieht (Punkt 787).
+    def bildschirm_sicht(user: User) -> SimpleNamespace:
+        """Was dieses Konto an Geräten, Kameras und Fühlern sieht (Punkt 787).
 
-        Eine Stelle für ``GET bildschirme`` und ``bildschirmblatt``: Was die
-        eine verschweigt, nennt die andere nicht. Alles Sichtbare kommt aus
-        ``sichtbar`` - derselben Auswahl wie der Stand -, also ohne ein Gerät,
-        das dieses Konto nicht sieht, und ohne Kamera für ein Kind ohne
-        Raumliste."""
-        revision, plan = hub.haus3d.plan_lesen()
-        gespeichert = hub.haus3d.bildschirme_lesen()
-        einrichten = haus3ddienst.darf_zeichnen(user)
+        Die eine Stelle, an der ``GET bildschirme``, ``bildschirmblatt`` und das Speichern
+        entscheiden, was es für dieses Konto gibt: Alles kommt aus ``sichtbar`` - derselben
+        Auswahl wie der Stand -, also ohne ein Gerät, das dieses Konto nicht sieht, und
+        ohne Kamera für ein Kind ohne Raumliste. Wer speichert, wird an derselben Frage
+        gemessen wie der, der liest: Eine Kamera, die er nicht sieht, wählt er nicht."""
         bilder_ok = zugriff.kamerabild_erlaubt(user)
         sehen = sichtbar(user, hub.registry.all())
         haupt: dict[str, dict[str, Any]] = {}
@@ -1039,6 +1037,26 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
                     zustaende[teil_id] = str(teil["state"]["state"])
                     namen_fuehler[teil_id] = str(teil["state"]["attributes"].get("friendly_name") or teil_id)
         kameras = {k: e for k, e in haupt.items() if k.startswith("camera.")}
+        return SimpleNamespace(
+            sehen=sehen,
+            haupt=haupt,
+            zustaende=zustaende,
+            namen_fuehler=namen_fuehler,
+            kameras=kameras,
+            bilder_ok=bilder_ok,
+        )
+
+    def bildschirm_lage(user: User) -> dict[str, Any]:
+        """Was dieses Konto von den Bildschirmen des Hauses sieht (Punkt 787).
+
+        Eine Stelle für ``GET bildschirme`` und ``bildschirmblatt``: Was die
+        eine verschweigt, nennt die andere nicht (Geräte, Kameras und Fühler: ``bildschirm_sicht``)."""
+        revision, plan = hub.haus3d.plan_lesen()
+        gespeichert = hub.haus3d.bildschirme_lesen()
+        einrichten = haus3ddienst.darf_zeichnen(user)
+        sicht = bildschirm_sicht(user)
+        bilder_ok, sehen, haupt, zustaende = sicht.bilder_ok, sicht.sehen, sicht.haupt, sicht.zustaende
+        kameras, namen_fuehler = sicht.kameras, sicht.namen_fuehler
 
         def sieht_kamera(kennung: str) -> bool:
             return kennung in kameras
@@ -1082,21 +1100,32 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
             if einrichten:
                 eintrag["regeln"] = regeln
             liste.append(eintrag)
+        # Mehr als 40 Bildschirme zeichnet die Seite nicht (MAX_BILDSCHIRME dort, wie hier die
+        # Grenze der Einstellung): Der Hub kappt selbst und sagt, wie viele fehlen, statt dass die
+        # Seite es still tut - das Blatt nennt die Zahl.
+        ausgelassen = max(0, len(liste) - haus3dbildschirm.MAX_BILDSCHIRME)
         antwort: dict[str, Any] = {
             "revision": revision,
             "geteilt": bool(user.shared),
             "darf_einrichten": einrichten,
             "bilder": bilder_ok,
-            "bildschirme": liste,
+            "bildschirme": liste[: haus3dbildschirm.MAX_BILDSCHIRME],
+            "ausgelassen": ausgelassen,
         }
         if einrichten:
-            antwort["auswahl"] = {
-                "kameras": [
-                    {"id": k, "name": str(e.get("name") or k)} for k, e in sorted(kameras.items())
-                ]
+            kamera_liste = (
+                [{"id": k, "name": str(e.get("name") or k)} for k, e in sorted(kameras.items())]
                 if bilder_ok
-                else [],
-                "fuehler": [{"id": k, "name": n} for k, n in sorted(namen_fuehler.items())],
+                else []
+            )
+            fuehler_liste = [{"id": k, "name": n} for k, n in sorted(namen_fuehler.items())]
+            antwort["auswahl"] = {
+                "kameras": kamera_liste[: haus3dbildschirm.MAX_AUSWAHL],
+                "fuehler": fuehler_liste[: haus3dbildschirm.MAX_AUSWAHL],
+                "ausgelassen": {
+                    "kameras": max(0, len(kamera_liste) - haus3dbildschirm.MAX_AUSWAHL),
+                    "fuehler": max(0, len(fuehler_liste) - haus3dbildschirm.MAX_AUSWAHL),
+                },
                 "palette": [
                     {"name": n, "farbe": f, "schrift": haus3dbildschirm.schriftfarbe(f)}
                     for n, f in haus3dbildschirm.PALETTE.items()
@@ -1146,8 +1175,18 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         koerper = _objekt(await _koerper(request, MAX_BILDSCHIRME))
         if koerper is None:
             raise HTTPException(status_code=422, detail=haus3dbildschirm.SATZ_FORM)
+        # Gemessen an dem, was der Einrichtende selbst sieht - dieselbe Frage wie beim Lesen: Eine
+        # Kamera oder ein Fühler, den es für ihn nicht gibt, ist ein Fehler mit einem Satz und
+        # nicht eine Einstellung, die später still auf «Automatisch» zurückfällt.
+        sicht = bildschirm_sicht(user)
         try:
-            neu = await hub.haus3d.bildschirme_setzen(koerper, admin=True, benutzer=user.name)
+            neu = await hub.haus3d.bildschirme_setzen(
+                koerper,
+                admin=True,
+                benutzer=user.name,
+                kamera_ok=lambda k: sicht.bilder_ok and k in sicht.kameras,
+                fuehler_ok=lambda f: f in sicht.zustaende,
+            )
         except ValueError as fehler:
             raise HTTPException(status_code=422, detail=str(fehler)) from None
         except PlanFehler as fehler:

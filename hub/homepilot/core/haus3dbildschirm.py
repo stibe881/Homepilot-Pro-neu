@@ -26,6 +26,7 @@ from __future__ import annotations
 import colorsys
 import hashlib
 import json
+import math
 import re
 from collections.abc import Callable, Iterable, Mapping
 from types import SimpleNamespace
@@ -47,6 +48,9 @@ MAX_REGELN = 6
 MAX_TEXT = 24
 #: Die ganze Einstellung (als JSON) bleibt unter dieser Grösse.
 MAX_BYTES = 16 * 1024
+#: So viele Kameras und Fühler nennt die Auswahl im Blatt höchstens (die Seite kappt gleich);
+#: was darüber liegt, meldet die Antwort als Zahl, damit das Blatt es sagen kann.
+MAX_AUSWAHL = 200
 #: Titelzeilen vom Zuspieler werden so lang höchstens weitergegeben.
 MAX_TITEL = 60
 #: Kontrast, den die Schrift auf der Farbfläche mindestens erreicht (WCAG AA, normaler Text).
@@ -85,7 +89,15 @@ APP_FARBEN: dict[str, str] = {
     "joyn": "#ff3d00",
 }
 
-_STEUER = re.compile(r"[\x00-\x1f\x7f-\x9f  ]")
+# Einzelne Surrogate (``\ud800``) sind kein Text: JSON lässt sie zu, aber sie lassen
+# sich nicht als UTF-8 schreiben - die Antwort des Hubs wäre sonst eine 500 oder eine
+# englische Meldung von Python («surrogates not allowed»), die die Seite dem
+# Einrichtenden hinhält. Darum zählen sie hier als Steuerzeichen.
+_STEUER = re.compile(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff  ]")
+# Eine Zahl, wie die Seite sie liest (``Number(...)``): ohne Unterstriche, ohne «nan» und «inf».
+# Pythons ``float`` nähme «1_000», «nan», «inf» und «1e999» an; die Seite lehnt sie ab, und der
+# Hub soll dasselbe meinen wie die Seite (Punkt 787, Nachbesserung).
+_ZAHL = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
 _MOEBEL_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _FUEHLER_ID = re.compile(r"(?:sensor|binary_sensor)\.[a-z0-9_]{1,100}")
 _KAMERA_ID = re.compile(r"camera\.[a-z0-9_]{1,100}")
@@ -263,6 +275,24 @@ def tafel_aus(regel: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def zahl_aus(text: Any) -> float | None:
+    """Ein Text als endliche Zahl - oder ``None`` (rein, testbar).
+
+    Nur, was die Seite auch als Zahl liest: «21.5», «-3», «1e3». «nan», «inf», «1e999»
+    (läuft über) und «1_000» sind keine - sonst nähme der Hub Regeln an, die die Seite
+    ablehnt, und ein Fühler, der «inf» meldet, träfe jede «über»-Regel."""
+    if not isinstance(text, str):
+        return None
+    sauber = text.strip()
+    if not _ZAHL.fullmatch(sauber):
+        return None
+    try:
+        zahl = float(sauber)
+    except ValueError:
+        return None
+    return zahl if math.isfinite(zahl) else None
+
+
 def regel_trifft(regel: Mapping[str, Any], zustand: str | None) -> bool:
     """Trifft diese Regel auf den Zustand eines Fühlers zu? (rein, testbar)
 
@@ -276,9 +306,8 @@ def regel_trifft(regel: Mapping[str, Any], zustand: str | None) -> bool:
     art = regel.get("vergleich", "gleich")
     if art == "gleich":
         return zustand.strip().casefold() == wert.strip().casefold()
-    try:
-        links, rechts = float(zustand), float(wert)
-    except ValueError:
+    links, rechts = zahl_aus(zustand), zahl_aus(wert)
+    if links is None or rechts is None:
         return False
     return links > rechts if art == "ueber" else links < rechts
 
@@ -330,7 +359,7 @@ def _text(roh: Any, was: str, *, leer_ok: bool = False) -> str:
     if not isinstance(roh, str):
         raise ValueError(f"{was}: erwartet ist ein Text.")
     if _STEUER.search(roh):
-        raise ValueError(f"{was}: enthält ein Steuerzeichen.")
+        raise ValueError(f"{was}: enthält ein Steuerzeichen oder ein ungültiges Zeichen.")
     text = " ".join(roh.split())
     if len(text) > MAX_TEXT:
         raise ValueError(f"{was}: höchstens {MAX_TEXT} Zeichen.")
@@ -348,8 +377,13 @@ def _nur_schluessel(roh: Any, erlaubt: set[str], was: str) -> dict[str, Any]:
     return roh
 
 
-def quelle_pruefen(roh: Any) -> dict[str, Any]:
-    """Die Quelle eines Bildschirms prüfen (rein, testbar). Wirft ``ValueError`` mit einem deutschen Satz."""
+def quelle_pruefen(roh: Any, kamera_ok: Callable[[str], bool] | None = None) -> dict[str, Any]:
+    """Die Quelle eines Bildschirms prüfen (rein, testbar). Wirft ``ValueError`` mit einem deutschen Satz.
+
+    ``kamera_ok`` fragt, ob es diese Kamera für den Einrichtenden gibt: ohne die Frage
+    (beim Lesen vom Datenträger) zählt nur die Form. Dass eine Kamera nicht da ist und
+    dass der Einrichtende sie nicht sehen darf, klingt gleich - dasselbe Verschweigen
+    wie beim Lesen (``quelle_fuer``)."""
     quelle = _nur_schluessel(roh, {"art", "id"}, "Quelle")
     art = quelle.get("art")
     if art not in QUELLEN:
@@ -358,32 +392,35 @@ def quelle_pruefen(roh: Any) -> dict[str, Any]:
         kennung = quelle.get("id")
         if not isinstance(kennung, str) or not _KAMERA_ID.fullmatch(kennung):
             raise ValueError("Quelle: eine Kamera braucht ihre Kennung.")
+        if kamera_ok is not None and not kamera_ok(kennung):
+            raise ValueError("Quelle: diese Kamera gibt es nicht.")
         return {"art": "kamera", "id": kennung}
     if "id" in quelle:
         raise ValueError("Quelle: nur eine Kamera hat eine Kennung.")
     return {"art": str(art)}
 
 
-def regel_pruefen(roh: Any) -> dict[str, Any]:
+def regel_pruefen(roh: Any, fuehler_ok: Callable[[str], bool] | None = None) -> dict[str, Any]:
     """Eine Fühler-Regel prüfen und in feste Form bringen (rein, testbar).
 
     Der Fühler ist ein ``sensor`` oder ``binary_sensor`` - nie ein Schloss, die
     Alarmanlage oder eine Kamera (Entscheid des Nutzers: nicht einmal der
     Zustand eines Schlosses steht als Bild auf einem Fernseher). Die Farbe
-    kommt aus der Palette, das Symbol aus der kleinen Auswahl."""
+    kommt aus der Palette, das Symbol aus der kleinen Auswahl. ``fuehler_ok`` wie
+    ``kamera_ok`` bei der Quelle: ein Fühler, den es für den Einrichtenden nicht gibt, ist ein
+    Fehler und keine Regel, die nie trifft."""
     regel = _nur_schluessel(roh, {"fuehler", "vergleich", "wert", "tafel"}, "Regel")
     fuehler = regel.get("fuehler")
     if not isinstance(fuehler, str) or not _FUEHLER_ID.fullmatch(fuehler):
         raise ValueError("Regel: ein Fühler ist ein Sensor oder Melder - kein Schloss, keine Alarmanlage, keine Kamera.")
+    if fuehler_ok is not None and not fuehler_ok(fuehler):
+        raise ValueError("Regel: diesen Fühler gibt es nicht.")
     vergleich = regel.get("vergleich", "gleich")
     if vergleich not in VERGLEICHE:
         raise ValueError("Regel: unbekannter Vergleich.")
     wert = _text(regel.get("wert"), "Regel: Wert")
-    if vergleich != "gleich":
-        try:
-            float(wert)
-        except ValueError:
-            raise ValueError("Regel: «über» und «unter» brauchen eine Zahl.") from None
+    if vergleich != "gleich" and zahl_aus(wert) is None:
+        raise ValueError("Regel: «über» und «unter» brauchen eine Zahl.")
     tafel = _nur_schluessel(regel.get("tafel"), {"farbe", "symbol", "text"}, "Tafel")
     farbe = tafel.get("farbe")
     if farbe not in PALETTE:
@@ -402,7 +439,11 @@ def regel_pruefen(roh: Any) -> dict[str, Any]:
     }
 
 
-def bildschirm_pruefen(roh: Any) -> dict[str, Any]:
+def bildschirm_pruefen(
+    roh: Any,
+    kamera_ok: Callable[[str], bool] | None = None,
+    fuehler_ok: Callable[[str], bool] | None = None,
+) -> dict[str, Any]:
     """Die Einstellung **eines** Bildschirms prüfen (rein, testbar)."""
     einstellung = _nur_schluessel(roh, {"quelle", "regeln"}, "Bildschirm")
     regeln = einstellung.get("regeln", [])
@@ -411,13 +452,18 @@ def bildschirm_pruefen(roh: Any) -> dict[str, Any]:
     if len(regeln) > MAX_REGELN:
         raise ValueError(f"Regeln: höchstens {MAX_REGELN} je Bildschirm.")
     return {
-        "quelle": quelle_pruefen(einstellung.get("quelle", {"art": "auto"})),
-        "regeln": [regel_pruefen(r) for r in regeln],
+        "quelle": quelle_pruefen(einstellung.get("quelle", {"art": "auto"}), kamera_ok),
+        "regeln": [regel_pruefen(r, fuehler_ok) for r in regeln],
     }
 
 
 def einstellung_pruefen(
-    roh: Any, moebel: Mapping[str, str], bisher: Mapping[str, Any] | None = None
+    roh: Any,
+    moebel: Mapping[str, str],
+    bisher: Mapping[str, Any] | None = None,
+    *,
+    kamera_ok: Callable[[str], bool] | None = None,
+    fuehler_ok: Callable[[str], bool] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Eine Einstellung prüfen und mit der bisherigen zusammenführen (rein, testbar).
 
@@ -425,7 +471,9 @@ def einstellung_pruefen(
     Bildschirme ersetzen ihre bisherige Einstellung, ``None`` setzt auf den
     Standard zurück, nicht Genannte bleiben. ``moebel`` ordnet die Kennungen der
     Möbel im Plan ihrer Art zu - ein Möbel, das es nicht gibt oder das keine
-    Bildfläche hat, ist ein Fehler. Eingeräumt wird beim Zusammenführen: Was im
+    Bildfläche hat, ist ein Fehler. ``kamera_ok`` und ``fuehler_ok`` (Punkt 787, Nachbesserung)
+    prüfen, was **neu** gesetzt wird, gegen das, was der Einrichtende sieht - die bisherige
+    Einstellung wird nicht noch einmal befragt (ein Gerät kann kurz fehlen). Eingeräumt wird beim Zusammenführen: Was im
     Plan nicht mehr steht, fällt aus der Einstellung. Wirft ``ValueError`` mit
     einem deutschen Satz; Grenzen: 40 Bildschirme, 6 Regeln, 16 KB."""
     koerper = _nur_schluessel(roh, {"bildschirme"}, "Einstellung")
@@ -443,7 +491,7 @@ def einstellung_pruefen(
         if einstellung is None:
             aus.pop(kennung, None)
         else:
-            aus[kennung] = bildschirm_pruefen(einstellung)
+            aus[kennung] = bildschirm_pruefen(einstellung, kamera_ok, fuehler_ok)
     if len(aus) > MAX_BILDSCHIRME:
         raise ValueError(f"Einstellung: höchstens {MAX_BILDSCHIRME} Bildschirme.")
     if len(_json(aus)) > MAX_BYTES:

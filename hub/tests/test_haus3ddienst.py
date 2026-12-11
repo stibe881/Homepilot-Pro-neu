@@ -2642,6 +2642,37 @@ async def test_ein_moebel_das_aus_dem_plan_verschwindet_nimmt_seine_einstellung_
     assert zuhause.haus3d.bildschirme_lesen() == {}
 
 
+async def test_zwei_gleichzeitige_einstellungen_verlieren_einander_nicht(zuhause, ordner):
+    """Beide lesen sonst denselben bisherigen Stand (leer), mischten je ihren Bildschirm dazu und
+    schrieben nacheinander: Der zweite Schreiber nähme den ersten wieder weg, und niemand
+    bemerkte es. Die Sperre macht aus den beiden eine Reihe (Nachbesserung zu Punkt 787)."""
+    await speichern(zuhause, haus_mit_bildschirmen(("tv1", "tv_wall"), ("pult", "desk")))
+    ablage = zuhause.haus3d._ablage
+    echt = ablage.bildschirme_schreiben
+
+    def langsam(inhalt):
+        time.sleep(0.05)
+        echt(inhalt)
+
+    ablage.bildschirme_schreiben = langsam
+    await asyncio.gather(
+        zuhause.haus3d.bildschirme_setzen({"bildschirme": {"tv1": AUS}}, admin=True, benutzer="Stefan"),
+        zuhause.haus3d.bildschirme_setzen({"bildschirme": {"pult": AUS}}, admin=True, benutzer="Livia"),
+    )
+    assert set(zuhause.haus3d.bildschirme_lesen()) == {"tv1", "pult"}
+    assert set(lesen(ordner / "bildschirme.json")["bildschirme"]) == {"tv1", "pult"}
+
+
+async def test_bildschirme_setzen_reicht_die_fragen_nach_kamera_und_fuehler_an_die_pruefung_weiter(zuhause):
+    await speichern(zuhause, haus_mit_bildschirmen(("tv1", "tv_wall")))
+    with pytest.raises(ValueError, match="Kamera gibt es nicht"):
+        await zuhause.haus3d.bildschirme_setzen(
+            {"bildschirme": {"tv1": {"quelle": {"art": "kamera", "id": "camera.flur"}}}},
+            admin=True, benutzer="Stefan", kamera_ok=lambda _k: False,
+        )
+    assert zuhause.haus3d.bildschirme_lesen() == {}
+
+
 async def test_nach_einem_neustart_gilt_die_einstellung_und_wird_beim_lesen_wieder_geprueft(tmp_path, ordner):
     async with laufend(tmp_path) as hub:
         await speichern(hub, haus_mit_bildschirmen(("tv1", "tv_wall"), ("pult", "desk")))

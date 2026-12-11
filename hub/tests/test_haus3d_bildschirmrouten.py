@@ -446,3 +446,115 @@ def test_das_speichern_steht_im_log_ohne_titel_und_kameranamen(bild, caplog):
         setzen(client, {"m_pult": {"quelle": {"art": "kamera", "id": EINGANG}}})
     zeilen = [r.getMessage() for r in caplog.records if "bildschirme_gesetzt" in r.getMessage()]
     assert zeilen and all(EINGANG not in z and "Eingang" not in z for z in zeilen)
+
+
+# ── Nachbesserung (Punkt 787) ───────────────────────────────────────────
+
+
+def test_ein_zwilling_den_das_konto_nicht_sieht_spendet_weder_app_noch_titel(bild):
+    """Der Cast-Eintrag desselben Fernsehers steht oft in einem anderen Raum (oder gar keinem) und
+    weiss, was läuft; das Android-TV-Gerät im Kinderzimmer sagt nur «an». Das Kind sieht den
+    Cast-Eintrag im Wohnzimmer nicht: Hinge sein Titel doch an der Kachel, verriete die
+    Zusammenlegung, was dort läuft. Der Test hängt an der Verdrahtung in der Route
+    (``inhalt(geraet, sehen)``), nicht nur am reinen Modul."""
+    hub, client, _a = bild
+    # Das Gerät am Möbel weiss nichts mehr von App und Titel; der Cast-Zwilling im Wohnzimmer schon.
+    client.portal.call(hub.registry.update_state, TV_KINDER, {"state": "on", "app": None, "track": None})
+    client.portal.call(
+        hub.registry.add,
+        Entity(id="probecast.kinder", kind=EntityKind.MEDIA_PLAYER, name="Fernseher Kinder", integration="probecast",
+               room="Wohnzimmer",
+               state={"state": "playing", "has_screen": True, "app": "Netflix", "track": "GEHEIMTITEL"}, commands=[]),
+    )
+    besitzer = eintrag(lage(client, BESITZER), "m_brett")
+    assert besitzer["app"] == "Netflix" and "GEHEIMTITEL" in besitzer["titel"], "ohne diese Zusage prüft der Test nichts"
+    kind = lage(client, KIND_ZIMMER)
+    assert "GEHEIMTITEL" not in json.dumps(kind) and "Netflix" not in json.dumps(kind)
+    assert eintrag(kind, "m_brett")["app"] is None and eintrag(kind, "m_brett")["titel"] is None
+
+
+def test_ein_blatt_bleibt_unter_512_bytes_und_die_einstellung_unter_20_kilobytes(bild):
+    _hub, client, _a = bild
+    gross_blatt = client.post("/api/haus3d/bildschirmblatt", json={"moebel": "m_wand", "x": "a" * 600}, headers=auth())
+    assert gross_blatt.status_code == 413
+    knapp_blatt = client.post("/api/haus3d/bildschirmblatt", json={"moebel": "m_wand", "x": "a" * 100}, headers=auth())
+    assert knapp_blatt.status_code == 200
+    gross = client.put("/api/haus3d/bildschirme", content=b"{" + b" " * (21 * 1024) + b"}", headers=auth())
+    assert gross.status_code == 413
+    knapp = client.put("/api/haus3d/bildschirme", content=b"{" + b" " * (19 * 1024) + b"}", headers=auth())
+    assert knapp.status_code == 422, "unter der Grenze liest der Hub den Körper und lehnt nur den Inhalt ab"
+
+
+def test_die_blattpause_gilt_je_konto_und_nicht_fuer_alle_zusammen(bild, caplog):
+    """Zwei Menschen öffnen dasselbe Blatt kurz nacheinander: Beide stehen im Log. Mit einer
+    Pause für alle zusammen schwiege das Log für den zweiten."""
+    _hub, client, _a = bild
+    with caplog.at_level(logging.INFO, logger="homepilot.api.routes.haus3d"):
+        for token in (BEWOHNER, BESITZER, BEWOHNER, BESITZER):
+            assert client.post("/api/haus3d/bildschirmblatt", json={"moebel": "m_wand"}, headers=auth(token)).status_code == 200
+    zeilen = [r.getMessage() for r in caplog.records if "ereignis=bildschirm_blatt" in r.getMessage()]
+    assert zeilen == ["haus3d ereignis=bildschirm_blatt wer=Livia", "haus3d ereignis=bildschirm_blatt wer=Stefan"]
+
+
+def test_eine_kamera_die_es_nicht_gibt_ist_eine_422_und_wird_nicht_gespeichert(bild):
+    _hub, client, _a = bild
+    antwort = setzen(client, {"m_pult": {"quelle": {"art": "kamera", "id": "camera.nix"}}})
+    assert antwort.status_code == 422 and "Kamera gibt es nicht" in antwort.json()["detail"]
+    assert eintrag(lage(client), "m_pult")["quelle"] == {"art": "auto"}
+    assert setzen(client, {"m_pult": {"quelle": {"art": "kamera", "id": EINGANG}}}).status_code == 200
+
+
+def test_ein_fuehler_den_es_nicht_gibt_ist_eine_422_und_ein_gesehener_geht(bild):
+    _hub, client, _a = bild
+    regel = {"vergleich": "gleich", "wert": "on", "tafel": TAFEL}
+    schlecht = setzen(client, {"m_pult": {"quelle": {"art": "fuehler"}, "regeln": [{**regel, "fuehler": "binary_sensor.nix"}]}})
+    assert schlecht.status_code == 422 and "Fühler gibt es nicht" in schlecht.json()["detail"]
+    gut = setzen(client, {"m_pult": {"quelle": {"art": "fuehler"}, "regeln": [{**regel, "fuehler": KONTAKT_HA}]}})
+    assert gut.status_code == 200
+
+
+@pytest.mark.parametrize("wert", ["nan", "inf", "1e999"])
+def test_ueber_mit_nicht_endlicher_zahl_ist_eine_422_wie_auf_der_seite(bild, wert):
+    _hub, client, _a = bild
+    regel = {"fuehler": KONTAKT_HA, "vergleich": "ueber", "wert": wert, "tafel": TAFEL}
+    antwort = setzen(client, {"m_pult": {"quelle": {"art": "fuehler"}, "regeln": [regel]}})
+    assert antwort.status_code == 422 and "Zahl" in antwort.json()["detail"]
+
+
+def test_ein_einzelnes_surrogat_ist_eine_422_in_deutsch_und_nicht_pythons_meldung(bild):
+    _hub, client, _a = bild
+    roh = json.dumps({"bildschirme": {"m_pult": {"quelle": {"art": "fuehler"}, "regeln": [
+        {"fuehler": KONTAKT_HA, "vergleich": "gleich", "wert": "XX", "tafel": TAFEL}]}}}).replace("XX", "\\ud800")
+    assert "\\ud800" in roh
+    antwort = client.put("/api/haus3d/bildschirme", content=roh.encode(), headers={**auth(), "content-type": "application/json"})
+    assert antwort.status_code == 422
+    assert "codec" not in antwort.json()["detail"] and "ungültiges Zeichen" in antwort.json()["detail"]
+
+
+def test_die_auswahl_kappt_bei_200_und_sagt_wie_viele_fehlen(bild):
+    hub, client, _a = bild
+    vorher = len(lage(client)["auswahl"]["fuehler"])
+    for n in range(210):
+        client.portal.call(
+            hub.registry.add,
+            Entity(id=f"probesensor.masse_{n:03d}", kind=EntityKind.SENSOR, name=f"Fühler {n}", integration="probesensor",
+                   room="Wohnzimmer", state={"state": "20"}, commands=[]),
+        )
+    auswahl = lage(client)["auswahl"]
+    assert len(auswahl["fuehler"]) == 200
+    assert auswahl["ausgelassen"] == {"kameras": 0, "fuehler": vorher + 210 - 200}
+
+
+def test_die_liste_kappt_bei_40_bildschirmen_und_sagt_wie_viele_fehlen(bild):
+    hub, client, _a = bild
+    plan = plan_mit_moebel()
+    plan["floors"][0]["furniture"] += [
+        {"id": f"p{n:02d}", "type": "desk", "x": 1.0, "z": 1.0, "rotation": 0, "w": 1.2, "d": 0.4, "h": 0.8} for n in range(45)
+    ]
+    revision = hub.haus3d.stand_plan()["revision"]
+    antwort = client.post("/api/haus3d/ruf", json={"msg": {"type": "neonplan3d/building/save", "building": plan,
+                                                           "base_revision": revision}}, headers=auth())
+    assert antwort.json()["ok"], antwort.text
+    voll = lage(client)
+    assert len(voll["bildschirme"]) == 40 and voll["ausgelassen"] == 4 + 45 - 40
+    assert lage(client, KIND_ZIMMER)["ausgelassen"] == 0

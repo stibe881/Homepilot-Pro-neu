@@ -69,6 +69,8 @@ def test_die_festen_zahlen_sind_die_zugesagten_und_nicht_nur_dieselben_wie_im_co
         "fruehAbstandMs": 1500, "flaecheB": 320, "spalten": 7, "zeilen": 5, "toleranzM": 0.15,
         "verdecktAnteil": 0.15, "maxText": 24, "maxRegeln": 6,
         "speicherKey": "homepilot.haus3d.bildschirme", "arten": ["tv_wall", "tv_board", "desk"],
+        "alterMaxMs": 30000, "spielraumMs": 250, "maxAuswahl": 200,
+        "symbole": ["ausruf", "haken", "kreuz", "tuer", "tropfen", "person"],
     }
 
 
@@ -319,10 +321,10 @@ def test_der_schluessel_aendert_sich_nur_wenn_neu_gezeichnet_werden_muss():
 @braucht_node
 def test_je_kamera_wird_ein_bild_geholt_auch_wenn_mehrere_bildschirme_sie_zeigen():
     z = szene("inhalt_art_und_ziele")["ziele"]
-    assert z["zweiGleicheKamerasEineHolung"] == [{"id": "camera.a", "breite": 320}]
-    assert z["nurGezeigte"] == [{"id": "camera.b", "breite": 320}]
-    assert z["blattGrosser"] == [{"id": "camera.a", "breite": 640}]
-    assert z["blattAuchUngezeigt"] == [{"id": "camera.a", "breite": 640}]
+    assert z["zweiGleicheKamerasEineHolung"] == [{"id": "camera.a", "breite": 320, "blatt": False}]
+    assert z["nurGezeigte"] == [{"id": "camera.b", "breite": 320, "blatt": False}]
+    assert z["blattGrosser"] == [{"id": "camera.a", "breite": 640, "blatt": True}]
+    assert z["blattAuchUngezeigt"] == [{"id": "camera.a", "breite": 640, "blatt": True}]
 
 
 @braucht_node
@@ -665,3 +667,249 @@ def test_der_hub_kennt_keine_bildablage_fuer_bildschirme_ausser_der_der_kameras(
     """Eine zweite Bildablage gäbe es nicht: Kamera-Standbilder gehen über ``kamerabild``."""
     assert not (PAKET.parent / "core" / "haus3dbildschirmbild.py").exists()
     assert "bildschirm" not in (PAKET.parent / "core" / "haus3dbild.py").read_text(encoding="utf-8").lower()
+
+
+# ── Nachbesserung (Punkt 787) ───────────────────────────────────────────
+
+
+@braucht_node
+def test_die_symbole_der_seite_sind_die_des_hubs_in_derselben_reihenfolge():
+    """Die Seite bietet die Symbole an, der Hub prüft sie: Ein Symbol nur auf einer Seite wäre
+    entweder nicht wählbar oder eine 422 beim Speichern."""
+    from homepilot.core import haus3dbildschirm
+
+    assert szene("konstanten")["symbole"] == list(haus3dbildschirm.SYMBOLE)
+    assert szene("konstanten")["maxAuswahl"] == haus3dbildschirm.MAX_AUSWAHL
+    assert szene("konstanten")["maxBildschirme"] == haus3dbildschirm.MAX_BILDSCHIRME
+
+
+@braucht_node
+def test_ein_kamerabild_gilt_dreissig_sekunden_und_ein_abruf_ist_nach_seinem_abstand_fuellig():
+    r = szene("nachbesserung_rechnungen")
+    assert r["frisch"] == [False, True, False]
+    f = r["faellig"]
+    assert f["nieGeholt"] and not f["normalZuFrueh"] and f["normalGenau"]
+    # Im Blatt-Takt (3 s) ist nur das Bild des Blatts nach drei Sekunden wieder dran.
+    assert not f["andereNachDrei"] and f["blattNachDrei"] and not f["blattZuFrueh"]
+    # Verlangt das Blatt ein grösseres Bild, kommt es sofort.
+    assert f["blattGroesserSofort"]
+
+
+@braucht_node
+def test_eine_strahlenprobe_ohne_ergebnis_gilt_als_verdeckt():
+    assert szene("nachbesserung_rechnungen")["verdecktAus"] == {
+        "keinErgebnis": True, "undefiniert": True, "frei": False, "zuVielVerdeckt": True,
+    }
+
+
+@braucht_node
+def test_die_zielliste_nennt_ob_das_bild_zu_einem_offenen_blatt_gehoert():
+    z = szene("nachbesserung_rechnungen")["ziele"]
+    assert z["blattFlag"] == [
+        {"id": "camera.a", "breite": 640, "blatt": True}, {"id": "camera.b", "breite": 320, "blatt": False},
+    ]
+    assert z["geteilteKameraBlattGewinnt"] == [{"id": "camera.a", "breite": 640, "blatt": True}]
+
+
+@braucht_node
+def test_ein_betrachter_ohne_bild_liest_im_blatt_kein_wort_ueber_die_kamera_die_er_nicht_sieht():
+    """Das Probierkonto sieht die Kamera im Stand, aber kein Bild: Die Ebene zeichnet die Farbfläche
+    «Automatisch», und das Blatt sagt dasselbe - nicht «Quelle: Kamera» (Nachbesserung zu 787)."""
+    r = szene("nachbesserung_rechnungen")
+    assert r["wirksameQuelle"] == {
+        "auto": "auto", "kameraMitBild": "kamera", "kameraOhneBild": "auto", "fuehler": "fuehler", "nichts": "auto",
+    }
+    assert r["quelleText"] == {
+        "kameraMitBild": "Kamera «Flur»", "kameraOhneBild": "Automatisch", "kameraOhneBildUndAuswahl": "Automatisch",
+    }
+    assert "wirksameQuelle(e) !== 'auto'" in BILDSCHIRM, "auch der Satz «Die Quelle richtet ein …» hängt daran"
+
+
+@braucht_node
+def test_wo_der_hub_kappt_sagt_das_blatt_wie_viele_fehlen():
+    s = szene("nachbesserung_rechnungen")["saetze"]
+    assert s["keine"] == ["", "", "", ""] and s["auswahlKeine"] == ""
+    assert s["eins"] == "Es gibt 1 Bildschirm mehr, als die Liste führt (höchstens 40)."
+    assert s["mehrere"] == "Es gibt 9 Bildschirme mehr, als die Liste führt (höchstens 40)."
+    assert s["auswahlFuehler"].startswith("Es gibt 12 Fühler mehr") and "200" in s["auswahlFuehler"]
+    assert s["auswahlKameras"].startswith("Es gibt 3 Kameras mehr")
+
+
+@braucht_node
+def test_die_seite_liest_die_zahl_der_ausgelassenen_und_kappt_selbst_bei_200_und_beim_tafeltext():
+    a = szene("nachbesserung_rechnungen")["auswerten"]
+    assert a["ausgelassen"] == 7 and a["ausgelassenUnsinn"] == [0, 0, 0]
+    assert a["auswahlAusgelassen"] == {"kameras": 2, "fuehler": 40}
+    assert a["auswahlAusgelassenUnsinn"] == {"kameras": 0, "fuehler": 0}
+    assert a["auswahlGekappt"] == 200
+    # Ein Hub, der (aus Versehen) 9999 Zeichen auf eine Tafel schickt: Die Seite zeichnet 24.
+    assert a["tafelTextLaenge"] == 24
+
+
+@braucht_node
+def test_ein_eingefrorenes_kamerabild_verschwindet_nach_dreissig_sekunden_und_ein_neues_gilt_wieder():
+    """Hängt der Controller und antwortet nur noch mit 502, blieb das letzte Bild unbegrenzt stehen
+    und sah auf dem Fernseher aus wie das jetzige."""
+    r = szene("ein_eingefrorenes_kamerabild_wird_nach_dreissig_sekunden_nicht_mehr_gezeigt")
+    assert r["frisch"] == [True]
+    assert r["nachZehn"] == [True], "kurze Aussetzer lassen das letzte Bild stehen"
+    assert r["nachFuenfunddreissig"] == [False]
+    assert r["wieder"] == [True]
+
+
+@braucht_node
+def test_ein_bild_das_beim_malen_zu_alt_ist_wird_nicht_mehr_gemalt_auch_ohne_neuen_abruf():
+    """Zweite Sicherung neben dem Aufräumen im Abruf: Bleibt der Takt aus (Fenster zu, Seite im
+    Hintergrund) und die Bühne zeichnet später neu, darf kein altes Standbild auf dem Fernseher
+    erscheinen."""
+    r = szene("ein_bild_das_beim_malen_zu_alt_ist_wird_nicht_mehr_gemalt_auch_ohne_neuen_abruf")
+    assert r["mitBild"] == [True], "das Bitmap bleibt liegen - nur das Malen entscheidet"
+    assert r["frisch"] >= 1
+    assert r["nachVierzig"] == 0
+
+
+@braucht_node
+def test_auch_eine_zeitueberschreitung_laesst_das_bild_hoechstens_dreissig_sekunden_stehen():
+    r = szene("ein_zeitueberschreitung_beim_bildabruf_laesst_das_bild_hoechstens_dreissig_sekunden_stehen")
+    assert r["mitBild"] == [False] and r["bildFehler"] == 1
+
+
+@braucht_node
+def test_im_blatt_takt_kommt_nur_das_bild_des_blatts_alle_drei_sekunden_die_anderen_alle_fuenf():
+    r = szene("im_blatt_takt_holt_nur_das_bild_des_blatts_so_oft")
+    assert r["gezeigt"] == ["pult", "tv1"]
+    assert r["ohneBlatt"] == ["kamerabild/camera.eingang?breite=320", "kamerabild/camera.garten?breite=320"]
+    # Das Blatt von tv1 (Garten): Das grosse Bild kommt sofort, Eingang gar nicht.
+    assert r["nachOeffnen"] == ["kamerabild/camera.garten?breite=640"]
+    assert r["nachDrei"] == ["kamerabild/camera.garten?breite=640"]
+    assert r["nachFuenf"] == ["kamerabild/camera.eingang?breite=320"]
+
+
+@braucht_node
+def test_ein_ruhendes_geraet_raeumt_nur_einmal_auf_und_der_zaehler_stimmt():
+    r = szene("ein_ruhendes_geraet_raeumt_nur_einmal_auf")
+    assert r["nachEinem"] == 1 and r["nachMehreren"] == 1
+    assert r["schlaeft"] is True and r["ebeneAn"] is False
+
+
+@braucht_node
+def test_die_ruhe_gilt_am_wandgeraet_und_am_geteilten_tablet_und_an_keinem_sonst():
+    """Beide Wege einzeln: Ein geteiltes Tablet ohne Wandgerät-Flag ruht (J13), ein Wandgerät,
+    das nicht geteilt ist, auch; ein gewöhnliches Gerät nie. Die Ebene ist in der Ruhe aus
+    (``ebeneAn`` kennt ``schlaeft``), und eine Berührung weckt sie und fragt neu."""
+    r = szene("die_ruhe_gilt_am_wandgeraet_am_geteilten_tablet_und_sonst_nicht")
+    for wer in ("wandgeraet", "geteiltOhneWandgeraet"):
+        assert r[wer]["gilt"] and r[wer]["schlaeftNachher"] and not r[wer]["schlaeftVorher"], wer
+        assert r[wer]["ebeneAnNachher"] is False and r[wer]["leerlauf"] == 1, wer
+        assert r[wer]["hoerer"] and r[wer]["geweckt"] and r[wer]["ebeneWiederAn"] and r[wer]["neueAnfrageNachBeruehrung"], wer
+    g = r["gewoehnlich"]
+    assert not g["gilt"] and not g["schlaeftNachher"] and g["ebeneAnNachher"] and g["leerlauf"] == 0 and not g["hoerer"]
+
+
+@braucht_node
+def test_die_beruehrungshoerer_haengen_nur_am_wandgeraet_und_am_geteilten_tablet_und_gehen_beim_ruhen():
+    r = szene("beruehrungshoerer_haengen_nur_dort_wo_die_ruhe_gilt")
+    assert r["gewoehnlich"] == {"mit": 0, "nachRuhen": 0}
+    assert r["gewoehnlichMitBlatt"] == {"mit": 0, "nachRuhen": 0}
+    assert r["geteiltOhneWahl"] == {"mit": 0, "nachRuhen": 0}
+    assert r["wandgeraet"]["mit"] == 5 and r["wandgeraet"]["nachRuhen"] == 0
+    assert r["geteiltMitSchalter"]["mit"] == 5 and r["geteiltMitSchalter"]["nachRuhen"] == 0
+
+
+@braucht_node
+def test_der_dock_knopf_ist_ohne_bildschirm_und_ohne_recht_zum_einrichten_verborgen():
+    r = szene("der_knopf_ist_ohne_bildschirm_und_ohne_recht_verborgen")
+    assert r["leerOhneRecht"]["danach"] is True
+    assert r["leerMitRecht"]["danach"] is False and r["mitBildschirmen"]["danach"] is False
+
+
+@braucht_node
+def test_eine_verlorene_blattmeldung_wird_dreimal_versucht_eine_404_und_eine_200_nur_einmal():
+    r = szene("eine_verlorene_blattmeldung_wird_dreimal_versucht_eine_404_gar_nicht_wiederholt")
+    assert r["fehler500"]["blatt"] == 3, "ein Hub, der gerade nicht annimmt: drei Versuche, dann Schluss"
+    assert r["nichtGefunden404"]["blatt"] == 1, "eine 404 heisst: Das Blatt gibt es nicht - kein zweiter Versuch"
+    assert r["ok200"]["blatt"] == 1
+    assert r["mitKamera500"]["kamera"] == 1
+
+
+@braucht_node
+def test_eine_aenderung_am_zustand_holt_die_lage_vorzeitig_aber_hoechstens_alle_anderthalb_sekunden():
+    r = szene("eine_aenderung_am_zustand_holt_die_lage_vorzeitig_aber_nicht_zu_oft")
+    assert r["ohneAenderung"] == 0
+    assert r["nachAenderung"] == 1
+    assert r["zuFrueh"] == 1, "die zweite Änderung nach 0,5 s wartet auf den nächsten Takt"
+
+
+@braucht_node
+def test_jede_anfrage_der_seite_hat_eine_frist_damit_ein_haengender_hub_sie_nicht_festhaelt():
+    assert szene("jede_anfrage_der_seite_hat_eine_frist") == {
+        "bildschirme": 10000, "bildschirmblatt": 5000, "kamerazugriff": 5000, "kamerabild": 8000,
+    }
+
+
+@braucht_node
+def test_die_ebene_zeichnet_nur_auf_der_gewaehlten_etage_mit_der_basis_der_etage_und_in_ruhe():
+    """Die Aufrufstelle in ``flaechenZeichnen``: Etage gewählt UND sichtbar, Basis der Etage des
+    Möbels (nicht der gewählten), «Alle Etagen» zeigt nichts, gleitende Etage keinen Inhalt."""
+    r = szene("die_bildflaeche_folgt_etage_basis_und_ruhe_der_buehne")
+    assert r["normal"]["flaechen"][0]["zeigt"] is True
+    assert r["etageNichtSichtbar"]["flaechen"][0]["grund"] == "etage"
+    # Ein Möbel im Obergeschoss, gewählt ist das Erdgeschoss: nicht zeichnen - und mit der Basis des Obergeschosses gerechnet.
+    anders = r["moebelAufAndererEtage"]
+    assert anders["flaechen"][0]["zeigt"] is False and anders["flaechen"][0]["grund"] == "etage"
+    assert anders["basisAufrufe"] == ["og", "og"] and anders["flaechen"][0]["ecken"][0][1] < 50
+    oben = r["moebelAufGewaehlterEtageOben"]
+    assert oben["flaechen"][0]["zeigt"] is True and oben["flaechen"][0]["ecken"][0][1] < 50
+    assert r["normal"]["flaechen"][0]["ecken"][0][1] > 400
+    assert r["alleEtagen"]["flaechen"] == [] and r["alleEtagen"]["basisAufrufe"] == []
+    assert r["etageGleitet"]["flaechen"][0]["zeigt"] is False and r["etageGleitet"]["flaechen"][0]["grund"] == "bewegung"
+
+
+@braucht_node
+def test_eine_strahlenprobe_die_nicht_geht_heisst_kein_bild_und_nicht_ein_bild_auf_dem_schrank():
+    """Wirft ``rayAt`` oder fehlt es (eine aufgefrischte NeonPlan-Fassung), gibt es kein Bild."""
+    r = szene("eine_strahlenprobe_die_nicht_geht_heisst_kein_bild")
+    assert r["frei"]["zeigt"] is True and r["etwasDahinter"]["zeigt"] is True
+    for fall in ("werfendesRayAt", "ohneRayAt", "etwasDavor"):
+        assert r[fall]["zeigt"] is False and r[fall]["grund"] == "verdeckt" and r[fall]["verdeckt"] == [True], fall
+    assert r["werfendesRayAt"]["probenFehler"] == 1
+
+
+def test_die_doku_hat_ihre_abschnitte_noch_und_nennt_das_bildschirmbild_in_der_dateitabelle():
+    """Ein Doku-Commit hatte beim Einfügen des Abschnitts «Bildschirmbild» gut hundert Zeilen
+    Fremdes mitgenommen: «Wo es liegt», «Kennungen», die Übersetzung der Geräte und die Hinweise
+    für die Arbeit an der Brücke. Fehlen sie, steht die Dateitabelle nicht mehr da, in der jede
+    Stufe ihre Stellen nennt."""
+    doku = (DOKU / "haus3d.md").read_text(encoding="utf-8")
+    for ueberschrift in (
+        "## Wo es liegt", "### Kennungen", "### Wie der Hub Geräte übersetzt - und wo er abweicht",
+        "### Wer an der Brücke oder an NeonPlan arbeitet", "## Die gemeinsame Grundlage der eigenen Erweiterungen",
+        "## Wetterlage im 3D-Haus", "## Kamerablick im 3D-Haus", "## Bildschirmbild im 3D-Haus",
+    ):
+        assert f"\n{ueberschrift}\n" in doku, ueberschrift
+    tabelle = doku.split("## Wo es liegt", 1)[1].split("\n## ", 1)[0]
+    zeile = next(z for z in tabelle.splitlines() if z.startswith("| Bildschirmbild (Punkt 787)"))
+    for stelle in (
+        "core/haus3dbildschirm.py", "haus3d/bildschirm.js", "test_haus3dbildschirm.py",
+        "test_haus3d_bildschirmrouten.py", "test_haus3d_bildschirm.py", "tests/js/bildschirm_harness.mjs",
+    ):
+        assert stelle in zeile, stelle
+    # Und die Stellen gibt es.
+    hub = PAKET.parent.parent
+    for datei in (
+        "homepilot/core/haus3dbildschirm.py", "homepilot/haus3d/bildschirm.js", "tests/test_haus3dbildschirm.py",
+        "tests/test_haus3d_bildschirmrouten.py", "tests/test_haus3d_bildschirm.py", "tests/js/bildschirm_harness.mjs",
+    ):
+        assert (hub / datei).exists(), datei
+
+
+@braucht_node
+def test_das_fenster_nennt_die_zahl_der_ausgelassenen_und_schweigt_ueber_eine_quelle_die_der_betrachter_nicht_sieht():
+    r = szene("das_fenster_sagt_was_gekappt_ist_und_nichts_ueber_eine_quelle_die_der_betrachter_nicht_sieht")
+    assert "Es gibt 3 Bildschirme mehr, als die Liste führt (höchstens 40)." in r["listeMitAusgelassenen"]
+    assert not [t for t in r["listeOhne"] if "mehr, als die Liste" in t]
+    assert "Es gibt 40 Fühler mehr, als die Liste zeigt (die ersten 200, nach Kennung geordnet)." in r["blattFuehler"]
+    # Das Probierkonto: «Automatisch» und der Satz eines Blatts, das nur anzeigt - nichts von einer Kamera.
+    assert "Quelle: Automatisch" in r["probeBlatt"]
+    assert "Das Blatt zeigt nur an - geschaltet wird an der Kachel im Raum." in r["probeBlatt"]
+    assert not [t for t in r["probeBlatt"] if "Kamera" in t or "richtet ein" in t]

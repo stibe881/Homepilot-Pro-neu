@@ -10557,6 +10557,26 @@ im Dock der Knopf «Bildschirmbild» in der Gruppe «HomePilot», im Fenster
   teilt sich so die Stufe mit der Kamerawand). Ein gebundenes Gerät, das nicht
   sichtbar ist, lässt den ganzen Eintrag weg. Wer einrichtet und einen Fühler
   nicht sehen darf, verliert diese Regel beim Speichern.
+- **Nachbesserung** (nach der Gegenlesung, vierzehn Befunde): Ein Kamera-Standbild
+  gilt höchstens 30 Sekunden (`bildFrisch`, beim Abruf **und** beim Malen - hängt der
+  Controller oder bleibt der Takt aus, steht kein eingefrorenes Bild auf dem
+  Fernseher); im Blatt-Takt (3 s) holt nur die Kamera des offenen Blatts, alle
+  anderen bleiben bei 5 s (`bildFaellig`); die Ruhe räumt einmal auf, nicht bei jedem
+  Takt; die Probe-Entscheidung «Probe geht nicht heisst kein Bild» (`verdecktAus`) und
+  die Quelle ohne Bildrecht (`wirksameQuelle`: «Automatisch», kein Satz über eine
+  Kamera, die der Betrachter nicht sieht) sind reine Funktionen mit Test. Der Hub
+  lehnt beim Speichern eine Kamera oder einen Fühler ab, die der Einrichtende nicht
+  sieht (422), dazu Surrogate und nicht endliche Zahlen mit deutschem Satz; die
+  Listen sind gekappt (40 Bildschirme, 200 Kameras/Fühler) und sagen im Blatt, wie
+  viele fehlen (`ausgelassen`). Der Doku-Commit hatte rund 110 fremde Zeilen von
+  `docs/haus3d.md` gelöscht - zurückgeholt, ein Test hält die Abschnitte fest.
+  Neue Tests: Zwilling im Zimmer, das das Konto nicht sieht (Route), Körpergrenzen,
+  Blatt-Pause je Konto, Sperre bei zwei gleichzeitigen Einstellungen, 14 Szenen im
+  Harness (Etage, Basis, Ruhe, Hörer, Knopf, Wiederholung des Blatt-Logs, Fristen,
+  Alter beim Malen). Mutationen: 48 Änderungen an einer Kopie, 46 sofort rot; die
+  grüne «Alter beim Malen» bekam einen eigenen Test und ist nun rot, die andere
+  (`bilder_ok` in der Kamerafrage des Speicherns) ist gleichwertig, weil ein
+  Probierkonto vorher an `darf_zeichnen` scheitert - als zweiter Riegel gelassen.
 - **Offen** (siehe `docs/haus3d.md`, «Grenzen» und «Am Gerät zu prüfen»): die
   Pixelprobe bei jeder Auffrischung von NeonPlan, Safari/WebKit, echte Geräte.
 

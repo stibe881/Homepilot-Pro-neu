@@ -602,6 +602,117 @@ Verlauf, Sitzungen, Nutzungsstatistik).
   ist seit Punkt 785 als **eigene Wetterlage** da, nicht als NeonPlans
   gesperrtes Wetter (siehe «Wetterlage»).
 
+## Wo es liegt
+
+| Was | Wo |
+| --- | --- |
+| Übersetzung Hub ↔ Home-Assistant-Form (rein) | `hub/homepilot/core/haus3d.py` |
+| Plan: Prüfung, Grenzen, feste Antworten (rein) | `hub/homepilot/core/haus3dplan.py` |
+| Dateien neben der Datendatei | `hub/homepilot/core/haus3dablage.py` |
+| Dienst (`hub.haus3d`) | `hub/homepilot/core/haus3ddienst.py` |
+| Routen und WebSocket | `hub/homepilot/api/routes/haus3d.py` |
+| Seite und Brücke (von uns) | `hub/homepilot/haus3d/seite.html`, `bruecke.js`, `bruecke.css` |
+| Gemeinsame Grundlage der eigenen Erweiterungen (Punkt 784) | `hub/homepilot/haus3d/buehne.js` (und was später neben ihr dazukommt), Liste `ERWEITERUNGEN` in `bruecke.js`, `EIGENE_SKRIPTE` in `api/routes/haus3d.py`; Tests `hub/tests/test_haus3d_buehne.py` (mit `tests/js/buehne_harness.mjs`), `test_haus3d_erweiterungen.py`, `test_haus3d_waechter.py` |
+| Wetterlage (Punkt 785) | Hub: `hub/homepilot/core/haus3dwetter.py` (rein), `integrations/weather.py` (die Quelle), Route `GET /api/haus3d/wetter` in `api/routes/haus3d.py`; Seite: `hub/homepilot/haus3d/wetter.js`; Tests `hub/tests/test_haus3dwetter.py`, `hub/tests/test_haus3d_wetter.py` (mit `tests/js/wetter_harness.mjs`) |
+| Kamerablick (Punkt 786) | Hub: `hub/homepilot/core/haus3dkamera.py` (rein: Ansicht, Spur, Fächer, Rechte), `core/haus3dbild.py` (Bildablage), Routen `GET /api/haus3d/kameras`, `GET /api/haus3d/kamerabild/{kennung}`, `POST /api/haus3d/kamerazugriff` und `sichtbar()` in `api/routes/haus3d.py`, `plan_lesen` in `core/haus3ddienst.py`; Seite: `hub/homepilot/haus3d/kamera.js`, der Haken `WERKZEUG.beiMehrInfo` in `bruecke.js`; Tests `hub/tests/test_haus3dkamera.py`, `test_haus3d_kamerarouten.py`, `test_haus3d_kamera.py` (mit `tests/js/kamera_harness.mjs`) |
+| Bildschirmbild (Punkt 787) | Hub: `hub/homepilot/core/haus3dbildschirm.py` (rein: Inhalt je Bildschirm, Fühler-Regeln, Prüfung der Einstellung), Ablage `bildschirme.json` in `core/haus3dablage.py`, Dienst `bildschirme_lesen`/`bildschirme_setzen` in `core/haus3ddienst.py`, Routen `GET`/`PUT`/`POST /api/haus3d/bildschirme` und `POST /api/haus3d/bildschirmblatt` in `api/routes/haus3d.py`; Seite: `hub/homepilot/haus3d/bildschirm.js`; Tests `hub/tests/test_haus3dbildschirm.py`, `test_haus3d_bildschirmrouten.py`, `test_haus3d_bildschirm.py` (mit `tests/js/bildschirm_harness.mjs`) |
+| NeonPlan 3D (fremd, unverändert) | `hub/homepilot/haus3d/neonplan/` - Herkunft und Auffrischen in `HERKUNFT.md` daneben |
+| App | `app/src/screens/Haus3dScreen.tsx` / `.web.tsx`, `app/src/screens/dashboard/Haus3dBleibt.tsx` (der Rahmen, der nach dem ersten Besuch bleibt), `app/src/lib/haus3d.ts`, `app/src/lib/reiterordnung.ts` |
+
+Die Daten liegen im Ordner `haus3d` neben der Datendatei des Hubs:
+`plan-main.json`, `verlauf/` (höchstens 20 Wiederherstellungspunkte),
+`bilder/` und `kennungen.json`. Der Ordner reist in der Sicherung des
+Hubs mit. Grenzen: ein Bild höchstens 8 MiB, 200 Bilder, zusammen 64 MiB.
+
+Zwei Regeln schützen den Plan vor sich selbst:
+
+- **Lesefehler sind nicht «leer».** Eine Plandatei, die da ist und sich
+  nicht lesen lässt (Rechte, Platte), gilt nicht als «kein Plan»: Der
+  Dienst meldet «nicht geladen», und das Haus wird nicht überschrieben.
+  Früher hätte die nächste Speicherung den Plan ersetzt. Ist der *Inhalt*
+  kaputt (er besteht die Prüfung nicht), führt der Hub das Haus leer, die
+  Datei bleibt liegen (`plan_unlesbar` im Log), und erst ein neuer Plan
+  legt die alte beiseite: `plan-main.unlesbar.json`. Solange diese
+  Beiseite-Datei kein gültiges JSON ist, räumt der Hub keine Bilder weg
+  und schreibt bei jedem Start `beiseite_kein_json` - ansehen, richten
+  oder entfernen.
+- **Revisionen laufen nie zurück.** Neben dem Plan liegt eine leere Datei
+  `hoechststand-<n>` mit der höchsten Nummer, die je vergeben wurde. Wer
+  eine ältere Sicherung zurückspielt, bekommt trotzdem eine Nummer, die
+  jedes offene Tablet als neuer erkennt (`revision_nach_hoechststand`).
+  Der Plan selbst ist danach der zurückgespielte.
+
+### Kennungen
+
+NeonPlan erwartet Kennungen in der Form von Home Assistant
+(`light.wohnzimmer`). Der Hub rechnet sie aus seiner eigenen Kennung und
+der Art des Geräts: `<art>.<integration>_<name>`. Wer einem Gerät unter
+«Was ist das?» eine andere Art gibt, ändert damit den Teil vor dem
+Punkt - der Dienst merkt das und zieht den Plan und seine
+Wiederherstellungspunkte nach. Ein umbenanntes Zimmer zieht beim nächsten
+Start des Hubs mit.
+
+### Wie der Hub Geräte übersetzt - und wo er abweicht
+
+Die Übersetzung (`core/haus3d.py`) ist an den Befehlen der Integrationen
+ausgerichtet. Einige Eigenheiten, die sonst überraschen:
+
+- **Storen von Overkiz** bleiben fahrbar, auch wenn das Gateway sie als
+  abwesend meldet; Stellung und Zustand kommen aus `_store`.
+- **Der Weisston reist mit dem Einschalten**: «Ein» mit Farbtemperatur geht
+  als ein Befehl (`turn_on` mit `color_temp`). Helligkeit und Weisston in
+  einem Aufruf an eine ausgeschaltete Hue-Lampe gehen weiterhin als zwei
+  Befehle.
+- **Personen** (Klasse `presence`) stehen auf «an», wenn sie «home» sind.
+- **Szenen:** Tragen zwei Szenen dieselbe Kennung, zählt die erste. Eine
+  Szene mit einem Schloss darin steht nicht zur Wahl.
+- **Hängt ein Gerät,** halten die übrigen nicht an: Auf ein schweigendes
+  Gerät warten die anderen im selben Aufruf nur zwei Sekunden, der ganze
+  Aufruf endet nach zwanzig. Die Antwort lautet «Antwortet noch nicht -
+  der Hub versucht es weiter.»; der Befehl bleibt unterwegs. Die Zahl der
+  Ziele je Aufruf ist begrenzt.
+
+### Wer an der Brücke oder an NeonPlan arbeitet
+
+- **Anfragen der Brücke an den Hub** laufen über `anfrage()`: Die Frist gilt
+  bis zum letzten Byte des Körpers. Nie `fetch()` auf eigene Faust - eine
+  stockende Antwort hinge sonst ewig.
+- **Ein zweiter Link mit `#zugang=`** in einem schon offenen Reiter wird wie
+  beim Start behandelt: Fragment sofort tilgen, den Code einlösen, das
+  Token nur im Reiter merken, Seite neu laden (`fragmentNehmen`,
+  `nachHashwechsel`). Ein Fragment mit einem Token gilt nicht mehr als
+  Zugang, wird aber weiter getilgt. Zwei Einlösungen zugleich teilen sich
+  einen Anruf, damit die ältere nicht das Token der jüngeren verwirft. Ein
+  kaputter Link ändert nichts; im Rahmen der App gilt nie ein Link.
+- **`/api/haus3d/einloesen` ist ein offener Pfad** (ohne Anmeldung am
+  Hub) und gehört trotzdem **nicht ins Internet**: Nach draussen gehört
+  nur das Push-Bild (`docs/oeffentliche-adresse.md`, dort lässt der
+  nginx-Block `/api/haus3d/` zu 404 werden). Körper höchstens 1 KiB,
+  gedrosselt, jeder Code, der nicht gilt, bekommt dieselbe Absage.
+- **Das Speichern beim Schliessen** hängt an `beimVerlassen`
+  (`pagehide`, nicht bei `persisted`) und an `passtZumUeberleben`.
+  NeonPlan hört auf `pagehide` nur mit seiner Diagnose, die der Hub
+  abstellt; ein Test hält fest, dass es dabei bleibt - kommt ein zweiter
+  Hörer dazu, sichert NeonPlan selbst, und die Brücke sendete dasselbe
+  doppelt.
+- **In der Meldezeile** steht vor dem Satz des Hubs nur der Name eines
+  Geräts, das die Brücke kennt, und nur wenn der Satz ihn nicht schon als
+  ganzes Wort nennt (`nenntName`): nie die Kennung - der Hub lässt sie bei
+  einem Gerät, das ein Kind nicht sehen darf, bewusst aus dem Satz.
+- **Beim Speichern** entfernt die Brücke den Schlusspunkt des Fehlersatzes,
+  weil die Oberfläche ihn in ihren eigenen Satz setzt («Speichern
+  fehlgeschlagen: … Deine Änderungen …»). In der Brücke stehen keine
+  regulären Ausdrücke mit Rückschau - ältere Safari-Fassungen verwerfen
+  sonst die ganze Datei; ein Test hält das fest.
+- **Im Paket steht kein Verweis (Symlink):** `setuptools` folgt ihm beim
+  Packen, der Prüfsummen-Test nicht (`test_im_paket_steht_kein_verweis`).
+- **Neue Ortungsbefehle** in einer aufgefrischten NeonPlan-Fassung macht ein
+  Test sofort rot: Er liest die mitgelieferte Oberfläche und verlangt für
+  jeden gerufenen `neonplan3d/locate/…` eine feste Antwort oder Absage.
+- **Der Hinweis unter dem leeren Haus** nennt die Stelle im Editor so,
+  wie sie heisst («Vorlage (Grundriss-Bild)» im Fenster einer Etage, die
+  man vorher anlegt); ein Test hält die Beschriftung gegen das Bündel.
+
 ## Die gemeinsame Grundlage der eigenen Erweiterungen
 
 Punkt 784. NeonPlan 3D verkauft Erweiterungen, und HomePilot schaltet keine
@@ -1352,7 +1463,13 @@ stehen nirgends als Aufschrift (ein Test hält es fest).
     Sekunden (640). Es kommt über die **vorhandene Bildablage** und die Route
     `kamerabild` des Kamerablicks - dieselben Rechte, **keine zweite Ablage, keine
     neue Bildroute**. Zeigen mehrere Bildschirme dieselbe Kamera, holt der Takt
-    **ein** Bild.
+    **ein** Bild. Im Blatt-Takt (3 s) kommt nur das Bild **des Blatts** so oft; die
+    übrigen Kameras bleiben bei ihren 5 Sekunden, und das grosse Bild beim Öffnen
+    kommt sofort. **Ein Bild, das älter als 30 Sekunden ist, wird nicht mehr
+    gezeigt** (die ruhige Fläche steht dann an seiner Stelle): Hängt der Controller
+    und antwortet nur noch mit Fehlern, bliebe sonst das letzte Bild unbegrenzt
+    stehen und sähe auf dem Fernseher aus wie das jetzige. Kürzere Aussetzer
+    lassen das letzte Bild stehen.
   - *Fühler-Regeln*: bis zu 6 Regeln je Bildschirm («Fühler ist / über / unter
     Wert → Tafel»), die **erste zutreffende** gilt. Die Tafel ist **gezeichnet**:
     Farbe aus einer festen Palette, Symbol aus sechs (Ausrufezeichen, Haken,
@@ -1366,7 +1483,9 @@ stehen nirgends als Aufschrift (ein Test hält es fest).
   Geräte sie beansprucht - der Kamerablick Kameras, das Bildschirmbild
   Bildschirme, Lautsprecher können später folgen). Das Blatt zeigt eine grössere
   Vorschau, was läuft, den Zustand und - für Berechtigte - den Abschnitt
-  «Quelle». **Das Blatt schaltet nichts.** Ein Bildschirm, an den im Plan kein
+  «Quelle». Wer das Bild einer gewählten Kamera nicht bekommt (das Probierkonto),
+  liest dort «Quelle: Automatisch» und nicht «Kamera» - die Ebene zeichnet für ihn die
+  Farbfläche, und das Blatt sagt dasselbe (`wirksameQuelle`). **Das Blatt schaltet nichts.** Ein Bildschirm, an den im Plan kein
   Gerät gebunden ist, erreicht das Blatt nur über die Liste im Fenster; ein Tipp
   auf einen **nicht verknüpften** Fernseher geht an NeonPlans eigenes Gerät dort
   (bestehendes Verhalten, nicht geändert).
@@ -1396,15 +1515,27 @@ stehen nirgends als Aufschrift (ein Test hält es fest).
   `app`, `farbe`, `schrift`, `titel`, `zeichen`, `quelle`, `bild` (soll die Seite
   ein Kamerabild holen?), die geltende `tafel` und `beobachten` (welche Geräte die
   Seite im Auge behalten soll, damit sie bei einer Änderung vorzeitig fragt). Dazu
-  `geteilt`, `darf_einrichten`, `bilder`. **Ein Gerät, das das Konto nicht sieht,
+  `geteilt`, `darf_einrichten`, `bilder` und `ausgelassen` (wie viele Bildschirme
+  über den 40 der Liste hinaus fehlen; das Blatt nennt die Zahl). **Ein Gerät, das das Konto nicht sieht,
   kommt nicht vor** - kein leerer Eintrag. `regeln` und `auswahl` (Kameras,
   Fühler, Palette, Symbole) nur für den, der einrichten darf, und auch dort ohne
-  Kameras und Fühler, die er nicht sieht.
+  Kameras und Fühler, die er nicht sieht; die Auswahl führt höchstens **200**
+  Kameras und **200** Fühler (nach Kennung geordnet) und nennt in `auswahl.ausgelassen`,
+  wie viele darüber hinaus fehlen - das Blatt sagt es in einem Satz, statt dass die
+  Seite still kappt.
 - `PUT` (und `POST`, weil die Brücke nur GET und POST kennt)
   `/api/haus3d/bildschirme`: setzt die Einstellung, höchstens 16 KB, **nur wer den
   Plan ändern darf** (`darf_zeichnen`: wer Geräte einrichten darf - Besitzer und Bewohner -
   und kein Probierkonto; kein Kind, kein Gast). Genannte Bildschirme ersetzen ihre
-  Einstellung, `null` setzt zurück, die übrigen bleiben. Ein Körper, der nicht
+  Einstellung, `null` setzt zurück, die übrigen bleiben. Was **neu** gesetzt wird,
+  prüft der Hub gegen das, was der Einrichtende selbst sieht: Eine Kamera oder ein
+  Fühler, den es für ihn nicht gibt, ist eine 422 («diese Kamera gibt es nicht»,
+  «diesen Fühler gibt es nicht»; beides klingt gleich - dasselbe Verschweigen wie
+  beim Lesen) und keine Einstellung, die später still auf «Automatisch» zurückfällt;
+  die bisherige Einstellung wird nicht noch einmal befragt (eine Kamera kann kurz
+  fehlen). «Über» und «unter» nehmen nur endliche Zahlen wie die Seite («nan»,
+  «inf», «1e999», «1_000» nicht); ein einzelnes Surrogat im Text ist ein deutscher
+  Satz und nicht Pythons UTF-8-Meldung. Ein Körper, der nicht
   passt, ist 422 mit einem Satz; ein Fehler beim Schreiben 503; **die einzige 403
   ist die fehlende Berechtigung**.
 - `POST /api/haus3d/bildschirmblatt`: schreibt **einmal je geöffnetem Blatt** eine
@@ -1460,6 +1591,13 @@ Inhalt je Bildschirm (Quelle, Regeln) liegt beim Hub, nicht im Gerät.
   steht, sind Farbe, Name und Anfangsbuchstabe.
 - **Ein Bild Rückstand beim Ziehen.** Die Ebene folgt im Takt der Bühne; beim
   schnellen Ziehen springt sie und wird ausgeblendet.
+- **Listen sind gekappt.** Mehr als 40 Bildschirme führt die Liste nicht, mehr als
+  200 Kameras oder Fühler die Auswahl im Blatt (Hub und Seite meinen dieselben
+  Zahlen, ein Test hält es fest); was darüber liegt, ist im Blatt nicht wählbar, und
+  das Blatt sagt, wie viele es sind. Die Auswahl ist nach Kennung geordnet, nicht
+  nach Raum.
+- **Ein Bild ist höchstens 30 Sekunden alt.** Danach zeigt die Ebene wieder die
+  ruhige Fläche; eine Altersangabe gibt es nicht (der Kamerablick zeigt sie).
 - **Bis zu 5 Sekunden Verzug im Zustand.** Die Lage kommt alle 5 Sekunden, eine
   Änderung eines verknüpften Geräts holt sie vorzeitig (frühestens alle 1,5 s).
 - **Nicht verknüpfte Bildschirme** erreichen das Blatt nur über die Liste im
