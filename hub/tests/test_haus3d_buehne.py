@@ -468,7 +468,8 @@ def test_ungueltige_namen_und_ebenen_werden_abgelehnt():
 @braucht_node
 def test_der_browser_speicher_steht_nur_fuer_schluessel_aus_der_festen_liste_offen():
     r = szene("der_speicher_kennt_nur_schluessel_aus_der_festen_liste")
-    assert r["liste"] == []
+    # Zurzeit gibt es genau einen Schlüssel: Stufe und Blitze der Wetterlage (Punkt 785).
+    assert r["liste"] == ["homepilot.haus3d.wetter"]
     assert "SPEICHER_SCHLUESSEL" in r["lesen"] and "SPEICHER_SCHLUESSEL" in r["speichern"]
 
 
@@ -661,13 +662,13 @@ def test_die_absage_auf_eine_anfrage_einer_erweiterung_wirkt_wie_im_ganzen_haus(
     assert r["429"]["rufe"] == [["ruhen", "bremse"]]
 
 
-def test_das_werkzeug_der_erweiterungen_gibt_nur_diese_drei_dinge_her():
-    """Anfrage, Meldezeile, Panel - nicht den Zugang, nicht ``anfrage`` der Brücke
-    mit freier Adresse, nicht das Dokument."""
+def test_das_werkzeug_der_erweiterungen_gibt_nur_diese_vier_dinge_her():
+    """Anfrage, Meldezeile, Panel und die Auskunft «Wandgerät: ja oder nein» (Punkt 785) -
+    nicht den Zugang, nicht ``anfrage`` der Brücke mit freier Adresse, nicht das Dokument."""
     treffer = re.search(r"const WERKZEUG = Object\.freeze\(\{(.*?)\}\);", BRUECKE, re.S)
     assert treffer
     schluessel = re.findall(r"^\s*(\w+)\s*[:,]", treffer.group(1), re.M)
-    assert schluessel == ["anfrage", "melden", "panel"]
+    assert schluessel == ["anfrage", "melden", "wandgeraet", "panel"]
     assert "anfrage: erweiterungAnfragen" in treffer.group(1)
     assert "zugang" not in treffer.group(1).lower()
 

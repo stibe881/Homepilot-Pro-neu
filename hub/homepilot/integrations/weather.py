@@ -20,6 +20,7 @@ Minuten es anfängt (core/regen.py). «60 % heute» beantwortet die Frage
 from __future__ import annotations
 
 import asyncio
+import math
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -30,6 +31,17 @@ from ..core.entity import EntityKind
 from ..core.integration import Integration
 
 API = "https://api.open-meteo.com/v1/forecast"
+
+#: Was bei Open-Meteo unter «current» angefragt wird. Der Grundstock trägt
+#: seit je die Wetterkarte, die Vorwarnung, die Giess-Erinnerung und die
+#: Winterlage - er darf nie an etwas Neuem hängen.
+CURRENT_GRUNDSTOCK = "temperature_2m,weather_code"
+#: Dazu das, was das 3D-Haus für sein Wetterbild braucht (Punkt 785): Wolken
+#: und Wind. Die Namen stammen aus dem Wissen über Open-Meteo, nicht aus
+#: einem Abruf - ob sie stimmen, zeigt erst der erste Lauf im Haus (im Log:
+#: «Open-Meteo lehnt …»). Siehe ``_refresh``: Lehnt der Dienst sie mit 400 ab,
+#: fragt der Hub mit dem Grundstock allein nach, und alles Übrige läuft weiter.
+CURRENT_ERWEITERT = CURRENT_GRUNDSTOCK + ",cloud_cover,wind_speed_10m,wind_gusts_10m,wind_direction_10m"
 
 # WMO-Wettercodes → (Kurztext, Ionicons-Symbol). Bewusst zusammengefasst:
 # die App braucht ein erkennbares Bild, keine 28 Feinabstufungen.
@@ -155,6 +167,34 @@ def stunden_heute(hourly: Any, jetzt: datetime) -> list[dict[str, Any]]:
     return zeilen
 
 
+def jetzt_block(current: Any) -> dict[str, Any]:
+    """Der Block ``now`` der Entität: was das 3D-Haus draussen zeichnet (rein, testbar).
+
+    ``code`` (WMO), ``cloud`` (Prozent), ``wind_kmh``, ``gust_kmh``,
+    ``wind_dir`` (Grad, woher der Wind kommt). Was die Antwort nicht
+    liefert, **fehlt im Block** - erfunden wird nichts, und das Bild
+    zeichnet nur, was da ist. Das ist auch der Fall, wenn Open-Meteo einen
+    der neuen Namen nicht kennt (dann gilt die Rückfallanfrage, siehe
+    ``WeatherIntegration._refresh``): Der Code allein trägt Regen, Schnee,
+    Nebel und Gewitter.
+    """
+    if not isinstance(current, dict):
+        return {}
+    block: dict[str, Any] = {}
+    for ziel, quelle in (
+        ("code", "weather_code"),
+        ("cloud", "cloud_cover"),
+        ("wind_kmh", "wind_speed_10m"),
+        ("gust_kmh", "wind_gusts_10m"),
+        ("wind_dir", "wind_direction_10m"),
+    ):
+        wert = current.get(quelle)
+        # ``bool`` ist in Python ein ``int``: ein ``True`` ist keine Windstärke.
+        if isinstance(wert, (int, float)) and not isinstance(wert, bool) and math.isfinite(wert):
+            block[ziel] = round(wert)
+    return block
+
+
 def parse_forecast(
     payload: dict[str, Any], jetzt: datetime | None = None
 ) -> dict[str, Any]:
@@ -204,6 +244,10 @@ def parse_forecast(
         "state": text,
         "icon": icon,
         "temperature": _round(current.get("temperature_2m")),
+        # Wolken, Wind und der rohe Code für das 3D-Haus (Punkt 785,
+        # core/haus3dwetter.py). Ein eigener Block: Die Schlüssel darüber
+        # und darunter bleiben, wie sie die App und die Wächter lesen.
+        "now": jetzt_block(current),
         "days": days_out,
         # Der heutige Tag Stunde für Stunde - die Antwort auf den Tipp
         # auf die Wetterkarte. Nur die restlichen Stunden: Was vorbei
@@ -277,6 +321,8 @@ class WeatherIntegration(Integration):
         self._lon = float(self.config.get("longitude", 7.92059))
         self._interval = self.scan_interval()
         self._session = self.http_session(timeout=aiohttp.ClientTimeout(total=30))
+        # Mit den Wolken- und Windfeldern fragen, bis Open-Meteo sie ablehnt.
+        self._erweitert = True
 
         await self.add_entity(
             "forecast",
@@ -298,7 +344,7 @@ class WeatherIntegration(Integration):
         params: dict[str, str | int | float] = {
             "latitude": self._lat,
             "longitude": self._lon,
-            "current": "temperature_2m,weather_code",
+            "current": CURRENT_ERWEITERT if self._erweitert else CURRENT_GRUNDSTOCK,
             # Viertelstundenwerte für die Vorwarnung; feiner gibt es
             # bei Open-Meteo nicht, und feiner tun als die Quelle wäre
             # eine erfundene Zahl (core/regen.py).
@@ -327,16 +373,49 @@ class WeatherIntegration(Integration):
             "forecast_days": "7",
         }
         try:
-            async with self._session.get(API, params=params) as response:
-                response.raise_for_status()
-                payload = await response.json()
+            payload = await self._abrufen(params)
+        except aiohttp.ClientResponseError as err:
+            # Die neuen Felder (Wolken, Wind) sind aus dem Wissen über
+            # Open-Meteo geschrieben, nicht aus einem Abruf. Hiesse eines
+            # anders, wäre das ein 400 - und mit ihm fielen die Wetterkarte,
+            # die Regenvorwarnung, das Giessen, die Winterlage und der
+            # Schulweg aus, nur weil das 3D-Haus Wind zeichnen möchte. Darum
+            # eine zweite Anfrage mit dem Grundstock allein: Gelingt sie,
+            # lag es an den neuen Feldern (sie bleiben bis zum nächsten Start
+            # draussen, das Haus zeichnet dann ohne Wind), und alles andere
+            # läuft, als wäre nichts gewesen.
+            if err.status != 400 or not self._erweitert:
+                await self._nicht_erreichbar(entity_id, err)
+                return
+            params["current"] = CURRENT_GRUNDSTOCK
+            try:
+                payload = await self._abrufen(params)
+            except Exception as zweiter:
+                await self._nicht_erreichbar(entity_id, zweiter)
+                return
+            self._erweitert = False
+            self.log.warning(
+                "Open-Meteo lehnt die Felder %s ab (%s) - ohne sie geht es weiter, "
+                "das 3D-Haus zeichnet ohne Wolken- und Windwerte",
+                CURRENT_ERWEITERT.removeprefix(CURRENT_GRUNDSTOCK + ","),
+                err.message,
+            )
         except Exception as err:
-            self.log.warning("Open-Meteo nicht erreichbar: %s", err)
-            await self.hub.registry.update_state(entity_id, {}, available=False)
+            await self._nicht_erreichbar(entity_id, err)
             return
         await self.hub.registry.update_state(
             entity_id, parse_forecast(payload), available=True
         )
+
+    async def _abrufen(self, params: dict[str, str | int | float]) -> dict[str, Any]:
+        async with self._session.get(API, params=params) as response:
+            response.raise_for_status()
+            payload: dict[str, Any] = await response.json()
+            return payload
+
+    async def _nicht_erreichbar(self, entity_id: str, err: Exception) -> None:
+        self.log.warning("Open-Meteo nicht erreichbar: %s", err)
+        await self.hub.registry.update_state(entity_id, {}, available=False)
 
 
 INTEGRATION = WeatherIntegration

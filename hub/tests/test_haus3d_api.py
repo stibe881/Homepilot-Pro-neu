@@ -2374,7 +2374,7 @@ def test_ohne_anmeldung_stehen_nur_die_seite_und_das_einloesen_offen():
     }
     gefunden = set(re.findall(r"async def (haus3d_\w+)\(", quelle))
     angemeldet = gefunden - ohne_anmeldung
-    assert angemeldet == {"haus3d_stand", "haus3d_ruf", "haus3d_dienst", "haus3d_uebergabe"}
+    assert angemeldet == {"haus3d_stand", "haus3d_ruf", "haus3d_dienst", "haus3d_uebergabe", "haus3d_wetter"}
     for name in angemeldet:
         kopf, _, rumpf = quelle.partition(f"async def {name}(")
         rumpf = rumpf.split("    @app.", 1)[0]

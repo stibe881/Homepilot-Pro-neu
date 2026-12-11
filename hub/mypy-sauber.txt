@@ -89,6 +89,7 @@ homepilot/core/haus3d.py
 homepilot/core/haus3dablage.py
 homepilot/core/haus3ddienst.py
 homepilot/core/haus3dplan.py
+homepilot/core/haus3dwetter.py
 homepilot/core/hausblatt.py
 homepilot/core/heimgruss.py
 homepilot/core/hub.py

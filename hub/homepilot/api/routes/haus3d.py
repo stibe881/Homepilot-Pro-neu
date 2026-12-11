@@ -9,6 +9,7 @@ spricht daneben ihre Sprache. Hier steht nur, was an der Tür geschieht:
                          Namen aus ``EIGENE_SKRIPTE``, je eine Einzelroute
   /haus3d/neonplan/…     die mitgelieferte Oberfläche
   /api/haus3d/stand      das Haus in der Form von Home Assistant
+  /api/haus3d/wetter     das Wetter draussen als fertiges Bild (Punkt 785)
   /api/haus3d/ruf        die Backend-Befehle der Oberfläche (Plan, Bilder)
   /api/haus3d/dienst     Dienstaufrufe (``light.turn_on`` …)
   /api/haus3d/ws         was sich ändert, sofort
@@ -69,8 +70,9 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from starlette.requests import ClientDisconnect
 
-from ...core import haus3d, haus3ddienst, haus3duebergabe
+from ...core import haus3d, haus3ddienst, haus3duebergabe, haus3dwetter
 from ...core import throttle as throttle_module
+from ...core.entity import EntityKind
 from ...core.haus3dplan import HAUPTPLAN, PlanFehler
 from ...core.users import Role, User
 from ..context import ApiContext
@@ -90,7 +92,7 @@ ORDNER = Path(__file__).resolve().parents[2] / "haus3d"
 # herausholen. Dieselbe Liste steht in bruecke.js (``ERWEITERUNGEN``); ein Test
 # hält beide und die Dateien im Ordner gegeneinander. Offen, ohne Anmeldung, wie
 # die Brücke selbst: Im Skript steht kein Geheimnis und nichts Persönliches.
-EIGENE_SKRIPTE = ("buehne.js",)
+EIGENE_SKRIPTE = ("buehne.js", "wetter.js")
 
 # So viel nimmt ``ruf`` höchstens an. Ein Bild kommt als Data-URL und darf
 # acht Megabyte haben (haus3dplan.MAX_BILD_ZEICHEN), eine Sicherung trägt
@@ -684,6 +686,41 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         """Das ganze Haus, wie dieser Benutzer es sehen darf."""
         user = bewohner(request)
         return JSONResponse(stand_aus(user, *lage(user)))
+
+    @app.get("/api/haus3d/wetter")
+    async def haus3d_wetter(request: Request) -> JSONResponse:
+        """Das Wetter draussen als fertiges Bild (Punkt 785) - nur lesend.
+
+        Die Seite zeichnet daraus Wolken, Regen, Schnee, Nebel und Blitze
+        (``wetter.js``). Sie bekommt nicht die Entität, sondern was gezeichnet
+        wird (``core/haus3dwetter.py``), nie Koordinaten, Ortsname oder
+        Kennung. Das Wetter bleibt aus ``stand``: Es gibt keinen Weg, es als
+        Gerät zu bedienen, und NeonPlans gesperrte Wetteranzeige springt davon
+        nicht an.
+
+        Kinder sehen es auch mit Raumschranke - das Wetter hat keinen Raum
+        und ist nicht sensibel (``darf_wetter_sehen``). Die Ausnahme gilt für
+        diese eine Art: Gesucht werden nur Wetter-Entitäten, und kein anderes
+        Gerät kommt dadurch an der Schranke vorbei. Gäste sind wie überall im
+        3D-Haus draussen (``bewohner``). Ein Anwendungsfehler gibt es hier
+        nicht; wo es nichts zu zeichnen gibt, sagt die Antwort es (``grund``).
+        """
+        user = bewohner(request)
+        entity: dict[str, Any] | None = None
+        if haus3dwetter.darf_wetter_sehen(user.role):
+            wetter = sorted(
+                (e for e in hub.registry.all() if e.kind == EntityKind.WEATHER),
+                key=lambda e: e.id,
+            )
+            entity = wetter[0].as_dict() if wetter else None
+        lat, lon = standort()
+        hoehe = haus3d.sonne(datetime.now(UTC), lat, lon)["attributes"]["elevation"]
+        antwort = haus3dwetter.wetterbild(entity, time.time(), hoehe)
+        # Ob dieses Konto an einem geteilten Wandtablet hängt: Dort ist der
+        # Regen von sich aus aus (Entscheid des Nutzers) - die Seite wählt
+        # danach ihre Standardstufe. Eigenschaft des Kontos, kein Geheimnis.
+        antwort["geteilt"] = bool(user.shared)
+        return JSONResponse(antwort, headers={"Cache-Control": "no-store"})
 
     @app.post("/api/haus3d/uebergabe")
     async def haus3d_uebergabe(request: Request) -> JSONResponse:

@@ -114,12 +114,14 @@ export const PROBE_FELDER = Object.freeze([
 ]);
 
 /**
- * Welche Schlüssel diese Dateien im Browser ablegen dürfen. Leer, solange keine
- * Stufe einen braucht: Wer einen anlegt, trägt ihn hier ein (und in
- * docs/haus3d.md), statt `localStorage` selbst anzufassen - der Wächter in
+ * Welche Schlüssel diese Dateien im Browser ablegen dürfen. Wer einen braucht,
+ * trägt ihn hier ein (und in docs/haus3d.md und docs/einstellungen.md), statt
+ * `localStorage` selbst anzufassen - der Wächter in
  * hub/tests/test_haus3d_waechter.py lässt den Zugriff nur in dieser Datei zu.
+ *
+ *   homepilot.haus3d.wetter   Stufe und Blitze der Wetterlage, je Gerät (Punkt 785)
  */
-export const SPEICHER_SCHLUESSEL = Object.freeze([]);
+export const SPEICHER_SCHLUESSEL = Object.freeze(['homepilot.haus3d.wetter']);
 
 // ── Zustand der Hilfe ────────────────────────────────────────────────────
 

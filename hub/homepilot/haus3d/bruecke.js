@@ -3390,7 +3390,10 @@ const SYMBOLE = {
  * Aufräumen); die Funktionen kommen als weitere Dateien in diese Liste und
  * hängen sich dort an.
  */
-const ERWEITERUNGEN = Object.freeze([['buehne.js', () => import('./buehne.js')]]);
+const ERWEITERUNGEN = Object.freeze([
+  ['buehne.js', () => import('./buehne.js')],
+  ['wetter.js', () => import('./wetter.js')],
+]);
 
 const erweiterungen = new Map();
 // Was die Erweiterungen wissen müssen, wenn sie erst nach einem Abriss laden:
@@ -3471,10 +3474,20 @@ async function erweiterungAnfragen(pfad, wahl = {}) {
   return antwort;
 }
 
+/**
+ * Ob diese Seite auf einem Wandgerät läuft (die App hat es so eingestellt). Nur
+ * ein Ja oder Nein: Die Erweiterung wählt danach ihre Voreinstellung - sparsamer
+ * Regen auf dem Wandtablet - und sieht von der Anmeldung nichts.
+ */
+function istWandgeraet() {
+  return zugang !== null && zugang !== undefined && zugang.panel === true;
+}
+
 // Alles, was die Brücke einer Erweiterung gibt - und nichts darüber hinaus.
 const WERKZEUG = Object.freeze({
   anfrage: erweiterungAnfragen,
   melden,
+  wandgeraet: istWandgeraet,
   panel: () => (panel && panel.isConnected ? panel : null),
 });
 
