@@ -160,6 +160,7 @@ homepilot/core/vorlagen.py
 homepilot/core/widgetkarten.py
 homepilot/core/wirkung.py
 homepilot/core/wlanschein.py
+homepilot/core/zugriff.py
 homepilot/integrations/__init__.py
 homepilot/integrations/adaptive.py
 homepilot/integrations/demo.py

@@ -15,7 +15,8 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel
 
-from ...core import lautplan
+from ...core import lautplan, zugriff
+from ...core import throttle as throttle_module
 from ...core.errors import HomePilotError
 from ...core.users import Capability
 from ..context import ApiContext
@@ -89,6 +90,41 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
     hub = ctx.hub
     current_user = ctx.current_user
     require = ctx.require
+
+    keine_box = "Diese Box kennt der Hub nicht"
+
+    def steuern(request: Request, entity_id: str, befehl: str) -> tuple[Any, Any, bool]:
+        """Wer an diese Box darf - dieselbe Prüfung wie die Befehlsroute.
+
+        Gibt (Benutzer, Box, Testmodus) zurück. Die Routen hier prüften
+        bisher nur «darf schalten» (`control`): Ein Gast stellte so die
+        Küchenbox von 35 auf 100, ein Kind sprach auf fremde Zimmer, das
+        Probierkonto änderte wirklich (Punkt 783). Jetzt entscheidet
+        `core/zugriff.py` - unsichtbar und unbekannt sind beide ein 404,
+        im Testmodus kommt der Befehl an (Zugriffsprotokoll) und geht
+        nirgends hin."""
+        user = require(request, Capability.CONTROL)
+        entity = hub.registry.get(entity_id)
+        urteil = zugriff.urteil_steuern(user, entity, entity_id, unbekannt=keine_box)
+        if entity is None or urteil.art in (zugriff.UNSICHTBAR, zugriff.VERBOTEN):
+            raise HTTPException(status_code=urteil.status, detail=urteil.satz)
+        testmodus = urteil.art == zugriff.TESTMODUS
+        hub.audit.record(
+            user.name,
+            entity,
+            f"{befehl} (Testmodus)" if testmodus else befehl,
+            throttle_module.client_address(request),
+        )
+        return user, entity, testmodus
+
+    def ziel_pruefen(user: Any, ziel: str) -> None:
+        """Darf diese Person eine Wiedergabe dorthin schicken? Sonst 404.
+
+        Das Ziel ist eine Kennung oder der Name einer Box; ein Name, den
+        der Hub nicht kennt, geht nur beim vollen Haus durch."""
+        urteil = zugriff.urteil_ziel(user, hub.registry.all(), ziel)
+        if not urteil.frei:
+            raise HTTPException(status_code=urteil.status, detail=keine_box)
 
     def musik() -> Any:
         buch = getattr(hub, "musik", None)
@@ -183,7 +219,10 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         entity_id: str, body: UmzugRequest, request: Request
     ) -> dict[str, Any]:
         """Dieselbe Wiedergabe auf einer anderen Box weiterhören."""
-        require(request, Capability.CONTROL)
+        user, _box, testmodus = steuern(request, entity_id, "weiterhören")
+        ziel_pruefen(user, body.to)
+        if testmodus:
+            return {"ok": True, "sandbox": True}
         try:
             return await ton().verschieben(entity_id, body.to)
         except HomePilotError as err:
@@ -198,10 +237,13 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         kommt eine leere Liste; die App zeigt dann alle Einzelboxen und
         sagt dazu, dass sie raten musste.
         """
-        current_user(request)
+        user = current_user(request)
         entity = hub.registry.get(entity_id)
-        if entity is None:
-            raise HTTPException(status_code=404, detail="Diese Box kennt der Hub nicht")
+        # Nur nachsehen, nichts ändern: Sichtbarkeit genügt - aber wer die
+        # Box nicht sieht, erfährt auch nicht, woraus sie besteht.
+        urteil = zugriff.urteil_sehen(user, entity, entity_id, unbekannt=keine_box)
+        if entity is None or not urteil.frei:
+            raise HTTPException(status_code=urteil.status, detail=urteil.satz)
         cast = hub.integrations.get(entity.integration)
         if cast is None or not hasattr(cast, "gruppen_mitglieder"):
             return {"members": [], "reason": "Diese Box führt keine Gruppe."}
@@ -213,9 +255,9 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
     ) -> dict[str, Any]:
         """Langsam lauter werden - der Unterschied zwischen geweckt und
         erschreckt."""
-        require(request, Capability.CONTROL)
-        if hub.registry.get(entity_id) is None:
-            raise HTTPException(status_code=404, detail="Diese Box kennt der Hub nicht")
+        _user, _box, testmodus = steuern(request, entity_id, "einblenden")
+        if testmodus:
+            return {"ok": True, "sandbox": True, "volume": body.volume, "seconds": body.seconds}
         await ton().einblenden(entity_id, body.volume, body.seconds)
         return {"ok": True, "volume": body.volume, "seconds": body.seconds}
 
@@ -245,7 +287,18 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
     async def play_favorite(
         favorite_id: str, request: Request, device: str = ""
     ) -> dict[str, Any]:
-        require(request, Capability.CONTROL)
+        user = require(request, Capability.CONTROL)
+        try:
+            # Wer spielt, und wohin? Beides muss diese Person bedienen
+            # dürfen - Radio und Spotify haben keinen Raum, ein Kind mit
+            # Raumschranke startet also keinen Sender (Punkt 783).
+            spieler, wohin = musik().favorit_ziel(favorite_id, device)
+        except HomePilotError as err:
+            raise HTTPException(status_code=400, detail=str(err)) from err
+        _user, _box, testmodus = steuern(request, spieler.id, "favorit abspielen")
+        ziel_pruefen(user, wohin)
+        if testmodus:
+            return {"ok": True, "sandbox": True}
         try:
             return await musik().favorit_abspielen(favorite_id, device)
         except HomePilotError as err:
@@ -264,14 +317,23 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
 
     @app.get("/api/media/sleep")
     async def sleep_timers(request: Request) -> dict[str, Any]:
-        current_user(request)
-        return {"timers": musik().schlummer_stand()}
+        user = current_user(request)
+        # Nur die Timer der Boxen, die diese Person sehen darf.
+        return {
+            "timers": [
+                eintrag
+                for eintrag in musik().schlummer_stand()
+                if zugriff.sieht(user, hub.registry.get(str(eintrag.get("entity_id"))))
+            ]
+        }
 
     @app.post("/api/media/{entity_id}/sleep")
     async def start_sleep(
         entity_id: str, body: SchlummerRequest, request: Request
     ) -> dict[str, Any]:
-        require(request, Capability.CONTROL)
+        _user, _box, testmodus = steuern(request, entity_id, "schlummer")
+        if testmodus:
+            return {"entity_id": entity_id, "ends_at": None, "sandbox": True}
         try:
             return musik().schlummer(entity_id, body.minutes)
         except HomePilotError as err:
@@ -279,7 +341,9 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
 
     @app.delete("/api/media/{entity_id}/sleep")
     async def stop_sleep(entity_id: str, request: Request) -> dict[str, Any]:
-        require(request, Capability.CONTROL)
+        _user, _box, testmodus = steuern(request, entity_id, "schlummer beenden")
+        if testmodus:
+            return {"ok": False, "sandbox": True}
         return {"ok": musik().schlummer_abbrechen(entity_id)}
 
     # ── Musikwecker ────────────────────────────────────────────────────
@@ -291,7 +355,17 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
 
     @app.put("/api/media/alarms")
     async def set_alarm(body: WeckerRequest, request: Request) -> dict[str, Any]:
-        require(request, Capability.CONTROL)
+        user = require(request, Capability.CONTROL)
+        # Ein Wecker startet später von selbst Musik auf einer Box: Wer die
+        # Box jetzt nicht bedienen darf, stellt dort auch keinen Wecker
+        # (Punkt 783). Ein Spieler, den der Hub nicht kennt, geht nur beim
+        # vollen Haus durch - wie bisher.
+        testmodus = False
+        if hub.registry.get(body.player) is not None or not zugriff.hat_ganzes_haus(user):
+            _user, _box, testmodus = steuern(request, body.player, "wecker stellen")
+        ziel_pruefen(user, body.device)
+        if testmodus or user.sandbox:
+            return {"ok": True, "sandbox": True}
         try:
             return musik().wecker_setzen(body.model_dump())
         except HomePilotError as err:

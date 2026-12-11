@@ -230,11 +230,20 @@ export function gueltigesZiel(ziel: string | undefined, alle: Box[]): string {
  * Der Hub meldet, welche Boxen er erreicht hat und welche nicht. Beides
  * gehört hin: Eine Durchsage, die eine Box verpasst hat, sieht sonst
  * genauso aus wie eine, die durchkam.
+ *
+ * Im Testmodus (Punkt 783) macht der Hub keinen Ton und sagt das selbst
+ * («Testmodus: Die Durchsage wurde nicht gemacht.»): Dann steht dieser Satz
+ * da und nicht «Keine Box erreicht», das nach einem Fehler klänge.
  */
 export function bestaetigung(antwort: {
   sent?: string[];
   errors?: string[];
+  sandbox?: boolean;
+  message?: string;
 }): string {
+  if (antwort?.sandbox && typeof antwort.message === 'string' && antwort.message.trim()) {
+    return antwort.message.trim();
+  }
   const erreicht = antwort?.sent ?? [];
   const daneben = antwort?.errors ?? [];
   const kopf =

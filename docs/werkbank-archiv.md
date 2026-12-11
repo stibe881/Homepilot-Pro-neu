@@ -10014,3 +10014,57 @@ für Home Assistant gebaut; hier gibt es keinen.
   selbst.
 
 Stellen: `hub/homepilot/core/haus3d.py`, `core/haus3dplan.py`, `core/haus3dablage.py`, `core/haus3ddienst.py`, `hub/homepilot/api/routes/haus3d.py`, `hub/homepilot/haus3d/` (`bruecke.js`, `seite.html`, `neonplan/`, `HERKUNFT.md`), `scripts/neonplan_holen.py`, `app/src/screens/Haus3dScreen.tsx`, `app/src/screens/Haus3dScreen.web.tsx`, `app/src/lib/haus3d.ts`, `app/src/lib/reiterordnung.ts`, `app/src/components/Rail.tsx`, `hub/homepilot/integrations/group.py`; Übersicht in `docs/haus3d.md`
+
+### 783. Bestand schliessen - Durchsagen-, Medien- und Kamerabild-Wege, Hub-Adresse ✓ erledigt
+
+Vorbedingung für die Erweiterungen des 3D-Hauses (Kamerablick, Durchsage,
+Klang …): Die Gegenlesung maass, dass die Regeln der Befehlsroute auf den
+alten Wegen nicht galten. Wer sie umgehen wollte, nahm eine andere Route.
+
+- **Gemessen am Wegwerf-Hub:** `POST /api/media/{id}/fade` stellte für
+  einen **Gast** die Küchenbox von 35 auf 100, für ein **Kind** ausserhalb
+  seiner Raumschranke und für das **Probierkonto** wirklich;
+  `/api/broadcast` und `/voice` prüften nur «darf schalten» - Gast, Kind
+  und Probierkonto kamen bis zur Sprachausgabe; ein Gast mit Token
+  vergiftete mit `Host: evil.example` die Adresse `hub_base`, unter der
+  Alarm, Klingelton, Heimgruss und Beamer-Wecker später den Ton laden; das
+  Probierkonto sah Kamerabilder über `snapshot`, `clip` und `stream`.
+- **Eine Funktion statt fünf Prüfungen.** `core/zugriff.py` (rein) sagt
+  für jedes Konto und Gerät dasselbe wie die Befehlsroute: unsichtbar oder
+  unbekannt = 404, Kind und Schloss = 403, Probierkonto = angenommen und
+  nicht ausgeführt. Die Befehlsroute benutzt sie selbst (Verhalten
+  unverändert, ein Test hält die Gleichheit fest), ebenso Einblenden,
+  Umzug, Schlummer, Wecker, Favorit starten, Gruppenmitglieder, die Liste
+  der Schlummer-Timer und die Durchsage in drei Fassungen (getippt,
+  gesprochen, aufs Band).
+- **Durchsagen:** kein Gast, kein Kind (Entscheid: Standard aus, der
+  Schalter beim Besitzer folgt mit dem Durchsagen-Blatt), nur sichtbare
+  Boxen, «alle» heisst bei Raumschranke «alle sichtbaren» und nie eine
+  leere Liste; das Probierkonto macht keinen Ton («Testmodus: Die Durchsage
+  wurde nicht gemacht.»). Ins Zugriffsprotokoll: wer welche Box, nie der
+  Text. Brand und Alarm bleiben unabhängig.
+- **Die Adresse der Boxen** kommt nicht mehr aus dem Host-Kopf eines
+  beliebigen Kontos: gemerkt wird nur vom Besitzer und nur eine
+  Heimnetz-Adresse oder `push.public_url`; eine früher eingeschleuste
+  Adresse gilt beim Lesen nicht mehr.
+- **Kamerabilder:** das Probierkonto sieht auf keinem Weg eins (Standbild,
+  Aufnahme, Livebild, Clip-Archiv).
+- **Ehrlich gemacht:** `docs/haus3d.md` sagte, die Seite komme «nirgends
+  hin als zum Hub». Das stimmt für Verbindungen, nicht für Navigation der
+  obersten Ebene (gemessen: `location.href` erreichte einen fremden
+  Server; `navigate-to` gibt es in keinem Browser). Ein Wächter
+  (`tests/test_haus3d_waechter.py`) hält fest, dass keine eigene
+  Brückendatei der Seite eine Adresse zuweist - ausser den zwei festen
+  Rückwegen in `zurueck()`.
+- **Bekannte Grenzen / offen:** Ein Kind ohne Raumliste sieht auf den alten
+  Wegen weiter alle Kameras (der Entscheid «sieht keine» gehört zum
+  Kamerablick und ändert die Kacheln der Kinder). Wer nur über eine
+  öffentliche Adresse bedient, braucht `push.public_url`. Küchen-Timer
+  (`/api/timers`) sprechen ihren Text weiter auf allen Boxen; Verlauf,
+  Wecker-Liste und Nachtruhe-Einstellungen der Musik sind weiter für jeden
+  mit «schalten» les- und schreibbar. Die Durchsage-Kachel der App zeigt
+  Gästen und Kindern, die sie noch sehen, «Dafür fehlt die Berechtigung».
+  Nur an Demo-Geräten mit abgefangener Sprachausgabe gemessen - nicht an
+  echten Boxen, nicht in Safari.
+
+Stellen: `hub/homepilot/core/zugriff.py`, `core/say.py` (`adresse_lernbar`, `adresse_lernen`, `adresse_der_anfrage`, `lautsprecher`), `core/musik.py` (`favorit_ziel`), `api/routes/haus.py`, `api/routes/medien.py`, `api/routes/entities.py`, `api/routes/beamer.py`, `hub/tests/test_zugriff.py`, `hub/tests/test_haus3d_waechter.py`; Übersicht in `docs/haus3d.md`

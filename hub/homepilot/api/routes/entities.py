@@ -26,6 +26,7 @@ from ...core import (
     kurzverlauf,
     spaeter,
     widgetkarten,
+    zugriff,
 )
 from ...core import replace as replace_module
 from ...core import streams as streams_modul
@@ -43,7 +44,7 @@ from ...core.streams import (
     start_rueckstand,
     strip_low_latency,
 )
-from ...core.users import Capability, kind_darf_schalten
+from ...core.users import Capability
 from ..context import ApiContext
 from ..models import (
     CommandRequest,
@@ -87,6 +88,20 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
     current_user = ctx.current_user
     require = ctx.require
     visible = ctx.visible
+
+    def bild_entity_oder_404(user: Any, entity_id: str) -> Any:
+        """Das Gerät, von dem diese Person ein Bild bekommen darf - oder 404.
+
+        Eine Funktion für Standbild, Aufnahme und Livebild (Punkt 783):
+        Sichtbarkeit wie bei jedem Gerät, dazu der Entscheid, dass das
+        Probierkonto keine Kamerabilder sieht. Unsichtbar und gesperrt
+        antworten mit demselben Statuscode; nur der Satz sagt dem
+        Probierkonto, woran es liegt."""
+        entity = hub.registry.get(entity_id)
+        urteil = zugriff.urteil_kamerabild(user, entity, entity_id)
+        if entity is None or not urteil.frei:
+            raise HTTPException(status_code=urteil.status, detail=urteil.satz)
+        return entity
 
     @app.get("/api/entities/{entity_id}/events")
     async def camera_events(
@@ -178,25 +193,26 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
     ) -> dict[str, Any]:
         user = require(request, Capability.CONTROL)
         entity = hub.registry.get(entity_id)
-        if entity is None or not user.may_see(entity.id, entity.kind, entity.integration, entity.room):
-            raise HTTPException(status_code=404, detail=f"Unbekannte Entität: {entity_id}")
+        # Sichtbar? Darf ein Kind das schalten? Probierkonto? Die Antwort
+        # steht in core/zugriff.py und gilt für jeden Weg zum Gerät, nicht
+        # nur für diesen (Punkt 783): Durchsage, Ausblenden, Umzug,
+        # Schlummer und die Kamerabilder fragen dieselbe Funktion.
+        #
         # Was ein Kind nie schaltet (Punkt 497 der Werkbank): Türschloss
         # und Alarmanlage. Die Kinder-Ansicht bietet beides nicht an -
         # aber das ist ein Bildschirm und keine Regel, und wer die
         # Adresse kennt, kommt daran vorbei. Sehen darf es beides
         # weiterhin; «ist abgeschlossen?» beruhigt.
-        if not kind_darf_schalten(user.role, str(getattr(entity.kind, "value", entity.kind))):
-            raise HTTPException(
-                status_code=403,
-                detail="Türschloss und Alarmanlage schalten die Erwachsenen.",
-            )
+        urteil = zugriff.urteil_steuern(user, entity, entity_id)
+        if entity is None or urteil.art in (zugriff.UNSICHTBAR, zugriff.VERBOTEN):
+            raise HTTPException(status_code=urteil.status, detail=urteil.satz)
         hub.audit.record(
             user.name,
             entity,
             f"{body.command} (Testmodus)" if user.sandbox else body.command,
             throttle_module.client_address(request),
         )
-        if user.sandbox:
+        if urteil.art == zugriff.TESTMODUS:
             # Punkt 665 der Werkbank: Der Befehl kommt an - Rückmeldung,
             # Zugriffsprotokoll, alles wie sonst -, geht aber nie an die
             # Integration. Kein Zustand wird vorgetäuscht: Wer schaltet,
@@ -468,9 +484,7 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         Range-Header spielt AVPlayer gar nicht erst los.
         """
         user = current_user(request)
-        entity = hub.registry.get(entity_id)
-        if entity is None or not user.may_see(entity.id, entity.kind, entity.integration, entity.room):
-            raise HTTPException(status_code=404, detail=f"Unbekannte Entität: {entity_id}")
+        entity = bild_entity_oder_404(user, entity_id)
         integration = hub.integrations.get(entity.integration)
         getter = getattr(integration, "clip", None)
         if not callable(getter):
@@ -511,9 +525,7 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         Geräte-Zugangsdaten, und die Sichtbarkeitsregeln gelten auch hier.
         """
         user = current_user(request)
-        entity = hub.registry.get(entity_id)
-        if entity is None or not user.may_see(entity.id, entity.kind, entity.integration, entity.room):
-            raise HTTPException(status_code=404, detail=f"Unbekannte Entität: {entity_id}")
+        entity = bild_entity_oder_404(user, entity_id)
         integration = hub.integrations.get(entity.integration)
         if integration is None:
             raise HTTPException(status_code=503, detail="Integration nicht geladen")
@@ -589,9 +601,7 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
     async def camera_for(entity_id: str, request: Request):
         """Kamera-Entität samt Integration – oder ein sauberes 404."""
         user = current_user(request)
-        entity = hub.registry.get(entity_id)
-        if entity is None or not user.may_see(entity.id, entity.kind, entity.integration, entity.room):
-            raise HTTPException(status_code=404, detail=f"Unbekannte Entität: {entity_id}")
+        entity = bild_entity_oder_404(user, entity_id)
         integration = hub.integrations.get(entity.integration)
         if integration is None:
             raise HTTPException(status_code=503, detail="Integration nicht geladen")
@@ -748,8 +758,9 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
 
     def clip_sichtbar(user, meta: dict[str, Any]) -> bool:
         """Dieselbe Prüfung wie am Live-Bild - aus den Metadaten statt der
-        Registry, denn ein Clip überlebt seine Kamera."""
-        return user.may_see(
+        Registry, denn ein Clip überlebt seine Kamera. Das Probierkonto
+        sieht auch hier keine Kamerabilder (core/zugriff.py)."""
+        return zugriff.kamerabild_erlaubt(user) and user.may_see(
             str(meta.get("camera") or ""),
             "camera",
             str(meta.get("integration") or ""),

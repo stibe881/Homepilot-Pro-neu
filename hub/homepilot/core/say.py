@@ -8,7 +8,10 @@ Adresse im Schnappschuss-Speicher → play_url auf die Boxen.
 Die Basis-Adresse merkt sich der Hub von den Anfragen der App: Dieselbe
 Adresse, unter der die App den Hub erreicht, erreichen im Normalfall
 auch die Lautsprecher. Gespeichert wird sie mit, damit ein Ablauf auch
-direkt nach einem Neustart durchsagen kann.
+direkt nach einem Neustart durchsagen kann. Gelernt wird sie nur vom
+Besitzer und nur, wenn sie eine Heimnetz-Adresse oder die eingestellte
+ist (`adresse_lernen`) - der Host-Kopf einer Anfrage ist Eingabe des
+Absenders und bestimmt nicht, wohin die Boxen später greifen.
 
 gTTS braucht Internet - und «Es hat geklingelt» soll auch durchkommen,
 wenn die Leitung gerade tot ist. Deshalb wandert jedes erzeugte MP3 in
@@ -36,10 +39,12 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import io
+import ipaddress
 import logging
 from contextlib import nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 from .errors import HomePilotError
 from .source import as_source
@@ -96,22 +101,127 @@ def store_audio(folder: Path, text: str, audio: bytes) -> None:
         log.debug("Durchsage-Vorrat nicht schreibbar: %s", err)
 
 
+# Namen, die nur im Heimnetz auflösen. Ein einzelnes Wort (`homepilot`) gilt
+# ebenfalls: Es hat keine Domäne, die einem Fremden gehören könnte.
+LOKALE_ENDUNGEN = (".local", ".lan", ".home.arpa", ".internal", ".localdomain", ".fritz.box")
+
+# Der Adressraum, den Tailscale und andere VPNs benutzen (RFC 6598) - für
+# Python weder «privat» noch «öffentlich», für den Hub zuhause.
+_VPN_ADRESSEN = ipaddress.ip_network("100.64.0.0/10")
+
+ADRESSE_UNBEKANNT = (
+    "Die Hub-Adresse ist noch unbekannt - einmal die App als Besitzer im "
+    "Heimnetz öffnen (oder push.public_url in der config.yaml setzen), "
+    "dann kennt der Hub sie."
+)
+
+
+def adresse_lernbar(url: str, public_url: str = "") -> bool:
+    """Darf der Hub sich diese Adresse als *seine* merken? (rein, testbar)
+
+    Die Boxen laden die Durchsage unter dieser Adresse. Sie kam bisher aus
+    dem Host-Kopf jeder Anfrage - und den schreibt der Absender selbst:
+    Ein Gast mit Token schickte `Host: evil.example`, und von da an holten
+    Alarm, Klingelton und Heimgruss ihren Ton von dort (gemessen, Punkt
+    783). Darum gilt nur noch:
+
+    - die in der config.yaml eingestellte Adresse (`push.public_url`), oder
+    - eine Adresse im Heimnetz: private, lokale und VPN-Adressen, `.local`
+      und Namen ohne Domäne.
+
+    Alles andere - ein fremder Name, eine öffentliche IP, Zugangsdaten in
+    der Adresse, ein anderes Schema als http(s) - merkt sich der Hub
+    nicht."""
+    try:
+        teile = urlsplit(str(url or "").strip())
+        host = (teile.hostname or "").lower().rstrip(".")
+        teile.port  # noqa: B018 - prüft nur, dass die Portangabe eine Zahl ist
+    except ValueError:
+        return False
+    if teile.scheme not in ("http", "https") or not host:
+        return False
+    if teile.username is not None or teile.password is not None:
+        return False
+    try:
+        eingestellt = (urlsplit(str(public_url or "").strip()).hostname or "").lower().rstrip(".")
+    except ValueError:
+        eingestellt = ""
+    if eingestellt and host == eingestellt:
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return "." not in host or host.endswith(LOKALE_ENDUNGEN)
+    if ip.is_unspecified or ip.is_multicast:
+        return False
+    return ip.is_private or ip.is_loopback or ip.is_link_local or (
+        ip.version == 4 and ip in _VPN_ADRESSEN
+    )
+
+
+def _eingestellte_adresse(hub: Hub) -> str:
+    return str((getattr(hub.config, "push", None) or {}).get("public_url") or "")
+
+
 def base_url(hub: Hub) -> str | None:
-    """Die zuletzt gesehene Hub-Adresse - oder None, wenn noch keine App
-    vorbeikam."""
+    """Die gemerkte Hub-Adresse - oder None, wenn noch keine App vorbeikam.
+
+    Auch beim Lesen geprüft: In der Datendatei kann von früher eine Adresse
+    stehen, die ein Fremder über den Host-Kopf eingeschleust hat. Sie gilt
+    nicht mehr - und sobald der Besitzer die App im Heimnetz öffnet, steht
+    wieder eine echte da."""
+    eingestellt = _eingestellte_adresse(hub)
     for entry in hub.data.get("hub_base"):
         if isinstance(entry, dict) and entry.get("url"):
-            return str(entry["url"]).rstrip("/")
+            adresse = str(entry["url"]).rstrip("/")
+            if adresse_lernbar(adresse, eingestellt):
+                return adresse
+            log.warning(
+                "Gemerkte Hub-Adresse %r gilt nicht (weder Heimnetz noch "
+                "push.public_url) - sie wird nicht benutzt.",
+                adresse[:120],
+            )
+            return None
     return None
 
 
 def remember_base(hub: Hub, url: str) -> None:
-    """Die Adresse aus einer App-Anfrage festhalten (nur bei Änderung -
-    sonst schriebe jede Anfrage die Datendatei neu)."""
+    """Die Adresse festhalten (nur bei Änderung - sonst schriebe jede
+    Anfrage die Datendatei neu).
+
+    Roh und ohne Prüfung: Wer aus einer *Anfrage* lernt, geht über
+    `adresse_lernen`."""
     cleaned = str(url).rstrip("/")
     if not cleaned or base_url(hub) == cleaned:
         return
     hub.data.set("hub_base", [{"url": cleaned}])
+
+
+def adresse_lernen(hub: Hub, user: Any, url: str) -> bool:
+    """Die Adresse aus einer App-Anfrage merken - wenn sie taugt und die
+    Person dazu berechtigt ist. Gibt zurück, ob sie jetzt gemerkt ist.
+
+    Nur der Besitzer, kein Probierkonto: Die Adresse gilt für alles, was der
+    Hub später von sich aus ansagt, und das ist keine Sache jedes Kontos,
+    das ein Token hat. Dazu muss die Adresse selbst taugen
+    (`adresse_lernbar`)."""
+    if user is None or getattr(user, "sandbox", False) or not user.can("edit_config"):
+        return False
+    if not adresse_lernbar(url, _eingestellte_adresse(hub)):
+        return False
+    remember_base(hub, url)
+    return True
+
+
+def adresse_der_anfrage(hub: Hub, url: str) -> str | None:
+    """Unter welcher Adresse holen die Boxen den Ton *dieser* Durchsage?
+    (rein genug)
+
+    Die der Anfrage, wenn sie taugt - sonst die gemerkte. Ein Absender
+    kann damit nicht bestimmen, von wo die Boxen laden."""
+    if adresse_lernbar(url, _eingestellte_adresse(hub)):
+        return str(url).rstrip("/")
+    return base_url(hub)
 
 
 def synthesize(text: str) -> bytes:
@@ -193,10 +303,7 @@ async def speak(
         )
     address = (base or "").rstrip("/") or base_url(hub)
     if not address:
-        raise HomePilotError(
-            "Die Hub-Adresse ist noch unbekannt - einmal die App öffnen, "
-            "dann kennt der Hub sie."
-        )
+        raise HomePilotError(ADRESSE_UNBEKANNT)
 
     # Erst der Vorrat, dann das Netz: Ein schon einmal gesprochener Satz
     # kommt sofort und auch ohne Internet.
@@ -243,6 +350,22 @@ async def speak(
     )
 
 
+def lautsprecher(hub: Hub, speakers: list[str] | None = None) -> list[Any]:
+    """Die Boxen, die eine Durchsage jetzt bekämen: erreichbar und mit
+    `play_url`; ohne Nennung alle (rein genug).
+
+    Herausgelöst, damit die Route dieselbe Auswahl ins Zugriffsprotokoll
+    schreiben kann, die dann auch wirklich spielt."""
+    wanted = set(speakers or [])
+    return [
+        entity
+        for entity in hub.registry.all()
+        if "play_url" in entity.commands
+        and entity.available
+        and (not wanted or entity.id in wanted)
+    ]
+
+
 async def play_audio(
     hub: Hub,
     audio: bytes,
@@ -270,14 +393,7 @@ async def play_audio(
     token = hub.snapshots.put(audio)
     url = f"{address}/api/broadcast/{token}.mp3"
 
-    wanted = set(speakers or [])
-    targets = [
-        entity
-        for entity in hub.registry.all()
-        if "play_url" in entity.commands
-        and entity.available
-        and (not wanted or entity.id in wanted)
-    ]
+    targets = lautsprecher(hub, speakers)
     if not targets:
         raise HomePilotError("Kein Lautsprecher erreichbar, der Durchsagen kann.")
 

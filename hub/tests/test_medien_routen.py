@@ -112,9 +112,11 @@ def test_schlummer_setzen_und_abbrechen():
 
 
 def test_schlummer_auf_eine_unbekannte_box():
+    """Seit Punkt 783 dieselbe Antwort wie am Einblenden: 404 - eine Box, die
+    es nicht gibt, und eine, die man nicht sieht, sehen gleich aus."""
     with make_client() as client:
         antwort = client.post("/api/media/gibt.es.nicht/sleep", json={"minutes": 30})
-        assert antwort.status_code == 400
+        assert antwort.status_code == 404
 
 
 def test_wecker_anlegen_und_loeschen():

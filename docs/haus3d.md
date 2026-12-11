@@ -193,6 +193,59 @@ Der Hub entscheidet, nicht die Oberfläche:
   und Anlage aus und schreibt eine Warnzeile ins Log; neu angelegte
   Gruppen lehnen sie als Mitglied ab (`api/routes/lightgroups.py`).
 
+### Die Wege neben der Befehlsroute (Punkt 783)
+
+Die Regeln oben galten lange nur für die Befehlsroute der Kacheln. Wer sie
+umgehen wollte, nahm eine andere Route - gemessen: ein Gast stellte die
+Lautstärke einer Box, die er nicht sah, über `/api/media/{id}/fade` von 35
+auf 100; ein Kind sprach über `/api/broadcast` in fremde Zimmer; das
+Probierkonto änderte wirklich und sah die Kameras; und ein Gast vergiftete
+mit einem fremden Host-Kopf die Adresse, unter der die Boxen später den Ton
+laden. Seit Punkt 783 fragen alle diese Wege dieselbe Stelle,
+`hub/homepilot/core/zugriff.py` (rein, getestet; die Befehlsroute selbst
+benutzt sie auch, ein Test hält die Gleichheit fest):
+
+- **Einblenden, Umzug einer Wiedergabe, Schlummer-Timer, Wecker, Favorit
+  starten:** Die Box muss sichtbar sein (Raumschranke, Gast-Freigabe) -
+  sonst dieselbe 404 wie bei der Befehlsroute; ein Umzugsziel und das
+  Ziel eines Favoriten ebenso. Das Probierkonto wird angenommen, steht im
+  Zugriffsprotokoll («… (Testmodus)») und erreicht keine Box. Die
+  Gruppenmitglieder (`/members`) sieht nur, wer die Box sieht. Radio und
+  Spotify haben keinen Raum: Wer eine Raumschranke hat, startet damit
+  keinen Sender und keine Playlist.
+- **Durchsagen** (getippt, gesprochen, aufs Band): **kein Gast, kein Kind**
+  (403, «Durchsagen machen die Hausbewohner.»); wer eine Raumschranke hat,
+  erreicht nur die sichtbaren Boxen - eine fremde Box ist ein 404, «alle
+  Boxen» heisst dann «alle sichtbaren» und nie eine leere Liste (die die
+  Sprachausgabe als «alle» läse). Das **Probierkonto** macht keinen Ton und
+  ruft keine Box an: «Testmodus: Die Durchsage wurde nicht gemacht.»
+  (`sandbox: true`, `sent: []`). Ins Zugriffsprotokoll kommt, wer welche
+  Box angesprochen hat - **nie der Text**. Brand und Alarm rufen die
+  Sprachausgabe weiter selbst und laufen an alledem vorbei: Eine
+  Rauchmeldung hängt an keiner Rolle. Der Schalter «Kinder dürfen
+  Durchsagen machen» (Entscheid: Standard aus, dann nur eigene Zimmer) steht
+  in der Funktion bereit (`kinder_erlaubt`), wird aber erst mit dem
+  Durchsagen-Blatt angeboten; bis dahin gilt: Kinder nicht.
+- **Die Adresse der Boxen** (`hub_base`) stammte aus dem Host-Kopf jeder
+  Anfrage - den schreibt der Absender. Jetzt merkt sich der Hub eine
+  Adresse nur noch **vom Besitzer** (kein Probierkonto) und nur, wenn sie
+  eine **Heimnetz-Adresse** ist (private, lokale und VPN-Adressen,
+  `.local`, Namen ohne Domäne) oder die in `push.public_url`
+  eingestellte (`say.adresse_lernbar`). Auch die Adresse *einer*
+  Durchsage kommt nur aus der Anfrage, wenn sie so taugt, sonst aus der
+  gemerkten. Eine schon eingeschleuste Adresse in der Datendatei gilt beim
+  Lesen nicht mehr (Warnzeile im Log); sobald der Besitzer die App im
+  Heimnetz öffnet, steht wieder eine echte da. **Wer den Hub nur über eine
+  öffentliche Adresse bedient, setzt `push.public_url`** - sonst kennt er
+  seine Adresse nicht und die Durchsage meldet es.
+- **Kamerabilder** (Standbild, Aufnahme, Livebild samt Häppchen, Clip-Archiv):
+  **das Probierkonto sieht keine** (404, «Im Testmodus zeigt der Hub keine
+  Kamerabilder.»), auf allen Wegen, über eine Funktion. Wer eine Kamera
+  sehen darf, entscheidet weiter die Sichtbarkeit.
+  Noch **nicht** geändert: Ein Kind ohne Raumliste sieht auf den alten
+  Wegen weiter alle Kameras - der Entscheid «Kind ohne Raumliste sieht
+  keine» gehört zum Kamerablick und verändert die Kacheln der Kinder.
+
 ## Was gesperrt bleibt
 
 NeonPlan verkauft Erweiterungen (Kamera-Cockpit, Zeitreise, Energie Pro,
@@ -211,13 +264,33 @@ angemeldeten Benutzers. Zwei Dinge machen das verantwortbar:
 
 - **Er ist, was er vorgibt.** Jede Datei trägt eine Prüfsumme
   (`hub/homepilot/haus3d/pruefsummen.json`), und ein Test vergleicht.
-- **Er kommt nirgends hin als zum Hub.** Die Seite trägt eine
-  Content-Security-Policy, die Skripte und Verbindungen nur zur eigenen
-  Adresse erlaubt. Der Hub nennt der Oberfläche keine Koordinaten - die
-  Funktion «Umgebung aus der Karte», die den Standort an einen fremden
-  Kartendienst schickte, bleibt damit aus. Den Sonnenstand rechnet der
-  Hub selbst. Verweise nach aussen (Shop, Handbuch, GitHub) öffnen erst
-  nach einer Rückfrage, am Wandpanel gar nicht.
+- **Seine Verbindungen gehen nirgends hin als zum Hub.** Die Seite trägt
+  eine Content-Security-Policy, die Skripte und Verbindungen nur zur
+  eigenen Adresse erlaubt (`fetch`, `sendBeacon`, `WebSocket`, Bilder und
+  Vorabruf sind gesperrt - gemessen). Der Hub nennt der Oberfläche keine
+  Koordinaten - die Funktion «Umgebung aus der Karte», die den Standort an
+  einen fremden Kartendienst schickte, bleibt damit aus. Den Sonnenstand
+  rechnet der Hub selbst. Verweise nach aussen (Shop, Handbuch, GitHub)
+  öffnen erst nach einer Rückfrage, am Wandpanel gar nicht.
+
+**Die Grenze dieser Zusage:** Die Policy hält Verbindungen auf, **nicht
+das Wegnavigieren der Seite**. Gemessen (Chromium, Punkt 783): Ein
+`location.href = 'http://fremd/…'` erreichte den fremden Server, mit den
+Daten in der Adresse; eine Direktive `navigate-to` gibt es in keinem
+Browser. Gegen Navigation hilft nur, dass der Code sie nicht tut. Darum
+gilt: Keine Datei, die HomePilot selbst neben `neonplan/` schreibt, weist
+der Seite eine Adresse zu (`location = …`, `location.href = …`,
+`location.assign/replace(…)`); die einzigen zwei Ausnahmen sind die
+Rückwege in die App in `zurueck()` von `bruecke.js`, beide auf feste
+Ziele. Ein Wächter prüft das für jede Datei im Ordner
+(`hub/tests/test_haus3d_waechter.py`); für NeonPlan selbst halten nur die
+Prüfsummen und das Auffrischen von Hand die Linie - dort läuft fremder
+Code, und ein künftiger Stand könnte navigieren. Die Anfangsadresse der
+Seite fängt die Brücke ab (Verweise, `window.open`), Zuweisungen an
+`location` lassen sich nicht abfangen. Was im Skriptraum der Seite liegt,
+ist deshalb nicht «sicher vor Hinausreichen», sondern «ohne Verbindung
+nach aussen und ohne Navigation in unserem Code» - das gilt für alles,
+was später dazukommt (Kamerabilder, Belegung, was jemand hört).
 
 Die **Rückfrage** vor einem Verweis nach aussen ist ein benannter Dialog
 (die Frage als Name, die Adresse als Beschreibung): Er sperrt das Haus
@@ -540,3 +613,11 @@ Token in einer Adresse.
   Zigbee-Kontakte, die Sonos-Boxen. Die Übersetzung ist an den Befehlen
   der Integrationen ausgerichtet, aber nur an der Demo am Bild geprüft.
 - Hinter dem Proxy mit HTTPS (`wss://`).
+- Punkt 783 an echten Boxen: Eine Durchsage als Besitzer im Heimnetz
+  (lernt der Hub seine Adresse?), als Bewohner mit Raumschranke (nur die
+  eigenen Boxen?), das Probierkonto (bleibt es still?). Gemessen ist das
+  an der Demo mit abgefangener Sprachausgabe; echte Cast-Boxen und Piper
+  sind es nicht.
+- Safari/WebKit: Alles Obige ist nur in Chromium (und im Hub-Test)
+  gemessen. Ob Safari die Navigation der obersten Ebene anders behandelt,
+  ist ungeprüft.
