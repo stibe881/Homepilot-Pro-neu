@@ -14,6 +14,12 @@ Hintergrundbildern machte daraus einen Vorgang von Sekunden (dieselbe
   bilder/<id>.json     {"data": "data:image/…"}
   kennungen.json       {"geraete": {Hub-Kennung: HA-Kennung},
                         "raeume_offen": {alter Raumname: neuer}}
+  bildschirme.json     {"bildschirme": {Möbelkennung: {"quelle", "regeln"}}} -
+                       was die eigene Bildschirm-Ebene des Hauses auf Fernsehern
+                       und Monitoren zeigt (Punkt 787). Der Schlüssel ist das
+                       **Möbel**, nicht das Gerät: Wird der Fernseher umgehängt,
+                       bleibt die Einstellung. Nie im Plan selbst - das Format
+                       des Plans gehört der Oberfläche.
   hoechststand-<n>     leer; die höchste Revision, die je vergeben wurde.
                        Die Zahl steht im **Namen**, nicht im Inhalt (siehe
                        ``stand_merken``).
@@ -71,6 +77,7 @@ _STAND = re.compile(r"hoechststand-(\d{1,15})")
 _PLAN = f"plan-{haus3dplan.HAUPTPLAN}.json"
 _PLAN_BEISEITE = f"plan-{haus3dplan.HAUPTPLAN}.unlesbar.json"
 _KENNUNGEN = "kennungen.json"
+_BILDSCHIRME = "bildschirme.json"
 _VERLAUF = "verlauf"
 _BILDER = "bilder"
 # Was die Hülle {"data":""} um ein Bild an Zeichen kostet. Die Grösse
@@ -358,6 +365,7 @@ class Ablage:
         self._punkte: dict[str, dict[str, Any]] = {}
         self._bilder: dict[str, tuple[str, float]] = {}
         self._kennungen: dict[str, Any] = {}
+        self._bildschirme: dict[str, Any] = {}
 
     @property
     def im_speicher(self) -> bool:
@@ -713,3 +721,23 @@ class Ablage:
             self._kennungen = inhalt
             return
         _schreiben(self.folder / _KENNUNGEN, inhalt)
+
+    # ── Bildschirme (Punkt 787) ────────────────────────────────────────
+
+    def bildschirme_lesen(self) -> Any:
+        """Die Einstellung der Bildschirm-Ebene, roh - ``None``, wo es sie nicht gibt.
+
+        Eine Datei, die sich nicht lesen lässt, gilt hier als «nicht eingestellt»
+        (nicht wie beim Plan als Fehler): Es steht nichts darin, was verloren
+        gehen könnte, das Haus selbst bleibt unberührt, und beim nächsten
+        Speichern wird sie ohnehin neu geschrieben. Geprüft wird beim Lesen
+        durch den Aufrufer (``haus3dbildschirm.gespeichert_lesen``)."""
+        if self.folder is None:
+            return self._bildschirme or None
+        return _lesen(self.folder / _BILDSCHIRME)
+
+    def bildschirme_schreiben(self, inhalt: dict[str, Any]) -> None:
+        if self.folder is None:
+            self._bildschirme = dict(inhalt)
+            return
+        _schreiben(self.folder / _BILDSCHIRME, inhalt)

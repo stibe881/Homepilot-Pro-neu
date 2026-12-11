@@ -10,6 +10,8 @@ spricht daneben ihre Sprache. Hier steht nur, was an der Tür geschieht:
   /haus3d/neonplan/…     die mitgelieferte Oberfläche
   /api/haus3d/stand      das Haus in der Form von Home Assistant
   /api/haus3d/wetter     das Wetter draussen als fertiges Bild (Punkt 785)
+  /api/haus3d/kameras, kamerabild, kamerazugriff   der Kamerablick (Punkt 786)
+  /api/haus3d/bildschirme, bildschirmblatt   das Bildschirmbild (Punkt 787)
   /api/haus3d/ruf        die Backend-Befehle der Oberfläche (Plan, Bilder)
   /api/haus3d/dienst     Dienstaufrufe (``light.turn_on`` …)
   /api/haus3d/ws         was sich ändert, sofort
@@ -73,8 +75,10 @@ from starlette.requests import ClientDisconnect
 from ...core import (
     haus3d,
     haus3dbild,
+    haus3dbildschirm,
     haus3ddienst,
     haus3dkamera,
+    haus3dplan,
     haus3duebergabe,
     haus3dwetter,
     zugriff,
@@ -100,7 +104,7 @@ ORDNER = Path(__file__).resolve().parents[2] / "haus3d"
 # herausholen. Dieselbe Liste steht in bruecke.js (``ERWEITERUNGEN``); ein Test
 # hält beide und die Dateien im Ordner gegeneinander. Offen, ohne Anmeldung, wie
 # die Brücke selbst: Im Skript steht kein Geheimnis und nichts Persönliches.
-EIGENE_SKRIPTE = ("buehne.js", "wetter.js", "kamera.js")
+EIGENE_SKRIPTE = ("buehne.js", "wetter.js", "kamera.js", "bildschirm.js")
 
 # So viel nimmt ``ruf`` höchstens an. Ein Bild kommt als Data-URL und darf
 # acht Megabyte haben (haus3dplan.MAX_BILD_ZEICHEN), eine Sicherung trägt
@@ -120,6 +124,10 @@ MAX_NACHRICHT = 4096
 ANMELDEFRIST = 10.0
 # Der Körper von ``kamerazugriff``: eine Liste von Kennungen und ein Wort.
 MAX_ZUGRIFF = 4096
+# Der Körper von ``bildschirme``: die Einstellung (16 KB, wie sie auf der Platte
+# höchstens liegt) mit etwas Luft für die Hülle; ``bildschirmblatt`` trägt nur eine Kennung.
+MAX_BILDSCHIRME = 20 * 1024
+MAX_BLATT = 512
 # So lange wartet der Hub auf ein Standbild vom Controller einer Kamera
 # (Sekunden); die Seite fragt im Takt weiter, ein Hängenbleiben kostet sie
 # nur einen Takt.
@@ -149,6 +157,7 @@ SATZ_OHNE_LAENGE = "Der Anfrage fehlt die Angabe, wie lang sie ist."
 SATZ_VERSCHLUCKT = "Der Hub hat sich dabei verschluckt - Näheres steht in seinem Log."
 SATZ_ABGEBROCHEN = "Die Anfrage ist unterwegs abgebrochen."
 SATZ_KEIN_BILD = "Die Kamera liefert gerade kein Bild."
+SATZ_BLATT_FORM = "Der Aufruf braucht «moebel» (die Kennung eines Bildschirms)."
 SATZ_ZUGRIFF_FORM = "Der Aufruf braucht «kameras» (eine Liste von Kennungen) und «wie» (blatt oder wand)."
 # Für jeden Code, der nicht gilt - erfunden, schon eingelöst, abgelaufen:
 # Der Hub unterscheidet es in der Antwort nicht (nur im Log).
@@ -996,6 +1005,177 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         log.info("haus3d ereignis=kamerazugriff wer=%s wie=%s anzahl=%d", user.name, wie, geschrieben)
         protokollbudget_melden(user.name)
         return JSONResponse({"ok": True, "protokolliert": geschrieben > 0})
+
+    # ── Bildschirmbild (Punkt 787) ──────────────────────────────────────
+
+    blattpause = haus3dkamera.Protokollpause(pause_s=30.0)
+
+    def bildschirm_lage(user: User) -> dict[str, Any]:
+        """Was dieses Konto von den Bildschirmen des Hauses sieht (Punkt 787).
+
+        Eine Stelle für ``GET bildschirme`` und ``bildschirmblatt``: Was die
+        eine verschweigt, nennt die andere nicht. Alles Sichtbare kommt aus
+        ``sichtbar`` - derselben Auswahl wie der Stand -, also ohne ein Gerät,
+        das dieses Konto nicht sieht, und ohne Kamera für ein Kind ohne
+        Raumliste."""
+        revision, plan = hub.haus3d.plan_lesen()
+        gespeichert = hub.haus3d.bildschirme_lesen()
+        einrichten = haus3ddienst.darf_zeichnen(user)
+        bilder_ok = zugriff.kamerabild_erlaubt(user)
+        sehen = sichtbar(user, hub.registry.all())
+        haupt: dict[str, dict[str, Any]] = {}
+        zustaende: dict[str, str] = {}
+        namen_fuehler: dict[str, str] = {}
+        for entity in sehen:
+            ha_id = haus3d.kennung(entity)
+            if ha_id is None:
+                continue
+            haupt.setdefault(ha_id, entity)
+            if entity.get("kind") not in ("sensor", "binary_sensor", "switch", "light"):
+                continue
+            bild = haus3d.abbild(entity)
+            for teil_id, teil in (bild["teile"] if bild else {}).items():
+                if teil_id.startswith(("sensor.", "binary_sensor.")):
+                    zustaende[teil_id] = str(teil["state"]["state"])
+                    namen_fuehler[teil_id] = str(teil["state"]["attributes"].get("friendly_name") or teil_id)
+        kameras = {k: e for k, e in haupt.items() if k.startswith("camera.")}
+
+        def sieht_kamera(kennung: str) -> bool:
+            return kennung in kameras
+
+        def sieht_fuehler(kennung: str) -> bool:
+            return kennung in zustaende
+
+        liste: list[dict[str, Any]] = []
+        for moebel in sorted(haus3dbildschirm.bildschirm_moebel(plan), key=lambda m: str(m["id"])):
+            einstellung = gespeichert.get(moebel["id"], {})
+            gebunden = moebel["entity"]
+            entity = haupt.get(gebunden) if gebunden else None
+            if gebunden and entity is None:
+                # Ein Gerät, das dieses Konto nicht sieht (oder das es nicht mehr gibt),
+                # kommt nicht vor - kein leerer Eintrag, der verriete, dass dort eines steht.
+                continue
+            quelle = haus3dbildschirm.quelle_fuer(einstellung.get("quelle"), sieht_kamera)
+            regeln = haus3dbildschirm.regeln_fuer(einstellung.get("regeln"), sieht_fuehler)
+            if not gebunden and not einrichten and quelle["art"] not in ("kamera", "fuehler"):
+                continue
+            inhalt = haus3dbildschirm.inhalt(entity, sehen)
+            tafel = haus3dbildschirm.tafel_waehlen(regeln, zustaende) if quelle["art"] == "fuehler" else None
+            eintrag: dict[str, Any] = {
+                "moebel": moebel["id"],
+                "art": moebel["art"],
+                "etage": moebel["etage"],
+                "entity": gebunden,
+                "name": str(entity.get("name") or "") if entity else None,
+                "an": inhalt["an"],
+                "app": inhalt["app"],
+                "farbe": inhalt["farbe"],
+                "schrift": inhalt["schrift"],
+                "titel": inhalt["titel"],
+                "zeichen": inhalt["zeichen"],
+                "quelle": quelle,
+                # Ob die Seite ein Kamerabild holen soll: Das Probierkonto sieht keines.
+                "bild": quelle["art"] == "kamera" and bilder_ok,
+                "tafel": tafel,
+                "beobachten": [k for k in dict.fromkeys([gebunden or "", *(r["fuehler"] for r in regeln)]) if k],
+            }
+            if einrichten:
+                eintrag["regeln"] = regeln
+            liste.append(eintrag)
+        antwort: dict[str, Any] = {
+            "revision": revision,
+            "geteilt": bool(user.shared),
+            "darf_einrichten": einrichten,
+            "bilder": bilder_ok,
+            "bildschirme": liste,
+        }
+        if einrichten:
+            antwort["auswahl"] = {
+                "kameras": [
+                    {"id": k, "name": str(e.get("name") or k)} for k, e in sorted(kameras.items())
+                ]
+                if bilder_ok
+                else [],
+                "fuehler": [{"id": k, "name": n} for k, n in sorted(namen_fuehler.items())],
+                "palette": [
+                    {"name": n, "farbe": f, "schrift": haus3dbildschirm.schriftfarbe(f)}
+                    for n, f in haus3dbildschirm.PALETTE.items()
+                ],
+                "symbole": list(haus3dbildschirm.SYMBOLE),
+                "vergleiche": list(haus3dbildschirm.VERGLEICHE),
+                "grenzen": {
+                    "regeln": haus3dbildschirm.MAX_REGELN,
+                    "text": haus3dbildschirm.MAX_TEXT,
+                },
+            }
+        return antwort
+
+    @app.get("/api/haus3d/bildschirme")
+    async def haus3d_bildschirme(request: Request) -> JSONResponse:
+        """Was auf den Fernsehern und Monitoren des Hauses steht (Punkt 787).
+
+        Je Bildschirm im Plan, den dieses Konto sehen darf: ob er an ist, App
+        (Name, Farbe, Titelzeile), die gewählte Quelle und - bei Fühler-Regeln -
+        die Tafel, die gerade gilt. Nur lesend, nie ein Bild und nie eine
+        Adresse; ein Kamerabild holt die Seite über ``kamerabild`` mit denselben
+        Rechten wie der Kamerablick. Wer ein Gerät nicht sieht, bekommt keinen
+        Eintrag dafür; eine Quelle, die er nicht sehen darf, fällt ohne Hinweis
+        auf «Automatisch» zurück. ``regeln`` und ``auswahl`` nur für den, der
+        einrichten darf."""
+        user = bewohner(request)
+        return JSONResponse(bildschirm_lage(user), headers={"Cache-Control": "no-store"})
+
+    # Die Brücke kennt für ihre Erweiterungen nur GET und POST (``anfrage``): Dieselbe Einstellung
+    # nimmt der Hub deshalb auch als POST an - ein Weg, eine Prüfung, eine Antwort.
+    @app.put("/api/haus3d/bildschirme")
+    @app.post("/api/haus3d/bildschirme")
+    async def haus3d_bildschirme_setzen(request: Request) -> JSONResponse:
+        """Die Einstellung der Bildschirme setzen - nur, wer den Plan ändern darf (Punkt 787).
+
+        Körper ``{"bildschirme": {Möbelkennung: {"quelle", "regeln"} | null}}``:
+        Genannte Bildschirme ersetzen ihre Einstellung, ``null`` setzt zurück, die
+        übrigen bleiben. Dieselbe Frage wie beim Speichern des Plans
+        (``darf_zeichnen``): Geräte einrichten, kein Probierkonto - ein gespeichertes
+        Bild ist gespeichert, nichts «nur zum Schein». Ein Körper, der nicht passt, ist
+        eine 422 mit einem Satz. Die einzige 403 hier ist die fehlende Berechtigung;
+        jeder Anwendungsfehler ist 404, 409, 422 oder 503 (die Brücke liest 401/403/429
+        hausweit als «Zutritt verloren» und «gebremst»)."""
+        user = bewohner(request)
+        if not haus3ddienst.darf_zeichnen(user):
+            raise HTTPException(status_code=403, detail=haus3dplan.SATZ_KEIN_RECHT)
+        koerper = _objekt(await _koerper(request, MAX_BILDSCHIRME))
+        if koerper is None:
+            raise HTTPException(status_code=422, detail=haus3dbildschirm.SATZ_FORM)
+        try:
+            neu = await hub.haus3d.bildschirme_setzen(koerper, admin=True, benutzer=user.name)
+        except ValueError as fehler:
+            raise HTTPException(status_code=422, detail=str(fehler)) from None
+        except PlanFehler as fehler:
+            raise HTTPException(status_code=503, detail=str(fehler)) from None
+        return JSONResponse(
+            {"ok": True, "anzahl": len(neu)}, headers={"Cache-Control": "no-store"}
+        )
+
+    @app.post("/api/haus3d/bildschirmblatt")
+    async def haus3d_bildschirmblatt(request: Request) -> JSONResponse:
+        """Das Öffnen des Bildschirm-Blatts ins Log des Hubs schreiben (Punkt 787).
+
+        Einmal je geöffnetem Blatt, nie je Bild: ``haus3d ereignis=bildschirm_blatt
+        wer=…``. Weder Kameraname noch Titel noch Möbel stehen darin. Ein Bildschirm,
+        den dieses Konto nicht sieht, ist eine 404 (und nichts wird geschrieben);
+        ein Körper, der nicht passt, eine 422. Ein Kamerabild im Blatt steht im
+        Zugriffsprotokoll wie jedes andere: Die Bildroute und ``kamerazugriff``
+        schreiben es."""
+        user = bewohner(request)
+        koerper = _objekt(await _koerper(request, MAX_BLATT))
+        kennung = koerper.get("moebel") if koerper is not None else None
+        if not isinstance(kennung, str) or not kennung or len(kennung) > 64:
+            raise HTTPException(status_code=422, detail=SATZ_BLATT_FORM)
+        if all(b["moebel"] != kennung for b in bildschirm_lage(user)["bildschirme"]):
+            raise HTTPException(status_code=404, detail="Diesen Bildschirm gibt es nicht.")
+        if blattpause.faellig(user.name, kennung, "blatt", time.monotonic()):
+            log.info("haus3d ereignis=bildschirm_blatt wer=%s", user.name)
+        return JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
 
     @app.post("/api/haus3d/uebergabe")
     async def haus3d_uebergabe(request: Request) -> JSONResponse:

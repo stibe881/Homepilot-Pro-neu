@@ -2383,6 +2383,9 @@ def test_ohne_anmeldung_stehen_nur_die_seite_und_das_einloesen_offen():
         "haus3d_kameras",
         "haus3d_kamerabild",
         "haus3d_kamerazugriff",
+        "haus3d_bildschirme",
+        "haus3d_bildschirme_setzen",
+        "haus3d_bildschirmblatt",
     }
     for name in angemeldet:
         kopf, _, rumpf = quelle.partition(f"async def {name}(")

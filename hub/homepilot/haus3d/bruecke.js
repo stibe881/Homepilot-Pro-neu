@@ -3403,6 +3403,7 @@ const ERWEITERUNGEN = Object.freeze([
   ['buehne.js', () => import('./buehne.js')],
   ['wetter.js', () => import('./wetter.js')],
   ['kamera.js', () => import('./kamera.js')],
+  ['bildschirm.js', () => import('./bildschirm.js')],
 ]);
 
 const erweiterungen = new Map();

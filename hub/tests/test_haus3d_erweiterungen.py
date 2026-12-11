@@ -348,6 +348,9 @@ ERLAUBTE_STELLEN = [
     ("bewohner", 403),
     ("haus3d_einloesen", 429),
     ("haus3d_kamerabild", 403),
+    # Das Einrichten der Bildschirme (Punkt 787): die Berechtigung, die der Plan auch verlangt. Die
+    # Seite bietet es nur dem an, der es darf (``darf_einrichten`` der Antwort).
+    ("haus3d_bildschirme_setzen", 403),
 ]
 
 

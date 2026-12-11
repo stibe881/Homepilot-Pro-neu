@@ -64,7 +64,7 @@ import uuid
 from collections.abc import Awaitable, Callable, Coroutine, Iterable, Mapping
 from typing import TYPE_CHECKING, Any, TypeVar
 
-from . import haus3d, haus3dablage, haus3dplan
+from . import haus3d, haus3dablage, haus3dbildschirm, haus3dplan
 from .haus3dablage import Ablage, Punkt
 from .haus3dplan import HAUPTPLAN, PlanFehler
 from .users import Capability, User
@@ -170,6 +170,9 @@ class Haus3dDienst:
         self._kennbuch: dict[str, str] = {}
         # Alter Raumname → neuer, bis die Raumliste es bestätigt.
         self._raeume_offen: dict[str, str] = {}
+        # Was die Bildschirm-Ebene zeigt (Punkt 787), roh von der Platte - geprüft
+        # wird beim Lesen (``bildschirme_lesen``), nie vertraut.
+        self._bildschirme_roh: Any = None
         # Mit welcher Art ein Gerät zuletzt verglichen wurde - damit nicht
         # jede Zustandsmeldung im Haus eine Kennung ausrechnet.
         self._arten: dict[str, Any] = {}
@@ -287,6 +290,7 @@ class Haus3dDienst:
         self._verlauf = list(geladen.verlauf)
         self._kennbuch = dict(geladen.kennbuch)
         self._raeume_offen = dict(geladen.raeume_offen)
+        self._bildschirme_roh = await asyncio.to_thread(self._ablage.bildschirme_lesen)
         self._arten = {}
         self._geladen = True
         return geladen
@@ -398,6 +402,46 @@ class Haus3dDienst:
         Zuschauer alle paar Sekunden vergeudet; wer ihn verändert, bricht
         die Zusage, und ein Test sieht nach."""
         return self._revision, self._building
+
+    # ── Bildschirme (Punkt 787) ────────────────────────────────────────
+
+    def bildschirme_lesen(self) -> dict[str, dict[str, Any]]:
+        """Was die Bildschirm-Ebene auf jedem Fernseher und Monitor zeigen soll - nur zum Lesen.
+
+        Je Möbel des Plans, das eine Bildfläche hat (``tv_wall``, ``tv_board``, ``desk``),
+        die Einstellung, wenn jemand eine gesetzt hat; **nach der Prüfung**, die
+        auch das Speichern macht - die Datei kann aus einer Sicherung stammen.
+        Eine Kopie je Aufruf: Wer sie verändert, ändert nichts am Dienst."""
+        moebel = {m["id"]: m["art"] for m in haus3dbildschirm.bildschirm_moebel(self._building)}
+        return haus3dbildschirm.gespeichert_lesen(self._bildschirme_roh, moebel)
+
+    async def bildschirme_setzen(self, roh: Any, *, admin: bool, benutzer: str) -> dict[str, dict[str, Any]]:
+        """Die Einstellung der Bildschirm-Ebene setzen: genannte Bildschirme ersetzen ihre
+        bisherige Einstellung, ``None`` setzt zurück, die übrigen bleiben.
+
+        ``admin`` sagt die Route (Geräte einrichten, kein Probierkonto) - wie beim Plan
+        setzt der Dienst es durch und verlässt sich nicht darauf, dass die Seite die
+        Knöpfe ausblendet. Wirft ``ValueError`` mit einem deutschen Satz, wenn die
+        Einstellung nicht passt (die Route macht daraus 422), und ``PlanFehler`` ohne
+        Recht oder bei Plattenfehler. Unter derselben Sperre wie der Plan: Zwischen
+        «steht das Möbel noch im Plan?» und dem Schreiben speichert sonst jemand
+        einen Plan ohne es."""
+        if not admin:
+            raise PlanFehler("unauthorized", haus3dplan.SATZ_KEIN_RECHT)
+        await self._sicher_geladen()
+        return await self._geschuetzt(self._bildschirme_ablauf(roh, benutzer))
+
+    async def _bildschirme_ablauf(self, roh: Any, benutzer: str) -> dict[str, dict[str, Any]]:
+        async with self._sperre:
+            moebel = {m["id"]: m["art"] for m in haus3dbildschirm.bildschirm_moebel(self._building)}
+            bisher = haus3dbildschirm.gespeichert_lesen(self._bildschirme_roh, moebel)
+            neu = haus3dbildschirm.einstellung_pruefen(roh, moebel, bisher)
+            inhalt = {"bildschirme": neu}
+            await self._auf_platte(self._ablage.bildschirme_schreiben, inhalt)
+            self._bildschirme_roh = inhalt
+            # Keine Namen, keine Titel, keine Kameras im Log: nur wer und wie viele.
+            log.info("haus3d ereignis=bildschirme_gesetzt wer=%s anzahl=%d", benutzer, len(neu))
+            return neu
 
     # ── Plan ───────────────────────────────────────────────────────────
 
