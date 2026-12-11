@@ -1025,3 +1025,47 @@ def test_ohne_ordner_lebt_alles_im_speicher(tmp_path, monkeypatch):
 
 def test_ein_ordner_auf_der_platte_ist_kein_speicherbetrieb(ablage):
     assert ablage.im_speicher is False
+
+
+# ── Bildschirme (Punkt 787) ─────────────────────────────────────────────
+
+
+EINSTELLUNG = {"bildschirme": {"tv1": {"quelle": {"art": "aus"}, "regeln": []}}}
+
+
+def test_die_einstellung_der_bildschirme_liegt_in_einer_eigenen_datei_mit_0600_und_kommt_zurueck(ablage, ordner):
+    assert ablage.bildschirme_lesen() is None
+    ablage.bildschirme_schreiben(EINSTELLUNG)
+    datei = ordner / "bildschirme.json"
+    assert stat.S_IMODE(datei.stat().st_mode) == 0o600
+    assert a.Ablage(ordner).bildschirme_lesen() == EINSTELLUNG
+
+
+def test_die_bildschirme_ruehren_den_plan_nicht_an_und_der_plan_nicht_die_bildschirme(ablage, ordner):
+    ablage.plan_schreiben(3, haus())
+    vorher = (ordner / "plan-main.json").read_bytes()
+    ablage.bildschirme_schreiben(EINSTELLUNG)
+    assert (ordner / "plan-main.json").read_bytes() == vorher
+    ablage.plan_schreiben(4, haus())
+    assert a.Ablage(ordner).bildschirme_lesen() == EINSTELLUNG
+
+
+def test_die_datei_der_bildschirme_reist_mit_der_sicherung_und_wird_beim_wegraeumen_nicht_angefasst(ablage, ordner):
+    ablage.bildschirme_schreiben(EINSTELLUNG)
+    assert archivname_erlaubt("haus3d/bildschirme.json")
+    (ordner / "bildschirme.json_q1.tmp").write_text("{", "utf-8")
+    assert ablage.reste_wegraeumen() == 1
+    assert (ordner / "bildschirme.json").exists()
+
+
+def test_eine_unlesbare_datei_der_bildschirme_gilt_als_nicht_eingestellt(ablage, ordner):
+    ordner.mkdir(parents=True)
+    (ordner / "bildschirme.json").write_text("{kaputt", "utf-8")
+    assert ablage.bildschirme_lesen() is None
+
+
+def test_ohne_ordner_haelt_die_ablage_die_einstellung_im_speicher():
+    ablage = a.Ablage(None)
+    assert ablage.bildschirme_lesen() is None
+    ablage.bildschirme_schreiben(EINSTELLUNG)
+    assert ablage.bildschirme_lesen() == EINSTELLUNG

@@ -1050,8 +1050,8 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         for moebel in sorted(haus3dbildschirm.bildschirm_moebel(plan), key=lambda m: str(m["id"])):
             einstellung = gespeichert.get(moebel["id"], {})
             gebunden = moebel["entity"]
-            entity = haupt.get(gebunden) if gebunden else None
-            if gebunden and entity is None:
+            geraet = haupt.get(gebunden) if gebunden else None
+            if gebunden and geraet is None:
                 # Ein Gerät, das dieses Konto nicht sieht (oder das es nicht mehr gibt),
                 # kommt nicht vor - kein leerer Eintrag, der verriete, dass dort eines steht.
                 continue
@@ -1059,14 +1059,14 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
             regeln = haus3dbildschirm.regeln_fuer(einstellung.get("regeln"), sieht_fuehler)
             if not gebunden and not einrichten and quelle["art"] not in ("kamera", "fuehler"):
                 continue
-            inhalt = haus3dbildschirm.inhalt(entity, sehen)
+            inhalt = haus3dbildschirm.inhalt(geraet, sehen)
             tafel = haus3dbildschirm.tafel_waehlen(regeln, zustaende) if quelle["art"] == "fuehler" else None
             eintrag: dict[str, Any] = {
                 "moebel": moebel["id"],
                 "art": moebel["art"],
                 "etage": moebel["etage"],
                 "entity": gebunden,
-                "name": str(entity.get("name") or "") if entity else None,
+                "name": str(geraet.get("name") or "") if geraet else None,
                 "an": inhalt["an"],
                 "app": inhalt["app"],
                 "farbe": inhalt["farbe"],

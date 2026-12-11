@@ -113,6 +113,16 @@ Person:
   jemand an diesem Gerät «Auf diesem Gerät einschalten» drückt (das setzt alle
   vier Schalter und bleibt gespeichert). Welche Kameras ein Konto sieht und ob
   es Bilder bekommt, entscheidet der Hub, nie dieser Schlüssel.
+- **Bildschirmbild im 3D-Haus** (Punkt 787): ein einziger Schalter («Im Haus
+  zeigen», `an: true/false`) steht im Browser-Speicher der 3D-Seite unter
+  `homepilot.haus3d.bildschirme` - je Gerät, aus demselben Grund wie bei
+  Wetterlage und Kamerablick, und mit derselben Ausnahme in
+  `SPEICHER_SCHLUESSEL`. Ohne Wahl gilt der Standard: überall an, auf einem
+  **geteilten** Tablet (`user.shared`) aus, bis jemand dort den Schalter
+  drückt. Was ein Bildschirm zeigt (App, Kamera, Fühler-Regeln, aus), ist
+  dagegen **keine** Einstellung des Geräts: Es liegt je Möbel im Haus beim Hub
+  (`haus3d/bildschirme.json` neben der Datendatei, reist mit der Sicherung)
+  und gilt für alle Geräte; ändern darf es nur, wer den Plan ändern darf.
 - **Ortung.** Die Erlaubnis dafür gibt das Betriebssystem je
   Installation; nach einer Neuinstallation muss man sie ohnehin neu
   erteilen.

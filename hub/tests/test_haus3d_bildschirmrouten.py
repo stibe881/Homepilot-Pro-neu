@@ -325,8 +325,8 @@ def test_das_probekonto_bekommt_keine_bildfreigabe_und_kein_bild_an_der_bildrout
     setzen(client, {"m_wand": {"quelle": {"art": "kamera", "id": EINGANG}}})
     antwort = lage(client, PROBE)
     assert antwort["bilder"] is False and eintrag(antwort, "m_wand")["bild"] is False
-    assert client.get(f"/api/haus3d/kamerabild/{EINGANG}?breite=240", headers=auth(PROBE)).status_code == 403
-    assert client.get(f"/api/haus3d/kamerabild/{EINGANG}?breite=240", headers=auth()).status_code == 200
+    assert client.get(f"/api/haus3d/kamerabild/{EINGANG}?breite=320", headers=auth(PROBE)).status_code == 403
+    assert client.get(f"/api/haus3d/kamerabild/{EINGANG}?breite=320", headers=auth()).status_code == 200
 
 
 def test_die_auswahl_nennt_nur_kameras_und_fuehler_die_der_einrichter_sieht(bild):

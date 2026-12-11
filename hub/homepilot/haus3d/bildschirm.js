@@ -57,8 +57,12 @@ export const ABFRAGE_MS = 5000;
 /** Standbild-Takt auf den Bildschirmen und im Blatt (ms). */
 export const BILD_MS = 5000;
 export const BILD_BLATT_MS = 3000;
-/** Breite der Bilder (px): auf dem Bildschirm und im Blatt. Der Hub rastet sie auf 320/640/960/1280. */
-export const BREITE_BILD = 240;
+/**
+ * Breite der Bilder (px): auf dem Bildschirm und im Blatt. Der Hub rastet sie auf 320/640/960/1280 -
+ * 240 bekäme dasselbe Bild wie 320 und wäre nur eine Zahl, die etwas anderes verspricht. Mit 320
+ * teilt die Ebene ausserdem die Stufe (und damit den Zwischenspeicher) mit der Kamerawand.
+ */
+export const BREITE_BILD = 320;
 export const BREITE_BLATT = 640;
 /** Am Wandgerät und am geteilten Tablet ruhen Ebene, Fenster und Blatt nach so langer Ruhe (ms). */
 export const LEERLAUF_MS = 3 * 60 * 1000;
@@ -242,6 +246,8 @@ export function flaechenPunkt(ecken, u, v) {
 export function homographie(p, breite, hoehe) {
   if (!Array.isArray(p) || p.length !== 4 || !(breite > 0) || !(hoehe > 0)) return null;
   for (const q of p) if (!q || !Number.isFinite(q[0]) || !Number.isFinite(q[1])) return null;
+  // Vier gleiche Punkte (die Fläche ist auf einen Punkt zusammengefallen) bilden nichts ab.
+  if (p.every((q) => q[0] === p[0][0] && q[1] === p[0][1])) return null;
   const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = p;
   const dx1 = x1 - x2;
   const dx2 = x3 - x2;
@@ -508,7 +514,7 @@ export function zustandsStempel(states, ids) {
 /** Alle Kennungen, deren Zustand die Bildschirme beeinflusst (rein, testbar). */
 export function beobachtete(bildschirme) {
   const aus = new Set();
-  for (const e of bildschirme || []) for (const id of e.beobachten || []) aus.add(id);
+  for (const e of bildschirme || []) for (const id of (e && e.beobachten) || []) aus.add(id);
   return [...aus].sort();
 }
 

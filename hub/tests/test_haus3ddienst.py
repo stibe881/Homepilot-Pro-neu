@@ -2580,3 +2580,79 @@ async def test_mehr_als_fuenfzig_vormerkungen_hebt_der_dienst_nicht_auf(zuhause,
     offen = lesen(ordner / "kennungen.json")["raeume_offen"]
     assert len(offen) == 50
     assert "Alt 0" not in offen and offen["Alt 54"] == "Neu 54"
+
+
+# ── Bildschirme (Punkt 787) ─────────────────────────────────────────────
+
+
+def haus_mit_bildschirmen(*moebel):
+    """Ein Plan, dessen Möbel die gegebenen sind (Kennung, Art)."""
+    plan = haus()
+    plan["floors"][0]["furniture"] = [{"id": k, "type": art, "x": 1, "z": 1, "w": 1, "d": 0.2, "h": 0.7} for k, art in moebel]
+    return plan
+
+
+AUS = {"quelle": {"art": "aus"}}
+
+
+async def test_bildschirme_setzen_braucht_das_recht_zu_zeichnen_und_schreibt_sonst_nichts(zuhause, ordner):
+    await speichern(zuhause, haus_mit_bildschirmen(("tv1", "tv_wall")))
+    with pytest.raises(PlanFehler) as fehler:
+        await zuhause.haus3d.bildschirme_setzen({"bildschirme": {"tv1": AUS}}, admin=False, benutzer="Noah")
+    assert fehler.value.code == "unauthorized"
+    assert not (ordner / "bildschirme.json").exists()
+    assert zuhause.haus3d.bildschirme_lesen() == {}
+
+
+async def test_bildschirme_setzen_speichert_liest_zurueck_und_aendert_die_revision_des_plans_nicht(zuhause, ordner):
+    await speichern(zuhause, haus_mit_bildschirmen(("tv1", "tv_wall"), ("pult", "desk")))
+    revision = zuhause.haus3d.plan_lesen()[0]
+    neu = await zuhause.haus3d.bildschirme_setzen({"bildschirme": {"tv1": AUS}}, admin=True, benutzer="Stefan")
+    assert neu == {"tv1": {"quelle": {"art": "aus"}, "regeln": []}}
+    assert zuhause.haus3d.bildschirme_lesen() == neu
+    assert (ordner / "bildschirme.json").exists()
+    assert zuhause.haus3d.plan_lesen()[0] == revision
+
+
+async def test_bildschirme_setzen_schreibt_wer_und_wie_viele_ins_log_aber_keine_namen(zuhause, caplog):
+    await speichern(zuhause, haus_mit_bildschirmen(("tv1", "tv_wall")))
+    regel = {"fuehler": "binary_sensor.geheim_im_flur", "vergleich": "gleich", "wert": "on", "tafel": {"farbe": "rot", "text": "Geheimtext"}}
+    with caplog.at_level(logging.INFO, logger=LOG):
+        await zuhause.haus3d.bildschirme_setzen(
+            {"bildschirme": {"tv1": {"quelle": {"art": "fuehler"}, "regeln": [regel]}}}, admin=True, benutzer="Stefan"
+        )
+    zeilen = [r.getMessage() for r in caplog.records if "bildschirme_gesetzt" in r.getMessage()]
+    assert zeilen == ["haus3d ereignis=bildschirme_gesetzt wer=Stefan anzahl=1"]
+    assert "geheim" not in caplog.text.lower()
+
+
+async def test_bildschirme_setzen_lehnt_ein_moebel_ab_das_nicht_im_plan_steht(zuhause, ordner):
+    await speichern(zuhause, haus_mit_bildschirmen(("sofa", "sofa")))
+    with pytest.raises(ValueError, match="Bildfläche"):
+        await zuhause.haus3d.bildschirme_setzen({"bildschirme": {"sofa": AUS}}, admin=True, benutzer="Stefan")
+    with pytest.raises(ValueError, match="Bildfläche"):
+        await zuhause.haus3d.bildschirme_setzen({"bildschirme": {"fehlt": AUS}}, admin=True, benutzer="Stefan")
+    assert not (ordner / "bildschirme.json").exists()
+
+
+async def test_ein_moebel_das_aus_dem_plan_verschwindet_nimmt_seine_einstellung_mit(zuhause):
+    await speichern(zuhause, haus_mit_bildschirmen(("tv1", "tv_wall")))
+    await zuhause.haus3d.bildschirme_setzen({"bildschirme": {"tv1": AUS}}, admin=True, benutzer="Stefan")
+    await speichern(zuhause, haus_mit_bildschirmen(("tv9", "tv_wall")))
+    assert zuhause.haus3d.bildschirme_lesen() == {}
+
+
+async def test_nach_einem_neustart_gilt_die_einstellung_und_wird_beim_lesen_wieder_geprueft(tmp_path, ordner):
+    async with laufend(tmp_path) as hub:
+        await speichern(hub, haus_mit_bildschirmen(("tv1", "tv_wall"), ("pult", "desk")))
+        await hub.haus3d.bildschirme_setzen({"bildschirme": {"tv1": AUS}}, admin=True, benutzer="Stefan")
+    # Aus einer Sicherung, die nie eine Prüfung sah: ein Schloss als Fühler und eine fremde Quelle.
+    datei = ordner / "bildschirme.json"
+    gespeichert = json.loads(datei.read_text("utf-8"))
+    gespeichert["bildschirme"]["pult"] = {
+        "quelle": {"art": "fuehler"},
+        "regeln": [{"fuehler": "lock.haustuer", "vergleich": "gleich", "wert": "on", "tafel": {"farbe": "rot", "text": "x"}}],
+    }
+    datei.write_text(json.dumps(gespeichert), "utf-8")
+    async with laufend(tmp_path) as hub:
+        assert hub.haus3d.bildschirme_lesen() == {"tv1": {"quelle": {"art": "aus"}, "regeln": []}}
