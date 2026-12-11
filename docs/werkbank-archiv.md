@@ -10337,13 +10337,13 @@ Blickfeld».
   zeigt die Kachel das Bild); «Livebild öffnen» führt aber ohne ein Bild im
   Zustand in das eigene Blatt - das ist der Weg. Wer es doch will: Rechteprüfung
   davor, nur `data:`, nur solange das Raumblatt offen ist.
-- **Tests.** 92 Hub-Tests (`test_haus3dkamera.py`: Fächer, Wände, Spur,
-  Erkennungen, Rechte, Bildablage mit und ohne Pillow, Protokollpause), 53
+- **Tests.** 100 Hub-Tests (`test_haus3dkamera.py`: Fächer, Wände, Spur,
+  Erkennungen, Rechte, Bildablage mit und ohne Pillow, Protokollpause), 62
   Routentests (`test_haus3d_kamerarouten.py`: sieben Konten, Gleichheit von
   `stand` und `kameras`, «Im Blickfeld» ohne Namen unsichtbarer Geräte, `?token=`
   401, Gast 403, Probierkonto kein Bild und kein Controller-Abruf, eine 404,
   Zugriffsprotokoll genau einmal je Öffnen, Antwort ohne Adresse und Kennung
-  im Hub, kein Weg zu `dispatch_command`) und 43 Seiten-Tests
+  im Hub, kein Weg zu `dispatch_command`) und 63 Seiten-Tests
   (`test_haus3d_kamera.py`, `kamera.js` in node mit der echten Datei und einer
   Attrappe der Bühnenhilfe: Einstellung, Antwort prüfen, Texte, Projektion,
   wann gefragt wird, Wand, Blatt, Protokoll genau einmal, Bilder aus,
@@ -10386,7 +10386,7 @@ Blickfeld».
     Docstring der Route sagt nicht mehr, als die Technik hält.
   - *Rechte:* das geteilte Wandtablet zeigt keine Namen und Zustände mehr, bis
     «Auf diesem Gerät einschalten» gedrückt ist (und fragt den Hub vorher
-    nicht); das Blatt beachtet den Schalter «Zuletzt bewegt»; Bild- und
+    nicht - bis auf die eine erste Frage, die klärt, dass das Gerät geteilt ist); das Blatt beachtet den Schalter «Zuletzt bewegt»; Bild- und
     Protokollziele kommen aus derselben Liste wie die Kacheln (`wandKameras`).
   - *Bild:* ein ausbleibendes Bild bekommt «Bild vor N s» und wird abgeblendet,
     statt wie ein Livebild stehen zu bleiben; Marker haben ein Ziel von 44
@@ -10406,5 +10406,41 @@ Blickfeld».
     Plan fallen); die sehr kleinen Fenster (320 × 568: Wand rund 107 Punkte) sind
     nutzbar, aber knapp, als Grenze festgehalten. Safari/WebKit bleibt
     ungeprüft.
+- **Dritte Runde (Nachbesserung nach der zweiten Prüfung).**
+  - *Wand nach dem Blatt:* Die Behebung der «Wand schaut über dem Blatt
+    hervor» (die Wand wird auf dem Telefon bei offenem Blatt verborgen) hatte
+    eine Regression: Nach dem Schliessen des Blatts blieb die Wand unsichtbar,
+    obwohl sie als offen galt (Knopf leuchtete, Bilder liefen weiter, der
+    erste Tipp schloss sie, erst der zweite öffnete sie), weil die Bühne das
+    Fenster nur bei einer Änderung neu legt. `blattZu` legt es jetzt selbst
+    neu; der Harness-Fall hatte die Bühne nach dem Schliessen von Hand neu
+    zeichnen lassen und den Fehler damit verdeckt. Dieselbe Fehlerklasse
+    an der Nachbarstelle: Tippt jemand auf dem Telefon bei offenem Blatt auf
+    «Kamerablick», ging die Wand auf und blieb verborgen - jetzt schliesst das
+    Blatt (`wandTritZurueck`, rein; ein Test je Richtung).
+  - *Kleine Fenster:* Im niedrigen Fenster (Bühne unter 300 Punkten, Telefon
+    quer: 193) liegen die Kacheln in **einer** Reihe zum seitlichen Wischen
+    (`wandGitterStil`), und das Bild im Blatt bekommt eine Obergrenze und
+    steht eingepasst (`blattBildHoehe`) - vorher verschwand die zweite Reihe
+    unter dem Rand, und das Bild füllte mit 16:9 mehr als das Blatt hoch ist.
+    Bei 320 × 568 bleibt es eng (Wand rund 107 Punkte; Grenze unverändert,
+    Begründung in `docs/haus3d.md`).
+  - *Lage nur, wenn etwas gezeigt wird:* Der Tipp auf «Kamerablick» und
+    `weiter()` fragten auf dem gesperrten geteilten Tablet den Hub nach
+    Namen, die die Wand gar nicht zeigt; eine Stelle (`lageNoetig`) gilt für
+    Takt, `weiter()` und Öffnen. Gemessen: 1 Frage beim Start, danach keine.
+  - *Stundenbudget:* Ist es verbraucht, schreibt der Hub einmal je Stunde und
+    Konto eine Warnzeile (`protokollbudget_leer`, `Protokollpause.budget_hinweis`)
+    - ohne Kennung einer Kamera. Vorher schwieg das Protokoll ohne jede Spur.
+  - *Pillow* steht ausdrücklich in `dev` (die CI installiert `.[dev]`; es kam
+    nur zufällig über python-roborock herein), ein Test hält es fest.
+  - *Doku:* drei veraltete Aussagen richtiggestellt (das Wandtablet fragt
+    «gar nicht», die erste Runde der Rollenmessung, die Zahl der Tests); das
+    Willkommensfenster von NeonPlan am Telefon steht unter «Grenzen».
+  - *Tests:* fünfzehn Mutationen (Wand nach dem Blatt, Rückzug immer/nie, Knopf bei
+    offenem Blatt, Gitter und Bildgrenze nicht gesetzt oder nie, Lage ohne
+    `lageNoetig` bei Öffnen und bei `weiter()`, Budgethinweis nie/immer/ohne
+    Merken, Pillow nicht in `dev`) im Wegwerf-Worktree, eine blieb zuerst grün
+    (Bildgrenze nicht auf die Fläche gesetzt) und bekam eine Prüfung.
 
 Stellen: `hub/homepilot/core/haus3dkamera.py`, `hub/homepilot/core/haus3dbild.py`, `hub/homepilot/core/haus3ddienst.py` (`plan_lesen`), `hub/homepilot/api/routes/haus3d.py` (`sichtbar`, `haus3d_kameras`, `haus3d_kamerabild`, `haus3d_kamerazugriff`, `EIGENE_SKRIPTE`), `hub/homepilot/haus3d/kamera.js`, `hub/homepilot/haus3d/buehne.js` (`SPEICHER_SCHLUESSEL`), `hub/homepilot/haus3d/bruecke.js` (`ERWEITERUNGEN`, `WERKZEUG.beiMehrInfo`), `hub/tests/test_haus3dkamera.py`, `hub/tests/test_haus3d_kamerarouten.py`, `hub/tests/test_haus3d_kamera.py`, `hub/tests/js/kamera_harness.mjs`; Übersicht in `docs/haus3d.md` («Kamerablick im 3D-Haus»)

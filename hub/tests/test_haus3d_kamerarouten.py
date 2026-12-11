@@ -612,6 +612,30 @@ def test_ein_konto_das_die_pause_umgeht_ersetzt_den_puffer_des_protokolls_nicht(
     assert zugriff(client, [EINGANG], "wand", BEWOHNER).json()["protokolliert"] is True
 
 
+def test_ein_verbrauchtes_stundenbudget_steht_einmal_je_stunde_im_log_und_nennt_keine_kamera(kameras, monkeypatch, caplog):
+    """Ohne den Hinweis schwiege das Protokoll still: Eine Wand mit sechzehn Kameras braucht das Budget
+    nach acht Öffnungen auf, und danach stünde nichts mehr darin, ohne dass es der Besitzer erführe."""
+    from homepilot.core import haus3dkamera
+
+    _hub, client, _a = kameras
+    uhr = {"jetzt": 1000.0}
+    monkeypatch.setattr("homepilot.api.routes.haus3d.time.monotonic", lambda: uhr["jetzt"])
+    with caplog.at_level("INFO"):
+        for _ in range(haus3dkamera.ZEILEN_JE_STUNDE):
+            uhr["jetzt"] += haus3dkamera.PROTOKOLL_PAUSE_S + 1
+            if uhr["jetzt"] > 1000.0 + 3500:
+                break
+            zugriff(client, [EINGANG, GARTEN, KINDER], "wand")
+    warnungen = [r for r in caplog.records if "ereignis=protokollbudget_leer" in r.getMessage()]
+    assert len(warnungen) == 1, "einmal, nicht bei jeder abgewiesenen Meldung"
+    text = warnungen[0].getMessage()
+    assert warnungen[0].levelname == "WARNING" and "wer=Stefan" in text
+    assert "probecam" not in text and "Eingang" not in text and "Garten" not in text
+    # Ein anderes Konto hat sein Budget nicht verbraucht: kein Hinweis seinetwegen.
+    zugriff(client, [EINGANG], "wand", BEWOHNER)
+    assert len([r for r in caplog.records if "ereignis=protokollbudget_leer" in r.getMessage()]) == 1
+
+
 def test_oeffnen_und_schliessen_im_dreissig_sekunden_takt_fuellt_das_protokoll_nicht(kameras):
     hub, client, _a = kameras
     for _ in range(25):

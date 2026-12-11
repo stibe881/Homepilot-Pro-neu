@@ -1134,9 +1134,16 @@ Bezahl-Erweiterungen kommen nirgends als Aufschrift vor (ein Test hält es fest)
   das Dock (gemessen: sonst verdeckten die drei Knöpfe und die Gruppe
   «HomePilot» die Mitte des Bildes). Ist auf dem Telefon ein Blatt offen,
   **tritt die Wand zurück** (sie wird verborgen, ihre Bilder pausieren) - sonst
-  schaute ihr Kopf mit den Schaltern über dem Blatt hervor. Auf kleinen
+  schaute ihr Kopf mit den Schaltern über dem Blatt hervor. Schliesst das
+  Blatt, ist sie **sofort** wieder da (`blattZu` legt das Fenster selbst neu;
+  die Bühne tut es nur bei einer Änderung - früher blieb die Wand unsichtbar,
+  obwohl der Knopf leuchtete und die Bilder weiterliefen). Wer auf dem Telefon
+  bei offenem Blatt «Kamerablick» tippt, will die Wand sehen: Das Blatt geht zu
+  (`wandTritZurueck`). Auf kleinen
   Fenstern (niedriger als breit oder unter 400 Punkten) stehen die vier
-  Schalter in **einer** Zeile. Das Blatt beachtet den Schalter «Zuletzt
+  Schalter in **einer** Zeile; ist die Bühne niedriger als 300 Punkte, liegen
+  die Kacheln in **einer** Reihe zum seitlichen Wischen (`wandGitterStil`) und
+  das Bild im Blatt hat eine Obergrenze und steht eingepasst (`blattBildHoehe`). Das Blatt beachtet den Schalter «Zuletzt
   bewegt» wie die Bühne: ist er aus, steht die Spur auch im Blatt nicht.
 - **Wand und Wetterfenster teilen sich den Platz.** Beide liegen unten rechts
   (Tablet) und sind sonst übereinander gelegen, der Text des einen schimmerte
@@ -1237,7 +1244,13 @@ zugeklappter Wand gar nicht, und im verborgenen Rahmen nie.
   für diese Kamerazeilen (`ZEILEN_JE_STUNDE`); ist es verbraucht, schweigt das
   Protokoll für dieses Konto bis zur nächsten Stunde, die Bilder gehen
   weiter - die Lücke ist lieber ein ehrliches Schweigen als ein Puffer, den ein
-  Tippspiel in einer Stunde überschreibt. Die Zeile im Log des Hubs
+  Tippspiel in einer Stunde überschreibt. **Ganz still ist es nicht:** Der Hub
+  schreibt dann einmal je Stunde und Konto eine Warnzeile ins Log
+  (`haus3d ereignis=protokollbudget_leer wer=…`, ohne Kamera;
+  `Protokollpause.budget_hinweis`). Die Zusage «wer hat die Haustürkamera
+  angesehen» gilt nur im Rahmen dieses Budgets - eine Wand mit 16 Kameras
+  braucht es nach acht Öffnungen auf; ob 120 im Alltag reichen, ist nicht
+  gemessen. Die Zeile im Log des Hubs
   (`kamerazugriff wer=… wie=… anzahl=…`) nennt keine Kennungen.
 - **Bildablage** (`core/haus3dbild.py`): je Kamera **ein** Abruf beim
   Controller in 1,5 Sekunden, gleichzeitige Abrufe werden zusammengelegt (ein
@@ -1249,7 +1262,10 @@ zugeklappter Wand gar nicht, und im verborgenen Rahmen nie.
   je Prozess** im Log (`bild_ohne_pillow`). Pillow steht im Extra `bild`
   (`hub/pyproject.toml`; die Zeile im `Dockerfile` nennt es neben `ocr`, ein
   Test hält beides fest) - vorher kam es nur zufällig über `ocr` ins Abbild, und
-  ein Wegfall von `ocr` hätte unbemerkt Originale ausgeliefert. Fehler werden nicht
+  ein Wegfall von `ocr` hätte unbemerkt Originale ausgeliefert. Dasselbe gilt
+  für die Tests: Die Pixelbreiten-Tests setzen Pillow voraus, und die CI
+  installiert `.[dev]` - dort steht es darum ausdrücklich (vorher kam es nur
+  über python-roborock herein, und ein Test hält die Zeile fest). Fehler werden nicht
   zwischengespeichert. Kein Anwendungsfehler ist 401, 403 oder 429 (die Brücke
   liest diese Zahlen hausweit als «Zutritt verloren» und «gebremst»); die einzigen 403 sind
   die **Rechte** (Gast, Probierkonto), und der Wächter von Punkt 784 kennt genau
@@ -1278,7 +1294,12 @@ Spur und Bilder ohne eigene Wahl aus, **und die Wand ist gesperrt**: Der Knopf
 Gerät aus» und einen Knopf «Auf diesem Gerät einschalten»; solange er nicht
 gedrückt ist, stehen weder Kameranamen noch Zustände noch Kacheln da, das
 Blatt öffnet nicht (auch nicht über «Livebild öffnen»), und die Seite fragt den
-Hub **gar nicht** nach Kameras (gemessen: 0 Anfragen in 6 Sekunden). Der Knopf
+Hub nach Kameras **nur ein einziges Mal** - gleich nach dem Start; diese erste
+Frage klärt, dass das Gerät geteilt ist (gemessen: 390 × 844, Konto «Wand»: 1
+Anfrage beim Start, 1 nach einem Tipp auf «Kamerablick» 8 Sekunden später, 1
+nach weiteren 12 Sekunden, 0 Bildanfragen). Die Antwort bleibt im Speicher der
+Seite, ohne etwas zu zeigen; nach einer Pause (Seite verborgen) ist sie
+vergessen, und die eine erste Frage kommt neu. Der Knopf
 schaltet alle vier Schalter ein, speichert das und protokolliert wie jedes
 Öffnen (`kameraFreigegeben`, rein). Vorher zeigte die Wand dort schon alle
 Namen und «Person erkannt» - der Entscheid des Nutzers («Kamerawand
@@ -1317,9 +1338,18 @@ echte Berührung zurück, nicht ein Stand vom Hub). Einstellungen je Gerät:
   aus (Tablet: nach links; Telefon: nach oben, siehe «Livebild öffnen»). Auf
   **sehr kleinen Fenstern** bleibt es knapp: bei 320 × 568 ist die Wand rund 107
   Punkte hoch (die Schalter in einer Zeile und ein Streifen Bild; NeonPlans
-  Willkommensfenster und Dock nehmen den Rest), bei 844 × 390 (Telefon quer)
-  sind Wand und Blatt rund 190 Punkte hoch und scrollen. Nutzbar, aber
-  eng - **nicht weiter gelöst**.
+  Willkommensfenster und Dock nehmen den Rest; die Bühne selbst ist nur 301
+  Punkte hoch, das Dock steht in einer Spalte darin), bei 844 × 390 (Telefon
+  quer) sind Wand und Blatt rund 190 Punkte hoch. Dort liegen die Kacheln seit
+  der dritten Runde in einer Reihe und das Bild im Blatt passt hinein (gemessen:
+  die Kacheln ganz zu sehen, der Zustand darunter scrollt); bei 320 × 568
+  bleibt es ein Streifen, den man scrollt. Mehr gibt die Bühne nicht her, ohne
+  über das Dock von NeonPlan zu malen - **nicht weiter gelöst**.
+- **NeonPlans Willkommensfenster** («Neu fürs Handy …») liegt am Telefon über
+  der Kopfzeile des Blatts, wenn es oben steht (über «Livebild öffnen»), und
+  verdeckt Titel und ×; das Bild bleibt sichtbar. Es steht nur bis zum ersten
+  Wegklicken («Nein danke» oder «Ausprobieren») da und gehört NeonPlan - wir
+  lesen und verschieben es nicht.
 - **Das Zugriffsprotokoll ist kein Schloss.** Wer den Token hat und ohne die
   Seite am Hub fragt, steht darin (Bildroute, siehe oben) - aber **nur einmal je
   Betrachtung** und nur, wenn das Bild herausgeht; wer **nur** die Lage
@@ -1510,8 +1540,9 @@ Antwortzeit), einem Haus mit zwei Etagen (erfunden), Chromium, Software-GL:
   mit Raumliste 1 Kamera (Flur), das Bild der Haustürkamera 404; Kind ohne Raumliste
   0 Kameras, der Knopf «Kamerablick» ist verborgen; Probierkonto 4 Marker, die
   Bilder 403, der Hub fragt den Controller nicht; Gast 403; Token in der Adresse
-  401; geteiltes Wandtablet: alles aus, Wand öffnet mit dem Hinweis, «Bilder»
-  schaltet sie ein; nach **195 Sekunden** ohne Berührung sind Wand und Blatt zu
+  401; geteiltes Wandtablet: alles aus, die Wand zeigt nur den Satz «Die Kameras
+  sind auf diesem geteilten Gerät aus» und den Knopf «Auf diesem Gerät
+  einschalten» (der schaltet alle vier Schalter an); nach **195 Sekunden** ohne Berührung sind Wand und Blatt zu
   und keine Bildanfrage mehr.
 - **«Livebild öffnen»** an der Kamerakachel im Raumblatt öffnet das eigene Blatt
   mit dem Bild und schreibt einen Protokolleintrag; die Meldezeile bleibt still.

@@ -768,6 +768,16 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
 
     bilder = haus3dbild.Bildablage()
     protokollpause = haus3dkamera.Protokollpause()
+
+    def protokollbudget_melden(wer: str) -> None:
+        """Ein Hinweis im Log, wenn ein Konto sein Stundenbudget an Protokollzeilen verbraucht hat."""
+        if protokollpause.budget_hinweis(wer, time.monotonic()):
+            log.warning(
+                "haus3d ereignis=protokollbudget_leer wer=%s je_stunde=%d - weitere Kamerazugriffe "
+                "dieses Kontos stehen bis zur nächsten Stunde nicht im Zugriffsprotokoll",
+                wer, haus3dkamera.ZEILEN_JE_STUNDE,
+            )
+
     # Was sich nur mit dem Plan ändert, wird je Revision gerechnet und
     # aufgehoben: die Plätze samt gekappten Fächern und die Kennungen der
     # Geräte darin. Die Namen kommen je Anfrage dazu, nach den Rechten.
@@ -920,6 +930,8 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
                 throttle_module.client_address(request),
             )
             log.info("haus3d ereignis=kamerazugriff wer=%s wie=bild anzahl=1", user.name)
+        else:
+            protokollbudget_melden(user.name)
         return Response(
             content=daten,
             media_type=typ,
@@ -982,6 +994,7 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
             hub.audit.record(user.name, entity, text, throttle_module.client_address(request))
             geschrieben += 1
         log.info("haus3d ereignis=kamerazugriff wer=%s wie=%s anzahl=%d", user.name, wie, geschrieben)
+        protokollbudget_melden(user.name)
         return JSONResponse({"ok": True, "protokolliert": geschrieben > 0})
 
     @app.post("/api/haus3d/uebergabe")

@@ -93,6 +93,12 @@ dev = [
     # Test nie, und `dock_error_status_name` - ein Name, den es nie gab -
     # verschluckte den vollen Schmutzwassertank monatelang (Punkt 263).
     "python-roborock>=3.0",
+    # Die Tests zum Kamerablick (Punkt 786) messen die Breite der Standbilder in
+    # Pixeln und setzen darum Pillow voraus. Es kam bisher nur zufällig mit
+    # (python-roborock zieht vacuum-map-parser, das zieht Pillow): Fiele diese Kette
+    # weg, wären die Pixelzusagen ungeprüft oder die Tests rot, ohne dass jemand
+    # wüsste, warum.
+    "Pillow>=10",
     # Linter, Typprüfung und Abdeckung - siehe [tool.ruff] und [tool.mypy].
     "ruff>=0.6",
     "mypy>=1.11",

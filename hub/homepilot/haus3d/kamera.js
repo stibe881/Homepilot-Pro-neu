@@ -433,7 +433,8 @@ export function blattLage({ breite, hoehe, raum, links }) {
   const schmal = breite < SCHMAL_PX;
   const frei = Math.max(120, Math.round(Math.min(raum.maxHoehe, hoehe - 24)));
   if (schmal && links === true) {
-    return { schmal, oben: '12px', unten: 'auto', links: '50%', transform: 'translateX(-50%)', maxHoehe: Math.max(120, Math.min(frei, Math.round(hoehe * 0.42) - 12)) };
+    const maxHoehe = Math.max(120, Math.min(frei, Math.round(hoehe * 0.42) - 12));
+    return { schmal, oben: '12px', unten: 'auto', links: '50%', transform: 'translateX(-50%)', maxHoehe, bildMaxHoehe: blattBildHoehe(maxHoehe) };
   }
   return {
     schmal,
@@ -442,7 +443,30 @@ export function blattLage({ breite, hoehe, raum, links }) {
     links: links === true && !schmal ? '12px' : '50%',
     transform: links === true && !schmal ? 'none' : 'translateX(-50%)',
     maxHoehe: frei,
+    bildMaxHoehe: blattBildHoehe(frei),
   };
+}
+
+/**
+ * Wie hoch darf das Bild im Blatt werden? (rein, testbar) In einem niedrigen Fenster (Telefon quer:
+ * gemessen 193 px bei 844 x 390) füllte das Bild mit seinen 16:9 die ganze Breite und damit mehr als
+ * das Blatt hoch ist - man sah es nur, wenn man scrollte. Dort bekommt es eine Obergrenze (Kopf und
+ * Rand abgezogen) und steht eingepasst in der Mitte. `null`: keine Grenze, das Bild hat Platz.
+ */
+export function blattBildHoehe(maxHoehe) {
+  return Number.isFinite(maxHoehe) && maxHoehe < FENSTER_KOMPAKT_UNTER ? Math.max(60, Math.round(maxHoehe - 70)) : null;
+}
+
+/**
+ * Wie legt die Wand ihre Kacheln aus? (rein, testbar) Im normalen Fall ein Raster, das umbricht. In
+ * einem niedrigen Fenster eine einzige Reihe zum seitlichen Wischen: Ein umbrechendes Raster liess
+ * dort die zweite Reihe unter dem Rand verschwinden (gemessen: 193 px hoch bei 844 x 390, das
+ * Fenster scrollte senkrecht), und jede Kachel in einer Reihe bleibt ganz zu sehen.
+ */
+export function wandGitterStil({ kompakt }) {
+  return kompakt === true
+    ? { gridTemplateColumns: 'none', gridAutoFlow: 'column', gridAutoColumns: '150px', overflowX: 'auto' }
+    : { gridTemplateColumns: 'repeat(auto-fill,minmax(150px,1fr))', gridAutoFlow: 'row', gridAutoColumns: 'auto', overflowX: 'visible' };
 }
 
 // ── Projektion ──────────────────────────────────────────────────────────
@@ -496,6 +520,15 @@ export function fensterRaum({ buehneOben, buehneUnten, dockOben }) {
   const unten = dockDa ? Math.max(12, Math.round(buehneUnten - dockOben + 8)) : FENSTER_UNTEN;
   const maxHoehe = Math.max(0, Math.round(hoehe - unten - 12));
   return { unten, maxHoehe, kompakt: maxHoehe < FENSTER_KOMPAKT_UNTER };
+}
+
+/**
+ * Tritt die Wand hinter das offene Blatt zurück? (rein, testbar) Auf dem Telefon liegen beide am
+ * selben Platz, und der Kopf der Wand schaute über dem Blatt hervor (gemessen: 40 px) - dort geht
+ * sie solange weg. Auf dem Tablet liegen sie nebeneinander.
+ */
+export function wandTritZurueck({ blattOffen, breite }) {
+  return blattOffen === true && Number.isFinite(breite) && breite < SCHMAL_PX;
 }
 
 /** Der Satz, wenn der Grund unbekannt ist (Netz, 5xx) - und der, den `bildAlterText` nicht doppelt sagt. */
@@ -1225,6 +1258,16 @@ function dockOberkante(buehneHoehe) {
   }
 }
 
+/** Wie breit ist die Bühne? `NaN`, solange sie nichts misst (verborgen, noch nicht im Dokument). */
+function fensterBreite() {
+  try {
+    const r = ebeneFenster && ebeneFenster.wurzel ? ebeneFenster.wurzel.getBoundingClientRect() : null;
+    return r && r.width > 0 ? r.width : NaN;
+  } catch {
+    return NaN;
+  }
+}
+
 /** Die offene Wand über das Dock setzen und das offene Blatt in die Bühne einpassen. */
 function fensterLegen() {
   if (!ebeneFenster || !ebeneFenster.wurzel) return;
@@ -1235,16 +1278,16 @@ function fensterLegen() {
   const blattDa = Boolean(f && f.blatt && f.blatt.wurzel.isConnected);
   if (!wandDa && !blattDa) return;
   const raum = fensterRaum({ buehneOben: r.top, buehneUnten: r.bottom, dockOben: dockOberkante(r.height) });
-  const schmal = r.width < SCHMAL_PX;
   if (wandDa) {
     // Auf dem Telefon liegt das offene Blatt über der Wand; deren Kopf schaute oben darüber
     // hervor (gemessen: 40 px). Solange ein Blatt offen ist, tritt die Wand dort zurück.
-    f.wand.wurzel.style.display = blattDa && schmal ? 'none' : '';
+    f.wand.wurzel.style.display = wandTritZurueck({ blattOffen: blattDa, breite: r.width }) ? 'none' : '';
     f.wand.wurzel.style.bottom = `${raum.unten}px`;
     f.wand.wurzel.style.maxHeight = `${raum.maxHoehe}px`;
     // Auf einem niedrigen Fenster bleiben die Schalter in einer Zeile, damit die Kacheln Platz haben.
     f.wand.chipsZeile.style.cssText = raum.kompakt ? CHIPS_ZEILE_KOMPAKT : CHIPS_ZEILE;
     f.wand.chipsZeile.style.display = gesperrt() ? 'none' : '';
+    Object.assign(f.wand.gitter.style, wandGitterStil({ kompakt: raum.kompakt }));
   }
   if (blattDa) {
     // Auf dem Telefon rückt das Blatt an den unteren Rand - über das Dock von NeonPlan, das
@@ -1256,6 +1299,8 @@ function fensterLegen() {
     f.blatt.wurzel.style.left = lage.links;
     f.blatt.wurzel.style.transform = lage.transform;
     f.blatt.wurzel.style.bottom = lage.unten;
+    f.blatt.flaeche.style.maxHeight = lage.bildMaxHoehe === null ? '' : `${lage.bildMaxHoehe}px`;
+    f.blatt.flaeche.style.objectFit = lage.bildMaxHoehe === null ? '' : 'contain';
   }
 }
 
@@ -1264,6 +1309,9 @@ function wandAuf() {
   if (!f) return;
   if (!f.wand) f.wand = wandBauen();
   if (!f.wand.wurzel.isConnected) ebeneFenster.wurzel.append(f.wand.wurzel);
+  // Wer die Wand will, während auf dem Telefon ein Blatt offen ist, sieht sie sonst nicht: Sie
+  // träte hinter das Blatt zurück, der Knopf leuchtete, und nichts erschiene. Das Blatt geht zu.
+  if (blattId && wandTritZurueck({ blattOffen: true, breite: fensterBreite() })) blattZu();
   const war = wandOffen;
   wandOffen = true;
   // Am selben Platz liegt sonst das Wetterfenster darunter: Es tritt zurück.
@@ -1275,7 +1323,7 @@ function wandAuf() {
   fensterLegen();
   protokollNachholen();
   // Frisch nachfragen, wenn die Lage nicht von eben ist.
-  if (!war && Date.now() - datenZeit > 4000) abfragen();
+  if (!war && Date.now() - datenZeit > 4000 && lageNoetig()) abfragen();
   try {
     f.wand.wurzel.focus({ preventScroll: true });
   } catch {
@@ -1343,6 +1391,11 @@ function blattZu() {
     if (ebeneFaecher) ebeneFaecher.neu();
   }
   if (!wandOffen) bilderLeeren();
+  // Solange das Blatt offen war, trat die Wand auf dem Telefon zurück (display:none). Die Bühne
+  // zeichnet das Fenster nur bei einer Änderung neu - ohne diesen Aufruf blieb die Wand nach dem
+  // Schliessen unsichtbar, obwohl sie als offen galt (Knopf leuchtet, Bilder liefen weiter, ein
+  // Tipp auf den Knopf schloss sie erst, der zweite öffnete sie).
+  fensterLegen();
 }
 
 /** Das Vergessen, was schon gemeldet ist: beim Schliessen (das nächste Öffnen steht wieder im Protokoll). */
@@ -1448,10 +1501,21 @@ function aufraeumenAlles() {
   if (knopf) knopf.aktiv(false);
 }
 
+/**
+ * Braucht die Seite jetzt eine frische Lage? Eine Stelle für den Takt, `weiter()` und das Öffnen der
+ * Wand: Auf einem geteilten Tablet, das noch nichts gewählt hat, zeigt die Wand keine Namen - eine
+ * Frage nach ihnen wäre überflüssig (gemessen: sie kam bei jedem Tipp auf «Kamerablick» und nach
+ * jeder Pause, obwohl nichts gezeigt wurde). Die erste Frage stellt die Seite immer: Sie klärt,
+ * ob das Gerät geteilt ist.
+ */
+function lageNoetig() {
+  const e = einst();
+  return abfrageNoetig({ hatDaten: Boolean(daten), marker: e.marker, wand: wandOffen && !gesperrt(), blatt: Boolean(blattId) });
+}
+
 function takten() {
   leerlaufPruefen();
-  const e = einst();
-  if (abfrageNoetig({ hatDaten: Boolean(daten), marker: e.marker, wand: wandOffen && !gesperrt(), blatt: Boolean(blattId) })) abfragen();
+  if (lageNoetig()) abfragen();
 }
 
 function einrichten() {
@@ -1530,7 +1594,7 @@ export function ruhen() {
 export function weiter() {
   if (!werkzeug) return;
   if (pausiert) letzteBeruehrung = Date.now();
-  if (sichtbar() && weiterFaellig(pausiert, letzteAbfrage, Date.now())) abfragen();
+  if (sichtbar() && weiterFaellig(pausiert, letzteAbfrage, Date.now()) && lageNoetig()) abfragen();
 }
 
 /** Der Zugang ist endgültig weg. */

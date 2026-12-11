@@ -816,6 +816,16 @@ const SZENEN = {
       lageTelefon: m.blattLage({ breite: 390, hoehe: 844, raum: { unten: 112, maxHoehe: 720 }, links: false }),
       lageTelefonLinks: m.blattLage({ breite: 390, hoehe: 844, raum: { unten: 112, maxHoehe: 720 }, links: true }),
       lageTelefonLinksNiedrig: m.blattLage({ breite: 390, hoehe: 300, raum: { unten: 112, maxHoehe: 100 }, links: true }),
+      bildHoehe: [m.blattBildHoehe(700), m.blattBildHoehe(299), m.blattBildHoehe(193), m.blattBildHoehe(120), m.blattBildHoehe(NaN)],
+      lageNiedrigQuer: m.blattLage({ breite: 844, hoehe: 390, raum: { unten: 60, maxHoehe: 193 }, links: false }),
+      gitterNormal: m.wandGitterStil({ kompakt: false }),
+      gitterKompakt: m.wandGitterStil({ kompakt: true }),
+      wandZurueck: [
+        m.wandTritZurueck({ blattOffen: true, breite: 390 }),
+        m.wandTritZurueck({ blattOffen: true, breite: 1180 }),
+        m.wandTritZurueck({ blattOffen: false, breite: 390 }),
+        m.wandTritZurueck({ blattOffen: true, breite: NaN }),
+      ],
       markerZiel: [m.MARKER_ZIEL, m.MARKER_KREIS],
       kennungen: m
         .antwortAuswerten({
@@ -829,11 +839,20 @@ const SZENEN = {
   async ein_geteiltes_tablet_zeigt_in_der_wand_ohne_wahl_weder_namen_noch_zustand() {
     const a = await mitAttrappe();
     a.spur.antwort = HUB(ANTWORT({ geteilt: true }));
+    // Eine Uhr von Hand: Beim Öffnen fragt die Wand nur nach, wenn die Lage älter als vier Sekunden ist -
+    // ohne Vorspulen läge das Öffnen immer unter dieser Schwelle, und der Test prüfte nichts.
+    const echt = Date.now;
+    let jetzt = echt();
+    Date.now = () => jetzt;
     a.m.start(a.werkzeug);
     await a.spur.takte['kamera-lage'].fn();
     await a.leer();
+    const lagenFragen = () => pfade(a.spur).filter((p) => p === 'kameras').length;
+    const nachStart = lagenFragen();
+    jetzt += 10000;
     a.spur.knopfTipp();
     await a.leer();
+    const nachOeffnen = lagenFragen();
     const wurzel = a.spur.wurzeln['kamera-fenster'];
     const wand = a.finde(wurzel, 'data-hp-kamera-wand', '1');
     const vorher = { text: sichtbarerText(wand), kacheln: wand.kinder.length, sperre: a.finde(wand, 'data-hp-kamera-sperre', '1').style.display };
@@ -844,6 +863,23 @@ const SZENEN = {
     await a.spur.takte['kamera-lage'].fn();
     await a.leer();
     const nachTakt = pfade(a.spur).length - nochmal;
+    // Nach einer Pause (Seite verborgen, wieder sichtbar) ist die Lage vergessen: Die eine erste Frage
+    // klärt von neuem, ob das Gerät geteilt ist. Ein Tipp auf den Knopf danach fragt nicht noch einmal.
+    a.m.ruhen();
+    jetzt += 10000;
+    a.m.weiter();
+    await a.leer();
+    const nachPause = lagenFragen();
+    jetzt += 10000;
+    a.spur.knopfTipp();
+    await a.leer();
+    const nachPauseOeffnen = lagenFragen();
+    // «Weiter» ohne vorherige Pause, mehr als einen Takt nach der letzten Frage: nichts wird gezeigt, nichts gefragt.
+    jetzt += 10000;
+    a.m.weiter();
+    await a.leer();
+    const nachWeiter = lagenFragen();
+    Date.now = echt;
     // Einschalten: alle vier Schalter an, gespeichert, und die Kameras stehen da.
     a.klick(a.finde(wand, 'data-hp-kamera-chip', 'einschalten'));
     await a.leer();
@@ -855,7 +891,7 @@ const SZENEN = {
       bilder: pfade(a.spur).filter((p) => p.startsWith('kamerabild/')).length > 0,
       hakenNun: a.spur.mehrInfo('camera.garten'),
     };
-    const r = { vorher, hakenAbgelehnt, blattDa, blattId: diagVor.blattId, nachTakt, nachher };
+    const r = { vorher, hakenAbgelehnt, blattDa, blattId: diagVor.blattId, nachTakt, lagen: { nachStart, nachOeffnen, nachPause, nachPauseOeffnen, nachWeiter }, nachher };
     a.aufraeumen();
     return r;
   },
@@ -1126,9 +1162,20 @@ const SZENEN = {
     a.spur.ebenen['kamera-fenster'].zeichnen();
     const ueberMarker = { blatt: { top: a.finde(wurzel, 'data-hp-kamera-blatt', '1').style.top, bottom: a.finde(wurzel, 'data-hp-kamera-blatt', '1').style.bottom }, wand: wand.style.display };
     // Wieder zu: die Wand ist wieder da.
+    // Ohne ein Neuzeichnen der Bühne dazwischen: Die Bühne zeichnet das Fenster nur bei einer
+    // Änderung, und «Blatt zu» muss die Wand selbst wieder hervorholen.
     a.finde(wurzel, 'data-hp-kamera-blatt', '1').hoerer.keydown.forEach((f) => f({ key: 'Escape', stopPropagation() {} }));
-    a.spur.ebenen['kamera-fenster'].zeichnen();
     const wiederDa = wand.style.display;
+    const wandNachBlatt = { offen: a.m.diagnose().wandOffen, blatt: a.m.diagnose().blattId };
+    // Wer auf dem Telefon bei offenem Blatt den Knopf «Kamerablick» tippt, will die Wand sehen:
+    // Das Blatt geht zu, sonst träte sie hinter ein Blatt zurück und nichts erschiene.
+    a.spur.knopfTipp(); // Wand zu
+    a.spur.mehrInfo('camera.garten'); // Blatt auf, Wand ist nicht da
+    await a.leer();
+    const blattAllein = a.m.diagnose().blattId;
+    a.spur.knopfTipp(); // Wand auf, bei offenem Blatt
+    await a.leer();
+    const wandBeiBlatt = { blatt: a.m.diagnose().blattId, offen: a.m.diagnose().wandOffen, anzeige: wand.style.display };
     // Tablet: Wand und Blatt liegen nebeneinander.
     rechteck(1180, 820);
     a.spur.mehrInfo('camera.garten');
@@ -1139,10 +1186,15 @@ const SZENEN = {
     rechteck(1180, 400);
     a.spur.ebenen['kamera-fenster'].zeichnen();
     const niedrig = zeile.style.cssText;
+    const blattBild = a.finde(wurzel, 'data-hp-kamera-blatt', '1').kinder.find((k) => k.tag === 'canvas');
+    const bildNiedrig = { maxHeight: blattBild.style.maxHeight, passung: blattBild.style.objectFit };
+    const gitterNiedrig = { fluss: [...wand.kinder].map((k) => k.style.gridAutoFlow).filter(Boolean) };
     rechteck(1180, 820);
     a.spur.ebenen['kamera-fenster'].zeichnen();
     const hoch = zeile.style.cssText;
-    const r = { markerStil: marker.style.cssText, markerKinder: marker.kinder.length, telefon, ueberMarker, wiederDa, tablet, niedrig, hoch };
+    const bildHoch = { maxHeight: blattBild.style.maxHeight, passung: blattBild.style.objectFit };
+    const gitterHoch = [...wand.kinder].map((k) => k.style.gridAutoFlow).filter(Boolean);
+    const r = { markerStil: marker.style.cssText, markerKinder: marker.kinder.length, telefon, ueberMarker, wiederDa, wandNachBlatt, blattAllein, wandBeiBlatt, tablet, niedrig, hoch, gitterNiedrig, gitterHoch, bildNiedrig, bildHoch };
     a.aufraeumen();
     return r;
   },

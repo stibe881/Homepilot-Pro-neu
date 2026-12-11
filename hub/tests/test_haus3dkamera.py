@@ -422,6 +422,24 @@ def test_ein_konto_bringt_je_stunde_nur_begrenzt_viele_zeilen_ins_protokoll():
     assert [q.bild_ausgeliefert("A", f"camera.k{i}", 10.0) for i in range(4)] == [True, True, False, False]
 
 
+def test_das_budget_meldet_sich_einmal_je_stunde_und_nur_wenn_wirklich_etwas_abgewiesen_wurde():
+    p = K.Protokollpause(je_stunde=2)
+    assert p.budget_hinweis("A", 0.0) is False, "noch nichts abgewiesen"
+    assert p.faellig("A", "camera.k0", "wand", 1.0) and p.faellig("A", "camera.k1", "wand", 2.0)
+    assert p.budget_hinweis("A", 3.0) is False, "das Budget ist voll, aber es wurde noch nichts abgewiesen"
+    assert p.faellig("A", "camera.k2", "wand", 4.0) is False
+    assert p.budget_hinweis("A", 5.0) is True
+    assert p.budget_hinweis("A", 6.0) is False, "ein Hinweis genügt"
+    assert p.faellig("A", "camera.k3", "wand", 7.0) is False
+    assert p.budget_hinweis("A", 8.0) is False, "auch eine zweite Abweisung binnen der Stunde schweigt"
+    assert p.budget_hinweis("B", 8.0) is False, "ein anderes Konto hat nichts verbraucht"
+    # Nach einer Stunde darf es wieder sprechen - sobald wieder etwas abgewiesen wird.
+    spaet = 5.0 + 3600.0
+    assert p.faellig("A", "camera.k0", "wand", spaet) and p.faellig("A", "camera.k1", "wand", spaet + 1)
+    assert p.faellig("A", "camera.k2", "wand", spaet + 2) is False
+    assert p.budget_hinweis("A", spaet + 3) is True
+
+
 def test_die_seite_kann_kein_bild_melden_das_schreibt_nur_der_hub():
     assert K.zugriffstext("bild") is None
     assert K.BILD_TEXT == "Kamerabild angesehen (3D-Haus)"
@@ -715,3 +733,18 @@ def test_pillow_ist_ein_eigenes_extra_und_das_abbild_installiert_es():
     text = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8")
     zeile = next(z for z in text.splitlines() if z.startswith("bild ="))
     assert "Pillow" in zeile
+
+
+def test_die_entwicklungsabhaengigkeiten_nennen_pillow_ausdruecklich():
+    """Die Pixelbreiten-Tests setzen Pillow ohne Überspringen voraus. Es kam in der CI (``pip install
+    -e ".[dev]"``) nur über python-roborock herein - eine Kette, die niemand mit den Tests verbindet.
+    Ein Extra ohne Eintrag in ``dev`` ist kein Schutz."""
+    import re
+    from pathlib import Path
+
+    text = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8")
+    dev = re.search(r"^dev = \[(.*?)^\]", text, re.S | re.M)
+    assert dev, "In der pyproject.toml steht keine Liste «dev» mehr"
+    # Nur echte Einträge, keine Kommentare, die das Wort zufällig nennen.
+    eintraege = [z.strip() for z in dev.group(1).splitlines() if z.strip() and not z.strip().startswith("#")]
+    assert any(z.startswith('"Pillow') for z in eintraege)

@@ -562,6 +562,9 @@ class Protokollpause:
         self._zuletzt: dict[tuple[str, str, str], float] = {}
         self._bild: dict[tuple[str, str], float] = {}
         self._zeilen: dict[str, list[float]] = {}
+        # Wer am Budget gescheitert ist und noch nicht darauf hingewiesen wurde / wann zuletzt hingewiesen.
+        self._abgewiesen: set[str] = set()
+        self._hinweis: dict[str, float] = {}
 
     def _vergessen(self, jetzt_s: float) -> None:
         for schluessel in [k for k, t in self._zuletzt.items() if jetzt_s - t >= self._pause]:
@@ -572,9 +575,33 @@ class Protokollpause:
             self._zeilen[wer] = [t for t in self._zeilen[wer] if jetzt_s - t < 3600.0]
             if not self._zeilen[wer]:
                 del self._zeilen[wer]
+        for wer in [k for k, t in self._hinweis.items() if jetzt_s - t >= 3600.0]:
+            del self._hinweis[wer]
 
     def _frei(self, wer: str) -> bool:
-        return len(self._zeilen.get(wer, ())) < self._je_stunde
+        if len(self._zeilen.get(wer, ())) < self._je_stunde:
+            return True
+        self._abgewiesen.add(wer)
+        return False
+
+    def budget_hinweis(self, wer: str, jetzt_s: float) -> bool:
+        """Soll das Log jetzt sagen, dass dieses Konto sein Stundenbudget verbraucht hat? (rein bis auf das Merken)
+
+        Ja, wenn eine Zeile für ``wer`` am Budget gescheitert ist und seit einer Stunde
+        nicht darauf hingewiesen wurde - also höchstens einmal je Stunde und Konto. Ohne
+        das schwiege das Protokoll still: Eine Wand mit sechzehn Kameras braucht das
+        Budget nach acht Öffnungen auf, und danach stünde jede Betrachtung bis zur
+        nächsten Stunde nicht im Zugriffsprotokoll, ohne dass es jemand erführe (auch
+        bewusst herbeiführbar). Die Zusage «wer hat die Haustürkamera angesehen» gilt
+        nur im Rahmen des Budgets - wenigstens das Log soll sagen, wann es griff."""
+        self._vergessen(jetzt_s)
+        if wer not in self._abgewiesen:
+            return False
+        self._abgewiesen.discard(wer)
+        if wer in self._hinweis:
+            return False
+        self._hinweis[wer] = jetzt_s
+        return True
 
     def faellig(self, wer: str, kamera: str, wie: str, jetzt_s: float) -> bool:
         """Soll dieser Zugriff ins Protokoll? Merkt sich die Antwort (rein bis auf das Merken).

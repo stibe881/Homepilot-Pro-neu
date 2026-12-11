@@ -482,6 +482,10 @@ def test_ein_geteiltes_tablet_zeigt_die_wand_ohne_wahl_leer_und_kein_blatt():
     # Auch «Livebild öffnen» öffnet kein Blatt, und der Haken gibt die Kamera der Brücke zurück.
     assert r["hakenAbgelehnt"] is False and r["blattDa"] is False and r["blattId"] is None
     assert r["nachTakt"] == 0, "eine gesperrte Wand fragt den Hub nicht im Takt"
+    # Genau die eine erste Frage (sie klärt, dass das Gerät geteilt ist). Ein Tipp auf den Knopf fragt nicht
+    # noch einmal nach Namen, die die Wand gar nicht zeigt - auch nicht, wenn die Lage älter als vier
+    # Sekunden ist. Nach einer Pause ist die Lage vergessen: eine neue erste Frage, danach wieder keine.
+    assert r["lagen"] == {"nachStart": 1, "nachOeffnen": 1, "nachPause": 2, "nachPauseOeffnen": 2, "nachWeiter": 2}
     # Einschalten: alle vier Schalter, gespeichert wie eine Wahl; danach die Kameras, das Protokoll, die Bilder.
     assert r["nachher"]["gewaehlt"] == {"marker": True, "kegel": True, "spur": True, "bilder": True}
     assert r["nachher"]["gespeichert"] == [r["nachher"]["gewaehlt"]]
@@ -572,10 +576,38 @@ def test_auf_dem_telefon_tritt_die_wand_hinter_das_blatt_und_auf_niedrigen_fenst
     assert r["telefon"]["blatt"] == {"top": "12px", "bottom": "auto", "maxHeight": "342px"}
     # Über den Marker: unten über dem Dock wie bisher.
     assert r["ueberMarker"]["blatt"] == {"top": "auto", "bottom": "112px"} and r["ueberMarker"]["wand"] == "none"
-    assert r["wiederDa"] == ""  # Blatt zu: die Wand ist wieder da
+    # Blatt zu: die Wand ist wieder da - und zwar sofort, ohne dass die Bühne dazwischen neu zeichnet
+    # (sonst blieb sie unsichtbar, obwohl der Knopf leuchtete und die Bilder weiterliefen).
+    assert r["wiederDa"] == "" and r["wandNachBlatt"] == {"offen": True, "blatt": None}
+    # Der Knopf bei offenem Blatt öffnet die Wand sichtbar und schliesst das Blatt, das sie verdeckt hätte.
+    assert r["blattAllein"] == "camera.garten"
+    assert r["wandBeiBlatt"] == {"blatt": None, "offen": True, "anzeige": ""}
     # Tablet: nebeneinander.
     assert r["tablet"] == {"wand": "", "blattLinks": "12px"}
     assert "nowrap" in r["niedrig"] and "nowrap" not in r["hoch"] and "wrap" in r["hoch"]
+    # Im niedrigen Fenster liegen die Kacheln in einer Reihe, im hohen im umbrechenden Raster.
+    assert r["gitterNiedrig"]["fluss"] == ["column"] and r["gitterHoch"] == ["row"]
+    # Dasselbe für das Bild im Blatt: Im niedrigen Fenster (400 px Bühne) hat es eine Obergrenze und
+    # steht eingepasst, im hohen nicht.
+    assert r["bildNiedrig"]["passung"] == "contain" and r["bildNiedrig"]["maxHeight"].endswith("px")
+    assert r["bildHoch"] == {"maxHeight": "", "passung": ""}
+
+
+@braucht_node
+def test_in_einem_niedrigen_fenster_bekommt_das_bild_eine_obergrenze_und_die_kacheln_liegen_in_einer_reihe():
+    """Telefon quer (844 x 390): Das Fenster ist 193 px hoch, das Bild füllte mit 16:9 die ganze Breite
+    (427 px) und die zweite Kachelreihe lag unter dem Rand - beides sah man nur durch Scrollen."""
+    r = szene("neue_reine_rechnungen")
+    assert r["bildHoehe"] == [None, 229, 123, 60, None]  # ab 300 px keine Grenze; sonst Kopf und Rand abgezogen, nie unter 60
+    assert r["lageNiedrigQuer"]["maxHoehe"] == 193 and r["lageNiedrigQuer"]["bildMaxHoehe"] == 123
+    assert r["gitterKompakt"]["gridAutoFlow"] == "column" and r["gitterKompakt"]["gridAutoColumns"] == "150px"
+    assert r["gitterNormal"]["gridAutoFlow"] == "row" and "auto-fill" in r["gitterNormal"]["gridTemplateColumns"]
+
+
+@braucht_node
+def test_die_wand_tritt_nur_auf_dem_telefon_und_nur_hinter_ein_offenes_blatt_zurueck():
+    r = szene("neue_reine_rechnungen")
+    assert r["wandZurueck"] == [True, False, False, False]
 
 
 @braucht_node
