@@ -525,6 +525,39 @@ export function anmelden(name, ebene) {
   };
 }
 
+// ── Fenster, die sich einen Platz teilen ─────────────────────────────────
+
+const fensterNamen = new Map(); // name → schliessen
+
+/**
+ * Ein Fenster, das über dem Dock sitzt, trägt sich hier ein (Wetterlage und
+ * Kamerawand liegen am selben Platz). Geht eines auf, ruft es `geoeffnet()`, und
+ * jedes **andere** eingetragene Fenster schliesst sich: Sonst lag eines unter dem
+ * anderen, und der Text des unteren schimmerte durch (gemessen). Die Hilfe kennt
+ * die Fenster nicht - sie ruft nur, was ihr jedes Fenster zum Schliessen gibt.
+ * Gibt `{ geoeffnet, abmelden }` zurück.
+ */
+export function fensterGruppe(name, schliessen) {
+  if (typeof name !== 'string' || !NAME.test(name)) throw new Error(`Ungültiger Name für ein Fenster: ${String(name)}`);
+  if (typeof schliessen !== 'function') throw new Error('Ein Fenster braucht eine Funktion zum Schliessen.');
+  fensterNamen.set(name, schliessen);
+  return {
+    geoeffnet() {
+      for (const [anderes, zu] of fensterNamen) {
+        if (anderes === name) continue;
+        try {
+          zu();
+        } catch {
+          // Ein Fenster, das sich nicht schliessen lässt, hält die anderen nicht auf.
+        }
+      }
+    },
+    abmelden() {
+      if (fensterNamen.get(name) === schliessen) fensterNamen.delete(name);
+    },
+  };
+}
+
 export function abmelden(name) {
   const eintrag = ebenen.get(name);
   if (!eintrag) return;
@@ -1025,6 +1058,7 @@ export function ende(grund = 'ende') {
   ebenen.clear();
   takte.clear();
   knoepfe.clear();
+  fensterNamen.clear();
   dockGruppe = null;
   beendet = true;
   ruht = true;

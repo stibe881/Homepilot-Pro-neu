@@ -122,6 +122,7 @@ async function mitAttrappe(opt = {}) {
     export const lesen = () => spur.speicher;
     export const speichern = (k, w) => { spur.gespeichert.push(w); };
     export const sichtbar = () => spur.sichtbar;
+    export const fensterGruppe = (name, schliessen) => { (spur.gruppen ||= {})[name] = schliessen; return { geoeffnet() { spur.gruppeGeoeffnet = (spur.gruppeGeoeffnet || []).concat(name); for (const [n, zu] of Object.entries(spur.gruppen)) if (n !== name) zu(); }, abmelden() { delete spur.gruppen[name]; } }; };
     export const anfrage = async (pfad, wahl) => { spur.anfragen.push({ pfad, wahl }); return spur.antwort ? spur.antwort(pfad, wahl) : { status: 503, json: async () => ({}), blob: async () => ({ text: async () => '{}' }) }; };
   `,
   );
@@ -163,6 +164,13 @@ const HUB = (lage = ANTWORT()) => (pfad) => {
 };
 
 const pfade = (spur) => spur.anfragen.map((a) => a.pfad);
+
+/** Der Text, den ein Mensch sähe: ohne Knoten mit `display:none` (am Knoten selbst oder an einem Vorfahren). */
+function sichtbarerText(k) {
+  const versteckt = k.style.display === 'none' || (!k.style.display && /display:\s*none/.test(k.style.cssText || ''));
+  if (versteckt) return '';
+  return [k.textContent || '', ...k.kinder.map(sichtbarerText)].filter(Boolean).join(' ');
+}
 
 const SZENEN = {
   async konstanten() {
@@ -726,8 +734,8 @@ const SZENEN = {
       knoten: k.length,
       transform: k[0].style.transform,
       beschriftung: k[0].attr['aria-label'],
-      plakette: k[0].kinder[2].textContent,
-      plakettenStil: k[0].kinder[2].style.display,
+      plakette: k[0].kinder[1].textContent,
+      plakettenStil: k[0].kinder[1].style.display,
     };
     a.aufraeumen();
     return r;
@@ -761,6 +769,430 @@ const SZENEN = {
       globalThis.performance.now = echt;
       a.aufraeumen();
     }
+  },
+
+  // ── Nachbesserung (zweite Runde) ─────────────────────────────────────
+
+  async neue_reine_rechnungen() {
+    const m = await lade();
+    const viele = m.antwortAuswerten({
+      ...ANTWORT(),
+      kameras: Array.from({ length: 20 }, (_, i) => ({ ...ANTWORT().kameras[0], id: `camera.k${i}`, bild: i !== 3 })),
+    });
+    const wand = new Set(m.wandKameras(viele).map((k) => k.id));
+    const ziele = m.bildZiele({ daten: viele, bilderAn: true, wand: true, blattId: null }).map((z) => z.id);
+    const prot = m.protokollZiele({ daten: viele, bilderAn: true, wie: 'wand', blattId: null });
+    return {
+      kacheln: wand.size,
+      zieleAlleAufKacheln: ziele.every((id) => wand.has(id)),
+      protAlleAufKacheln: prot.every((id) => wand.has(id)),
+      zieleAnzahl: ziele.length,
+      protAnzahl: prot.length,
+      ohneDaten: m.wandKameras(null),
+      offen: m.protokollOffen(['camera.a', 'camera.b', 'camera.c'], new Set(['camera.b'])),
+      offenNichts: m.protokollOffen(['camera.a'], new Set(['camera.a'])),
+      ausgang: [200, 404, 409, 413, 422, 0, 401, 403, 429, 500, 502, 503, 204, undefined].map((c) => m.protokollAusgang(c)),
+      versuche: m.PROTOKOLL_VERSUCHE,
+      frei: [
+        m.kameraFreigegeben({ geteilt: false, gewaehlt: { marker: null, kegel: null, spur: null, bilder: null } }),
+        m.kameraFreigegeben({ geteilt: true, gewaehlt: { marker: null, kegel: null, spur: null, bilder: null } }),
+        m.kameraFreigegeben({ geteilt: true, gewaehlt: { marker: null, kegel: null, spur: null, bilder: true } }),
+        m.kameraFreigegeben({ geteilt: true, gewaehlt: { marker: false, kegel: false, spur: false, bilder: false } }),
+      ],
+      alter: [
+        m.bildAlter({ zeit: 0, jetzt: 99999 }),
+        m.bildAlter({ zeit: 1000, jetzt: 1000 + m.BILD_ALTER_ZEIGEN_MS - 1 }),
+        m.bildAlter({ zeit: 1000, jetzt: 1000 + m.BILD_ALTER_ZEIGEN_MS }),
+        m.bildAlter({ zeit: 1000, jetzt: 1000 + m.BILD_ABBLENDEN_MS }),
+        m.bildAlter({ zeit: 5000, jetzt: 1000 }),
+        m.bildAlter({ zeit: 1000, jetzt: NaN }),
+      ],
+      schwellen: [m.BILD_ALTER_ZEIGEN_MS, m.BILD_ABBLENDEN_MS],
+      alterSatz: m.bildAlterText(12, ''),
+      alterSatzGrund: m.bildAlterText(40, 'Von dieser Kamera gibt es gerade kein Bild.'),
+      alterSatzOhneZahl: m.bildAlterText(NaN, ''),
+      lageTablet: m.blattLage({ breite: 1180, hoehe: 820, raum: { unten: 112, maxHoehe: 700 }, links: false }),
+      lageTabletLinks: m.blattLage({ breite: 1180, hoehe: 820, raum: { unten: 112, maxHoehe: 700 }, links: true }),
+      lageTelefon: m.blattLage({ breite: 390, hoehe: 844, raum: { unten: 112, maxHoehe: 720 }, links: false }),
+      lageTelefonLinks: m.blattLage({ breite: 390, hoehe: 844, raum: { unten: 112, maxHoehe: 720 }, links: true }),
+      lageTelefonLinksNiedrig: m.blattLage({ breite: 390, hoehe: 300, raum: { unten: 112, maxHoehe: 100 }, links: true }),
+      markerZiel: [m.MARKER_ZIEL, m.MARKER_KREIS],
+      kennungen: m
+        .antwortAuswerten({
+          ...ANTWORT(),
+          kameras: ['camera.ok_1', 'camera.a/b', 'camera.a b', 'camera.', 'camera.GROSS', 'camera.' + 'x'.repeat(81), 'camera.' + 'x'.repeat(80), 'camera..', 'light.x', 'camera.ü'].map((id) => ({ ...ANTWORT().kameras[0], id })),
+        })
+        .kameras.map((k) => k.id.length),
+    };
+  },
+
+  async ein_geteiltes_tablet_zeigt_in_der_wand_ohne_wahl_weder_namen_noch_zustand() {
+    const a = await mitAttrappe();
+    a.spur.antwort = HUB(ANTWORT({ geteilt: true }));
+    a.m.start(a.werkzeug);
+    await a.spur.takte['kamera-lage'].fn();
+    await a.leer();
+    a.spur.knopfTipp();
+    await a.leer();
+    const wurzel = a.spur.wurzeln['kamera-fenster'];
+    const wand = a.finde(wurzel, 'data-hp-kamera-wand', '1');
+    const vorher = { text: sichtbarerText(wand), kacheln: wand.kinder.length, sperre: a.finde(wand, 'data-hp-kamera-sperre', '1').style.display };
+    const hakenAbgelehnt = a.spur.mehrInfo('camera.garten');
+    const blattDa = Boolean(a.finde(wurzel, 'data-hp-kamera-blatt', '1'));
+    const diagVor = a.m.diagnose();
+    const nochmal = pfade(a.spur).length;
+    await a.spur.takte['kamera-lage'].fn();
+    await a.leer();
+    const nachTakt = pfade(a.spur).length - nochmal;
+    // Einschalten: alle vier Schalter an, gespeichert, und die Kameras stehen da.
+    a.klick(a.finde(wand, 'data-hp-kamera-chip', 'einschalten'));
+    await a.leer();
+    const nachher = {
+      text: sichtbarerText(wand),
+      gespeichert: a.spur.gespeichert.map((x) => JSON.parse(x)),
+      gewaehlt: a.m.diagnose().gewaehlt,
+      protokoll: a.spur.anfragen.filter((x) => x.pfad === 'kamerazugriff').map((x) => x.wahl.inhalt.wie),
+      bilder: pfade(a.spur).filter((p) => p.startsWith('kamerabild/')).length > 0,
+      hakenNun: a.spur.mehrInfo('camera.garten'),
+    };
+    const r = { vorher, hakenAbgelehnt, blattDa, blattId: diagVor.blattId, nachTakt, nachher };
+    a.aufraeumen();
+    return r;
+  },
+
+  async eine_verlorene_meldung_wird_wiederholt_und_eine_hoffnungslose_nicht() {
+    const lauf = async (verhalten) => {
+      const a = await mitAttrappe();
+      let n = 0;
+      a.spur.antwort = (pfad, wahl) => {
+        if (pfad === 'kamerazugriff') {
+          n += 1;
+          return verhalten(n);
+        }
+        return HUB()(pfad, wahl);
+      };
+      a.m.start(a.werkzeug);
+      await a.spur.takte['kamera-lage'].fn();
+      await a.leer();
+      a.spur.knopfTipp();
+      await a.leer();
+      for (let i = 0; i < 8; i += 1) {
+        await a.spur.takte['kamera-lage'].fn();
+        await a.leer();
+      }
+      const r = { posts: n, fehler: a.m.diagnose().zaehler.protokollFehler };
+      a.aufraeumen();
+      return r;
+    };
+    const ok = { status: 200, json: async () => ({ ok: true }) };
+    return {
+      zweimalKeinNetz: await lauf((n) => {
+        if (n <= 2) throw new Error('kein Netz');
+        return ok;
+      }),
+      zweimal503: await lauf((n) => (n <= 2 ? { status: 503, json: async () => ({}) } : ok)),
+      immerKeinNetz: await lauf(() => {
+        throw new Error('kein Netz');
+      }),
+      immer404: await lauf(() => ({ status: 404, json: async () => ({}) })),
+      immer422: await lauf(() => ({ status: 422, json: async () => ({}) })),
+      sofortGut: await lauf(() => ok),
+    };
+  },
+
+  async wand_zu_und_wieder_auf_steht_zweimal_im_protokoll_und_eine_spaete_kamera_wird_nachgemeldet() {
+    const a = await mitAttrappe();
+    let lage = ANTWORT({ kameras: [ANTWORT().kameras[0], { ...ANTWORT().kameras[1], lage: 'offline', bild: false }] });
+    a.spur.antwort = (pfad, wahl) => HUB(lage)(pfad, wahl);
+    a.m.start(a.werkzeug);
+    await a.spur.takte['kamera-lage'].fn();
+    await a.leer();
+    const posts = () => a.spur.anfragen.filter((x) => x.pfad === 'kamerazugriff').map((x) => [x.wahl.inhalt.wie, x.wahl.inhalt.kameras]);
+    a.spur.knopfTipp(); // auf
+    await a.leer();
+    const erste = posts();
+    // Die Gartenkamera kommt nach dem Öffnen online: Sie steht danach ebenfalls darin, die erste nicht noch einmal.
+    lage = ANTWORT();
+    await a.spur.takte['kamera-lage'].fn();
+    await a.leer();
+    const nachOnline = posts();
+    await a.spur.takte['kamera-lage'].fn();
+    await a.leer();
+    const nochEinTakt = posts().length;
+    a.spur.knopfTipp(); // zu
+    await a.leer();
+    a.spur.knopfTipp(); // wieder auf
+    await a.leer();
+    const nachWiederAuf = posts();
+    const r = { erste, nachOnline, nochEinTakt, nachWiederAuf };
+    a.aufraeumen();
+    return r;
+  },
+
+  async ein_altes_bild_sagt_sein_alter_und_wird_abgeblendet_eine_absage_mit_grund_wirft_es_weg() {
+    const a = await mitAttrappe();
+    let bildAntwort = null;
+    a.spur.antwort = (pfad, wahl) => (pfad.startsWith('kamerabild/') && bildAntwort ? bildAntwort() : HUB()(pfad, wahl));
+    const echt = Date.now;
+    let jetzt = echt();
+    Date.now = () => jetzt;
+    try {
+      a.m.start(a.werkzeug);
+      await a.spur.takte['kamera-lage'].fn();
+      await a.leer();
+      a.spur.knopfTipp();
+      a.spur.mehrInfo('camera.garten');
+      await a.leer();
+      const blatt = a.finde(a.spur.wurzeln['kamera-fenster'], 'data-hp-kamera-blatt', '1');
+      const warnung = a.finde(blatt, 'data-hp-kamera-bildalter', '1');
+      const flaeche = blatt.kinder.find((k) => k.tag === 'canvas');
+      const frisch = { warnung: warnung.style.display, deckkraft: flaeche.style.opacity, mitBild: a.m.diagnose().bilderMitBild };
+      // Der Hub ist weg: Das letzte Bild bleibt, aber es sagt, wie alt es ist.
+      bildAntwort = () => ({ status: 502, blob: async () => ({ text: async () => '{"detail":"Die Kamera liefert gerade kein Bild."}' }) });
+      jetzt += 9000;
+      await a.spur.takte['kamera-bilder'].fn();
+      await a.leer();
+      const alt = { warnung: warnung.style.display, text: warnung.textContent, deckkraft: flaeche.style.opacity, mitBild: a.m.diagnose().bilderMitBild };
+      jetzt += 8000;
+      await a.spur.takte['kamera-bilder'].fn();
+      await a.leer();
+      const abgeblendet = { warnung: warnung.style.display, deckkraft: flaeche.style.opacity };
+      // Wieder ein Bild: kein Hinweis mehr.
+      bildAntwort = null;
+      await a.spur.takte['kamera-bilder'].fn();
+      await a.leer();
+      const wieder = { warnung: warnung.style.display, deckkraft: flaeche.style.opacity };
+      // Eine Absage mit Grund (Privatmodus): Das Bild ist weg, nicht nur gedämpft.
+      bildAntwort = () => ({ status: 409, blob: async () => ({ text: async () => '{"detail":"Die Kamera ist im Privatmodus."}' }) });
+      await a.spur.takte['kamera-bilder'].fn();
+      await a.leer();
+      const privat = { mitBild: a.m.diagnose().bilderMitBild, offeneBitmaps: a.spur.bitmaps.filter((b) => !b.zu).length };
+      return { frisch, alt, abgeblendet, wieder, privat };
+    } finally {
+      Date.now = echt;
+      a.aufraeumen();
+    }
+  },
+
+  async an_der_wand_steht_das_alter_in_der_zeile_und_ein_altes_bild_ist_gedaempft() {
+    const a = await mitAttrappe();
+    let bildAntwort = null;
+    a.spur.antwort = (pfad, wahl) => (pfad.startsWith('kamerabild/') && bildAntwort ? bildAntwort() : HUB()(pfad, wahl));
+    const echt = Date.now;
+    let jetzt = echt();
+    Date.now = () => jetzt;
+    try {
+      a.m.start(a.werkzeug);
+      await a.spur.takte['kamera-lage'].fn();
+      await a.leer();
+      a.spur.knopfTipp();
+      await a.leer();
+      await a.spur.takte['kamera-bilder'].fn();
+      await a.leer();
+      const kachel = a.finde(a.spur.wurzeln['kamera-fenster'], 'data-hp-kamera-kachel', 'camera.garten');
+      const flaeche = kachel.kinder[0];
+      const zeile = kachel.kinder[2];
+      const frisch = { zeile: zeile.textContent, deckkraft: flaeche.style.opacity };
+      bildAntwort = () => ({ status: 503, blob: async () => ({ text: async () => '{}' }) });
+      jetzt += 9000;
+      await a.spur.takte['kamera-bilder'].fn();
+      await a.leer();
+      const alt = { zeile: zeile.textContent, deckkraft: flaeche.style.opacity };
+      jetzt += 8000;
+      await a.spur.takte['kamera-bilder'].fn();
+      await a.leer();
+      return { frisch, alt, abgeblendet: { deckkraft: flaeche.style.opacity } };
+    } finally {
+      Date.now = echt;
+      a.aufraeumen();
+    }
+  },
+
+  async schliesst_das_blatt_gibt_es_sein_grosses_bild_frei_obwohl_die_wand_offen_bleibt() {
+    const a = await mitAttrappe();
+    a.spur.antwort = HUB();
+    a.m.start(a.werkzeug);
+    await a.spur.takte['kamera-lage'].fn();
+    await a.leer();
+    a.spur.knopfTipp();
+    await a.leer();
+    await a.spur.takte['kamera-bilder'].fn(); // Wandbilder: zwei Kameras
+    await a.leer();
+    a.spur.mehrInfo('camera.garten');
+    await a.leer();
+    const mitBlatt = { offen: a.spur.bitmaps.filter((b) => !b.zu).length, bilder: a.m.diagnose().bilderMitBild };
+    // Das Blatt schliessen: über Escape am Blatt.
+    const blatt = a.finde(a.spur.wurzeln['kamera-fenster'], 'data-hp-kamera-blatt', '1');
+    blatt.hoerer.keydown.forEach((f) => f({ key: 'Escape', stopPropagation() {} }));
+    await a.leer();
+    const nachZu = { offen: a.spur.bitmaps.filter((b) => !b.zu).length, bilder: a.m.diagnose().bilderMitBild, wand: a.m.diagnose().wandOffen, blatt: a.m.diagnose().blattId };
+    const r = { mitBlatt, nachZu };
+    a.aufraeumen();
+    return r;
+  },
+
+  async ein_bild_das_nach_dem_aufraeumen_fertig_wird_wird_nicht_behalten() {
+    const a = await mitAttrappe();
+    let los;
+    const warten = new Promise((ok) => {
+      los = ok;
+    });
+    const echt = globalThis.createImageBitmap;
+    globalThis.createImageBitmap = async (blob) => {
+      await warten;
+      return echt(blob);
+    };
+    a.spur.antwort = HUB();
+    a.m.start(a.werkzeug);
+    await a.spur.takte['kamera-lage'].fn();
+    await a.leer();
+    a.spur.knopfTipp();
+    a.spur.mehrInfo('camera.garten');
+    await a.leer();
+    a.spur.takte['kamera-bilder'].fn();
+    await a.leer();
+    // Die Antwort ist da, das Bild wird gerade entschlüsselt - und die Bühne räumt ab.
+    a.spur.ebenen['kamera-fenster'].aufraeumen('ruhen');
+    los();
+    await a.leer();
+    const r = { gemacht: a.spur.bitmaps.length, offen: a.spur.bitmaps.filter((b) => !b.zu).length, bilder: a.m.diagnose().bilder };
+    globalThis.createImageBitmap = echt;
+    a.aufraeumen();
+    return r;
+  },
+
+  async ein_altes_bild_aus_einem_frueheren_lauf_ueberschreibt_kein_neues() {
+    const a = await mitAttrappe();
+    let los;
+    const warten = new Promise((ok) => {
+      los = ok;
+    });
+    const echt = globalThis.createImageBitmap;
+    let n = 0;
+    globalThis.createImageBitmap = async (blob) => {
+      n += 1;
+      if (n === 1) await warten;
+      return echt(blob);
+    };
+    a.spur.antwort = HUB();
+    a.m.start(a.werkzeug);
+    await a.spur.takte['kamera-lage'].fn();
+    await a.leer();
+    a.spur.mehrInfo('camera.garten'); // das erste Bild bleibt beim Entschlüsseln hängen
+    await a.leer();
+    // Der Zugang pausiert und kommt zurück; das Blatt geht neu auf und holt sein Bild - das kommt sofort.
+    a.m.ruhen();
+    a.m.weiter();
+    await a.leer();
+    a.spur.mehrInfo('camera.garten');
+    await a.leer();
+    const mitNeuem = { offen: a.spur.bitmaps.filter((b) => !b.zu).length, bilderMitBild: a.m.diagnose().bilderMitBild };
+    // Jetzt wird das alte fertig: Es gehört zu einem früheren Lauf und muss zugehen, nicht in den neuen Eintrag fallen.
+    los();
+    await a.leer();
+    const r = { mitNeuem, nachAltem: { offen: a.spur.bitmaps.filter((b) => !b.zu).length, gemacht: a.spur.bitmaps.length, bilderMitBild: a.m.diagnose().bilderMitBild } };
+    globalThis.createImageBitmap = echt;
+    a.aufraeumen();
+    return r;
+  },
+
+  async blatt_wand_und_marker_liegen_dem_finger_und_dem_raumblatt_nicht_im_weg() {
+    const a = await mitAttrappe();
+    a.spur.antwort = HUB();
+    a.m.start(a.werkzeug);
+    await a.spur.takte['kamera-lage'].fn();
+    await a.leer();
+    a.spur.ebenen['kamera-marker'].zeichnen(buehne());
+    const marker = a.spur.wurzeln['kamera-marker'].kinder[0];
+    const wurzel = a.spur.wurzeln['kamera-fenster'];
+    const rechteck = (breite, hoehe) => a.spur.rechtecke.set(wurzel, { width: breite, height: hoehe, top: 0, bottom: hoehe, left: 0, right: breite });
+    // Telefon: «Livebild öffnen» lässt das Raumblatt unten stehen; das Blatt geht nach oben, die Wand tritt zurück.
+    rechteck(390, 844);
+    a.spur.knopfTipp();
+    await a.leer();
+    const wand = a.finde(wurzel, 'data-hp-kamera-wand', '1');
+    a.spur.mehrInfo('camera.garten');
+    await a.leer();
+    a.spur.ebenen['kamera-fenster'].zeichnen();
+    const blatt = a.finde(wurzel, 'data-hp-kamera-blatt', '1');
+    const telefon = {
+      wand: wand.style.display,
+      blatt: { top: blatt.style.top, bottom: blatt.style.bottom, maxHeight: blatt.style.maxHeight },
+    };
+    // Dasselbe über den Marker (kein Raumblatt): unten über dem Dock, die Wand tritt trotzdem zurück.
+    blatt.hoerer.keydown.forEach((f) => f({ key: 'Escape', stopPropagation() {} }));
+    a.finde(a.spur.wurzeln['kamera-marker'], 'data-hp-kamera-marker', 'camera.garten').hoerer.click.forEach((f) => f({ stopPropagation() {} }));
+    await a.leer();
+    a.spur.ebenen['kamera-fenster'].zeichnen();
+    const ueberMarker = { blatt: { top: a.finde(wurzel, 'data-hp-kamera-blatt', '1').style.top, bottom: a.finde(wurzel, 'data-hp-kamera-blatt', '1').style.bottom }, wand: wand.style.display };
+    // Wieder zu: die Wand ist wieder da.
+    a.finde(wurzel, 'data-hp-kamera-blatt', '1').hoerer.keydown.forEach((f) => f({ key: 'Escape', stopPropagation() {} }));
+    a.spur.ebenen['kamera-fenster'].zeichnen();
+    const wiederDa = wand.style.display;
+    // Tablet: Wand und Blatt liegen nebeneinander.
+    rechteck(1180, 820);
+    a.spur.mehrInfo('camera.garten');
+    a.spur.ebenen['kamera-fenster'].zeichnen();
+    const tablet = { wand: wand.style.display, blattLinks: a.finde(wurzel, 'data-hp-kamera-blatt', '1').style.left };
+    // Ein niedriges Fenster: Die Schalter bleiben in einer Zeile.
+    const zeile = a.finde(wand, 'data-hp-kamera-chip', 'marker').parent;
+    rechteck(1180, 400);
+    a.spur.ebenen['kamera-fenster'].zeichnen();
+    const niedrig = zeile.style.cssText;
+    rechteck(1180, 820);
+    a.spur.ebenen['kamera-fenster'].zeichnen();
+    const hoch = zeile.style.cssText;
+    const r = { markerStil: marker.style.cssText, markerKinder: marker.kinder.length, telefon, ueberMarker, wiederDa, tablet, niedrig, hoch };
+    a.aufraeumen();
+    return r;
+  },
+
+  async oeffnet_ein_fenster_am_selben_platz_schliesst_sich_das_andere() {
+    const a = await mitAttrappe();
+    a.spur.antwort = HUB();
+    a.m.start(a.werkzeug);
+    await a.spur.takte['kamera-lage'].fn();
+    await a.leer();
+    let wetterZu = 0;
+    a.spur.gruppen.wetter = () => {
+      wetterZu += 1;
+    };
+    a.spur.knopfTipp();
+    await a.leer();
+    const nachWand = { wetterZu, gruppen: a.spur.gruppeGeoeffnet };
+    // Das Wetterfenster geht auf: Es ruft die Schliesser der anderen - die Wand geht zu.
+    a.spur.gruppen.kamera();
+    const nachWetter = { wand: a.m.diagnose().wandOffen };
+    // Das Blatt tut dasselbe wie die Wand.
+    a.spur.mehrInfo('camera.garten');
+    await a.leer();
+    const nachBlatt = { wetterZu, blatt: a.m.diagnose().blattId };
+    a.spur.gruppen.kamera();
+    const blattZu = a.m.diagnose().blattId;
+    a.m.ende();
+    const r = { nachWand, nachWetter, nachBlatt, blattZu, gruppenNachEnde: Object.keys(a.spur.gruppen) };
+    a.aufraeumen();
+    return r;
+  },
+
+  async das_blatt_zeigt_die_spur_nur_wenn_der_schalter_an_ist() {
+    const lauf = async (speicher) => {
+      const a = await mitAttrappe();
+      a.spur.antwort = HUB();
+      a.spur.speicher = speicher;
+      a.m.start(a.werkzeug);
+      await a.spur.takte['kamera-lage'].fn();
+      await a.leer();
+      a.spur.knopfTipp();
+      a.spur.mehrInfo('camera.garten');
+      await a.leer();
+      const blatt = a.finde(a.spur.wurzeln['kamera-fenster'], 'data-hp-kamera-blatt', '1');
+      const kopf = blatt.kinder.find((k) => k.textContent === 'Zuletzt bewegt');
+      const r = { kopf: kopf.style.display, text: sichtbarerText(blatt).includes('Eingang') };
+      a.aufraeumen();
+      return r;
+    };
+    return { an: await lauf(null), aus: await lauf(JSON.stringify({ spur: false })) };
   },
 };
 

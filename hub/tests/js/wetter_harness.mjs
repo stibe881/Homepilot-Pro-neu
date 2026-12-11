@@ -80,6 +80,7 @@ async function mitAttrappe() {
     export const lesen = () => spur.speicher;
     export const speichern = (k, w) => { spur.gespeichert.push(w); };
     export const sichtbar = () => spur.sichtbar;
+    export const fensterGruppe = (name, schliessen) => { (spur.gruppen ||= {})[name] = schliessen; return { geoeffnet() { spur.gruppeGeoeffnet = (spur.gruppeGeoeffnet || []).concat(name); for (const [n, zu] of Object.entries(spur.gruppen)) if (n !== name) zu(); }, abmelden() { delete spur.gruppen[name]; } }; };
     export const anfrage = async () => { spur.anfragen += 1; return spur.antwort ? spur.antwort() : { status: 503, json: async () => ({}) }; };
   `,
   );
@@ -471,6 +472,28 @@ const SZENEN = {
     spur.neuGeplant = m.blitzZustand();
     Math.random = alt;
     return spur;
+  },
+
+  async das_fenster_teilt_sich_den_platz_mit_der_kamerawand() {
+    const { m, spur, leer, aufraeumen } = await mitAttrappe();
+    m.start({ wandgeraet: () => false });
+    await leer();
+    const angemeldet = Object.keys(spur.gruppen || {});
+    let kameraZu = 0;
+    spur.gruppen.kamera = () => void (kameraZu += 1);
+    const aus = { angemeldet };
+    spur.knopfTipp();
+    aus.nachAuf = { offen: m.diagnose().fensterOffen, kameraZu };
+    // Geht die Kamerawand auf, ruft sie den Schliesser des Wetterfensters.
+    spur.gruppen.wetter();
+    aus.nachFremderOeffnung = { offen: m.diagnose().fensterOffen };
+    spur.knopfTipp();
+    spur.knopfTipp();
+    aus.nachZu = { offen: m.diagnose().fensterOffen, kameraZu };
+    m.ende();
+    aus.nachEnde = Object.keys(spur.gruppen);
+    aufraeumen();
+    return aus;
   },
 
   async fenster_und_ruhen() {

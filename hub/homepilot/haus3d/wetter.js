@@ -35,7 +35,7 @@
  * (`export`, in node mit der echten Datei geprüft: hub/tests/test_haus3d_wetter.py).
  */
 
-import { anmelden, anfrage, dockKnopf, lesen, sichtbar, speichern, takt } from './buehne.js';
+import { anmelden, anfrage, dockKnopf, fensterGruppe, lesen, sichtbar, speichern, takt } from './buehne.js';
 
 // ═════════════════════════════════════════════════════════════════════════
 // 0. Feste Grössen
@@ -534,6 +534,7 @@ let ebeneHinten = null; // Griff von anmelden()
 let ebeneVorn = null;
 let ebeneFenster = null;
 let knopf = null;
+let fenstergruppe = null; // Griff von fensterGruppe(): öffnet das Fenster, schliesst, was am selben Platz liegt
 let abfrageTakt = null;
 
 let stufe = 'voll';
@@ -1361,6 +1362,8 @@ function fensterAuf() {
   if (!ebeneFenster || !ebeneFenster.wurzel) return;
   if (!fenster) fenster = fensterBauen();
   if (!fenster.wurzel.isConnected) ebeneFenster.wurzel.append(fenster.wurzel);
+  // Die Kamerawand liegt am selben Platz: Sie tritt zurück, statt unter dem Fenster durchzuschimmern.
+  if (fenstergruppe) fenstergruppe.geoeffnet();
   if (knopf) knopf.aktiv(true);
   fensterAktualisieren();
   fensterLegen();
@@ -1506,6 +1509,7 @@ function einrichten() {
       if (knopf) knopf.aktiv(false);
     },
   });
+  fenstergruppe = fensterGruppe('wetter', fensterZu);
   knopf = dockKnopf('wetterlage', {
     name: 'Wetterlage',
     titel: 'Wie es draussen aussieht: Anzeige und Vorschau',
@@ -1553,6 +1557,8 @@ export function ende() {
   ruhen();
   if (abfrageTakt) abfrageTakt.abmelden();
   abfrageTakt = null;
+  if (fenstergruppe) fenstergruppe.abmelden();
+  fenstergruppe = null;
 }
 
 /** Zähler und Zustand für Messungen und Tests (nichts davon geht an den Hub). */

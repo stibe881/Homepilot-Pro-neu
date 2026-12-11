@@ -466,6 +466,18 @@ def test_ungueltige_namen_und_ebenen_werden_abgelehnt():
 
 
 @braucht_node
+def test_fenster_am_selben_platz_schliessen_sich_gegenseitig_und_ein_haengendes_haelt_die_anderen_nicht_auf():
+    """Wetterfenster und Kamerawand liegen am selben Platz (Punkt 786): Wer aufgeht, schliesst die
+    übrigen eingetragenen Fenster, nie sich selbst. Die Hilfe kennt die Fenster nicht."""
+    r = szene("fenster_am_selben_platz_schliessen_sich_gegenseitig")
+    assert r["nachA"] == {"a": 0, "b": 1, "c": 1}
+    assert r["nachB"] == {"a": 1, "b": 1, "c": 2}
+    assert r["nachAbmelden"] == {"a": 1, "b": 1, "c": 3}, "b ist abgemeldet und wird nicht mehr gerufen"
+    assert all(isinstance(satz, str) and satz for satz in r["abgelehnt"])
+    assert r["nachEnde"] == {"a": 0, "b": 0, "c": 0}
+
+
+@braucht_node
 def test_der_browser_speicher_steht_nur_fuer_schluessel_aus_der_festen_liste_offen():
     r = szene("der_speicher_kennt_nur_schluessel_aus_der_festen_liste")
     # Zurzeit gibt es zwei Schlüssel: Stufe und Blitze der Wetterlage (Punkt 785) und
@@ -663,12 +675,15 @@ def test_die_absage_auf_eine_anfrage_einer_erweiterung_wirkt_wie_im_ganzen_haus(
     assert r["429"]["rufe"] == [["ruhen", "bremse"]]
 
 
-def test_das_werkzeug_der_erweiterungen_gibt_nur_diese_vier_dinge_her():
-    """Anfrage, Meldezeile, Panel und die Auskunft «Wandgerät: ja oder nein» (Punkt 785) -
-    nicht den Zugang, nicht ``anfrage`` der Brücke mit freier Adresse, nicht das Dokument."""
+def test_das_werkzeug_der_erweiterungen_gibt_nur_diese_fuenf_dinge_her():
+    """Anfrage, Meldezeile, Wandgerät: ja oder nein (Punkt 785), Panel und den Haken
+    ``beiMehrInfo`` (Punkt 786) - nicht den Zugang, nicht ``anfrage`` der Brücke mit freier
+    Adresse, nicht das Dokument. Der Name sagt die Zahl: Kommt ein sechstes Ding dazu, steht
+    hier mit Absicht ein Name, der nicht mehr stimmt - und jemand liest die Liste neu."""
     treffer = re.search(r"const WERKZEUG = Object\.freeze\(\{(.*?)\}\);", BRUECKE, re.S)
     assert treffer
     schluessel = re.findall(r"^\s*(\w+)\s*[:,]", treffer.group(1), re.M)
+    assert len(schluessel) == 5
     assert schluessel == ["anfrage", "melden", "wandgeraet", "panel", "beiMehrInfo"]
     assert "anfrage: erweiterungAnfragen" in treffer.group(1)
     assert "zugang" not in treffer.group(1).lower()

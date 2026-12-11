@@ -10376,5 +10376,35 @@ Blickfeld».
 - **Offen** (siehe `docs/haus3d.md`, «Grenzen»): Ein Kind ohne Raumliste sieht auf
   den alten Wegen der App (Kacheln, Bildrouten) weiter alle Kameras - der
   Entscheid gilt für das 3D-Haus.
+- **Zweite Runde (Nachbesserung nach zwei unabhängigen Prüfungen).**
+  - *Zugriffsprotokoll:* hing allein am POST der Seite. Jetzt schreibt auch die
+    Bildroute (eine Zeile je Betrachtung, `bild_ausgeliefert`), ein Konto hat ein
+    Stundenbudget von 120 Zeilen am gemeinsamen Puffer (`ZEILEN_JE_STUNDE`), die
+    Seite merkt Gemeldetes je Kamera (späte Kameras und das Wiederöffnen der
+    Wand melden nach), wiederholt einen verlorenen POST bis dreimal und
+    lässt eine unbekannte Kennung weg statt die ganze Anfrage zu verwerfen. Der
+    Docstring der Route sagt nicht mehr, als die Technik hält.
+  - *Rechte:* das geteilte Wandtablet zeigt keine Namen und Zustände mehr, bis
+    «Auf diesem Gerät einschalten» gedrückt ist (und fragt den Hub vorher
+    nicht); das Blatt beachtet den Schalter «Zuletzt bewegt»; Bild- und
+    Protokollziele kommen aus derselben Liste wie die Kacheln (`wandKameras`).
+  - *Bild:* ein ausbleibendes Bild bekommt «Bild vor N s» und wird abgeblendet,
+    statt wie ein Livebild stehen zu bleiben; Marker haben ein Ziel von 44
+    Punkten (Kreis 30); Wand und Wetterfenster schliessen einander
+    (`fensterGruppe` in `buehne.js`); auf dem Telefon rückt das Blatt aus
+    «Livebild öffnen» nach oben und die Wand tritt zurück; die Schalterreihe
+    ist auf kleinen Fenstern einzeilig.
+  - *Pillow* steht im Extra `bild` (Dockerfile und `pyproject.toml`), der Hub
+    warnt einmal, wenn es fehlt. Der 413-Satz nennt die wirkliche Grenze.
+  - *Tests:* Mutationen, die in der ersten Runde grün blieben (Namen unsichtbarer
+    Geräte, Kind im WebSocket, Probierkonto-Flags und -Reihenfolge, Wand
+    wieder öffnen, Bitmap-Freigabe, Kennungsmuster, Logzeile), sind rot; 30
+    Mutationen im Wegwerf-Worktree, alle rot.
+  - *Bewusst nicht gebaut:* ein Filter im Plan (`building/get` nennt die
+    Kameraplätze jedem Konto - NeonPlan zeichnet nichts davon, und ein Filter
+    liesse beim Speichern durch ein Konto ohne Kamerarecht die Kameras aus dem
+    Plan fallen); die sehr kleinen Fenster (320 × 568: Wand rund 107 Punkte) sind
+    nutzbar, aber knapp, als Grenze festgehalten. Safari/WebKit bleibt
+    ungeprüft.
 
 Stellen: `hub/homepilot/core/haus3dkamera.py`, `hub/homepilot/core/haus3dbild.py`, `hub/homepilot/core/haus3ddienst.py` (`plan_lesen`), `hub/homepilot/api/routes/haus3d.py` (`sichtbar`, `haus3d_kameras`, `haus3d_kamerabild`, `haus3d_kamerazugriff`, `EIGENE_SKRIPTE`), `hub/homepilot/haus3d/kamera.js`, `hub/homepilot/haus3d/buehne.js` (`SPEICHER_SCHLUESSEL`), `hub/homepilot/haus3d/bruecke.js` (`ERWEITERUNGEN`, `WERKZEUG.beiMehrInfo`), `hub/tests/test_haus3dkamera.py`, `hub/tests/test_haus3d_kamerarouten.py`, `hub/tests/test_haus3d_kamera.py`, `hub/tests/js/kamera_harness.mjs`; Übersicht in `docs/haus3d.md` («Kamerablick im 3D-Haus»)

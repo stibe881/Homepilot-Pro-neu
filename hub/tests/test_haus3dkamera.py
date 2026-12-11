@@ -144,6 +144,10 @@ def test_wer_die_kamera_nicht_sehen_darf_erfaehrt_nichts_ueber_ihren_zustand():
     """Die Reihenfolge ist die Zusage: nicht freigegeben vor Probekonto vor Zustand."""
     assert K.bild_erlaubt(gast=False, probekonto=True, sichtbar=False, lage="privat")[1] == "nicht_freigegeben"
     assert K.bild_erlaubt(gast=False, probekonto=True, sichtbar=True, lage="privat")[1] == "probekonto"
+    # Und ebenso bei «offline»: Stünde der Zustand der Kamera vor dem Probierkonto, erführe es
+    # an der Absage, dass sie nicht erreichbar ist (und, gleich daneben, ob sie im Privatmodus ist).
+    assert K.bild_erlaubt(gast=False, probekonto=True, sichtbar=True, lage="offline") == (False, "probekonto")
+    assert K.bild_erlaubt(gast=False, probekonto=True, sichtbar=True, lage="online") == (False, "probekonto")
 
 
 def test_das_probierkonto_erfaehrt_nie_ob_die_kamera_im_privatmodus_ist():
@@ -371,6 +375,56 @@ def test_die_protokollpause_vergisst_abgelaufene_eintraege_und_waechst_nicht():
         p.faellig("A", f"camera.k{i}", "blatt", float(i))
     p.faellig("A", "camera.neu", "blatt", 10_000.0)
     assert p.umfang() == 1
+
+
+def test_ein_ausgeliefertes_bild_ohne_meldung_der_seite_kommt_einmal_je_zusehen_ins_protokoll():
+    """Das Protokoll hängt nicht allein an der Meldung der Seite: Wer das Bild mit dem Token von
+    Hand holt, steht trotzdem darin - aber nicht bei jedem Bild, sonst füllte eine Wand mit
+    sechzehn Kameras die tausend Zeilen in einer halben Stunde."""
+    p = K.Protokollpause()
+    assert p.bild_ausgeliefert("A", "camera.x", 100.0) is True
+    for t in range(101, 160):  # alle Sekunde ein Bild: dasselbe Zusehen
+        assert p.bild_ausgeliefert("A", "camera.x", float(t)) is False
+    assert p.bild_ausgeliefert("A", "camera.x", 160.0) is False  # die Lücke zählt ab dem letzten Bild
+    # Erst wenn lange kein Bild ging, ist es ein neuer Aufruf - und die Pause der alten Zeile ist vorbei.
+    assert p.bild_ausgeliefert("A", "camera.x", 160.0 + K.BILD_LUECKE_S) is True
+    assert p.bild_ausgeliefert("B", "camera.x", 160.0) is True  # andere Person
+    assert p.bild_ausgeliefert("A", "camera.y", 160.0) is True  # andere Kamera
+
+
+def test_hat_die_seite_das_oeffnen_gemeldet_schreibt_das_bild_keine_zweite_zeile_und_umgekehrt():
+    """Beide Wege laufen durch dieselbe Klasse: Eine Person und Kamera stehen je Pause einmal darin."""
+    p = K.Protokollpause()
+    assert p.faellig("A", "camera.x", "wand", 100.0) is True
+    assert p.bild_ausgeliefert("A", "camera.x", 100.5) is False  # die Meldung der Seite kam zuerst
+    p = K.Protokollpause()
+    assert p.bild_ausgeliefert("A", "camera.x", 100.0) is True
+    assert p.faellig("A", "camera.x", "wand", 100.5) is False  # das Bild kam zuerst: die Meldung doppelt nichts
+    assert p.faellig("A", "camera.x", "blatt", 101.0) is False
+    assert p.faellig("A", "camera.y", "wand", 101.0) is True  # eine andere Kamera schon
+
+
+def test_ein_konto_bringt_je_stunde_nur_begrenzt_viele_zeilen_ins_protokoll():
+    """Die Pause hält nur enge Schleifen auf. Wer alle 31 Sekunden die Wand mit sechzehn Kameras
+    öffnet, ersetzte sonst in einer Stunde den ganzen Puffer samt dem, was andere darin hinterliessen."""
+    p = K.Protokollpause(pause_s=30.0, je_stunde=10)
+    geschrieben = 0
+    for runde in range(5):
+        for kamera in range(4):
+            if p.faellig("A", f"camera.k{kamera}", "wand", runde * 31.0):
+                geschrieben += 1
+    assert geschrieben == 10
+    assert p.faellig("B", "camera.k0", "wand", 200.0) is True, "die Grenze gilt je Konto"
+    # Nach einer Stunde ist wieder Platz.
+    assert p.faellig("A", "camera.k0", "wand", 5 * 31.0 + 3600.0) is True
+    # Auch der Weg über das Bild zählt.
+    q = K.Protokollpause(je_stunde=2)
+    assert [q.bild_ausgeliefert("A", f"camera.k{i}", 10.0) for i in range(4)] == [True, True, False, False]
+
+
+def test_die_seite_kann_kein_bild_melden_das_schreibt_nur_der_hub():
+    assert K.zugriffstext("bild") is None
+    assert K.BILD_TEXT == "Kamerabild angesehen (3D-Haus)"
 
 
 # ── Bildablage ──────────────────────────────────────────────────────────
@@ -635,3 +689,29 @@ def test_ein_unlesbares_bild_geht_unverkleinert_hinaus_und_wirft_nicht():
         return await ablage.klein("k", 320, roh)
 
     assert lauf(probe()) == (kaputt, "image/jpeg")
+
+
+def test_ohne_pillow_warnt_das_log_einmal_und_nicht_bei_jedem_bild(monkeypatch, caplog):
+    """Ohne Pillow gingen die Originale hinaus, zehnmal so gross, und es fiele nie auf."""
+    monkeypatch.setattr(haus3dbild, "_pillow", lambda: None)
+    monkeypatch.setattr(haus3dbild, "_ohne_pillow_gemeldet", False)
+    with caplog.at_level("WARNING", logger=haus3dbild.log.name):
+        original = jpeg()
+        for _ in range(5):
+            assert haus3dbild._verkleinert(original, 320) == (original, "image/jpeg")
+    warnungen = [r for r in caplog.records if "bild_ohne_pillow" in r.getMessage()]
+    assert len(warnungen) == 1
+
+
+def test_pillow_ist_ein_eigenes_extra_und_das_abbild_installiert_es():
+    """Früher hing Pillow nur am Extra ``ocr`` (Belegerkennung): Fiele das aus dem Abbild, gingen
+    die Originale hinaus, ohne dass es jemand merkte. Jetzt hat das Bild ein eigenes Extra, und
+    die Installationszeile des Abbilds nennt es."""
+    from .test_extras_abbild import abbild_extras, pyproject_extras
+
+    assert "bild" in pyproject_extras() and "bild" in abbild_extras()
+    from pathlib import Path
+
+    text = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8")
+    zeile = next(z for z in text.splitlines() if z.startswith("bild ="))
+    assert "Pillow" in zeile

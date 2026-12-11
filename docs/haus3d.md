@@ -1102,7 +1102,10 @@ Bezahl-Erweiterungen kommen nirgends als Aufschrift vor (ein Test hält es fest)
   Die Marker sitzen in «Alle Etagen» **nicht** (dort zeigt NeonPlan auch
   keinen Pin). Ihre Ebene lässt jede Berührung durch (`pointer-events:none`);
   nur der Marker selbst nimmt den Tipp - Drehen, Zoomen und der Tipp auf ein
-  Gerät gehen daneben ans Haus.
+  Gerät gehen daneben ans Haus. Der Knopf misst **44 × 44 Punkte** (das übliche
+  Ziel für einen Finger; NeonPlans Pins sind 34), gezeichnet ist darin ein
+  Kreis von 30 (`MARKER_ZIEL`, `MARKER_KREIS`) - der Rand um den Kreis bleibt
+  unsichtbar und fängt nur den Tipp.
 - **Sichtfeld.** Ein Fächer auf dem Boden: 90 Grad und 4,5 m, bei einer
   Deckenkamera 360 Grad und 3 m (was NeonPlan selbst zeichnet, wenn der Plan
   nichts sagt); `fov` und `reach` des Plans gelten, wenn sie da sind. Der Hub
@@ -1129,13 +1132,29 @@ Bezahl-Erweiterungen kommen nirgends als Aufschrift vor (ein Test hält es fest)
   Erkennungen mit Alter, «Im Blickfeld» und die Spur. Die Wand liegt über der
   Oberkante von NeonPlans Dock; auf dem Telefon rückt auch das Blatt über
   das Dock (gemessen: sonst verdeckten die drei Knöpfe und die Gruppe
-  «HomePilot» die Mitte des Bildes).
+  «HomePilot» die Mitte des Bildes). Ist auf dem Telefon ein Blatt offen,
+  **tritt die Wand zurück** (sie wird verborgen, ihre Bilder pausieren) - sonst
+  schaute ihr Kopf mit den Schaltern über dem Blatt hervor. Auf kleinen
+  Fenstern (niedriger als breit oder unter 400 Punkten) stehen die vier
+  Schalter in **einer** Zeile. Das Blatt beachtet den Schalter «Zuletzt
+  bewegt» wie die Bühne: ist er aus, steht die Spur auch im Blatt nicht.
+- **Wand und Wetterfenster teilen sich den Platz.** Beide liegen unten rechts
+  (Tablet) und sind sonst übereinander gelegen, der Text des einen schimmerte
+  durch das andere. Seither schliesst das Öffnen des einen das andere
+  (`fensterGruppe` in `buehne.js`: wer aufgeht, meldet es, die übrigen der
+  Gruppe schliessen; jede künftige Stufe mit einem Fenster am selben Platz
+  hängt sich mit einer Zeile ein).
 - **«Livebild öffnen»** an der Kamerakachel im Raumblatt von NeonPlan öffnet
   das eigene Blatt (die Brücke gibt die Meldung `hass-more-info` für eine
   bekannte Kamera an die Seite weiter, `WERKZEUG.beiMehrInfo`, und sagt dann
   nicht noch «Name: Zustand»). Weil NeonPlans Raumblatt dann rechts steht,
-  rückt das Blatt nach links. Eine unbekannte Kamera und jedes andere Gerät
-  gehen den alten Weg.
+  rückt das Blatt nach links; auf dem **Telefon** steht das Raumblatt unten
+  und das Blatt rückt **an den oberen Rand** und ist höchstens 42 Prozent der
+  Fensterhöhe hoch (`blattLage`, rein; gemessen bei 390 × 844: Blatt 12 bis
+  454, Raumblatt ab 466 - vorher lagen nur Titel und 25 Punkte des Bildes
+  frei). Eine unbekannte Kamera und jedes andere Gerät gehen den alten Weg.
+  Auf einem **geteilten** Gerät ohne eigene Freigabe öffnet der Haken nichts
+  (er gibt `false` zurück, der alte Weg läuft).
 
 **Standbilder statt Video.** Die Seite holt ein Bild alle ~3 Sekunden je Kachel
 der Wand (320 Pixel breit), im Blatt alle ~1,5 Sekunden (960 breit); gemessen
@@ -1148,7 +1167,16 @@ bleibt unverändert**: kein JPEG-Strom, kein `media-src`, kein HLS. Ein Bild
 holt die Seite nur, solange Wand oder Blatt **offen** sind und das Haus
 **sichtbar** ist; ist ein Blatt offen, holt nur dessen Kamera (die Wand
 pausiert). Beim Schliessen werden die Bilder freigegeben (`close()` am
-Bitmap). Die Lage (`GET /api/haus3d/kameras`) fragt die Seite alle 5 Sekunden,
+Bitmap; auch eines, das erst nach dem Aufräumen oder von einem früheren Lauf
+fertig wird, schliesst sich selbst, ohne ein neueres zu überschreiben).
+**Ein Bild, das nicht mehr kommt, sieht nicht aus wie ein Livebild:** fällt der
+Abruf aus (Hub weg, 502, Controller hängt), bleibt das letzte Bild stehen,
+bekommt aber nach 8 Sekunden die Zeile «Bild vor N s» (Wand: an der Kachel;
+Blatt: eine Warnzeile, `data-hp-kamera-bildalter`) und wird nach 15 Sekunden
+auf gut ein Drittel abgeblendet (`BILD_ALTER_ZEIGEN_MS`, `BILD_ABBLENDEN_MS`,
+`bildAlter`, `bildAlterText`, rein). Sagt der Hub 403, 404 oder 409 (nicht
+mehr freigegeben, Kamera weg oder im Privatmodus), wirft die Seite das Bild
+sofort weg und nennt den Grund. Die Lage (`GET /api/haus3d/kameras`) fragt die Seite alle 5 Sekunden,
 **nur wenn Marker, Wand oder Blatt etwas zeigen** - bei allem aus und
 zugeklappter Wand gar nicht, und im verborgenen Rahmen nie.
 
@@ -1170,8 +1198,20 @@ zugeklappter Wand gar nicht, und im verborgenen Rahmen nie.
   Kamera nicht erreichbar oder im Privatmodus 409 (mit Satz), kein Bild 409,
   Fehler der Kamera 502; beim Privatmodus wirft der Hub das letzte Bild der
   Kamera aus der Ablage.
+- **Das Zugriffsprotokoll hat zwei Quellen, und beide stehen in `hub.audit`:**
+  die Meldung der Seite (unten) **und die Bildroute selbst**. Wer den Zugang
+  hat und `kamerabild` ohne die Seite aufruft, steht seit der zweiten Runde
+  ebenfalls darin («Kamerabild angesehen (3D-Haus)», Benutzer, Adresse) - **ein**
+  Eintrag je Betrachtung: Eine Zeile gibt es nur bei einem **neuen Aufruf** (60 Sekunden lang ging
+  kein Bild an dasselbe Konto und dieselbe Kamera, `BILD_LUECKE_S`; ein Takt
+  alle 1,5 Sekunden hält die Betrachtung am Leben und bleibt eine), nur wenn
+  die Seite dieses Konto und diese Kamera nicht schon in der Pause (30 s)
+  gemeldet hat (`bild_ausgeliefert`), und erst nachdem das Bild wirklich
+  herausgeht - eine Absage (403, 404, 409) hinterlässt nichts. Ein offenes Blatt oder eine offene Wand holt alle 1,5
+  bis 3 Sekunden ein Bild; der Takt schreibt darum **nicht** Zeile um Zeile,
+  sondern bleibt hinter der Meldung der Seite verborgen.
 - `POST /api/haus3d/kamerazugriff` (`{kameras: [...], wie: "blatt"|"wand"}`):
-  das **Zugriffsprotokoll**. Die Seite meldet **einmal je Öffnen** (Wand: alle
+  die Meldung der Seite. Sie meldet **einmal je Öffnen** (Wand: alle
   Kameras mit Bild; Blatt: seine Kamera) und nie je Bild; der Hub schreibt
   dafür je Kamera eine Zeile in `hub.audit` («Kamerabild angesehen (3D-Haus,
   Blatt)» / «(3D-Haus, Wand)», mit Benutzer und Adresse, genau wie die
@@ -1179,18 +1219,37 @@ zugeklappter Wand gar nicht, und im verborgenen Rahmen nie.
   dieselbe Weise innerhalb von 30 Sekunden noch einmal öffnet, steht nicht
   noch einmal darin (`Protokollpause`), sonst füllte ein Tipp-Spiel das
   Protokoll (1000 Zeilen Höchstmenge). Das Probierkonto hinterlässt keine
-  Spur (`protokolliert: false`); eine unbekannte oder nicht sichtbare Kamera
-  macht die **ganze** Anfrage zu einer 404, ein falscher Aufbau 422.
+  Spur (`protokolliert: false`). **Eine unbekannte oder nicht sichtbare
+  Kamera wird weggelassen**, die übrigen werden protokolliert (vorher
+  verwarf eine einzige alte Kennung die ganze Anfrage); 404 gibt es nur, wenn
+  **keine** bekannt ist, ein falscher Aufbau ist 422.
   Die Seite meldet erst, wenn es etwas zu melden gibt: ein Blatt, das vor der
   ersten Antwort aufgeht, oder Bilder, die erst später eingeschaltet werden,
-  stehen trotzdem einmal darin.
+  stehen trotzdem einmal darin. Sie merkt sich **je Kamera**, was gemeldet ist
+  (Wand und Blatt getrennt): Eine Kamera, die erst nach dem Öffnen online
+  kommt, wird nachgemeldet, ein Schliessen und Wiederöffnen der Wand meldet
+  neu (sonst stünde das zweite Betrachten nie im Protokoll). Ein **verlorener
+  POST** wird bis zu dreimal versucht (`PROTOKOLL_VERSUCHE`; nur bei Netzfehler
+  und 5xx, nicht bei 404, 409, 413, 422 - `protokollAusgang`, rein) und gilt
+  erst als gemeldet, wenn er durch ist. **Der Verbrauch am gemeinsamen
+  Puffer:** `hub.audit` fasst 1000 Zeilen für alle Konten. Neben der Pause je
+  Kamera und Art (30 s) hat jedes Konto ein **Stundenbudget von 120 Zeilen**
+  für diese Kamerazeilen (`ZEILEN_JE_STUNDE`); ist es verbraucht, schweigt das
+  Protokoll für dieses Konto bis zur nächsten Stunde, die Bilder gehen
+  weiter - die Lücke ist lieber ein ehrliches Schweigen als ein Puffer, den ein
+  Tippspiel in einer Stunde überschreibt. Die Zeile im Log des Hubs
+  (`kamerazugriff wer=… wie=… anzahl=…`) nennt keine Kennungen.
 - **Bildablage** (`core/haus3dbild.py`): je Kamera **ein** Abruf beim
   Controller in 1,5 Sekunden, gleichzeitige Abrufe werden zusammengelegt (ein
   Abruf, viele Antworten), ein neues Rohbild verwirft die alten Verkleinerungen,
   die Ablage fasst höchstens 48 Kameras, ein Rohbild, das 60 Sekunden niemand
   abholt, wandert hinaus, nur JPEG und PNG bis 12 MB werden behalten. Verkleinert
   wird mit **Pillow, wenn es da ist** - fehlt es, geht das **Original** hinaus
-  (zu gross, aber ein Bild; ein Test hält es fest). Fehler werden nicht
+  (zu gross, aber ein Bild; ein Test hält es fest) und der Hub **warnt einmal
+  je Prozess** im Log (`bild_ohne_pillow`). Pillow steht im Extra `bild`
+  (`hub/pyproject.toml`; die Zeile im `Dockerfile` nennt es neben `ocr`, ein
+  Test hält beides fest) - vorher kam es nur zufällig über `ocr` ins Abbild, und
+  ein Wegfall von `ocr` hätte unbemerkt Originale ausgeliefert. Fehler werden nicht
   zwischengespeichert. Kein Anwendungsfehler ist 401, 403 oder 429 (die Brücke
   liest diese Zahlen hausweit als «Zutritt verloren» und «gebremst»); die einzigen 403 sind
   die **Rechte** (Gast, Probierkonto), und der Wächter von Punkt 784 kennt genau
@@ -1208,13 +1267,22 @@ zugeklappter Wand gar nicht, und im verborgenen Rahmen nie.
 | Kind **ohne** Raumliste | **keine** - weder Marker noch Bild noch Spur noch ein Name unter «Im Blickfeld» | nein (404) |
 | Probierkonto | ja (es ist nur lesend) | **nein**: 403 mit Satz, der Controller wird nicht gefragt |
 | Gast | nein (403, schon am Eingang) | nein |
-| Geteiltes Wandtablet | von sich aus **aus** (siehe unten), einschaltbar | von sich aus aus, einschaltbar |
+| Geteiltes Wandtablet | von sich aus **aus**, einschaltbar mit «Auf diesem Gerät einschalten» (siehe unten) | von sich aus aus, einschaltbar |
 
 Dieselbe Menge nennt der Stand (`sichtbar()` in `api/routes/haus3d.py`:
 Geräteliste plus die Kind-Regel); ein Test vergleicht die Kamera-Mengen von
 `stand` und `kameras` für jedes dieser Konten. Auf dem **geteilten
 Wandtablet** (`user.shared`; die Antwort trägt `geteilt`) sind Marker, Sichtfeld,
-Spur und Bilder ohne eigene Wahl aus, und ein **Wandgerät** schliesst eine
+Spur und Bilder ohne eigene Wahl aus, **und die Wand ist gesperrt**: Der Knopf
+«Kamerablick» zeigt dort nur den Satz «Die Kameras sind auf diesem geteilten
+Gerät aus» und einen Knopf «Auf diesem Gerät einschalten»; solange er nicht
+gedrückt ist, stehen weder Kameranamen noch Zustände noch Kacheln da, das
+Blatt öffnet nicht (auch nicht über «Livebild öffnen»), und die Seite fragt den
+Hub **gar nicht** nach Kameras (gemessen: 0 Anfragen in 6 Sekunden). Der Knopf
+schaltet alle vier Schalter ein, speichert das und protokolliert wie jedes
+Öffnen (`kameraFreigegeben`, rein). Vorher zeigte die Wand dort schon alle
+Namen und «Person erkannt» - der Entscheid des Nutzers («Kamerawand
+standardmässig aus») war nur für Bilder, Marker und Kegel erfüllt. Ein **Wandgerät** schliesst eine
 offene Wand und ein offenes Blatt nach **drei Minuten ohne Berührung**
 (Hörer nur dort und nur, solange etwas offen ist; die Uhr stellt nur eine
 echte Berührung zurück, nicht ein Stand vom Hub). Einstellungen je Gerät:
@@ -1231,6 +1299,12 @@ echte Berührung zurück, nicht ein Stand vom Hub). Einstellungen je Gerät:
   ersten Wand der Etage und geht durch jede Öffnung hindurch; eine Kamera hinter
   dem Sofa «sieht» das Sofa nicht. Er ist ein Anhalt, keine Sichtlinie.
   Auch nicht berücksichtigt: Kamerahöhe und Neigung, ein Zoom.
+- **Mehr als 16 Kameras.** Die Wand zeichnet die ersten 16 (`wandKameras`);
+  Bild- und Protokollziele werden aus **derselben** Liste gebildet, mit
+  Bild und den ersten 16 davon - eine Kamera ohne Kachel wird weder geholt
+  noch protokolliert (vorher zogen Ausfälle unter den ersten 16 Bilder für
+  Kameras nach, die man nie sah). Wer mehr als 16 Kameras hat, sieht die
+  übrigen über Marker und Blatt.
 - **Es wird nichts erfunden.** Eine Kamera, die sich nicht meldet oder im
   Privatmodus ist, hat keine laufende Bewegung und keine laufende Erkennung
   (ihr letztes Alter bleibt höchstens als Alter stehen); der Marker ist
@@ -1239,9 +1313,29 @@ echte Berührung zurück, nicht ein Stand vom Hub). Einstellungen je Gerät:
   hinterherhinken (gemessen 13 bis 16 Pixel beim Gleiten der Etage auf dem
   iPad); darum ruhen Kegel und Spur, solange gezogen wird, und kommen ~180 ms
   nach dem Loslassen zurück. Die Marker bleiben stehen.
-- **NeonPlans Raumblatt liegt über dem Kamerablick**, und das Blatt rückt vor
-  einem offenen Raumblatt nur auf dem Tablet nach links, nicht auf dem
-  Telefon (dort steht das Raumblatt unten, das Blatt über dem Dock).
+- **NeonPlans Raumblatt liegt über dem Kamerablick.** Das Blatt weicht ihm
+  aus (Tablet: nach links; Telefon: nach oben, siehe «Livebild öffnen»). Auf
+  **sehr kleinen Fenstern** bleibt es knapp: bei 320 × 568 ist die Wand rund 107
+  Punkte hoch (die Schalter in einer Zeile und ein Streifen Bild; NeonPlans
+  Willkommensfenster und Dock nehmen den Rest), bei 844 × 390 (Telefon quer)
+  sind Wand und Blatt rund 190 Punkte hoch und scrollen. Nutzbar, aber
+  eng - **nicht weiter gelöst**.
+- **Das Zugriffsprotokoll ist kein Schloss.** Wer den Token hat und ohne die
+  Seite am Hub fragt, steht darin (Bildroute, siehe oben) - aber **nur einmal je
+  Betrachtung** und nur, wenn das Bild herausgeht; wer **nur** die Lage
+  (`GET /kameras`) liest, hinterlässt nichts (sie enthält keine Bilder).
+  Dass ein Betrachter unbeobachtet bleibt, schliesst das nicht aus: Die Zeile
+  sagt «dieses Konto hat in dieser Minute ein Bild dieser Kamera bekommen»,
+  nicht «hat es angesehen».
+- **Der Plan nennt die Kameraplätze jedem Konto.** `building/get` (der Plan,
+  den NeonPlan lädt) geht **ungefiltert** an jedes Konto und enthält die
+  Kameraplätze (Kennung mit Namensteil, Lage, Öffnung, Reichweite) - auch für
+  ein Kind ohne Raumliste und das Probierkonto. NeonPlan zeichnet davon
+  nichts, und dieselbe Form gilt für alle Geräte; **Marker, Bild, Spur und
+  Namen** kommen dagegen nur über `/kameras` und `/kamerabild`, und die sind
+  gefiltert. Ein Filter im Plan-Lesen wäre falsch: Speichert ein Konto ohne
+  Kamerarecht den Plan wieder, fielen die Kameras aus dem Plan (der Editor
+  schreibt, was er bekam). Als Grenze festgehalten, nicht gebaut.
 - **Kein Bild in der Kachel von NeonPlan - bewusst.** Die Kamerakachel im
   Raumblatt zeigt «Bereit» statt eines Bildes. Ein Bild dort ginge **nur**
   über `entity_picture` im Zustand, den die Brücke NeonPlan gibt (gegengeprobt
@@ -1265,7 +1359,11 @@ echte Berührung zurück, nicht ein Stand vom Hub). Einstellungen je Gerät:
   Latenz im Mittel 4 ms, grösster Wert 213 ms; 42 MB übertragen. Auf echten
   Kameras (Protect) ist das **nicht** gemessen.
 - **Ohne Pillow** gehen Originale hinaus (bei einer Kamera mit 1920 × 1080
-  rund 200 bis 400 KB je Bild, wo ein Kachelbild 15 KB wäre).
+  rund 200 bis 400 KB je Bild, wo ein Kachelbild 15 KB wäre); der Hub
+  sagt es einmal im Log. Das Extra `bild` stellt Pillow sicher.
+- **Safari/WebKit ist nicht gemessen** (nur Chromium): die Lage der Marker, die
+  Wand über dem Dock, der Rückzug der Wand hinter das Blatt, `createImageBitmap`
+  aus einem JPEG-Blob und die Abblendung alter Bilder sind dort ungeprüft.
 - **Protect.** Die Grössenparameter von Protect (ob die Kamera selbst ein
   kleineres Bild liefert) sind **nicht** gemessen; der Hub verkleinert selbst.
   Eine echte Kamera mit Smart Codec antwortet nicht in 120 ms wie die
@@ -1425,6 +1523,28 @@ Antwortzeit), einem Haus mit zwei Etagen (erfunden), Chromium, Software-GL:
 - Dabei keine Verletzung der Content-Security-Policy, kein Seitenfehler, kein
   Abruf an eine fremde Adresse, kein Token in einer Adresse.
 
+**Zweite Runde (Nachbesserung nach der unabhängigen Prüfung)**, am selben
+Wegwerf-Hub:
+
+- Drei `GET kamerabild` als Bewohnerin ohne die Seite: **genau ein**
+  Protokolleintrag («Kamerabild angesehen (3D-Haus)»); vorher keiner.
+- Marker bei 1180 × 820: Knopf 44 × 44, Kreis darin 30 × 30.
+- Wand und Wetterfenster: Öffnen des einen schliesst das andere, in beiden
+  Richtungen; Bild ohne durchscheinenden Text.
+- Telefon 390 × 844, «Livebild öffnen»: Blatt von 12 bis 454, Raumblatt ab 466
+  (kein Überlapp), Wand verborgen, das Bild 189 Punkte hoch gezeichnet, zwei
+  POSTs, keine Seitenfehler, keine Verstösse gegen die Content-Security-Policy.
+- Compact-Fenster 844 × 390: die vier Schalter in einer Zeile (28 Punkte hoch);
+  320 × 568: Wand rund 107 Punkte hoch (siehe «Grenzen»).
+- Geteiltes Wandtablet (Konto mit `shared`, 390 × 844): Sperrtext statt Namen
+  und Kacheln, keine Marker, **0** Kamera-Anfragen in 6 Sekunden; nach «Auf
+  diesem Gerät einschalten» Kameras, Bilder und ein POST, keine Seitenfehler.
+- Hub weg bei offenem Blatt: nach 8 Sekunden die Zeile «Bild vor N s», nach
+  15 abgeblendet (zuvor stand das letzte Bild unverändert und sah aus wie
+  live).
+
+Safari/WebKit: **nicht gemessen** (hier gibt es nur Chromium).
+
 Ohne Browser (`hub/tests/test_haus3d_buehne.py`, gefälschtes Dokument und
 Uhr): jeder Zweig der Schleife, die Probe für jedes der acht Felder, die
 drei Gründe für «nicht sichtbar», der Taktgeber über 60 Sekunden, Aufräumen
@@ -1483,4 +1603,10 @@ und Wiederaufnehmen.
   Spur und die Fächer im echten Grundriss etwas Brauchbares sagen (gemessen nur
   an einem kleinen erfundenen Plan). Ob Pillow im Abbild des Hubs
   vorhanden ist (sonst gehen Originale hinaus; `docker exec homepilot-hub python3
-  -c "import PIL"`).
+  -c "import PIL"`; seit der zweiten Runde hängt es am Extra `bild` und der Hub
+  warnt einmal im Log). Ob die **44 Punkte der Marker** auf dem iPad bei vier
+  Kameras in einem Flur einander zu nahe kommen; ob das **Zurücktreten der Wand**
+  hinter das Blatt und das **Blatt oben** auf dem iPhone mit dem
+  Raumblatt in Safari so stehen wie in Chromium; ob das **Stundenbudget** von
+  120 Protokollzeilen im Alltag reicht (Wandtablet mit Kamerawand: 16 Kameras je
+  Öffnen).

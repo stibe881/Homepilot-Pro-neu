@@ -109,8 +109,10 @@ Person:
   `homepilot.haus3d.kamera` - aus demselben Grund je Gerät wie bei der
   Wetterlage, und mit derselben Ausnahme in `SPEICHER_SCHLUESSEL`. Was nicht
   gewählt ist, bestimmt der Standard: überall an, auf einem **geteilten**
-  Tablet (`user.shared`) alles aus. Welche Kameras ein Konto sieht und ob es
-  Bilder bekommt, entscheidet der Hub, nie dieser Schlüssel.
+  Tablet (`user.shared`) alles aus, und die Wand ist dort **gesperrt**, bis
+  jemand an diesem Gerät «Auf diesem Gerät einschalten» drückt (das setzt alle
+  vier Schalter und bleibt gespeichert). Welche Kameras ein Konto sieht und ob
+  es Bilder bekommt, entscheidet der Hub, nie dieser Schlüssel.
 - **Ortung.** Die Erlaubnis dafür gibt das Betriebssystem je
   Installation; nach einer Neuinstallation muss man sie ohnehin neu
   erteilen.

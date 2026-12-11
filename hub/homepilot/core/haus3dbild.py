@@ -15,11 +15,12 @@ Drei Dinge, die man dem Code nicht ansieht:
 * **Ein neues Rohbild verwirft die verkleinerten Fassungen des alten.** Sie
   gehören zu einem Zeitpunkt; ein Bild von gestern darf nicht neben einem von
   jetzt weiterleben.
-* **Pillow ist freiwillig** (``pyproject.toml``: nur im Abbild des Hubs).
-  Fehlt es, geht das Original hinaus, und ``verkleinern_moeglich()`` sagt es -
-  ein Test hält beide Wege fest. Ein Bild, das sich nicht lesen lässt, geht
-  ebenfalls unverkleinert hinaus statt als Fehler: Die Kamera hat geantwortet,
-  das ist mehr, als eine zweite Meldung wert wäre.
+* **Pillow ist freiwillig** (``pyproject.toml``: Extra ``bild``, das das Abbild
+  installiert). Fehlt es, geht das Original hinaus, ``verkleinern_moeglich()``
+  sagt es und das Log warnt einmal je Lauf - ein Test hält die Wege fest. Ein
+  Bild, das sich nicht lesen lässt, geht ebenfalls unverkleinert hinaus statt
+  als Fehler: Die Kamera hat geantwortet, das ist mehr, als eine zweite
+  Meldung wert wäre.
 
 Die Uhr kommt von aussen (``uhr``), damit ein Test sie vorstellen kann.
 """
@@ -102,6 +103,23 @@ def _pillow() -> Any:
     return Image
 
 
+_ohne_pillow_gemeldet = False
+
+
+def _ohne_pillow_melden() -> None:
+    """Einmal je Lauf ins Log sagen, dass Originale hinausgehen (Pillow fehlt).
+
+    Sonst fiele es nie auf: Die Bilder kommen an, nur zehnmal so gross. Einmal
+    genügt - es steht nach jedem Start wieder da, aber nicht bei jedem Bild."""
+    global _ohne_pillow_gemeldet  # noqa: PLW0603 - ein Merker je Prozess
+    if not _ohne_pillow_gemeldet:
+        _ohne_pillow_gemeldet = True
+        log.warning(
+            "haus3d ereignis=bild_ohne_pillow folge=originale_gehen_hinaus "
+            "hilfe=pip_install_Pillow (Extra «bild» in pyproject.toml)"
+        )
+
+
 def verkleinern_moeglich() -> bool:
     """Gibt es Pillow in dieser Umgebung? Ohne geht das Original hinaus."""
     return _pillow() is not None
@@ -119,6 +137,7 @@ def _verkleinert(roh: bytes, breite: int) -> tuple[bytes, str]:
         raise ValueError("kein Standbild")
     pillow = _pillow()
     if pillow is None:
+        _ohne_pillow_melden()
         return roh, typ
     try:
         bild = pillow.open(io.BytesIO(roh))

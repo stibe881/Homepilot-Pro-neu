@@ -379,7 +379,8 @@ def test_je_kamera_ein_marker_und_keiner_in_alle_etagen_oder_auf_anderen_etagen(
     r = szene("marker_folgen_dem_haus_und_ein_marker_pro_kamera")
     assert r["eins"] == r["zwei"] == [2, 2] and r["knoten"] == 2  # kein Knoten mehr bei jeder Zeichnung
     assert r["alleEtagen"] == [2, 0] and r["andereEtage"] == [2, 0]
-    assert r["transform"] == "translate(85.0px,535.0px)"
+    # Die Mitte des Markers liegt auf dem Punkt der Bühne (100/550); der Knopf ist 44 px gross.
+    assert r["transform"] == "translate(78.0px,528.0px)"
     assert r["beschriftung"] == "Eingang: Person erkannt"
     assert r["plakette"] == "Person" and r["plakettenStil"] == "block"
 
@@ -390,6 +391,210 @@ def test_kegel_und_spur_ruhen_beim_ziehen_die_marker_nicht():
     assert r["ersteZeichnung"] == 1 and r["beimZiehen"] == 1  # dicht hintereinander: nicht neu gezeichnet
     assert r["nachRuhe"] == 2  # nach einer Pause wieder
     assert r["markerWaehrendDesZiehens"] == 2
+
+
+# ── Zweite Runde: Protokoll, Bildalter, Sperre, Fenster ─────────────────────
+
+
+@braucht_node
+def test_bild_und_protokoll_nehmen_ihre_kameras_aus_derselben_liste_wie_die_kacheln():
+    """Bei mehr als sechzehn Kameras und Ausfällen darunter holte die Seite früher Bilder und meldete
+    Zugriffe für Kameras, die keine Kachel hatte (die Kacheln nahmen die ersten 16 aller Kameras, die
+    Ziele die ersten 16 mit Bild)."""
+    r = szene("neue_reine_rechnungen")
+    assert r["kacheln"] == 16
+    assert r["zieleAlleAufKacheln"] and r["protAlleAufKacheln"]
+    assert r["zieleAnzahl"] == r["protAnzahl"] == 15  # eine der ersten sechzehn hat kein Bild
+    assert r["ohneDaten"] == []
+
+
+@braucht_node
+def test_was_noch_zu_melden_ist_und_was_auf_eine_antwort_des_hubs_folgt():
+    r = szene("neue_reine_rechnungen")
+    assert r["offen"] == ["camera.a", "camera.c"] and r["offenNichts"] == []
+    # Ein kaputtes Netz, ein Fehler des Hubs und eine Bremse werden wiederholt; eine Absage, die
+    # sich nicht bessert, nicht (sonst fragte jeder Takt von vorn).
+    ausgang = dict(zip([200, 404, 409, 413, 422, 0, 401, 403, 429, 500, 502, 503, 204, None], r["ausgang"], strict=True))
+    assert {k: v for k, v in ausgang.items() if v == "fertig"} == {200: "fertig"}
+    assert [c for c, v in ausgang.items() if v == "aufgeben"] == [404, 409, 413, 422]
+    assert r["versuche"] == 3
+
+
+@braucht_node
+def test_ein_geteiltes_tablet_ist_erst_freigegeben_wenn_dort_etwas_gewaehlt_wurde():
+    r = szene("neue_reine_rechnungen")
+    # Normales Gerät, geteiltes ohne Wahl, geteiltes mit einer Wahl, geteiltes mit lauter «aus» (auch das ist eine Wahl).
+    assert r["frei"] == [True, False, True, True]
+
+
+@braucht_node
+def test_das_alter_eines_bildes_wird_ab_acht_sekunden_gesagt_und_ab_fuenfzehn_wird_es_gedaempft():
+    r = szene("neue_reine_rechnungen")
+    assert r["schwellen"] == [8000, 15000]
+    ohne, knapp, genau, gedaempft, zukunft, unsinn = r["alter"]
+    assert ohne == zukunft == unsinn == {"alterS": 0, "alt": False, "abgeblendet": False}
+    assert knapp["alt"] is False and genau["alt"] is True and genau["abgeblendet"] is False
+    assert gedaempft["alt"] is True and gedaempft["abgeblendet"] is True
+    assert r["alterSatz"] == "Das Bild ist von vor 12 s. Ein neues kommt gerade nicht."
+    # Nennt der Hub einen Grund, steht er da - der allgemeine Satz nicht noch einmal daneben.
+    assert r["alterSatzGrund"] == "Das Bild ist von vor 40 s. Von dieser Kamera gibt es gerade kein Bild."
+    assert r["alterSatzOhneZahl"].startswith("Das Bild ist nicht mehr frisch.")
+
+
+@braucht_node
+def test_das_blatt_geht_auf_dem_telefon_mit_livebild_oeffnen_nach_oben_und_endet_ueber_dem_raumblatt():
+    """Das Raumblatt von NeonPlan liegt dann unten und über unserem Blatt (gemessen bei 390 x 844:
+    vom Blatt sah man den Titel und 25 px des Bildes). Das Raumblatt belegt die unteren 44 Prozent der
+    Bühne (gemessen: oben 295 von 673 px), das Blatt endet bei 42 Prozent."""
+    r = szene("neue_reine_rechnungen")
+    assert r["lageTablet"]["oben"] == "12px" and r["lageTablet"]["links"] == "50%"
+    assert r["lageTabletLinks"]["links"] == "12px" and r["lageTabletLinks"]["transform"] == "none"
+    assert r["lageTelefon"]["unten"] == "112px" and r["lageTelefon"]["oben"] == "auto"
+    assert r["lageTelefonLinks"]["oben"] == "12px" and r["lageTelefonLinks"]["unten"] == "auto"
+    assert r["lageTelefonLinks"]["maxHoehe"] == 342  # 42 Prozent von 844 minus Rand: endet über dem Raumblatt
+    assert r["lageTelefonLinksNiedrig"]["maxHoehe"] == 120  # nie weniger als etwas Lesbares
+
+
+@braucht_node
+def test_der_marker_ist_ein_ziel_von_44_pixeln_mit_einem_kreis_von_30():
+    r = szene("neue_reine_rechnungen")
+    assert r["markerZiel"] == [44, 30]
+    b = szene("blatt_wand_und_marker_liegen_dem_finger_und_dem_raumblatt_nicht_im_weg")
+    assert "width:44px;height:44px" in b["markerStil"] and b["markerKinder"] == 2  # Kreis, Abzeichen
+
+
+@braucht_node
+def test_nur_kennungen_im_muster_des_hubs_kommen_aus_der_antwort_in_die_seite():
+    """Kennungen sind Namen von Knoten im Dokument und Teil von Adressen: ein Schrägstrich, ein Leerzeichen,
+    Grossbuchstaben, ein Umlaut oder ein Punkt am Ende gehören nicht dazu; 80 Zeichen nach «camera.» sind die Grenze."""
+    r = szene("neue_reine_rechnungen")
+    assert r["kennungen"] == [len("camera.ok_1"), len("camera.") + 80]
+
+
+@braucht_node
+def test_ein_geteiltes_tablet_zeigt_die_wand_ohne_wahl_leer_und_kein_blatt():
+    """Entscheid des Hausherrn: Auf dem geteilten Wandtablet ist die Kamerawand standardmässig aus. Marker,
+    Kegel und Bilder waren es schon, die Wand selbst nannte aber alle Kameras mit «Person erkannt»."""
+    r = szene("ein_geteiltes_tablet_zeigt_in_der_wand_ohne_wahl_weder_namen_noch_zustand")
+    assert "Eingang" not in r["vorher"]["text"] and "Garten" not in r["vorher"]["text"]
+    assert "Person" not in r["vorher"]["text"] and "Tier" not in r["vorher"]["text"]
+    assert "Auf diesem Gerät einschalten" in r["vorher"]["text"] and r["vorher"]["sperre"] == "block"
+    # Auch «Livebild öffnen» öffnet kein Blatt, und der Haken gibt die Kamera der Brücke zurück.
+    assert r["hakenAbgelehnt"] is False and r["blattDa"] is False and r["blattId"] is None
+    assert r["nachTakt"] == 0, "eine gesperrte Wand fragt den Hub nicht im Takt"
+    # Einschalten: alle vier Schalter, gespeichert wie eine Wahl; danach die Kameras, das Protokoll, die Bilder.
+    assert r["nachher"]["gewaehlt"] == {"marker": True, "kegel": True, "spur": True, "bilder": True}
+    assert r["nachher"]["gespeichert"] == [r["nachher"]["gewaehlt"]]
+    assert "Eingang" in r["nachher"]["text"] and "Garten" in r["nachher"]["text"]
+    assert r["nachher"]["protokoll"] == ["wand"] and r["nachher"]["bilder"] is True
+    assert r["nachher"]["hakenNun"] is True
+
+
+@braucht_node
+def test_eine_verlorene_meldung_ins_protokoll_wird_wiederholt_aber_nicht_endlos_und_nicht_bei_absage():
+    r = szene("eine_verlorene_meldung_wird_wiederholt_und_eine_hoffnungslose_nicht")
+    assert r["sofortGut"]["posts"] == 1
+    # Zweimal kein Netz oder 503, dann geht es: drei Versuche, dann Ruhe (kein vierter in den weiteren Takten).
+    assert r["zweimalKeinNetz"]["posts"] == 3 and r["zweimal503"]["posts"] == 3
+    # Immer kein Netz: höchstens drei, nicht jeder Takt.
+    assert r["immerKeinNetz"]["posts"] == 3
+    # Eine Absage, die sich nicht bessert (404, 422), wird nicht wiederholt.
+    assert r["immer404"]["posts"] == 1 and r["immer422"]["posts"] == 1
+
+
+@braucht_node
+def test_wand_zu_und_wieder_auf_steht_zweimal_im_protokoll_und_eine_spaete_kamera_wird_nachgemeldet():
+    """Je Öffnen eine Meldung - und die Kamera, die erst nach dem Öffnen online kam (Bild ist da), steht
+    ebenfalls darin, die erste nicht noch einmal."""
+    r = szene("wand_zu_und_wieder_auf_steht_zweimal_im_protokoll_und_eine_spaete_kamera_wird_nachgemeldet")
+    assert r["erste"] == [["wand", ["camera.eingang"]]]
+    assert r["nachOnline"] == [["wand", ["camera.eingang"]], ["wand", ["camera.garten"]]]
+    assert r["nochEinTakt"] == 2
+    assert r["nachWiederAuf"][2] == ["wand", ["camera.eingang", "camera.garten"]]
+    assert len(r["nachWiederAuf"]) == 3
+
+
+@braucht_node
+def test_ein_altes_bild_im_blatt_sagt_sein_alter_wird_gedaempft_und_eine_absage_mit_grund_wirft_es_weg():
+    """Fiel der Hub oder der Controller aus, blieb das letzte Standbild stehen und sah wie ein Livebild
+    aus (gemessen: nach neun Sekunden unverändert, nur die Meldezeile der Brücke warnte)."""
+    r = szene("ein_altes_bild_sagt_sein_alter_und_wird_abgeblendet_eine_absage_mit_grund_wirft_es_weg")
+    assert r["frisch"] == {"warnung": "none", "deckkraft": "1", "mitBild": 1}
+    assert r["alt"]["warnung"] == "block" and r["alt"]["deckkraft"] == "1" and r["alt"]["mitBild"] == 1
+    assert r["alt"]["text"] == "Das Bild ist von vor 9 s. Ein neues kommt gerade nicht."
+    assert r["abgeblendet"] == {"warnung": "block", "deckkraft": "0.35"}
+    assert r["wieder"] == {"warnung": "none", "deckkraft": "1"}
+    # Eine Absage mit Grund ist kein Netzfehler: Was die Kamera eben noch zeigte, bleibt nicht stehen.
+    assert r["privat"] == {"mitBild": 0, "offeneBitmaps": 0}
+
+
+@braucht_node
+def test_an_der_wand_steht_das_alter_in_der_zeile_und_das_alte_bild_wird_gedaempft():
+    r = szene("an_der_wand_steht_das_alter_in_der_zeile_und_ein_altes_bild_ist_gedaempft")
+    assert "Bild vor" not in r["frisch"]["zeile"] and r["frisch"]["deckkraft"] == "1"
+    assert r["alt"]["zeile"].endswith("· Bild vor 9 s") and r["alt"]["deckkraft"] == "1"
+    assert r["abgeblendet"]["deckkraft"] == "0.35"
+
+
+@braucht_node
+def test_schliesst_das_blatt_gibt_es_sein_grosses_bild_frei_auch_wenn_die_wand_offen_bleibt():
+    """Mit geschlossener Wand räumte ``bilderLeeren`` ohnehin alles auf - der Zweig im Blatt selbst
+    fiel nie auf. Hier bleibt die Wand offen, und nur das grosse Bild des Blatts muss zugehen."""
+    r = szene("schliesst_das_blatt_gibt_es_sein_grosses_bild_frei_obwohl_die_wand_offen_bleibt")
+    assert r["mitBlatt"] == {"offen": 2, "bilder": 2}
+    assert r["nachZu"] == {"offen": 1, "bilder": 1, "wand": True, "blatt": None}
+
+
+@braucht_node
+def test_ein_bild_das_erst_nach_dem_aufraeumen_fertig_entschluesselt_wird_wird_freigegeben():
+    """Der Fall nach der Antwort, während ``createImageBitmap`` läuft (der andere, vor der Antwort,
+    steht oben): Das Fenster ist weg, das Bild darf nirgends bleiben."""
+    r = szene("ein_bild_das_nach_dem_aufraeumen_fertig_wird_wird_nicht_behalten")
+    assert r == {"gemacht": 1, "offen": 0, "bilder": 0}
+
+
+@braucht_node
+def test_ein_bild_aus_einem_frueheren_lauf_wird_freigegeben_auch_wenn_ein_neuer_eintrag_dieselbe_kamera_zeigt():
+    """Nach einer Pause und einem neuen Öffnen gibt es für dieselbe Kamera schon wieder einen Eintrag.
+    Das alte, spät fertige Bild gehört nicht dorthin und nicht in einen verwaisten Eintrag, den niemand
+    mehr aufräumt: Es muss zugehen. (Die Prüfung «gibt es den Eintrag noch?» allein erkennt das nicht.)"""
+    r = szene("ein_altes_bild_aus_einem_frueheren_lauf_ueberschreibt_kein_neues")
+    assert r["mitNeuem"] == {"offen": 1, "bilderMitBild": 1}
+    assert r["nachAltem"] == {"offen": 1, "gemacht": 2, "bilderMitBild": 1}
+
+
+@braucht_node
+def test_auf_dem_telefon_tritt_die_wand_hinter_das_blatt_und_auf_niedrigen_fenstern_bleiben_die_schalter_in_einer_zeile():
+    r = szene("blatt_wand_und_marker_liegen_dem_finger_und_dem_raumblatt_nicht_im_weg")
+    # Mit «Livebild öffnen»: Blatt oben, endet über dem Raumblatt; die Wand ist solange weg (ihr Kopf
+    # schaute sonst über dem Blatt hervor).
+    assert r["telefon"]["wand"] == "none"
+    assert r["telefon"]["blatt"] == {"top": "12px", "bottom": "auto", "maxHeight": "342px"}
+    # Über den Marker: unten über dem Dock wie bisher.
+    assert r["ueberMarker"]["blatt"] == {"top": "auto", "bottom": "112px"} and r["ueberMarker"]["wand"] == "none"
+    assert r["wiederDa"] == ""  # Blatt zu: die Wand ist wieder da
+    # Tablet: nebeneinander.
+    assert r["tablet"] == {"wand": "", "blattLinks": "12px"}
+    assert "nowrap" in r["niedrig"] and "nowrap" not in r["hoch"] and "wrap" in r["hoch"]
+
+
+@braucht_node
+def test_geht_ein_fenster_am_selben_platz_auf_schliesst_sich_das_andere_in_beide_richtungen():
+    """Wand und Wetterfenster lagen am selben Platz übereinander, und der Text des Wetterfensters
+    schimmerte durch die Wand (gemessen bei 1180 x 820). Die Bühnenhilfe trägt die Schliesser ein."""
+    r = szene("oeffnet_ein_fenster_am_selben_platz_schliesst_sich_das_andere")
+    assert r["nachWand"]["wetterZu"] == 1 and r["nachWand"]["gruppen"] == ["kamera"]
+    assert r["nachWetter"] == {"wand": False}
+    assert r["nachBlatt"]["wetterZu"] == 2 and r["nachBlatt"]["blatt"] == "camera.garten"
+    assert r["blattZu"] is None
+    assert r["gruppenNachEnde"] == ["wetter"], "nach dem Ende steht kamera nicht mehr in der Gruppe"
+
+
+@braucht_node
+def test_das_blatt_zeigt_die_spur_nur_wenn_der_schalter_an_ist():
+    r = szene("das_blatt_zeigt_die_spur_nur_wenn_der_schalter_an_ist")
+    assert r["an"] == {"kopf": "block", "text": True}
+    assert r["aus"] == {"kopf": "none", "text": False}
 
 
 # ── Das Paket: Namen, Wächter, Verdrahtung ──────────────────────────────────

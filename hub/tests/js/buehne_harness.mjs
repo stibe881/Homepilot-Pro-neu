@@ -901,6 +901,41 @@ const szenen = {
     return { imDock: haus.dock.kinder.length };
   },
 
+  async fenster_am_selben_platz_schliessen_sich_gegenseitig() {
+    const m = await lade();
+    const haus = neuesHaus();
+    m.start(werkzeugFuer(haus));
+    const zu = { a: 0, b: 0, c: 0 };
+    const a = m.fensterGruppe('fenster-a', () => void (zu.a += 1));
+    const b = m.fensterGruppe('fenster-b', () => void (zu.b += 1));
+    m.fensterGruppe('fenster-c', () => {
+      zu.c += 1;
+      throw new Error('hängt');
+    });
+    a.geoeffnet();
+    const nachA = { ...zu };
+    b.geoeffnet();
+    const nachB = { ...zu };
+    // Ein abgemeldetes Fenster wird nicht mehr gerufen.
+    b.abmelden();
+    a.geoeffnet();
+    const nachAbmelden = { ...zu };
+    const wirft = (fn) => {
+      try {
+        fn();
+        return false;
+      } catch (fehler) {
+        return String(fehler.message);
+      }
+    };
+    const abgelehnt = [wirft(() => m.fensterGruppe('Gross', () => {})), wirft(() => m.fensterGruppe('fenster-d', null))];
+    // Das Ende der Hilfe leert die Liste: danach ruft nichts mehr irgendetwas.
+    m.ende('abgemeldet');
+    const vorEnde = { ...zu };
+    a.geoeffnet();
+    return { nachA, nachB, nachAbmelden, abgelehnt, nachEnde: { a: zu.a - vorEnde.a, b: zu.b - vorEnde.b, c: zu.c - vorEnde.c } };
+  },
+
   async ungueltige_namen_und_ebenen_werden_abgelehnt() {
     const m = await lade();
     const haus = neuesHaus();

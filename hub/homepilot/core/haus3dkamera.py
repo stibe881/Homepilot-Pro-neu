@@ -508,14 +508,30 @@ MAX_ZUGRIFF_KAMERAS = 24
 # es nicht füllen: Dieselbe Person und dieselbe Kamera stehen höchstens alle
 # so viele Sekunden einmal darin.
 PROTOKOLL_PAUSE_S = 30.0
+# Ein Bild, das der Hub ausliefert, ohne dass die Seite das Öffnen gemeldet hat
+# (ein Aufruf mit dem Token von Hand, eine Seite, deren Meldung verloren ging),
+# zählt als **neuer Aufruf**, wenn so lange kein Bild an dieselbe Person und
+# Kamera ging. Eine Wand holt alle drei Sekunden ein Bild: ohne diese Lücke
+# stünde sie alle 30 Sekunden wieder im Protokoll, mit ihr einmal je Zusehen.
+BILD_LUECKE_S = 60.0
+# Wie viele Zeilen ein Konto je Stunde ins Protokoll bringen darf. Die Pause
+# oben hält nur enge Schleifen auf: Wer alle 31 Sekunden die Wand mit sechzehn
+# Kameras öffnet, schriebe in einer Stunde 1800 Zeilen und ersetzte den ganzen
+# Puffer samt dem, was andere darin hinterliessen. Wer so viele Zeilen braucht,
+# sieht etwas anderes als nach Kameras; die Obergrenze liegt weit über dem, was
+# ein Haushalt an einem Tag ansieht.
+ZEILEN_JE_STUNDE = 120
 ZUGRIFF_WIE = {"blatt": "Blatt", "wand": "Wand"}
+BILD_TEXT = "Kamerabild angesehen (3D-Haus)"
 
 
 def zugriffstext(wie: str) -> str | None:
     """Was ins Zugriffsprotokoll kommt - nur *dass* und *wo*, nie ein Bild (rein, testbar).
 
     ``None`` für eine Art, die es nicht gibt. Die App zeigt unbekannte Befehle
-    roh an; darum steht hier ein lesbarer Satz."""
+    roh an; darum steht hier ein lesbarer Satz. ``bild`` gibt es hier nicht: Das
+    schreibt allein der Hub selbst, wenn er ein Bild ausliefert (``BILD_TEXT``) -
+    die Seite darf es nicht melden."""
     art = ZUGRIFF_WIE.get(wie)
     return None if art is None else f"Kamerabild angesehen (3D-Haus, {art})"
 
@@ -523,22 +539,76 @@ def zugriffstext(wie: str) -> str | None:
 class Protokollpause:
     """Wer eine Kamera wann zuletzt ins Protokoll brachte (Punkt 786).
 
-    Keine Uhr im Kopf: ``jetzt_s`` kommt von aussen. Die Liste bleibt klein,
+    Keine Uhr im Kopf: ``jetzt_s`` kommt von aussen. Die Listen bleiben klein,
     weil bei jeder Frage abgelaufene Einträge hinausgehen und die Route nur
-    Kameras einträgt, die es gibt und die diese Person sehen darf."""
+    Kameras einträgt, die es gibt und die diese Person sehen darf.
 
-    def __init__(self, pause_s: float = PROTOKOLL_PAUSE_S) -> None:
+    Zwei Wege führen ins Protokoll, und beide laufen durch diese Klasse: die
+    Meldung der Seite («Wand» oder «Blatt» geöffnet, ``faellig``) und das Bild
+    selbst (``bild_ausgeliefert``) - das zweite für den Fall, dass die Seite
+    nichts gemeldet hat. Für dieselbe Person und Kamera steht innerhalb der
+    Pause nur eine Zeile: Kommt die Meldung der Seite zuerst, trägt sie «Wand»
+    oder «Blatt»; kommt das Bild zuerst, steht die Zeile ohne diese Angabe."""
+
+    def __init__(
+        self,
+        pause_s: float = PROTOKOLL_PAUSE_S,
+        bild_luecke_s: float = BILD_LUECKE_S,
+        je_stunde: int = ZEILEN_JE_STUNDE,
+    ) -> None:
         self._pause = pause_s
+        self._luecke = bild_luecke_s
+        self._je_stunde = je_stunde
         self._zuletzt: dict[tuple[str, str, str], float] = {}
+        self._bild: dict[tuple[str, str], float] = {}
+        self._zeilen: dict[str, list[float]] = {}
 
-    def faellig(self, wer: str, kamera: str, wie: str, jetzt_s: float) -> bool:
-        """Soll dieser Zugriff ins Protokoll? Merkt sich die Antwort (rein bis auf das Merken)."""
+    def _vergessen(self, jetzt_s: float) -> None:
         for schluessel in [k for k, t in self._zuletzt.items() if jetzt_s - t >= self._pause]:
             del self._zuletzt[schluessel]
-        schluessel = (wer, kamera, wie)
-        if schluessel in self._zuletzt:
+        for paar in [k for k, t in self._bild.items() if jetzt_s - t >= self._luecke]:
+            del self._bild[paar]
+        for wer in list(self._zeilen):
+            self._zeilen[wer] = [t for t in self._zeilen[wer] if jetzt_s - t < 3600.0]
+            if not self._zeilen[wer]:
+                del self._zeilen[wer]
+
+    def _frei(self, wer: str) -> bool:
+        return len(self._zeilen.get(wer, ())) < self._je_stunde
+
+    def faellig(self, wer: str, kamera: str, wie: str, jetzt_s: float) -> bool:
+        """Soll dieser Zugriff ins Protokoll? Merkt sich die Antwort (rein bis auf das Merken).
+
+        Nein, wenn dieselbe Person und Kamera in derselben Art noch in der Pause
+        stehen, wenn das Bild sie schon eingetragen hat (``bild``) oder wenn das
+        Konto in der letzten Stunde seine Zeilen verbraucht hat."""
+        self._vergessen(jetzt_s)
+        if (wer, kamera, wie) in self._zuletzt or (wer, kamera, "bild") in self._zuletzt:
             return False
-        self._zuletzt[schluessel] = jetzt_s
+        if not self._frei(wer):
+            return False
+        self._zuletzt[(wer, kamera, wie)] = jetzt_s
+        self._zeilen.setdefault(wer, []).append(jetzt_s)
+        return True
+
+    def bild_ausgeliefert(self, wer: str, kamera: str, jetzt_s: float) -> bool:
+        """Hat der Hub eben ein Bild ausgeliefert - gehört dafür eine Zeile ins Protokoll?
+
+        Ja, wenn dieses ein **neuer Aufruf** ist (``BILD_LUECKE_S`` lang ging kein
+        Bild an dieselbe Person und Kamera) und weder die Seite noch ein früheres
+        Bild die Person und Kamera in der Pause schon eingetragen haben - in
+        welcher Art auch immer. Merkt sich beides."""
+        self._vergessen(jetzt_s)
+        neu = (wer, kamera) not in self._bild
+        self._bild[(wer, kamera)] = jetzt_s
+        if not neu:
+            return False
+        if any((wer, kamera, wie) in self._zuletzt for wie in (*ZUGRIFF_WIE, "bild")):
+            return False
+        if not self._frei(wer):
+            return False
+        self._zuletzt[(wer, kamera, "bild")] = jetzt_s
+        self._zeilen.setdefault(wer, []).append(jetzt_s)
         return True
 
     def umfang(self) -> int:

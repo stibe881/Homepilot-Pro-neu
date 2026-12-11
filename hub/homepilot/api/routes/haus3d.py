@@ -144,7 +144,7 @@ STANDORT = (47.13844, 7.92059)
 # Geht auch als Grund durch den WebSocket, und der fasst 123 Bytes.
 SATZ_GAST = "Das 3D-Haus ist für Gäste nicht freigegeben."
 SATZ_ADRESSE = "Das 3D-Haus nimmt den Zugang nur im Kopf der Anfrage an, nicht in der Adresse."
-SATZ_ZU_GROSS = "Das ist zu gross für den Hub - höchstens {mb} MB je Anfrage."
+SATZ_ZU_GROSS = "Das ist zu gross für den Hub - höchstens {grenze} je Anfrage."
 SATZ_OHNE_LAENGE = "Der Anfrage fehlt die Angabe, wie lang sie ist."
 SATZ_VERSCHLUCKT = "Der Hub hat sich dabei verschluckt - Näheres steht in seinem Log."
 SATZ_ABGEBROCHEN = "Die Anfrage ist unterwegs abgebrochen."
@@ -469,6 +469,19 @@ def _fassung() -> str:
     return str(angaben.get("fassung") or "") if isinstance(angaben, dict) else ""
 
 
+def satz_zu_gross(grenze: int) -> str:
+    """Der Satz für einen zu grossen Körper, mit der Grenze der **Route** (rein, testbar).
+
+    Ein fester «höchstens 1 MB» log bei den kleinen Routen: ``kamerazugriff``
+    nimmt 4096 Bytes, ``einloesen`` ein Kilobyte - wer 100 KB schickte, las
+    «höchstens 1 MB» und fand die Absage unverständlich."""
+    if grenze >= 1024 * 1024:
+        return SATZ_ZU_GROSS.format(grenze=f"{max(1, grenze // (1024 * 1024))} MB")
+    if grenze >= 1024:
+        return SATZ_ZU_GROSS.format(grenze=f"{grenze // 1024} KB")
+    return SATZ_ZU_GROSS.format(grenze=f"{grenze} Bytes")
+
+
 async def _koerper(request: Request, grenze: int) -> bytes:
     """Den Körper einer Anfrage lesen - aber nie mehr als ``grenze`` Bytes.
 
@@ -477,7 +490,7 @@ async def _koerper(request: Request, grenze: int) -> bytes:
     gesendet) gibt es nichts, woran sich vorab messen liesse - ein Browser
     schickt sie immer mit.
     """
-    zu_gross = SATZ_ZU_GROSS.format(mb=max(1, grenze // (1024 * 1024)))
+    zu_gross = satz_zu_gross(grenze)
     try:
         angesagt = int(request.headers.get("content-length", ""))
     except ValueError:
@@ -897,6 +910,16 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         daten, typ = await bilder.klein(
             hub_id, haus3dbild.breite_lesen(request.query_params.get("breite")), roh
         )
+        # Das Protokoll hängt nicht allein an der Meldung der Seite: Wer das Bild
+        # mit dem Token von Hand holt - oder wessen Seite die Meldung nie
+        # abschickte -, steht trotzdem darin, sobald ein Bild an ihn geht.
+        # Einmal je Zusehen (``bild_ausgeliefert``), nicht je Bild.
+        if protokollpause.bild_ausgeliefert(user.name, kennung, time.monotonic()):
+            hub.audit.record(
+                user.name, hub.registry.get(hub_id) or entity, haus3dkamera.BILD_TEXT,
+                throttle_module.client_address(request),
+            )
+            log.info("haus3d ereignis=kamerazugriff wer=%s wie=bild anzahl=1", user.name)
         return Response(
             content=daten,
             media_type=typ,
@@ -916,10 +939,18 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         30 Sekunden darin, sonst füllte das Öffnen und Schliessen die 1000
         Zeilen.
 
-        Eine unbekannte oder nicht freigegebene Kamera in der Liste macht die
-        ganze Anfrage zu einer 404 (es wird dann nichts geschrieben); ein
-        Körper, der nicht passt, eine 422. Das Probierkonto sieht keine Bilder
-        und hinterlässt keine Spur: ``protokolliert: false``."""
+        Eine unbekannte oder nicht freigegebene Kamera in der Liste fällt weg;
+        steht keine einzige bekannte darin, gibt es eine 404 (und nichts wird
+        geschrieben). Ein Körper, der nicht passt, ist eine 422. Das
+        Probierkonto sieht keine Bilder und hinterlässt keine Spur:
+        ``protokolliert: false``.
+
+        **Das ist die Meldung der Seite, nicht die einzige Quelle**: Die
+        Bildroute schreibt ebenfalls, wenn ein Bild an eine Person geht, die
+        diese Kamera in der Pause noch nicht im Protokoll hat (``kamerabild``).
+        Der Weg an der Seite vorbei - ein Aufruf mit dem Token von Hand -
+        hinterlässt damit dieselbe Zeile (ohne «Wand» oder «Blatt»). Wer den Hub
+        ganz umgeht (Protect selbst), steht hier nicht darin."""
         user = bewohner(request)
         koerper = _objekt(await _koerper(request, MAX_ZUGRIFF))
         kennungen = koerper.get("kameras") if koerper is not None else None
@@ -932,14 +963,19 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         ):
             raise HTTPException(status_code=422, detail=SATZ_ZUGRIFF_FORM)
         sehen = kameras_von(user)
-        if any(k not in sehen for k in kennungen):
+        # Was dieses Konto nicht sehen darf, fällt weg, statt die ganze Meldung
+        # zu verwerfen: Eine Kamera, die zwischen dem Öffnen und der Meldung
+        # verschwindet (umgezogen, Raum entzogen), darf die der übrigen nicht
+        # mitnehmen - die Seite wiederholte sonst eine Meldung, die nie gelingt.
+        bekannte = [k for k in dict.fromkeys(kennungen) if k in sehen]
+        if not bekannte:
             raise HTTPException(status_code=404, detail="Diese Kamera gibt es nicht.")
         if not zugriff.kamerabild_erlaubt(user):
             return JSONResponse({"ok": True, "protokolliert": False})
         wie = str(koerper.get("wie") if koerper is not None else "")
         jetzt = time.monotonic()
         geschrieben = 0
-        for ha_id in dict.fromkeys(kennungen):
+        for ha_id in bekannte:
             if not protokollpause.faellig(user.name, ha_id, wie, jetzt):
                 continue
             entity = hub.registry.get(str(sehen[ha_id].get("id")))

@@ -28,7 +28,9 @@ from .test_haus3d_api import (
     PROBE,
     ROOMS,
     auth,
+    bis_pong,
     laufend,
+    leitung,
     stand,
 )
 
@@ -227,10 +229,64 @@ def test_im_blickfeld_stehen_nur_geraete_die_das_konto_sehen_darf(kameras):
     assert all(n not in json.dumps(kind, ensure_ascii=False) for n in wohnzimmer)
 
 
+def plan_speichern(client, neu: dict) -> None:
+    rev = liste(client)["revision"]
+    antwort = client.post(
+        "/api/haus3d/ruf",
+        json={"msg": {"type": "neonplan3d/building/save", "building": neu, "base_revision": rev}},
+        headers=auth(),
+    )
+    assert antwort.json()["ok"], antwort.text
+
+
+def test_im_blickfeld_einer_rundumkamera_stehen_fuer_das_kind_nur_die_namen_seiner_geraete(kameras):
+    """Im Plan der anderen Tests überlappen die Fächer der Räume nicht - dort prüfte «Im Blickfeld»
+    nichts. Hier sieht die Kamera im Kinderzimmer rundum und weit: Beide Lampen liegen in ihrem
+    Fächer, aber das Kind darf nur eine kennen. Geprüft wird an den **Namen**, die die Seite zeigt,
+    nicht an den Kennungen."""
+    hub, client, _a = kameras
+    wohnzimmer = str(hub.registry.get("demo.light_livingroom").name)
+    kinderzimmer = str(hub.registry.get("demo.light_bedroom").name)
+    assert wohnzimmer != kinderzimmer
+    plan_speichern(
+        client,
+        plan_mit(
+            platz(KINDER, 3.0, 2.0, rotation=0, fov=360, reach=6),
+            platz("light.demo_light_livingroom", 1.0, 2.5),
+            platz("light.demo_light_bedroom", 5.0, 2.5),
+        ),
+    )
+    besitzer = {k["id"]: k for k in liste(client)["kameras"]}[KINDER]["im_blick"]
+    assert set(besitzer) == {wohnzimmer, kinderzimmer}, "der Besitzer sieht beide, sonst prüfte der Test nichts"
+    kind = liste(client, KIND_ZIMMER)
+    assert [k["id"] for k in kind["kameras"]] == [KINDER]
+    assert kind["kameras"][0]["im_blick"] == [kinderzimmer]
+    assert wohnzimmer not in json.dumps(kind, ensure_ascii=False)
+
+
 def test_eine_kamera_nach_dem_einzug_in_einen_anderen_raum_wechselt_fuer_das_kind_die_sicht(kameras):
     hub, client, _a = kameras
     client.portal.call(hub.registry.set_room, "probecam.eingang", "Kinderzimmer")
     assert ids(liste(client, KIND_ZIMMER)) == {KINDER, EINGANG}
+
+
+def test_ein_kind_ohne_raumliste_bekommt_auch_auf_der_leitung_keine_kamerameldung(kameras):
+    """Die Gleichheit von Stand und Kamerablick deckt nur den Stand. Die Leitung entscheidet bei jeder
+    Zustandsmeldung neu (``faellig``): Gälte dort ``sichtbar`` nicht, erführe das Kind jede Änderung
+    an den Kameras des Hauses - für Bild und Marker gilt dieselbe Regel."""
+    hub, client, _a = kameras
+    with leitung(client, KIND) as (ws, erster):
+        assert not [k for k in erster["states"] if k.startswith("camera.")]
+        setzen(hub, client, "probecam.eingang", state="offline")
+        setzen(hub, client, "probecam.garten", state="offline")
+        gekommen = bis_pong(ws)
+    assert not [n for n in gekommen if str(n.get("entity_id", "")).startswith("camera.")], gekommen
+    # Gegenprobe: Wer die Kamera sehen darf, bekommt die Meldung - sonst bewiese die Stille nichts.
+    with leitung(client) as (ws, erster):
+        assert erster["states"][EINGANG]["state"] == "unavailable"
+        setzen(hub, client, "probecam.eingang", state="online")
+        da = bis_pong(ws)
+    assert [(n["entity_id"], n["state"]["state"]) for n in da if n.get("type") == "zustand"] == [(EINGANG, "idle")]
 
 
 def test_der_gast_bekommt_403_und_ohne_zugang_gibt_es_401(kameras):
@@ -361,6 +417,35 @@ def test_das_probierkonto_sieht_kein_kamerabild_403_mit_dem_satz_der_uebrigen_we
     assert a.rufe == {}, "der Controller wird für das Probierkonto nie gefragt"
 
 
+def test_dem_probierkonto_sagt_die_liste_dass_es_keine_bilder_gibt_damit_die_seite_nicht_fragt(kameras):
+    """Fragte die Seite doch, bekäme sie ein 403 - und die Brücke deutet jedes 403 als verlorenen
+    Zutritt und sieht nach, ob die Anmeldung noch gilt. ``bilder: false`` und ``bild: false`` je
+    Kamera halten die Seite davon ab."""
+    _hub, client, _a = kameras
+    probe = liste(client, PROBE)
+    assert probe["bilder"] is False
+    assert [k["bild"] for k in probe["kameras"]] == [False, False, False]
+    # Der Besitzer sieht dieselben Kameras mit Bild: Der Unterschied liegt am Konto, nicht an den Kameras.
+    besitzer = liste(client)
+    assert besitzer["bilder"] is True and all(k["bild"] for k in besitzer["kameras"])
+
+
+def test_das_probierkonto_erfaehrt_weder_den_privatmodus_noch_den_ausfall_einer_kamera(kameras):
+    """Die Absage ist für das Probierkonto immer dieselbe 403 - nicht 409 mit «Privatmodus» oder
+    «meldet sich nicht». Stünde der Zustand der Kamera vor dem Konto, erführe es ihn doch."""
+    hub, client, _a = kameras
+    gesund = bild(client, token=PROBE)
+    setzen(hub, client, "probecam.eingang", privacy="on")
+    privat = bild(client, token=PROBE)
+    setzen(hub, client, "probecam.eingang", privacy="off", state="offline")
+    offline = bild(client, token=PROBE)
+    assert (gesund.status_code, privat.status_code, offline.status_code) == (403, 403, 403)
+    assert gesund.json() == privat.json() == offline.json()
+    # Und in der Liste trägt es für alle drei Lagen denselben Hinweis.
+    hinweise = {k["hinweis"] for k in liste(client, PROBE)["kameras"] if k["id"] == EINGANG}
+    assert hinweise == {"Im Testmodus zeigt der Hub keine Kamerabilder."}
+
+
 def test_das_probierkonto_sieht_auf_der_alten_route_ebenfalls_kein_bild_mit_demselben_satz(kameras):
     """Die alte Route antwortet wie für «gibt es nicht» (404), der Satz ist derselbe (Punkt 783)."""
     _hub, client, _a = kameras
@@ -436,8 +521,13 @@ def test_eine_kamera_ohne_bild_oder_mit_unsinn_als_bild_gibt_502(kameras):
 
 def test_der_pfad_nimmt_keine_kennung_mit_schraegstrichen_oder_punkten_zum_ordner_hin(kameras):
     _hub, client, _a = kameras
+    # Jede dieser Kennungen ist für den Hub «gibt es nicht» - nie ein Pfad in einen Ordner, nie ein
+    # anderer Fehler, der etwas über den Hub verriete. (Ein Pfad mit Schrägstrich passt gar nicht
+    # auf die Route: 404 vom Router; sehr lange Kennungen ebenso.)
     for kennung in ("..%2F..%2Fetc%2Fpasswd", "%2e%2e", "camera.", "a" * 5000):
-        assert get(client, f"/api/haus3d/kamerabild/{kennung}").status_code in (404, 405, 414)
+        antwort = get(client, f"/api/haus3d/kamerabild/{kennung}")
+        assert antwort.status_code == 404, (kennung[:20], antwort.status_code)
+        assert "passwd" not in antwort.text
 
 
 # ── Zugriffsprotokoll ───────────────────────────────────────────────────
@@ -462,11 +552,64 @@ def test_das_oeffnen_eines_blatts_steht_genau_einmal_im_protokoll_mit_wer_welche
     assert zeilen[0]["command"] == "Kamerabild angesehen (3D-Haus, Blatt)"
 
 
-def test_ein_bild_holen_schreibt_nichts_ins_protokoll_nur_das_oeffnen_tut_es(kameras):
+def test_wer_das_bild_von_hand_holt_steht_einmal_im_protokoll_auch_ohne_meldung_der_seite(kameras):
+    """Früher hing das Protokoll allein an der Meldung der Seite: Ein Aufruf mit dem Token von Hand,
+    oder eine Seite, deren Meldung verloren ging, hinterliess nichts - und der Satz «wer hat die
+    Haustürkamera angesehen?» stimmte nicht. Jetzt schreibt der Hub selbst mit, sobald ein Bild an
+    jemanden geht: einmal je Zusehen, nicht je Bild."""
     hub, client, _a = kameras
     for _ in range(10):
-        bild(client)
+        assert bild(client).status_code == 200
+    zeilen = protokoll(hub)
+    assert len(zeilen) == 1
+    assert zeilen[0]["user"] == "Stefan" and zeilen[0]["entity_id"] == "probecam.eingang"
+    assert zeilen[0]["command"] == "Kamerabild angesehen (3D-Haus)"
+    assert bild(client, GARTEN, BEWOHNER).status_code == 200
+    assert [(z["user"], z["entity_id"]) for z in protokoll(hub)][-1] == ("Livia", "probecam.garten")
+
+
+def test_ein_bild_ohne_ausgeliefertes_bild_schreibt_nichts(kameras):
+    """Wer eine Absage bekommt (Privatmodus, Probierkonto, unbekannt), hat nichts gesehen."""
+    hub, client, a = kameras
+    setzen(hub, client, "probecam.eingang", privacy="on")
+    assert bild(client).status_code == 409
+    assert bild(client, "camera.erfunden").status_code == 404
+    assert bild(client, token=PROBE).status_code == 403
+    assert bild(client, EINGANG, KIND_ZIMMER).status_code == 404
+    setzen(hub, client, "probecam.eingang", privacy="off")
+    a.fehler = OSError("weg")
+    assert bild(client).status_code == 502
     assert protokoll(hub) == []
+
+
+def test_meldet_die_seite_das_oeffnen_vor_dem_bild_oder_danach_steht_es_nur_einmal_darin(kameras):
+    hub, client, _a = kameras
+    assert zugriff(client, [EINGANG], "wand").json()["protokolliert"] is True
+    for _ in range(3):
+        bild(client)
+    assert [z["command"] for z in protokoll(hub)] == ["Kamerabild angesehen (3D-Haus, Wand)"]
+    # Umgekehrt: Kam das Bild zuerst, doppelt die späte Meldung der Seite die Zeile nicht.
+    bild(client, GARTEN)
+    assert zugriff(client, [GARTEN], "blatt").json()["protokolliert"] is False
+    assert len(protokoll(hub)) == 2
+
+
+def test_ein_konto_das_die_pause_umgeht_ersetzt_den_puffer_des_protokolls_nicht(kameras, monkeypatch):
+    """Die Pause von dreissig Sekunden hält nur enge Schleifen auf; wer alle 31 Sekunden die Wand
+    öffnet, schriebe sonst unbegrenzt. Das Konto hat je Stunde nur so viele Zeilen."""
+    from homepilot.core import haus3dkamera
+
+    hub, client, _a = kameras
+    uhr = {"jetzt": 1000.0}
+    monkeypatch.setattr("homepilot.api.routes.haus3d.time.monotonic", lambda: uhr["jetzt"])
+    for _ in range(haus3dkamera.ZEILEN_JE_STUNDE + 40):
+        uhr["jetzt"] += haus3dkamera.PROTOKOLL_PAUSE_S + 1
+        if uhr["jetzt"] > 1000.0 + 3500:
+            break
+        zugriff(client, [EINGANG, GARTEN, KINDER], "wand")
+    assert len(protokoll(hub)) == haus3dkamera.ZEILEN_JE_STUNDE
+    # Ein anderes Konto ist davon nicht betroffen.
+    assert zugriff(client, [EINGANG], "wand", BEWOHNER).json()["protokolliert"] is True
 
 
 def test_oeffnen_und_schliessen_im_dreissig_sekunden_takt_fuellt_das_protokoll_nicht(kameras):
@@ -486,12 +629,24 @@ def test_die_wand_mit_mehreren_kameras_schreibt_je_kamera_eine_zeile_und_doppelt
     assert all(r["command"].endswith("Wand)") for r in protokoll(hub))
 
 
-def test_eine_unbekannte_oder_fremde_kamera_in_der_liste_macht_alles_zu_einer_404_und_schreibt_nichts(kameras):
+def test_eine_unbekannte_oder_fremde_kamera_in_der_liste_faellt_weg_und_nur_eine_ganz_unbekannte_liste_ist_404(kameras):
+    """Früher verwarf eine einzige unbekannte Kennung die ganze Meldung. Eine Kamera, die zwischen
+    dem Öffnen der Wand und der Meldung verschwindet (umgezogen, dem Kind der Raum entzogen), nahm
+    so die der übrigen mit - und die Seite, die wiederholt, hätte eine Meldung wiederholt, die nie
+    gelingt. Jetzt fällt sie weg; ohne eine einzige bekannte Kamera gibt es die 404."""
     hub, client, _a = kameras
-    assert zugriff(client, [KINDER, "camera.erfunden"]).status_code == 404
+    gemischt = zugriff(client, [KINDER, "camera.erfunden"])
+    assert gemischt.status_code == 200 and gemischt.json() == {"ok": True, "protokolliert": True}
+    assert [z["entity_id"] for z in protokoll(hub)] == ["probecam.kinder"]
+    # Das Kind: seine Kamera steht darin, die des Wohnzimmers fällt weg - und verrät sich nicht.
+    kind = zugriff(client, [EINGANG, KINDER], token=KIND_ZIMMER)
+    assert kind.status_code == 200 and kind.json() == {"ok": True, "protokolliert": True}
+    assert [(z["user"], z["entity_id"]) for z in protokoll(hub)][-1] == ("Noah", "probecam.kinder")
+    vorher = len(protokoll(hub))
+    assert zugriff(client, ["camera.erfunden"]).status_code == 404
     assert zugriff(client, [EINGANG], token=KIND_ZIMMER).status_code == 404
     assert zugriff(client, [EINGANG], token=KIND).status_code == 404
-    assert protokoll(hub) == []
+    assert len(protokoll(hub)) == vorher
 
 
 def test_das_probierkonto_hinterlaesst_keine_spur_im_protokoll(kameras):
@@ -530,6 +685,16 @@ def test_ein_zu_grosser_koerper_wird_abgelehnt_bevor_er_gelesen_wird(kameras):
     _hub, client, _a = kameras
     antwort = client.post("/api/haus3d/kamerazugriff", content=b"x" * 100_000, headers=auth())
     assert antwort.status_code == 413
+    # Der Satz nennt die Grenze **dieser** Route (4 KB), nicht die Standardgrenze von einem Megabyte.
+    assert antwort.json()["detail"] == "Das ist zu gross für den Hub - höchstens 4 KB je Anfrage."
+
+
+def test_die_logzeile_nennt_wer_wie_und_wieviele_aber_nie_welche_kamera(kameras, caplog):
+    _hub, client, _a = kameras
+    with caplog.at_level("INFO"):
+        zugriff(client, [EINGANG, GARTEN], "wand")
+    zeilen = [r.getMessage() for r in caplog.records if "ereignis=kamerazugriff" in r.getMessage()]
+    assert zeilen == ["haus3d ereignis=kamerazugriff wer=Stefan wie=wand anzahl=2"]
 
 
 def test_die_protokollzeile_traegt_kein_bild_und_keine_adresse(kameras):

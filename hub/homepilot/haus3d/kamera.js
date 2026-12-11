@@ -41,7 +41,7 @@
  * Datei geprüft: hub/tests/test_haus3d_kamera.py).
  */
 
-import { anmelden, anfrage, dockKnopf, lesen, sichtbar, speichern, takt } from './buehne.js';
+import { anmelden, anfrage, dockKnopf, fensterGruppe, lesen, sichtbar, speichern, takt } from './buehne.js';
 
 // ═════════════════════════════════════════════════════════════════════════
 // 0. Feste Grössen
@@ -73,7 +73,18 @@ const MAX_KAMERAS = 64;
 export const ZIEHEN_ABSTAND_MS = 100;
 export const ZIEHEN_NACHLAUF_MS = 180;
 /** Solange schmaler als das, rückt das Blatt an den Rand statt in die Mitte. */
-const SCHMAL_PX = 520;
+export const SCHMAL_PX = 520;
+/**
+ * Ein Standbild, das so alt ist, bekommt sein Alter dazugeschrieben, und ein noch
+ * älteres wird abgeblendet (ms). Ohne das sähe das letzte Bild nach einem
+ * Ausfall des Hubs oder des Controllers wie ein Livebild aus: Es steht still,
+ * und nur die Meldezeile der Brücke warnt. Die Schwellen liegen über dem, was
+ * ein langsames Netz im Takt braucht (Wand 3 s plus Abruf bis 8 s).
+ */
+export const BILD_ALTER_ZEIGEN_MS = 8000;
+export const BILD_ABBLENDEN_MS = 15000;
+/** So oft wird eine verlorene Meldung ins Zugriffsprotokoll höchstens wiederholt (je Kamera und Öffnen). */
+export const PROTOKOLL_VERSUCHE = 3;
 
 export const ARTEN = Object.freeze(['person', 'vehicle', 'animal', 'package']);
 const ART_TEXT = Object.freeze({ person: 'Person', vehicle: 'Fahrzeug', animal: 'Tier', package: 'Paket' });
@@ -312,10 +323,21 @@ export function bewegtSich(letzteZeichnung, jetzt) {
 }
 
 /**
+ * Die Kameras, die die Wand als Kacheln zeigt (rein, testbar): die ersten
+ * `MAX_KACHELN` der Antwort. **Eine** Liste für Kacheln, Bildabrufe und
+ * Protokoll - früher bildeten die beiden letzten ihre Auswahl aus allen Kameras
+ * mit Bild, und bei mehr als sechzehn Kameras mit Ausfällen darunter holte und
+ * protokollierte die Seite Bilder, die keine Kachel zeigte.
+ */
+export function wandKameras(daten) {
+  return daten ? daten.kameras.slice(0, MAX_KACHELN) : [];
+}
+
+/**
  * Welche Kameras holen im Takt ein Bild? (rein, testbar) Nur wenn Bilder an und
  * erlaubt sind. Ist ein Blatt offen, nur dessen Kamera (die Wand pausiert - das
  * spart dem Hub und dem Gerät die Arbeit, die niemand sieht); sonst die Kameras
- * der offenen Wand, die ein Bild haben, höchstens `MAX_KACHELN`.
+ * der offenen Wand, die ein Bild haben.
  */
 export function bildZiele({ daten, bilderAn, wand, blattId }) {
   if (!daten || !daten.bilder || !bilderAn) return [];
@@ -324,9 +346,8 @@ export function bildZiele({ daten, bilderAn, wand, blattId }) {
     return k && k.bild ? [{ id: k.id, breite: BREITE_BLATT }] : [];
   }
   if (!wand) return [];
-  return daten.kameras
+  return wandKameras(daten)
     .filter((k) => k.bild)
-    .slice(0, MAX_KACHELN)
     .map((k) => ({ id: k.id, breite: BREITE_WAND }));
 }
 
@@ -340,10 +361,88 @@ export function protokollZiele({ daten, bilderAn, wie, blattId }) {
     const k = daten.kameras.find((c) => c.id === blattId);
     return k && k.bild ? [k.id] : [];
   }
-  return daten.kameras
+  return wandKameras(daten)
     .filter((k) => k.bild)
-    .slice(0, MAX_KACHELN)
     .map((k) => k.id);
+}
+
+/**
+ * Was ist noch zu melden? (rein, testbar) Die Kameras, die gezeigt werden und
+ * noch nicht gemeldet sind: Eine Kamera, die nach dem Öffnen online kommt und
+ * ihr Bild zeigt, steht danach ebenfalls im Protokoll - früher meldete die Seite
+ * die Wand einmal mit dem, was beim Öffnen da war.
+ */
+export function protokollOffen(ziele, gemeldet) {
+  return ziele.filter((id) => !gemeldet.has(id));
+}
+
+/**
+ * Was folgt auf die Antwort des Hubs zu einer Meldung? (rein, testbar)
+ * `fertig` bei 200; `aufgeben` bei einer Absage, die sich nicht bessert (404:
+ * die Kamera ist nicht mehr freigegeben, 409/413/422: die Meldung selbst passt
+ * nicht); alles andere - kein Netz, 5xx, eine Bremse - `wiederholen`. Ein
+ * verlorener Eintrag ist ein Loch in dem, was das Protokoll verspricht.
+ */
+export function protokollAusgang(status) {
+  if (status === 200) return 'fertig';
+  if (status === 404 || status === 409 || status === 413 || status === 422) return 'aufgeben';
+  return 'wiederholen';
+}
+
+/**
+ * Hat dieses Gerät die Kameras eingeschaltet? (rein, testbar) Ein geteiltes
+ * Wandtablet beginnt mit allem aus - auch die Wand zeigt dort nichts, weder
+ * Namen noch Zustand («Person erkannt»), bis jemand auf diesem Gerät etwas
+ * gewählt hat. Auf jedem anderen Gerät ist immer freigegeben.
+ */
+export function kameraFreigegeben({ geteilt, gewaehlt }) {
+  if (!geteilt) return true;
+  return ['marker', 'kegel', 'spur', 'bilder'].some((name) => typeof gewaehlt[name] === 'boolean');
+}
+
+/**
+ * Wie alt ist das Bild, und wie zeigt man es? (rein, testbar) `alt`: Das Alter
+ * wird dazugeschrieben; `abgeblendet`: Das Bild wird gedämpft, weil es lange
+ * nichts Neues gab. Ein Bild ohne Zeit (nie eines gehabt) ist weder das eine noch das andere.
+ */
+export function bildAlter({ zeit, jetzt }) {
+  if (!(zeit > 0) || !Number.isFinite(jetzt)) return { alterS: 0, alt: false, abgeblendet: false };
+  const ms = Math.max(0, jetzt - zeit);
+  return { alterS: ms / 1000, alt: ms >= BILD_ALTER_ZEIGEN_MS, abgeblendet: ms >= BILD_ABBLENDEN_MS };
+}
+
+/** Der Satz zu einem alten Bild (rein, testbar): Alter und, falls bekannt, was der Hub zuletzt sagte. */
+export function bildAlterText(alterS, fehler) {
+  const wann = alterText(alterS);
+  const stand = wann ? `Das Bild ist von ${wann}.` : 'Das Bild ist nicht mehr frisch.';
+  // Der allgemeine Satz («Das Bild kommt gerade nicht.») stünde gleich neben «Das Bild ist von …».
+  const grund = fehler && fehler !== BILD_KOMMT_NICHT ? fehler : 'Ein neues kommt gerade nicht.';
+  return `${stand} ${grund}`;
+}
+
+/**
+ * Wo liegt das Blatt, und wie hoch darf es werden? (rein, testbar)
+ * Auf dem Tablet hängt es oben - mit «Livebild öffnen» links, weil das Raumblatt
+ * von NeonPlan dann rechts steht. Auf dem Telefon sitzt es sonst unten über dem
+ * Dock; mit «Livebild öffnen» liegt dort aber das Raumblatt (gemessen: die
+ * unteren 44 Prozent der Bühne, und es lag über unserem Blatt, sodass nur
+ * Titel und ein Streifen vom Bild zu sehen waren) - dann geht das Blatt nach
+ * oben und endet bei 42 Prozent der Höhe, über dem Raumblatt.
+ */
+export function blattLage({ breite, hoehe, raum, links }) {
+  const schmal = breite < SCHMAL_PX;
+  const frei = Math.max(120, Math.round(Math.min(raum.maxHoehe, hoehe - 24)));
+  if (schmal && links === true) {
+    return { schmal, oben: '12px', unten: 'auto', links: '50%', transform: 'translateX(-50%)', maxHoehe: Math.max(120, Math.min(frei, Math.round(hoehe * 0.42) - 12)) };
+  }
+  return {
+    schmal,
+    oben: schmal ? 'auto' : '12px',
+    unten: schmal ? `${raum.unten}px` : 'auto',
+    links: links === true && !schmal ? '12px' : '50%',
+    transform: links === true && !schmal ? 'none' : 'translateX(-50%)',
+    maxHoehe: frei,
+  };
 }
 
 // ── Projektion ──────────────────────────────────────────────────────────
@@ -399,13 +498,16 @@ export function fensterRaum({ buehneOben, buehneUnten, dockOben }) {
   return { unten, maxHoehe, kompakt: maxHoehe < FENSTER_KOMPAKT_UNTER };
 }
 
+/** Der Satz, wenn der Grund unbekannt ist (Netz, 5xx) - und der, den `bildAlterText` nicht doppelt sagt. */
+export const BILD_KOMMT_NICHT = 'Das Bild kommt gerade nicht.';
+
 /** Was eine Absage auf ein Bild für die Anzeige heisst (rein, testbar). */
 export function bildFehlerText(status, satz) {
   if (typeof satz === 'string' && satz.trim() && (status === 409 || status === 403)) return satz.trim().slice(0, 160);
   if (status === 404) return 'Diese Kamera ist nicht mehr da.';
   if (status === 409) return 'Von dieser Kamera gibt es gerade kein Bild.';
   if (status === 403) return 'Dieses Konto sieht keine Kamerabilder.';
-  return 'Das Bild kommt gerade nicht.';
+  return BILD_KOMMT_NICHT;
 }
 
 // ═════════════════════════════════════════════════════════════════════════
@@ -432,14 +534,18 @@ let abfrageLaeuft = false;
 let wandOffen = false;
 let blattId = null;
 let blattLinks = false; // über «Livebild öffnen» geöffnet: das Raumblatt von NeonPlan steht dann rechts, das Blatt rückt nach links
-let wandGemeldet = false; // steht das Öffnen der Wand schon im Zugriffsprotokoll?
-let blattGemeldet = null; // und das des Blatts (die Kamera, für die es gemeldet wurde)
+// Was dem Zugriffsprotokoll schon gemeldet ist (oder gerade unterwegs): je Art die Kameras. «Gerade
+// unterwegs» zählt mit, damit zwei Takte dieselbe Meldung nicht doppelt schicken; scheitert sie, geht
+// die Kamera wieder hinaus (protokollSenden), und `versuche` zählt, wie oft das schon geschah.
+let gemeldet = { wand: new Set(), blatt: new Set() };
+let versuche = new Map(); // 'wand:camera.x' → Zahl der Fehlschläge
+let fenstergruppe = null; // Griff von fensterGruppe(): öffnet die Wand, schliessen sich andere Fenster am Platz
 let letzteBeruehrung = Date.now();
 let hoererAn = false;
 let generation = 0; // zählt Aufräumläufe: Eine späte Antwort schreibt nicht in ein geleertes Fenster
 
-const bilder = new Map(); // id → { bitmap, zeit, fehler, laeuft }
-const zaehl = { abfragen: 0, abfragenFehler: 0, bildAbrufe: 0, bildFehler: 0, protokoll: 0, zeichnungenFaecher: 0, zeichnungenMarker: 0, leerlauf: 0 };
+const bilder = new Map(); // id → { bitmap, zeit, fehler, laeuft }  (zeit: wann das Bild kam; fehler: der Satz zur letzten Absage)
+const zaehl = { abfragen: 0, abfragenFehler: 0, bildAbrufe: 0, bildFehler: 0, protokoll: 0, protokollFehler: 0, zeichnungenFaecher: 0, zeichnungenMarker: 0, leerlauf: 0 };
 
 let leinwand = null; // { canvas, g } der Sichtkegel-Ebene
 let markerKnoten = new Map(); // id → { knopf, abzeichen }
@@ -472,6 +578,11 @@ function standard() {
 
 function einst() {
   return wirksam(gewaehlt, standard());
+}
+
+/** Ist das hier ein geteiltes Tablet, auf dem noch niemand die Kameras eingeschaltet hat? */
+function gesperrt() {
+  return !kameraFreigegeben({ geteilt, gewaehlt });
 }
 
 function vergangeneS() {
@@ -556,7 +667,7 @@ async function satzAusAntwort(antwort) {
   }
 }
 
-/** Ein Standbild holen und zeigen. Ein Fehler lässt das letzte Bild stehen und merkt sich den Satz. */
+/** Ein Standbild holen und zeigen. Ein Fehler lässt das letzte Bild stehen (es altert sichtbar) und merkt sich den Satz. */
 async function bildHolen(ziel) {
   const eintrag = bilder.get(ziel.id) || { bitmap: null, zeit: 0, fehler: '', laeuft: false };
   bilder.set(ziel.id, eintrag);
@@ -581,6 +692,12 @@ async function bildHolen(ziel) {
     } else {
       zaehl.bildFehler += 1;
       eintrag.fehler = bildFehlerText(antwort.status, await satzAusAntwort(antwort));
+      // Eine Absage mit Grund (nicht freigegeben, Privatmodus, Kamera weg) ist kein
+      // Netzfehler: Was die Kamera eben noch zeigte, soll sie jetzt nicht mehr zeigen.
+      if (antwort.status === 403 || antwort.status === 404 || antwort.status === 409) {
+        bitmapFreigeben(eintrag);
+        eintrag.bitmap = null;
+      }
     }
   } catch {
     zaehl.bildFehler += 1;
@@ -605,31 +722,50 @@ async function bilderHolen() {
 /**
  * Das Öffnen ins Zugriffsprotokoll des Hubs: einmal je Öffnen, nie je Bild. Es
  * wird gemeldet, sobald es etwas zu melden gibt - ein Blatt, das vor der ersten
- * Antwort aufgeht, oder Bilder, die erst danach eingeschaltet werden, stehen
- * trotzdem darin, aber nur einmal (`wandGemeldet`, `blattGemeldet`).
+ * Antwort aufgeht, Bilder, die erst danach eingeschaltet werden, oder eine
+ * Kamera, die erst nach dem Öffnen der Wand online kommt: Je Kamera steht es
+ * trotzdem darin, aber nur einmal (`gemeldet`). Geht eine Meldung verloren
+ * (kein Netz, ein Fehler des Hubs), wird sie wiederholt - ein paar Mal, im
+ * Takt der Lage - statt zu verschwinden, während das Bild längst zu sehen ist.
+ *
+ * Das ist die Meldung der **Seite**. Der Hub schreibt zusätzlich selbst, wenn
+ * er ein Bild ausliefert, das niemand gemeldet hat (api/routes/haus3d.py,
+ * ``kamerabild``): Ohne diese Meldung steht die Zeile ohne «Wand» oder «Blatt».
  */
 function protokollNachholen() {
   const e = einst();
   const lage = { daten, bilderAn: e.bilder, blattId };
-  if (wandOffen && !wandGemeldet) {
-    const kameras = protokollZiele({ ...lage, wie: 'wand' });
-    if (kameras.length) {
-      wandGemeldet = true;
-      protokollSenden(kameras, 'wand');
-    }
+  if (wandOffen) {
+    const offen = protokollOffen(protokollZiele({ ...lage, wie: 'wand' }), gemeldet.wand);
+    if (offen.length) protokollSenden(offen, 'wand');
   }
-  if (blattId && blattGemeldet !== blattId) {
-    const kameras = protokollZiele({ ...lage, wie: 'blatt' });
-    if (kameras.length) {
-      blattGemeldet = blattId;
-      protokollSenden(kameras, 'blatt');
-    }
+  if (blattId) {
+    const offen = protokollOffen(protokollZiele({ ...lage, wie: 'blatt' }), gemeldet.blatt);
+    if (offen.length) protokollSenden(offen, 'blatt');
   }
 }
 
-function protokollSenden(kameras, wie) {
+async function protokollSenden(kameras, wie) {
+  const lauf = generation;
+  for (const id of kameras) gemeldet[wie].add(id);
   zaehl.protokoll += 1;
-  Promise.resolve(anfrage('kamerazugriff', { inhalt: { kameras, wie }, frist: 5000 })).catch(() => {});
+  let ausgang = 'wiederholen';
+  try {
+    const antwort = await anfrage('kamerazugriff', { inhalt: { kameras, wie }, frist: 5000 });
+    ausgang = protokollAusgang(antwort && antwort.status);
+  } catch {
+    // Kein Netz oder eine Absage der Brücke: wiederholen.
+  }
+  if (lauf !== generation || ausgang === 'fertig') return;
+  for (const id of kameras) {
+    const schluessel = `${wie}:${id}`;
+    const n = (versuche.get(schluessel) || 0) + 1;
+    versuche.set(schluessel, n);
+    // Geben wir auf (eine Absage, die sich nicht bessert, oder zu viele Fehlschläge),
+    // bleibt die Kamera als gemeldet stehen - sonst fragte jeder Takt von vorn.
+    if (ausgang === 'wiederholen' && n < PROTOKOLL_VERSUCHE) gemeldet[wie].delete(id);
+  }
+  zaehl.protokollFehler += 1;
 }
 
 // ═════════════════════════════════════════════════════════════════════════
@@ -735,12 +871,23 @@ function spurZeichnen(g, z) {
 // 5. Zeichnen: die Marker
 // ═════════════════════════════════════════════════════════════════════════
 
+/**
+ * Der Marker ist ein Knopf von 44 px (die kleinste Fläche, die ein Finger sicher
+ * trifft - auf dem Telefon ist er der Hauptweg zum Blatt); sichtbar ist davon ein
+ * Kreis von 30 px in der Mitte, grösser als nichts, aber kleiner als das Ziel.
+ * NeonPlans Pins messen 34 px und liegen dichter, daher nicht mehr als 44.
+ */
+export const MARKER_ZIEL = 44;
+export const MARKER_KREIS = 30;
 const MARKER_STIL =
-  'position:absolute;left:0;top:0;width:30px;height:30px;margin:0;padding:0;border-radius:50%;' +
-  'border:2px solid rgba(255,196,120,.9);background:rgba(14,21,38,.88);color:#e6eefc;cursor:pointer;' +
-  'pointer-events:auto;box-shadow:0 2px 10px rgba(0,0,0,.5);display:none;will-change:transform';
+  `position:absolute;left:0;top:0;width:${MARKER_ZIEL}px;height:${MARKER_ZIEL}px;margin:0;padding:0;border:0;` +
+  'background:transparent;color:#e6eefc;cursor:pointer;pointer-events:auto;display:none;will-change:transform';
+const KREIS_STIL =
+  `position:absolute;left:${(MARKER_ZIEL - MARKER_KREIS) / 2}px;top:${(MARKER_ZIEL - MARKER_KREIS) / 2}px;` +
+  `width:${MARKER_KREIS}px;height:${MARKER_KREIS}px;box-sizing:border-box;border-radius:50%;` +
+  'border:2px solid rgba(255,196,120,.9);background:rgba(14,21,38,.88);box-shadow:0 2px 10px rgba(0,0,0,.5);pointer-events:none';
 const ABZEICHEN_STIL =
-  'position:absolute;left:50%;top:100%;transform:translateX(-50%);margin-top:3px;padding:1px 7px;border-radius:9px;' +
+  `position:absolute;left:50%;top:${(MARKER_ZIEL + MARKER_KREIS) / 2 + 3}px;transform:translateX(-50%);padding:1px 7px;border-radius:9px;` +
   'font:600 11px Figtree,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;white-space:nowrap;' +
   'background:rgba(255,196,120,.95);color:#1a1206;pointer-events:none';
 
@@ -749,11 +896,13 @@ function markerBauen(k) {
   b.type = 'button';
   b.setAttribute('data-hp-kamera-marker', k.id);
   // Das Bild einer Kamera in CSS: ein Gehäuse und eine Linse - ohne Bilddatei, ohne Schrift.
-  const gehaeuse = el('span', 'position:absolute;left:6px;top:9px;width:14px;height:10px;border-radius:2px;background:currentColor;pointer-events:none');
-  const linse = el('span', 'position:absolute;left:18px;top:11px;width:0;height:0;border-style:solid;border-width:3px 0 3px 6px;border-color:transparent transparent transparent currentColor;pointer-events:none');
+  const kreis = el('span', KREIS_STIL);
+  const gehaeuse = el('span', 'position:absolute;left:4px;top:7px;width:14px;height:10px;border-radius:2px;background:currentColor;pointer-events:none');
+  const linse = el('span', 'position:absolute;left:16px;top:9px;width:0;height:0;border-style:solid;border-width:3px 0 3px 6px;border-color:transparent transparent transparent currentColor;pointer-events:none');
+  kreis.append(gehaeuse, linse);
   const plakette = el('span', ABZEICHEN_STIL);
   plakette.style.display = 'none';
-  b.append(gehaeuse, linse, plakette);
+  b.append(kreis, plakette);
   b.addEventListener('click', (ereignis) => {
     ereignis.stopPropagation();
     blattAuf(k.id);
@@ -763,7 +912,7 @@ function markerBauen(k) {
   for (const art of ['pointerdown', 'touchstart', 'mousedown']) {
     b.addEventListener(art, (ereignis) => ereignis.stopPropagation(), { passive: true });
   }
-  return { knopf: b, plakette };
+  return { knopf: b, kreis, plakette };
 }
 
 function markerZeichnen(z) {
@@ -792,13 +941,13 @@ function markerZeichnen(z) {
       continue;
     }
     m.knopf.style.display = 'block';
-    m.knopf.style.transform = `translate(${(p.x - 15).toFixed(1)}px,${(p.y - 15).toFixed(1)}px)`;
+    m.knopf.style.transform = `translate(${(p.x - MARKER_ZIEL / 2).toFixed(1)}px,${(p.y - MARKER_ZIEL / 2).toFixed(1)}px)`;
     const a = abzeichen(k, alter);
     m.plakette.style.display = a.length ? 'block' : 'none';
     m.plakette.textContent = a.length ? a[0].text : '';
     const gedaempft = k.lage !== 'online';
     m.knopf.style.opacity = gedaempft ? '0.55' : '1';
-    m.knopf.style.borderColor = a.length ? 'rgba(255,120,90,1)' : 'rgba(255,196,120,.9)';
+    m.kreis.style.borderColor = a.length ? 'rgba(255,120,90,1)' : 'rgba(255,196,120,.9)';
     m.knopf.setAttribute('aria-label', `${k.name}: ${zustandText(k, alter)}`);
     m.knopf.title = `${k.name} - ${zustandText(k, alter)}`;
   }
@@ -816,6 +965,8 @@ const CHIP = 'font:inherit;color:inherit;border:0;border-radius:999px;padding:5p
 const CHIP_AN = 'background:rgba(255,196,120,.9);color:#1a1206';
 const KLEIN = 'font-size:11px;line-height:1.35;color:rgba(230,238,252,.7)';
 const UEBERSCHRIFT = 'font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:rgba(255,196,120,.9);margin:10px 0 5px';
+const CHIPS_ZEILE = 'display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px';
+const CHIPS_ZEILE_KOMPAKT = 'display:flex;gap:6px;flex-wrap:nowrap;overflow-x:auto;margin-bottom:6px;flex:none';
 const BILD_FLAECHE = 'display:block;width:100%;height:auto;border-radius:8px;background:rgba(255,255,255,.06);aspect-ratio:16/9';
 
 function stoppen(knoten) {
@@ -848,7 +999,7 @@ function wandBauen() {
   wurzel.tabIndex = -1;
   const kopf = el('div', 'display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px');
   kopf.append(el('strong', 'font-size:15px', 'Kamerablick'), schliesserBauen(wandZu, 'Schliessen'));
-  const chips = el('div', 'display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px');
+  const chips = el('div', CHIPS_ZEILE);
   const knoepfe = new Map();
   for (const [name, beschriftung] of [['marker', 'Marker'], ['kegel', 'Sichtfeld'], ['spur', 'Zuletzt bewegt'], ['bilder', 'Bilder']]) {
     const c = chipBauen(name, beschriftung, () => schalterUmlegen(name));
@@ -858,7 +1009,14 @@ function wandBauen() {
   const gitter = el('div', 'display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px');
   const spur = el('div', 'font-size:13px;line-height:1.35;margin-top:8px');
   const hinweis = el('div', `${KLEIN};margin-top:6px`);
-  wurzel.append(kopf, chips, gitter, spur, hinweis);
+  // Auf einem geteilten Tablet, auf dem noch nichts gewählt ist, steht statt alles anderen nur dies.
+  const sperre = el('div', 'display:none;font-size:14px;line-height:1.4;padding:6px 0');
+  sperre.setAttribute('data-hp-kamera-sperre', '1');
+  sperre.append(el('div', '', 'Die Kameras sind auf diesem geteilten Gerät aus - hier steht sonst, wer gerade vorbeikommt.'));
+  const einschalten = chipBauen('einschalten', 'Auf diesem Gerät einschalten', kameraEinschalten);
+  einschalten.style.marginTop = '8px';
+  sperre.append(einschalten);
+  wurzel.append(kopf, sperre, chips, gitter, spur, hinweis);
   stoppen(wurzel);
   wurzel.addEventListener('keydown', (ereignis) => {
     if (ereignis.key === 'Escape') {
@@ -866,7 +1024,7 @@ function wandBauen() {
       wandZu();
     }
   });
-  return { wurzel, gitter, spur, hinweis, chips: knoepfe, kacheln: new Map() };
+  return { wurzel, gitter, spur, hinweis, sperre, chipsZeile: chips, chips: knoepfe, kacheln: new Map() };
 }
 
 function kachelBauen(k) {
@@ -891,6 +1049,8 @@ function blattBauen() {
   kopf.append(titel, schliesserBauen(blattZu, 'Blatt schliessen'));
   const flaeche = el('canvas', BILD_FLAECHE);
   const platzhalter = el('div', 'display:none;padding:26px 12px;text-align:center;border-radius:8px;background:rgba(255,255,255,.06);font-size:14px;line-height:1.4');
+  const warnung = el('div', 'display:none;font-size:12px;line-height:1.35;margin-top:6px;padding:4px 8px;border-radius:6px;background:rgba(255,120,90,.18);color:#ffd6cc');
+  warnung.setAttribute('data-hp-kamera-bildalter', '1');
   const zustand = el('div', 'font-size:14px;line-height:1.35;margin-top:8px');
   zustand.setAttribute('aria-live', 'polite');
   const stand = el('div', KLEIN);
@@ -900,7 +1060,7 @@ function blattBauen() {
   const spurKopf = el('div', UEBERSCHRIFT, 'Zuletzt bewegt');
   const spur = el('div', 'font-size:13px;line-height:1.4');
   const spurHinweis = el('div', `${KLEIN};margin-top:2px`, SPUR_HINWEIS);
-  wurzel.append(kopf, flaeche, platzhalter, zustand, stand, erkennungen, blickKopf, blick, spurKopf, spur, spurHinweis);
+  wurzel.append(kopf, flaeche, platzhalter, warnung, zustand, stand, erkennungen, blickKopf, blick, spurKopf, spur, spurHinweis);
   stoppen(wurzel);
   wurzel.addEventListener('keydown', (ereignis) => {
     if (ereignis.key === 'Escape') {
@@ -908,7 +1068,7 @@ function blattBauen() {
       blattZu();
     }
   });
-  return { wurzel, titel, flaeche, platzhalter, zustand, stand, erkennungen, blickKopf, blick, spurKopf, spur, spurHinweis };
+  return { wurzel, titel, flaeche, platzhalter, warnung, zustand, stand, erkennungen, blickKopf, blick, spurKopf, spur, spurHinweis };
 }
 
 function fensterSicherstellen() {
@@ -945,11 +1105,25 @@ function wandAktualisieren() {
   const f = fenster && fenster.wand;
   if (!f || !f.wurzel.isConnected) return;
   const e = einst();
+  const aus = gesperrt();
+  // Gesperrt (geteiltes Tablet, nichts gewählt): nur der Satz und der eine Knopf - keine Namen, kein Zustand.
+  f.sperre.style.display = aus ? 'block' : 'none';
+  f.chipsZeile.style.display = aus ? 'none' : '';
+  f.gitter.style.display = aus ? 'none' : 'grid';
+  f.spur.style.display = aus ? 'none' : '';
+  f.hinweis.style.display = aus ? 'none' : '';
+  if (aus) {
+    for (const [id, kachel] of f.kacheln) {
+      kachel.huelle.remove();
+      f.kacheln.delete(id);
+    }
+    return;
+  }
   for (const [name, c] of f.chips) {
     c.style.cssText = e[name] ? `${CHIP};${CHIP_AN}` : CHIP;
     c.setAttribute('aria-pressed', e[name] ? 'true' : 'false');
   }
-  const kameras = daten ? daten.kameras.slice(0, MAX_KACHELN) : [];
+  const kameras = wandKameras(daten);
   const ids = new Set(kameras.map((k) => k.id));
   for (const [id, kachel] of f.kacheln) {
     if (!ids.has(id)) {
@@ -959,6 +1133,7 @@ function wandAktualisieren() {
   }
   const alter = vergangeneS();
   const bilderErlaubt = Boolean(daten && daten.bilder);
+  const jetzt = Date.now();
   for (const k of kameras) {
     let kachel = f.kacheln.get(k.id);
     if (!kachel) {
@@ -967,11 +1142,13 @@ function wandAktualisieren() {
     }
     if (kachel.huelle.parentNode !== f.gitter) f.gitter.append(kachel.huelle);
     kachel.name.textContent = k.name;
-    kachel.zeile.textContent = zustandText(k, alter);
     const eintrag = bilder.get(k.id);
     const zeigt = e.bilder && bilderErlaubt && k.bild && eintrag && eintrag.bitmap ? bildMalen(kachel.flaeche, eintrag.bitmap) : false;
     if (!zeigt) leerMalen(kachel.flaeche);
-    kachel.flaeche.style.opacity = zeigt ? '1' : '0.5';
+    // Ein Bild, das nicht mehr frisch ist, sagt es: Alter in der Zeile, bei langem Ausbleiben gedämpft.
+    const bildAlterStand = zeigt ? bildAlter({ zeit: eintrag.zeit, jetzt }) : { alt: false, abgeblendet: false, alterS: 0 };
+    kachel.zeile.textContent = bildAlterStand.alt ? `${zustandText(k, alter)} · Bild ${alterText(bildAlterStand.alterS)}` : zustandText(k, alter);
+    kachel.flaeche.style.opacity = !zeigt ? '0.5' : bildAlterStand.abgeblendet ? '0.35' : '1';
   }
   if (!kameras.length) {
     f.hinweis.textContent = daten ? 'Es ist keine Kamera zu sehen.' : 'Die Kameras werden geholt.';
@@ -999,6 +1176,11 @@ function blattAktualisieren() {
   f.stand.textContent = k.ort && k.ort.etageName ? `Etage: ${k.ort.etageName}` : '';
   const eintrag = bilder.get(k.id);
   const bildDa = Boolean(e.bilder && daten && daten.bilder && k.bild && eintrag && eintrag.bitmap && bildMalen(f.flaeche, eintrag.bitmap));
+  // Ein altes Bild sagt es: Satz mit Alter (und dem Grund, falls der Hub einen nannte), nach längerem Ausbleiben gedämpft.
+  const stand = bildDa ? bildAlter({ zeit: eintrag.zeit, jetzt: Date.now() }) : { alt: false, abgeblendet: false, alterS: 0 };
+  f.warnung.style.display = stand.alt ? 'block' : 'none';
+  f.warnung.textContent = stand.alt ? bildAlterText(stand.alterS, eintrag.fehler) : '';
+  f.flaeche.style.opacity = stand.abgeblendet ? '0.35' : '1';
   let platz = '';
   if (!daten || !daten.bilder) platz = k.hinweis || 'Dieses Konto sieht keine Kamerabilder.';
   else if (!k.bild) platz = k.hinweis || 'Von dieser Kamera gibt es gerade kein Bild.';
@@ -1016,7 +1198,8 @@ function blattAktualisieren() {
   f.blickKopf.style.display = imBlick.length ? 'block' : 'none';
   f.blick.textContent = imBlick.join(', ');
   const namen = new Map((daten ? daten.kameras : []).map((c) => [c.id, c.name]));
-  const reihe = daten ? spurText(daten.spur, namen) : '';
+  // Die Spur folgt dem Schalter wie an der Wand: Wer sie ausgeschaltet hat, sieht sie auch hier nicht.
+  const reihe = daten && e.spur ? spurText(daten.spur, namen) : '';
   f.spurKopf.style.display = reihe ? 'block' : 'none';
   f.spurHinweis.style.display = reihe ? 'block' : 'none';
   f.spur.textContent = reihe;
@@ -1052,21 +1235,27 @@ function fensterLegen() {
   const blattDa = Boolean(f && f.blatt && f.blatt.wurzel.isConnected);
   if (!wandDa && !blattDa) return;
   const raum = fensterRaum({ buehneOben: r.top, buehneUnten: r.bottom, dockOben: dockOberkante(r.height) });
+  const schmal = r.width < SCHMAL_PX;
   if (wandDa) {
+    // Auf dem Telefon liegt das offene Blatt über der Wand; deren Kopf schaute oben darüber
+    // hervor (gemessen: 40 px). Solange ein Blatt offen ist, tritt die Wand dort zurück.
+    f.wand.wurzel.style.display = blattDa && schmal ? 'none' : '';
     f.wand.wurzel.style.bottom = `${raum.unten}px`;
     f.wand.wurzel.style.maxHeight = `${raum.maxHoehe}px`;
+    // Auf einem niedrigen Fenster bleiben die Schalter in einer Zeile, damit die Kacheln Platz haben.
+    f.wand.chipsZeile.style.cssText = raum.kompakt ? CHIPS_ZEILE_KOMPAKT : CHIPS_ZEILE;
+    f.wand.chipsZeile.style.display = gesperrt() ? 'none' : '';
   }
   if (blattDa) {
     // Auf dem Telefon rückt das Blatt an den unteren Rand - über das Dock von NeonPlan, das
     // sonst die Mitte des Bildes verdeckt (gemessen: drei Knöpfe und die Gruppe «HomePilot»
     // liegen dort in der Bühne). Auf dem Tablet hängt es oben; in beiden Fällen endet es über dem Dock.
-    const schmal = r.width < SCHMAL_PX;
-    const hoch = Math.min(raum.maxHoehe, r.height - 24);
-    f.blatt.wurzel.style.maxHeight = `${Math.max(120, Math.round(hoch))}px`;
-    f.blatt.wurzel.style.top = schmal ? 'auto' : '12px';
-    f.blatt.wurzel.style.left = blattLinks && !schmal ? '12px' : '50%';
-    f.blatt.wurzel.style.transform = blattLinks && !schmal ? 'none' : 'translateX(-50%)';
-    f.blatt.wurzel.style.bottom = schmal ? `${raum.unten}px` : 'auto';
+    const lage = blattLage({ breite: r.width, hoehe: r.height, raum, links: blattLinks });
+    f.blatt.wurzel.style.maxHeight = `${lage.maxHoehe}px`;
+    f.blatt.wurzel.style.top = lage.oben;
+    f.blatt.wurzel.style.left = lage.links;
+    f.blatt.wurzel.style.transform = lage.transform;
+    f.blatt.wurzel.style.bottom = lage.unten;
   }
 }
 
@@ -1077,6 +1266,8 @@ function wandAuf() {
   if (!f.wand.wurzel.isConnected) ebeneFenster.wurzel.append(f.wand.wurzel);
   const war = wandOffen;
   wandOffen = true;
+  // Am selben Platz liegt sonst das Wetterfenster darunter: Es tritt zurück.
+  if (fenstergruppe) fenstergruppe.geoeffnet();
   if (knopf) knopf.aktiv(true);
   beruehrt();
   hoererAbgleichen();
@@ -1096,7 +1287,7 @@ function wandZu() {
   const f = fenster && fenster.wand;
   if (f && f.wurzel.isConnected) f.wurzel.remove();
   wandOffen = false;
-  wandGemeldet = false;
+  meldungVergessen('wand');
   if (knopf) knopf.aktiv(false);
   hoererAbgleichen();
   // Bilder, die nur die Wand zeigte, braucht niemand mehr.
@@ -1110,10 +1301,13 @@ function wandUmschalten() {
 
 function blattAuf(id, links = false) {
   const f = fensterSicherstellen();
-  if (!f || !kameraVon(id)) return;
+  // Auf einem geteilten Tablet ohne gewählte Kameras öffnet auch kein Blatt (weder Marker noch «Livebild öffnen»).
+  if (!f || !kameraVon(id) || gesperrt()) return false;
   if (!f.blatt) f.blatt = blattBauen();
   if (!f.blatt.wurzel.isConnected) ebeneFenster.wurzel.append(f.blatt.wurzel);
   const neu = blattId !== id;
+  if (neu) meldungVergessen('blatt');
+  if (neu && fenstergruppe) fenstergruppe.geoeffnet();
   blattId = id;
   blattLinks = links === true;
   beruehrt();
@@ -1130,6 +1324,7 @@ function blattAuf(id, links = false) {
   } catch {
     // Kein Fokus.
   }
+  return true;
 }
 
 function blattZu() {
@@ -1138,7 +1333,7 @@ function blattZu() {
   const war = blattId;
   blattId = null;
   blattLinks = false;
-  blattGemeldet = null;
+  meldungVergessen('blatt');
   hoererAbgleichen();
   if (war) {
     // Das grosse Bild gehört dem Blatt: freigeben.
@@ -1148,6 +1343,27 @@ function blattZu() {
     if (ebeneFaecher) ebeneFaecher.neu();
   }
   if (!wandOffen) bilderLeeren();
+}
+
+/** Das Vergessen, was schon gemeldet ist: beim Schliessen (das nächste Öffnen steht wieder im Protokoll). */
+function meldungVergessen(wie) {
+  gemeldet[wie] = new Set();
+  for (const schluessel of [...versuche.keys()]) {
+    if (schluessel.startsWith(`${wie}:`)) versuche.delete(schluessel);
+  }
+}
+
+/** Auf einem geteilten Tablet die Kameras einschalten: alle vier Schalter an, gespeichert wie eine Wahl. */
+function kameraEinschalten() {
+  gewaehlt = { marker: true, kegel: true, spur: true, bilder: true };
+  einstellungSpeichern();
+  beruehrt();
+  neuZeichnen();
+  fensterAktualisieren();
+  fensterLegen();
+  protokollNachholen();
+  abfragen();
+  if (sichtbar()) bilderHolen();
 }
 
 function schalterUmlegen(name) {
@@ -1226,8 +1442,8 @@ function aufraeumenAlles() {
   fenster = null;
   wandOffen = false;
   blattId = null;
-  wandGemeldet = false;
-  blattGemeldet = null;
+  meldungVergessen('wand');
+  meldungVergessen('blatt');
   hoererAbbauen();
   if (knopf) knopf.aktiv(false);
 }
@@ -1235,7 +1451,7 @@ function aufraeumenAlles() {
 function takten() {
   leerlaufPruefen();
   const e = einst();
-  if (abfrageNoetig({ hatDaten: Boolean(daten), marker: e.marker, wand: wandOffen, blatt: Boolean(blattId) })) abfragen();
+  if (abfrageNoetig({ hatDaten: Boolean(daten), marker: e.marker, wand: wandOffen && !gesperrt(), blatt: Boolean(blattId) })) abfragen();
 }
 
 function einrichten() {
@@ -1269,6 +1485,10 @@ function einrichten() {
     titel: 'Wo die Kameras hängen, was sie zuletzt gemeldet haben und ihr Standbild',
     beiTipp: wandUmschalten,
   });
+  fenstergruppe = fensterGruppe('kamera', () => {
+    if (blattId) blattZu();
+    if (wandOffen) wandZu();
+  });
   lageTakt = takt('kamera-lage', ABFRAGE_MS, takten);
   bildTakt = takt('kamera-bilder', () => (blattId ? BILD_BLATT_MS : BILD_WAND_MS), bilderHolen);
   // «Livebild öffnen» an der Kamerakachel von NeonPlan öffnet das eigene Blatt - und
@@ -1276,8 +1496,7 @@ function einrichten() {
   if (werkzeug && typeof werkzeug.beiMehrInfo === 'function') {
     abmeldenMehrInfo = werkzeug.beiMehrInfo((id) => {
       if (typeof id !== 'string' || !id.startsWith('camera.') || !kameraVon(id)) return false;
-      blattAuf(id, true);
-      return true;
+      return blattAuf(id, true);
     });
   }
 }
@@ -1298,8 +1517,8 @@ export function ruhen() {
   pausiert = true;
   blattId = null;
   wandOffen = false;
-  wandGemeldet = false;
-  blattGemeldet = null;
+  meldungVergessen('wand');
+  meldungVergessen('blatt');
   bilderLeeren();
   daten = null;
   datenZeit = 0;
@@ -1321,6 +1540,8 @@ export function ende() {
   if (bildTakt) bildTakt.abmelden();
   lageTakt = null;
   bildTakt = null;
+  if (fenstergruppe) fenstergruppe.abmelden();
+  fenstergruppe = null;
   if (abmeldenMehrInfo) abmeldenMehrInfo();
   abmeldenMehrInfo = null;
 }

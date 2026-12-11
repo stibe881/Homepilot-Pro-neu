@@ -425,6 +425,19 @@ def test_mit_stufe_aus_und_geschlossenem_fenster_fragt_der_takt_nicht():
 
 
 @braucht_node
+def test_das_wetterfenster_teilt_sich_den_platz_mit_der_kamerawand_in_beide_richtungen():
+    """Beide Fenster sitzen rechts über dem Dock: Öffnet eines, schliesst sich das andere (Punkt 786;
+    gemessen bei 1180 x 820, dass der Text des Wetterfensters durch die Wand schimmerte)."""
+    r = szene("das_fenster_teilt_sich_den_platz_mit_der_kamerawand")
+    assert r["angemeldet"] == ["wetter"]
+    assert r["nachAuf"] == {"offen": True, "kameraZu": 1}
+    assert r["nachFremderOeffnung"] == {"offen": False}
+    # Wieder auf (die Kamerawand wird ein zweites Mal gerufen), dann zu.
+    assert r["nachZu"] == {"offen": False, "kameraZu": 2}
+    assert r["nachEnde"] == ["kamera"], "das Wetterfenster hat sich abgemeldet (der Rest ist die Attrappe der Kamera)"
+
+
+@braucht_node
 def test_die_vorschau_verschwindet_mit_dem_fenster_und_ruhen_schliesst_es():
     f = szene("fenster_und_ruhen")
     assert f["vorschauGesetzt"] == "Regen"
