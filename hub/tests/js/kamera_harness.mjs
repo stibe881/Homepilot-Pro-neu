@@ -1176,6 +1176,14 @@ const SZENEN = {
     a.spur.knopfTipp(); // Wand auf, bei offenem Blatt
     await a.leer();
     const wandBeiBlatt = { blatt: a.m.diagnose().blattId, offen: a.m.diagnose().wandOffen, anzeige: wand.style.display };
+    // Die Wand ist schon offen und liegt hinter einem Blatt: Ein Tipp auf den Knopf zeigt sie (das
+    // Blatt geht zu), er schliesst nicht die unsichtbare Wand.
+    a.spur.mehrInfo('camera.garten');
+    await a.leer();
+    const verborgen = { blatt: a.m.diagnose().blattId, offen: a.m.diagnose().wandOffen, anzeige: wand.style.display };
+    a.spur.knopfTipp();
+    await a.leer();
+    const verborgenGetippt = { blatt: a.m.diagnose().blattId, offen: a.m.diagnose().wandOffen, anzeige: wand.style.display };
     // Tablet: Wand und Blatt liegen nebeneinander.
     rechteck(1180, 820);
     a.spur.mehrInfo('camera.garten');
@@ -1194,7 +1202,7 @@ const SZENEN = {
     const hoch = zeile.style.cssText;
     const bildHoch = { maxHeight: blattBild.style.maxHeight, passung: blattBild.style.objectFit };
     const gitterHoch = [...wand.kinder].map((k) => k.style.gridAutoFlow).filter(Boolean);
-    const r = { markerStil: marker.style.cssText, markerKinder: marker.kinder.length, telefon, ueberMarker, wiederDa, wandNachBlatt, blattAllein, wandBeiBlatt, tablet, niedrig, hoch, gitterNiedrig, gitterHoch, bildNiedrig, bildHoch };
+    const r = { markerStil: marker.style.cssText, markerKinder: marker.kinder.length, telefon, ueberMarker, wiederDa, wandNachBlatt, blattAllein, wandBeiBlatt, verborgen, verborgenGetippt, tablet, niedrig, hoch, gitterNiedrig, gitterHoch, bildNiedrig, bildHoch };
     a.aufraeumen();
     return r;
   },

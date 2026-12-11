@@ -1343,6 +1343,13 @@ function wandZu() {
 }
 
 function wandUmschalten() {
+  // Auf dem Telefon liegt die offene Wand hinter dem Blatt, der Knopf leuchtet, gesehen wird sie
+  // nicht. Wer ihn dann tippt, will sie sehen: Das Blatt geht zu (wandAuf) - nicht die unsichtbare
+  // Wand, sonst brauchte es einen zweiten Tipp.
+  if (wandOffen && blattId && wandTritZurueck({ blattOffen: true, breite: fensterBreite() })) {
+    wandAuf();
+    return;
+  }
   if (wandOffen) wandZu();
   else wandAuf();
 }

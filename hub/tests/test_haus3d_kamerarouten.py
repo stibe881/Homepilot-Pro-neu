@@ -636,6 +636,29 @@ def test_ein_verbrauchtes_stundenbudget_steht_einmal_je_stunde_im_log_und_nennt_
     assert len([r for r in caplog.records if "ereignis=protokollbudget_leer" in r.getMessage()]) == 1
 
 
+def test_wer_die_seite_umgeht_und_bilder_von_hand_holt_hinterlaesst_den_budgethinweis_auch_auf_dem_bildweg(kameras, monkeypatch, caplog):
+    """Der Bildweg ist die einzige Spur für jemanden, der nie die Meldung der Seite schickt: Verbraucht er
+    sein Stundenbudget allein mit Bildern, steht der Hinweis trotzdem einmal im Log, ohne Kameranamen."""
+    from homepilot.core import haus3dkamera
+
+    hub, client, _a = kameras
+    uhr = {"jetzt": 1000.0}
+    monkeypatch.setattr("homepilot.api.routes.haus3d.time.monotonic", lambda: uhr["jetzt"])
+    with caplog.at_level("INFO"):
+        # Jeder Schritt liegt jenseits der Bildlücke: Aus jedem Bild wird wieder ein neuer Aufruf.
+        for _ in range(60):
+            uhr["jetzt"] += haus3dkamera.BILD_LUECKE_S + 1
+            if uhr["jetzt"] > 1000.0 + 3500:
+                break
+            for kennung in (EINGANG, GARTEN, KINDER):
+                assert bild(client, kennung).status_code == 200
+    assert len(protokoll(hub)) == haus3dkamera.ZEILEN_JE_STUNDE
+    warnungen = [r for r in caplog.records if "ereignis=protokollbudget_leer" in r.getMessage()]
+    assert len(warnungen) == 1, "einmal, nicht bei jedem Bild danach"
+    text = warnungen[0].getMessage()
+    assert "wer=Stefan" in text and "probecam" not in text
+
+
 def test_oeffnen_und_schliessen_im_dreissig_sekunden_takt_fuellt_das_protokoll_nicht(kameras):
     hub, client, _a = kameras
     for _ in range(25):

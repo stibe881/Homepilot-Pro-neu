@@ -1295,9 +1295,10 @@ Gerät aus» und einen Knopf «Auf diesem Gerät einschalten»; solange er nicht
 gedrückt ist, stehen weder Kameranamen noch Zustände noch Kacheln da, das
 Blatt öffnet nicht (auch nicht über «Livebild öffnen»), und die Seite fragt den
 Hub nach Kameras **nur ein einziges Mal** - gleich nach dem Start; diese erste
-Frage klärt, dass das Gerät geteilt ist (gemessen: 390 × 844, Konto «Wand»: 1
-Anfrage beim Start, 1 nach einem Tipp auf «Kamerablick» 8 Sekunden später, 1
-nach weiteren 12 Sekunden, 0 Bildanfragen). Die Antwort bleibt im Speicher der
+Frage klärt, dass das Gerät geteilt ist (gemessen: 390 × 844, Konto «Wand»:
+insgesamt 1 Anfrage - auch 8 Sekunden nach dem Start, nach einem Tipp auf
+«Kamerablick» und nach weiteren Tipps ist keine dazugekommen; 0
+Bildanfragen). Die Antwort bleibt im Speicher der
 Seite, ohne etwas zu zeigen; nach einer Pause (Seite verborgen) ist sie
 vergessen, und die eine erste Frage kommt neu. Der Knopf
 schaltet alle vier Schalter ein, speichert das und protokolliert wie jedes
@@ -1335,7 +1336,11 @@ echte Berührung zurück, nicht ein Stand vom Hub). Einstellungen je Gerät:
   iPad); darum ruhen Kegel und Spur, solange gezogen wird, und kommen ~180 ms
   nach dem Loslassen zurück. Die Marker bleiben stehen.
 - **NeonPlans Raumblatt liegt über dem Kamerablick.** Das Blatt weicht ihm
-  aus (Tablet: nach links; Telefon: nach oben, siehe «Livebild öffnen»). Auf
+  aus (Tablet: nach links; Telefon: nach oben, siehe «Livebild öffnen»). Nur
+  dann: Wird das Blatt auf dem Tablet **aus der Wand** geöffnet (Tipp auf eine
+  Kachel) und liegt NeonPlans Raumblatt nicht offen, steht es mittig oben und
+  deckt die halbe Wand (gemessen 1180 × 820: rund 360 × 266 Punkte darüber);
+  nichts wird unleserlich, aber die angetippte Kachel liegt darunter. Auf
   **sehr kleinen Fenstern** bleibt es knapp: bei 320 × 568 ist die Wand rund 107
   Punkte hoch (die Schalter in einer Zeile und ein Streifen Bild; NeonPlans
   Willkommensfenster und Dock nehmen den Rest; die Bühne selbst ist nur 301

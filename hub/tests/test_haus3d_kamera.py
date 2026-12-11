@@ -582,6 +582,9 @@ def test_auf_dem_telefon_tritt_die_wand_hinter_das_blatt_und_auf_niedrigen_fenst
     # Der Knopf bei offenem Blatt öffnet die Wand sichtbar und schliesst das Blatt, das sie verdeckt hätte.
     assert r["blattAllein"] == "camera.garten"
     assert r["wandBeiBlatt"] == {"blatt": None, "offen": True, "anzeige": ""}
+    # Liegt die offene Wand hinter dem Blatt, zeigt der erste Tipp sie - er schliesst sie nicht unsichtbar.
+    assert r["verborgen"] == {"blatt": "camera.garten", "offen": True, "anzeige": "none"}
+    assert r["verborgenGetippt"] == {"blatt": None, "offen": True, "anzeige": ""}
     # Tablet: nebeneinander.
     assert r["tablet"] == {"wand": "", "blattLinks": "12px"}
     assert "nowrap" in r["niedrig"] and "nowrap" not in r["hoch"] and "wrap" in r["hoch"]
