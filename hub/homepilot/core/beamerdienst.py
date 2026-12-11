@@ -66,6 +66,8 @@ WACH_STUMM = 6
 WECK_FRIST = 300.0
 #: So oft geht das Wecksignal während des Wartens noch einmal hinaus.
 WECK_NOCHMAL = 20.0
+#: So lange darf das Anklopfen am Port des Beamers dauern.
+NETZ_FRIST = 2.0
 #: So lange nach dem Start des Hubs weckt kein Gerät den Beamer: Dann
 #: melden sich alle neu, auch die, die längst laufen.
 WECK_SCHONFRIST = 90.0
@@ -159,6 +161,8 @@ class Beamerdienst:
         self._gemerkt: dict[str, str] = {}
         #: Kurze Pausen beim Wecken - im Test null.
         self._pause = 2.0
+        #: Die Wartezeit vor den Befehlen nach dem Wecken - im Test null.
+        self._nach_wecken_pause = beamer.NACH_WECKEN_PAUSE
         #: Warum die Anzeige ihr Video nicht abspielen kann - oder leer.
         self._anzeige_fehler = ""
         #: Was die Anzeige zuletzt über ihre Leistung meldete - oder None.
@@ -822,32 +826,116 @@ class Beamerdienst:
         except HomePilotError:
             return False
 
-    async def _aufwecken(self, name: str) -> None:
+    async def _im_netz(self, einst: dict[str, Any]) -> bool:
+        """Nimmt der Beamer gerade eine Verbindung an? Schnell, ohne ADB.
+
+        `_erreichbar` läuft an einem ausgeschalteten Beamer bis zu einer
+        halben Minute ins Leere; ein blosses Anklopfen an seinem Port
+        sagt dasselbe in zwei Sekunden.
+        """
+        try:
+            _, writer = await asyncio.wait_for(
+                asyncio.open_connection(einst["host"], einst["port"]), NETZ_FRIST
+            )
+        except (OSError, TimeoutError):
+            return False
+        writer.close()
+        return True
+
+    async def _wecken_falls_weg(self, anlass: str) -> None:
+        """Den Beamer nur wecken, wenn er wirklich vom Netz ist.
+
+        Das Wecksignal ist der Ein-Knopf der Fernbedienung - an einem
+        laufenden Beamer schaltete es ihn aus. Darum erst anklopfen.
+        """
+        try:
+            if await self._im_netz(self.einstellungen()):
+                return
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("Beamer: Anklopfen vor dem Wecken fehlgeschlagen")
+            return
+        await self._aufwecken("", anlass, gleich=True)
+
+    def wecken_fuer(self, host: str, anlass: str, sicher: bool = True) -> bool | None:
+        """Jemand will das Gerät unter ``host`` einschalten - ist es der Beamer?
+
+        Gemeldet (Punkt 768): «Beamer Büro: Fernseher nicht erreichbar –
+        ist er am Strom und im selben Netz?», am Beamer im Standby. Seine
+        Kachel gehört der Android-TV-Integration, und die kennt nur die
+        Power-Taste über das Netz - an einem Gerät, das ausgeschaltet gar
+        nicht im Netz ist. Der Wecker, der ihn wirklich einschaltet, hing
+        nur am Start einer Szene und an «ein Gerät ging an». Jetzt fragt
+        die Kachel hier nach.
+
+        ``sicher=False``: Die Kachel hat noch eine Leitung, traut ihr
+        aber nicht - dann klopft der Dienst zuerst an und weckt nur
+        einen Beamer, der nicht antwortet.
+
+        ``None``: nicht der Beamer. ``False``: der Beamer, aber ohne
+        Wecker. ``True``: Das Wecken läuft (im Hintergrund, wie bei
+        `_auf_zustand`; wie es ausging, steht in den Beamer-Einstellungen).
+        """
+        einst = self.einstellungen()
+        if not host or einst["host"] != host:
+            return None
+        if not einst["weck_adresse"]:
+            return False
+        for task in (self._hochfahren_task, self._weck_task):
+            if task is not None and not task.done():
+                return True
+        if not sicher:
+            # Gemeldet: «Wenn der Beamer eine Zeit lang auf Standby ist,
+            # schaltet er sich nicht mehr ein.» Die Kachel hielt ihre
+            # Leitung noch für offen - ein Beamer, der vom WLAN fällt,
+            # verabschiedet sich nicht -, und die Power-Taste ging ins
+            # Leere. Wer nicht sicher ist, lässt hier nachsehen.
+            self._weck_task = asyncio.create_task(self._wecken_falls_weg(anlass))
+            return True
+        # `gleich`: Wer hier fragt, hat den Beamer schon vergeblich
+        # gesucht - die Kachel ruft nur, wenn seine Leitung fehlt.
+        self._weck_task = asyncio.create_task(self._aufwecken("", anlass, gleich=True))
+        return True
+
+    async def _aufwecken(self, name: str, anlass: str = "", gleich: bool = False) -> None:
         """Den Beamer wecken, weil ein Gerät anging - und festhalten, wie es ausging.
 
         Zuerst nachsehen, ob er schon läuft: Dann wird nichts gesendet.
         Das Wecksignal ist dasselbe wie der Ein-Knopf der Fernbedienung,
         und was der an einem laufenden Beamer auslöst, soll niemand
         herausfinden müssen.
+
+        ``gleich``: ohne dieses Nachsehen senden. Gemeldet aus dem Haus:
+        «Es dauert ca. 30 Sekunden, bis der Beamer eingeschaltet ist.»
+        Das Nachsehen ist ein Verbindungsversuch über ADB, und an einem
+        ausgeschalteten Beamer läuft der bis zu einer halben Minute ins
+        Leere - erst danach ging das Wecksignal hinaus. Wer über die
+        Kachel kommt, weiss schon, dass er aus ist.
         """
         einst = self.einstellungen()
         try:
-            if await self._erreichbar():
-                self._weck_merken(beamer.weck_geraet_satz(name, "lief"))
+            fehler = ""
+            if gleich and einst["weck_adresse"]:
+                fehler = await self._wecksignal(einst)
+            elif await self._erreichbar():
+                self._weck_merken(beamer.weck_geraet_satz(name, "lief", anlass=anlass))
                 return
             if not einst["weck_adresse"]:
-                self._weck_merken(beamer.weck_geraet_satz(name, "ohne"))
+                self._weck_merken(beamer.weck_geraet_satz(name, "ohne", anlass=anlass))
                 return
             beginn = time.monotonic()
             zuletzt = beginn
-            fehler = await self._wecksignal(einst)
+            if not gleich:
+                fehler = await self._wecksignal(einst)
             while True:
                 if await self._erreichbar():
-                    self._weck_merken(beamer.weck_geraet_satz(name, "geweckt"))
+                    self._weck_merken(beamer.weck_geraet_satz(name, "geweckt", anlass=anlass))
+                    await self._nach_wecken(einst)
                     return
                 jetzt = time.monotonic()
                 if jetzt - beginn >= beamer.WECK_GERAETE_FRIST:
-                    self._weck_merken(beamer.weck_geraet_satz(name, "stumm", fehler))
+                    self._weck_merken(beamer.weck_geraet_satz(name, "stumm", fehler, anlass=anlass))
                     return
                 if jetzt - zuletzt >= WECK_NOCHMAL:
                     zuletzt = jetzt
@@ -856,7 +944,49 @@ class Beamerdienst:
         except asyncio.CancelledError:
             raise
         except Exception:
-            log.exception("Beamer: Wecken nach «%s ging an» fehlgeschlagen", name)
+            log.exception("Beamer: Wecken nach «%s ging an» fehlgeschlagen", name or anlass)
+
+    async def _nach_wecken(self, einst: dict[str, Any]) -> None:
+        """Den frisch geweckten Beamer auf den Eingang stellen (etwa HDMI).
+
+        Nur hier, nicht beim Start einer Szene: Dort öffnet der Hub seine
+        eigene Anzeige, und ein Wechsel auf HDMI nähme sie gleich wieder
+        weg. Wie es ausging, kommt hinter den Satz vom Wecken - ein
+        Fehlschlag ändert nichts daran, dass der Beamer läuft.
+        """
+        if not einst["nach_wecken"]:
+            return
+        await asyncio.sleep(self._nach_wecken_pause)
+        notiz = ""
+        try:
+            for befehl in einst["nach_wecken"]:
+                if befehl.strip().lower() == beamer.HDMI_MARKE:
+                    notiz = await self._auf_hdmi()
+                else:
+                    await self._shell(befehl)
+            log.info("Beamer: nach dem Wecken gesendet: %s", "; ".join(einst["nach_wecken"]))
+        except HomePilotError as err:
+            log.warning("Beamer: Befehle nach dem Wecken gingen nicht durch: %s", err)
+            notiz = beamer.hdmi_satz("", str(err) or type(err).__name__)
+        if notiz and self._weck_zuletzt:
+            self._weck_merken(f"{self._weck_zuletzt['text']} {notiz}")
+
+    async def _auf_hdmi(self) -> str:
+        """Den HDMI-Eingang erfragen und dorthin schalten. Antwort: der Satz dazu."""
+        eingaenge = beamer.hdmi_eingaenge(await self._shell(beamer.HDMI_FRAGE))
+        if not eingaenge:
+            await self._shell(beamer.HDMI_TASTE)
+            return beamer.hdmi_satz("")
+        antwort = ""
+        for befehl in beamer.hdmi_befehle(eingaenge[0]):
+            antwort = await self._shell(befehl)
+            # `am start` meldet ein Scheitern im Text, nicht im Rückgabewert.
+            if "error" not in antwort.lower():
+                break
+        else:
+            await self._shell(beamer.HDMI_TASTE)
+            return beamer.hdmi_satz("", antwort.strip().splitlines()[-1] if antwort.strip() else "")
+        return beamer.hdmi_satz(eingaenge[0])
 
     async def wecker_testen(self) -> dict[str, Any]:
         """Den Bluetooth-Wecker einmal anstossen - beim Einrichten.

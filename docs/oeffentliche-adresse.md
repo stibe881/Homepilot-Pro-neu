@@ -27,7 +27,11 @@ drei Pfade für Google: `/oauth/authorize`, `/oauth/token` und `/smarthome`.
 Ohne die drei Angaben in der `secrets.env` antworten sie mit 404.
 
 Alles andere – Geräte schalten, Kameras live, Konfiguration, Benutzer –
-verlangt ein Token. Trotzdem: **Gib nur `/api/push/image/` frei.** Ein
+verlangt ein Token. Trotzdem: **Gib nur `/api/push/image/` frei.** Das gilt
+auch für den Pfad `/api/haus3d/einloesen`, der ohne Anmeldung am Hub
+offen steht (ein Einmal-Code für das 3D-Haus, `haus3d.md`): Er gehört ins
+Haus oder ins VPN, nicht ins Internet - der nginx-Block unten lässt ihn zu
+404 werden. Ein
 Türöffner hinter einem Passwort im offenen Internet ist etwas anderes als
 ein Türöffner, den man von aussen gar nicht sieht. Der Rest läuft über VPN.
 

@@ -12,7 +12,15 @@ ENV PYTHONUNBUFFERED=1
 # ffmpeg packt den RTSP-Strom der Kameras in HLS um, das iPhone und iPad
 # von Haus aus abspielen. Ohne ffmpeg gibt es Standbilder, aber kein
 # Live-Bild – neu codiert wird dabei nichts, das kostet also kaum Rechenzeit.
-RUN apt-get update \
+#
+# PAKETE_STAND: Das Bau-Skript setzt hier den laufenden Monat ein. Das
+# Abbild entsteht seit Punkt 770 in Schichten, die Docker wiederverwendet
+# - ohne diesen Wert blieben ffmpeg und alle Python-Pakete für immer auf
+# dem Stand des ersten Baus stehen. So entstehen sie einmal im Monat neu,
+# und dazwischen kostet ein Update nur noch die Code-Schicht.
+ARG PAKETE_STAND=unbekannt
+RUN echo "Systempakete, Stand $PAKETE_STAND" \
+    && apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg \
         tesseract-ocr tesseract-ocr-deu \
     && rm -rf /var/lib/apt/lists/*
@@ -33,8 +41,15 @@ RUN apt-get update \
 # auf einem Abbild-Hub nicht nachinstallierbar, sondern schlicht nicht
 # da.
 WORKDIR /app
+#
+# Der Kommentar oben stimmte lange nicht (Punkt 770): Der Code wurde
+# VOR der Installation kopiert, und damit machte jede geänderte Zeile die
+# Schicht mit sämtlichen Paketen ungültig. Jetzt steht hier zuerst nur
+# die pyproject.toml und ein leeres Paket als Platzhalter - pip braucht
+# etwas, das es installieren kann, um die Abhängigkeiten aufzulösen. Der
+# echte Code kommt weiter unten in einer eigenen, kleinen Schicht.
 COPY pyproject.toml ./
-COPY homepilot ./homepilot
+RUN mkdir homepilot && touch homepilot/__init__.py
 # gcc nur für diese eine Schicht: `pyremoteplay` (Extra playstation,
 # Punkt 643) hängt hart an `netifaces`, und das hat kein Rad für Python
 # 3.12 - pip baut es aus der Quelle. Danach kommt der Compiler wieder
@@ -45,6 +60,20 @@ RUN apt-get update \
     && pip install --no-cache-dir ".[roborock,cast,androidtv,ring,overkiz,pitboss,speech,tuya,apns,beleg,ocr,playstation,nintendo,xgimi,youtube,jarvis]" \
     && apt-get purge -y --auto-remove gcc libc6-dev \
     && rm -rf /var/lib/apt/lists/*
+
+# yt-dlp eigens und täglich frisch: YouTube sperrt es regelmässig aus,
+# und «ein Update holt die neuste Fassung» (docs/beamer.md) muss auch
+# mit wiederverwendeten Schichten wahr bleiben. Das Bau-Skript setzt das
+# Datum ein; am selben Tag ein zweites Mal kostet es nichts.
+ARG YTDLP_STAND=unbekannt
+RUN echo "yt-dlp, Stand $YTDLP_STAND" \
+    && pip install --no-cache-dir --upgrade "yt-dlp[default]"
+
+# Erst jetzt der Code - die einzige Schicht, die bei einem gewöhnlichen
+# Update neu entsteht. `--no-deps`: Die Abhängigkeiten liegen schon da,
+# hier wird nur der Platzhalter durch das echte Paket ersetzt.
+COPY homepilot ./homepilot
+RUN pip install --no-cache-dir --no-deps --force-reinstall .
 
 # Nicht als root laufen lassen.
 RUN useradd --create-home --uid 1000 homepilot

@@ -7,6 +7,7 @@ import {
   mitDirekt,
   resolveButtons,
   standardDirekt,
+  knoepfeVollstaendig,
 } from './widgetButtons';
 
 
@@ -128,5 +129,28 @@ describe('Die Suche in der Knopf-Auswahl', () => {
 
   it('shows_everything_for_an_empty_search', () => {
     expect(knopfSuche(angebot, '  ')).toEqual(angebot);
+  });
+});
+
+describe('die Knopfliste vor den Szenen', () => {
+  // Gemeldet mit Bild: Im Widget standen nur noch Haustüre, Alles aus
+  // und Alarm - «Weshalb fehlt hier plötzlich die Szene Kino?»
+  const gewaehlt = ['door', 'alloff', 'alarm', 'scene:kino'];
+
+  it('wartet mit dem Schreiben, bis der Hub die Szenen genannt hat', () => {
+    expect(knoepfeVollstaendig(gewaehlt, false)).toBe(false);
+    expect(knoepfeVollstaendig(gewaehlt, true)).toBe(true);
+  });
+
+  it('schreibt sofort, wenn kein Knopf an einer Szene hängt', () => {
+    expect(knoepfeVollstaendig(['door', 'entity:hue.decke'], false)).toBe(true);
+    // Ohne eigene Wahl gilt die Vorgabe - die kennt keine Szene.
+    expect(knoepfeVollstaendig(undefined, false)).toBe(true);
+  });
+
+  it('lässt eine wirklich gelöschte Szene weiterhin herausfallen', () => {
+    // Geladen, und «kino» ist nicht dabei: Dann gibt es sie nicht mehr.
+    expect(knoepfeVollstaendig(gewaehlt, true)).toBe(true);
+    expect(resolveButtons(gewaehlt, [], []).map((k) => k.key)).toEqual(['door', 'alloff', 'alarm']);
   });
 });

@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { SzenenSymbol } from './SzenenSymbol';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
@@ -193,7 +194,7 @@ export function KidsView({
                 accessibilityRole="button"
                 style={({ pressed }) => [styles.big, pressed && { opacity: 0.7 }]}
               >
-                <Ionicons name={(scene.icon as keyof typeof Ionicons.glyphMap) || 'sparkles'} size={30} color={colors.ink} />
+                <SzenenSymbol icon={scene.icon} ersatz="sparkles" size={30} color={colors.ink} />
                 <Text style={styles.bigText}>{scene.name}</Text>
               </Pressable>
             ))}

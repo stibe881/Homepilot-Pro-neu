@@ -79,6 +79,7 @@ export function BeamerEinstellungen({
   const [wachhund, setWachhund] = useState(e.wachhund);
   const [standby, setStandby] = useState(e.schlaf_standby);
   const [film, setFilm] = useState((e.film ?? []).join('\n'));
+  const [nachWecken, setNachWecken] = useState((e.nach_wecken ?? []).join('\n'));
   const [profile, setProfile] = useState<Record<Bildprofil, string>>({
     nacht: (e.profile?.nacht ?? []).join('\n'),
     warm: (e.profile?.warm ?? []).join('\n'),
@@ -105,6 +106,7 @@ export function BeamerEinstellungen({
     wachhund,
     schlaf_standby: standby,
     film: film.split('\n'),
+    nach_wecken: nachWecken.split('\n'),
     profile: Object.fromEntries(Object.entries(profile).map(([name, text]) => [name, text.split('\n')])),
   });
 
@@ -297,6 +299,8 @@ export function BeamerEinstellungen({
             was stattdessen geht. */}
         {feld('Adresse eines Bluetooth-Weckers (optional)', weckAdresse, setWeckAdresse, 'http://192.168.1.90/button/wecken/press', 'Ein ausgeschalteter XGIMI hört nur auf das Bluetooth-Signal seiner Fernbedienung. Ein ESP32 neben dem Beamer (etwa ein M5Stack ATOM U im USB-Netzteil) sendet es nach; der Hub ruft dafür diese Adresse auf. Die Vorlage liegt im Repository unter deploy/esphome/xgimi-wecker.yaml. Ohne Wecker schaltest du den Beamer mit der Fernbedienung ein - die Szene startet danach von selbst.')}
         {weckAdresse.trim() ? knopf('Wecker testen', 'bluetooth-outline', weckerTesten) : null}
+        {/* Gemeldet: «Ich muss noch manuell auf HDMI wechseln.» */}
+        {weckAdresse.trim() ? befehle('Nach dem Einschalten', nachWecken, setNachWecken, 'Ein ADB-Befehl je Zeile. Das schickt der Hub, sobald der geweckte Beamer läuft - damit er gleich das Bild der Konsole zeigt. Das Wort «hdmi» allein heisst: Der Hub fragt den Beamer nach seinem HDMI-Eingang und schaltet dorthin; was dabei herauskam, steht oben beim letzten Wecken. Leer lassen: Der Beamer bleibt in seiner eigenen Oberfläche.') : null}
         {knopf('Verbindung testen', 'pulse-outline', pruefen)}
         <Text style={styles.klein}>
           Beim ersten Mal erscheint am Beamer «USB-Debugging zulassen?» - mit «Immer von diesem

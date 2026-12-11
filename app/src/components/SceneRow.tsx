@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import { SzenenSymbol } from './SzenenSymbol';
 import React, { useMemo } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
@@ -50,8 +50,8 @@ export function SceneRow({
               pressed && { opacity: 0.65 },
             ]}
           >
-            <Ionicons
-              name={(scene.icon as keyof typeof Ionicons.glyphMap) || 'sparkles-outline'}
+            <SzenenSymbol
+              icon={scene.icon}
               size={17}
               color={aktiv ? colors.onAccent : colors.ink}
             />

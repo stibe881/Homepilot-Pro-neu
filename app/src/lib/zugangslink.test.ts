@@ -1,4 +1,4 @@
-import { zugangAusFragment } from './zugangslink';
+import { zugangAusFragment, zugangFragment } from './zugangslink';
 
 /** So baut der Hub das Fragment (api/routes/einladungen.py). */
 function fragment(daten: unknown): string {
@@ -40,5 +40,41 @@ describe('Zugang aus einem Einladungslink', () => {
     // oder Schlimmeres, wenn jemand «javascript:» hineinschreibt.
     expect(zugangAusFragment(fragment({ url: 'javascript:alert(1)', token: 't' }))).toBeNull();
     expect(zugangAusFragment(fragment({ url: '/nur/pfad', token: 't' }))).toBeNull();
+  });
+});
+
+describe('Fragment zu einem Zugang (Punkt 782)', () => {
+  it('geht hin und zurück: Was geschrieben wird, liest der Leser wieder', () => {
+    const mitNamen = { url: 'https://haus.example.ch', token: 't-stefan', name: 'Stefan' };
+    expect(zugangAusFragment(zugangFragment(mitNamen))).toEqual(mitNamen);
+    const ohneNamen = { url: 'http://192.168.1.20:8123', token: 't-livia' };
+    expect(zugangAusFragment(zugangFragment(ohneNamen))).toEqual(ohneNamen);
+  });
+
+  it('schreibt dasselbe Format wie der Hub', () => {
+    // Der Hub baut es in api/routes/einladungen.py - beide müssen
+    // dasselbe ergeben, sonst liest die Brücke des 3D-Hauses nur eines.
+    const zugang = { url: 'https://haus.example.ch', token: 't-gast', name: 'Ray' };
+    expect(zugangFragment(zugang)).toBe(fragment(zugang));
+  });
+
+  it('übersteht Zeichen, die in einer Adresse etwas bedeuten', () => {
+    // Ein Token mit «#», «&» oder «+» und ein Name mit Umlaut und
+    // Leerzeichen: Ohne Verschlüsselung endete das Fragment am ersten
+    // «#», und der Rest des Tokens wäre weg.
+    const heikel = {
+      url: 'http://[fe80::1]:8123',
+      token: 'a#b&c=d+e/f%20g',
+      name: 'Zoë Müller',
+    };
+    const geschrieben = zugangFragment(heikel);
+    expect(geschrieben.slice(1)).not.toMatch(/[#&+ ]/);
+    expect(zugangAusFragment(geschrieben)).toEqual(heikel);
+  });
+
+  it('lässt einen leeren Namen weg, statt ihn leer mitzugeben', () => {
+    const geschrieben = zugangFragment({ url: 'https://haus.example.ch', token: 't', name: '' });
+    expect(decodeURIComponent(geschrieben)).not.toContain('name');
+    expect(zugangAusFragment(geschrieben)).toEqual({ url: 'https://haus.example.ch', token: 't' });
   });
 });

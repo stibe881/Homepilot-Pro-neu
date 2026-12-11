@@ -114,12 +114,28 @@ export const GERAETEARTEN: { key: string; label: string; icon: Symbolname; kind:
   { key: 'licht', label: 'Licht', icon: 'bulb-outline', kind: 'light' },
   { key: 'steckdose', label: 'Schalter / Steckdose', icon: 'flash-outline', kind: 'switch' },
   { key: 'drucker', label: 'Drucker', icon: 'print-outline', kind: 'switch' },
+  { key: 'bildschirm', label: 'Bildschirm', icon: 'desktop-outline', kind: 'switch' },
   { key: 'ventilator', label: 'Ventilator', icon: 'aperture-outline', kind: 'switch' },
   { key: 'heizung', label: 'Heizung', icon: 'flame-outline', kind: 'switch' },
   { key: 'pumpe', label: 'Pumpe', icon: 'water-outline', kind: 'switch' },
   { key: 'ladegeraet', label: 'Ladegerät', icon: 'battery-charging-outline', kind: 'switch' },
   { key: 'geraet', label: 'Gerät', icon: 'cube-outline', kind: 'switch' },
 ];
+
+/**
+ * «Wie gemeldet», ausdrücklich gewählt (hub: `GEMELDET` in core/geraeteart.py).
+ *
+ * Der Hub schliesst ohne Wahl aus dem Namen - «Monitore» ist ein
+ * Bildschirm, «K2 Plus» ein Drucker. Wer das nicht will, muss es sagen
+ * können: Ein leeres Feld hiesse «rate weiter».
+ */
+export const ART_GEMELDET = 'gemeldet';
+
+/** Welcher Eintrag im Blatt «Was ist das?» angehakt ist (rein, testbar). */
+export function artGewaehlt(wahl: string | null, aktuell: string | null | undefined): boolean {
+  if (wahl === ART_GEMELDET) return aktuell == null || aktuell === ART_GEMELDET;
+  return wahl === aktuell;
+}
 
 /** Die gewählte Art, wenn es eine gibt (rein, testbar). */
 export function gewaehlteArt(entity: Pick<Entity, 'device_art'>) {

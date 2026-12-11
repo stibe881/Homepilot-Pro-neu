@@ -73,6 +73,21 @@ GRILL_UPDATE_ABSTAND = 15.0
 #: rausging - danach hat iOS sie ohnehin selbst abgeräumt.
 NACHHALL_SEKUNDEN = 12 * 3600.0
 
+#: So lange gilt eine Karte, die der Hub nicht beenden konnte, noch als
+#: «liegt da» - kommt ihre Art in dieser Zeit wieder, übernimmt er sie,
+#: statt eine zweite daneben zu legen.
+#:
+#: Gemeldet mit Bild: dreimal «PlayStation 5 - eingeschaltet»
+#: untereinander. «Dies sollte doch nur einmal da sein.» Die Konsole
+#: galt dem Hub kurz als aus und gleich wieder als an; das Ende der
+#: Karte ging mangels Token nicht hinaus, also lag sie noch - und der
+#: Hub startete eine zweite, dann eine dritte. «Lieber eine Karte zu
+#: viel» war die Lehre aus einem anderen Fehler (siehe `liegt_noch`),
+#: und sie bleibt für den Fall, dass zwischen Aus und An wirklich Zeit
+#: liegt. Innerhalb von zehn Minuten aber ist die alte Karte mit
+#: Sicherheit noch da: Der Hub selbst hat sie nicht wegbekommen.
+WIEDERKEHR_SEKUNDEN = 600.0
+
 
 # ── Registrierung (rein, testbar) ─────────────────────────────────────────
 
@@ -1166,7 +1181,14 @@ def liegt_noch(alt: dict[str, Any], jetzt_s: float) -> bool:
       hier nie ankommt.
     """
     if alt.get("ende_offen"):
-        return False
+        # Ausser sie ist eben erst liegen geblieben: Dann liegt sie
+        # sicher noch, und eine zweite daneben wäre die doppelte Karte
+        # aus dem Haus (WIEDERKEHR_SEKUNDEN).
+        seit = alt.get("ende_seit")
+        try:
+            return seit is not None and jetzt_s - float(seit) < WIEDERKEHR_SEKUNDEN
+        except (TypeError, ValueError):
+            return False
     begonnen = alt.get("gestartet")
     if begonnen is None:
         # Zeilen aus einer Fassung ohne Startzeitpunkt: Der letzte
@@ -1254,6 +1276,11 @@ def abgleich(
         # ausräumen» stand seit seiner Einführung auf keinem
         # Sperrbildschirm; die Karte verschwand sofort.
         ende = karte.get("ende")
+        if alt is not None and alt.get("ende_offen"):
+            # Eben noch zum Beenden vorgemerkt, jetzt wieder gewollt -
+            # und sie liegt noch (liegt_noch): Dieselbe Karte gilt
+            # weiter, die Vormerkung fällt weg.
+            alt = {k: v for k, v in alt.items() if k not in ("ende_offen", "ende_seit")}
         if alt is None:
             starten.append({"user": user, "art": art, "state": karte["state"]})
             neue.append(
@@ -1346,7 +1373,9 @@ def abgleich(
         # Der Umweg über VERWAIST_KEY greift nur, wenn der Hub die Art
         # gar nicht mehr kennt - er ist das Netz darunter, nicht der Weg.
         if jetzt_s - float(alt.get("aktualisiert") or 0) < NACHHALL_SEKUNDEN:
-            neue.append({**alt, "ende_offen": True})
+            # Seit wann sie liegen geblieben ist - einmal gesetzt,
+            # nicht in jeder Runde neu (WIEDERKEHR_SEKUNDEN zählt ab da).
+            neue.append({**alt, "ende_offen": True, "ende_seit": alt.get("ende_seit") or jetzt_s})
     return neue, starten, aktualisieren, beenden
 
 

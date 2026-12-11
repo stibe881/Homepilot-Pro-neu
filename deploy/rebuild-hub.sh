@@ -167,6 +167,24 @@ platz_frei_kb() { df --output=avail -k / | tail -1 | tr -d ' '; }
 # Der senkrechte Strich nimmt jeder fremden Zeile diese Bedeutung, und
 # man sieht ihr an, dass sie von woanders kommt. `sed -u` gibt sie sofort
 # weiter statt blockweise - sonst stünde der Fortschritt minutenlang.
+# ── Wie lange jeder Schritt dauert (Punkt 770) ─────────────────────────
+#
+# «Das Update dauert lange» liess sich bisher nicht aufschlüsseln: Im
+# Protokoll standen die Schritte, aber keine Zeiten. Jetzt merkt sich das
+# Skript nach jedem grossen Schritt, was er gekostet hat, und zeigt die
+# Liste am Ende - bevor jemand rät, welcher Teil zu beschleunigen wäre.
+ZEITEN=""
+ZEIT_MARKE=$SECONDS
+zeit_merken() {
+  ZEITEN="${ZEITEN}$(printf '  %4d s  %s' "$((SECONDS - ZEIT_MARKE))" "$1")"$'\n'
+  ZEIT_MARKE=$SECONDS
+}
+zeiten_zeigen() {
+  echo "→ Dauer der Schritte:"
+  printf '%s' "$ZEITEN"
+  printf '  %4d s  insgesamt bis hierher\n' "$SECONDS"
+}
+
 fremde_ausgabe() { sed -u 's/^/| /'; }
 
 platz_notiz() {
@@ -380,6 +398,7 @@ COMMIT="$(git -C "$WORKDIR" rev-parse --short HEAD)"
 # Ausdrücklich hinschreiben, woraus gebaut wird. Zeigt HOMEPILOT_BRANCH
 # auf etwas anderes als erwartet, baut der Knopf beharrlich den falschen
 # Stand - und das sieht von aussen aus wie «die Änderung kam nicht an».
+zeit_merken "Code holen und Zweige zusammenführen"
 echo "→ Gebaut wird ${BRANCH} @ ${COMMIT} ($(git -C "$WORKDIR" log -1 --format='%s'))"
 if [ -n "$ZUSAETZLICH" ]; then
   # Der Stempel steht auf GitHub nirgends - er gehört zur örtlichen
@@ -519,8 +538,15 @@ app_abbild() {
   if docker build -t "$DEPS_IMAGE" -f - "$WORKDIR/app" <<'DOCKERFILE'
 FROM node:20-bookworm-slim
 WORKDIR /app
-COPY . .
+# Erst nur die beiden Paketdateien, dann installieren, dann der Rest
+# (Punkt 770). Vorher stand hier «COPY . .» vor «npm ci»: Jede geänderte
+# Zeile der App - und die app.json ändert sich in jedem Lauf, das Skript
+# schreibt Build-Nummer und Commit hinein - liess Docker sämtliche
+# Abhängigkeiten neu installieren. So geschieht das nur noch, wenn sich
+# die Sperrdatei ändert.
+COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
+COPY . .
 # EAS bestimmt sonst über Git, welche Dateien es hochlädt. Hier gibt es
 # kein Git (der Ordner ist aus dem Abbild, nicht aus einer Arbeitskopie),
 # deshalb läuft der Build mit EAS_NO_VCS=1 - und dann ist diese Liste das
@@ -530,6 +556,7 @@ RUN printf 'node_modules/\ndist/\n.expo/\n.git/\n' > .easignore
 DOCKERFILE
   then
     DEPS_GEBAUT=1
+    zeit_merken "App-Abhängigkeiten (npm ci)"
     return 0
   fi
   echo "⚠ 'npm ci' ist fehlgeschlagen - ohne die Abhängigkeiten lassen sich"
@@ -648,6 +675,7 @@ if [ -n "$WEB_ROOT" ] && [ "$WEB_ROOT" != "/" ] && [ ! -d "$WEB_ROOT" ]; then
   echo "⚠ Web-Ordner $WEB_ROOT fehlt - die Web-Fassung wird nicht gebaut."
   echo "  Anlegen mit: sudo mkdir -p $WEB_ROOT"
 fi
+zeit_merken "OTA-Fassung für die Telefone"
 if [ -n "$WEB_ROOT" ] && [ "$WEB_ROOT" != "/" ] && [ -d "$WEB_ROOT" ]; then
   echo "→ Baue die Web-Fassung der App …"
   # Eine Schicht auf dem Abhängigkeits-Abbild; das fertige dist/ holt
@@ -689,6 +717,8 @@ DOCKERFILE
   fi
 fi
 
+zeit_merken "Web-Fassung"
+
 # Den laufenden Stand beiseitelegen, bevor der neue entsteht. Kommt der
 # neue nicht hoch, wird diese Marke wieder zur Hauptmarke - ohne sie
 # müsste man den alten Commit von Hand suchen und neu bauen.
@@ -697,35 +727,60 @@ if PREV_IMAGE_ID=$(docker image inspect "$IMAGE" -f '{{.Id}}' 2>/dev/null); then
   docker tag "$PREV_IMAGE_ID" "$IMAGE:prev" >/dev/null 2>&1 || PREV_IMAGE_ID=""
 fi
 
-echo "→ Baue das Abbild neu (ohne Cache) …"
+# Mit wiederverwendeten Schichten (Punkt 770). Gemeldet: «Es dauert sehr
+# lange, wenn ich auf den Update-Knopf klicke.» Hier stand «--no-cache»,
+# und damit installierte jeder Lauf ffmpeg, tesseract, einen Compiler und
+# sämtliche Python-Pakete neu - für eine geänderte Zeile Code. Das
+# Dockerfile ist jetzt so geschichtet, dass der Code zuletzt kommt: Ein
+# neuer Commit baut zwingend die Code-Schicht neu, ein alter Stand kann
+# also nicht im Abbild hängen bleiben. Die Pakete darunter entstehen
+# einmal im Monat frisch (PAKETE_STAND), yt-dlp einmal am Tag.
+#
+# Der Notausgang: HOMEPILOT_NO_CACHE=1 in der Zugangsdatei baut einmal
+# wieder alles von Grund auf - wenn ein Abbild sich seltsam benimmt und
+# man die Schichten als Ursache ausschliessen will.
+BAU_SCHALTER=""
+if [ "${HOMEPILOT_NO_CACHE:-0}" = "1" ]; then
+  BAU_SCHALTER="--no-cache"
+  echo "→ Baue das Abbild neu (ohne Cache, HOMEPILOT_NO_CACHE=1) …"
+else
+  echo "→ Baue das Abbild neu (unveränderte Schichten bleiben) …"
+fi
 # Commit und Bauzeit wandern ins Abbild (COMMIT stammt von weiter oben).
 # Ohne sie zeigt die App nur «läuft», und nach einem Update sieht man
 # nicht, ob der Container wirklich der neue ist.
-docker build --no-cache \
+# shellcheck disable=SC2086
+docker build $BAU_SCHALTER \
+  --build-arg "PAKETE_STAND=$(date +%Y-%m)" \
+  --build-arg "YTDLP_STAND=$(date +%F)" \
   --build-arg "GIT_COMMIT=$COMMIT" \
   --build-arg "GIT_BASE=$BASIS" \
   --build-arg "GIT_BRANCH=$BRANCH" \
   --build-arg "BUILD_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   -t "$IMAGE" "$WORKDIR/hub"
 
-# Jeder Bauversuch läuft ohne Cache – jede Schicht entsteht neu, die vorige
-# verliert nur ihre Markierung (dasselbe Tag zeigt jetzt aufs neue Abbild)
-# und bleibt als "dangling" auf der Platte liegen. Der noch laufende
-# Container hält sein Abbild weiter fest, das räumt Docker also nicht weg -
-# ungenutzte Reste von zwei oder mehr Durchläufen zuvor aber schon. Ohne
-# dieses Aufräumen füllt sich die Platte nach ein paar Updates von selbst,
-# und dann schlägt nicht nur der nächste Bau fehl, sondern jedes Schreiben
-# auf /config (Konfiguration speichern, Lautsprecher-Gruppen, Szenen …).
+# Das vorige Abbild verliert nur seine Markierung (dasselbe Tag zeigt
+# jetzt aufs neue) und bleibt als "dangling" auf der Platte liegen. Der
+# noch laufende Container hält sein Abbild weiter fest, das räumt Docker
+# also nicht weg - ungenutzte Reste von zwei oder mehr Durchläufen zuvor
+# aber schon. Ohne dieses Aufräumen füllt sich die Platte nach ein paar
+# Updates von selbst, und dann schlägt nicht nur der nächste Bau fehl,
+# sondern jedes Schreiben auf /config (Konfiguration speichern,
+# Lautsprecher-Gruppen, Szenen …).
 docker image prune -f >/dev/null
-# Der zweite, grössere Fresser: BuildKits Bau-Zwischenspeicher. Bei einem
-# --no-cache-Bau ist er nutzlos, wächst aber trotzdem um ~450 MB pro Lauf
-# und wird von image prune nicht angefasst - auf docker01 war ER der
-# Hauptteil der vollen Platte (4.8 GB). Auf 2 GB deckeln statt alles zu
-# löschen, damit andere Projekte auf dem Host ihren jüngsten Cache
-# behalten (ältere Docker-Fassungen kennen --keep-storage nicht - dann
-# eben alles weg).
-docker builder prune -f --keep-storage 2GB >/dev/null 2>&1 \
+# Der zweite, grössere Fresser: BuildKits Bau-Zwischenspeicher - auf
+# docker01 war ER der Hauptteil der vollen Platte (4.8 GB), als noch
+# jeder Lauf ohne Cache baute und 450 MB Nutzloses dazulegte. Jetzt wird
+# er gebraucht (Punkt 770): Er hält die Schichten mit den Paketen, die
+# ein Update schnell machen - Hub und App zusammen gut 2 GB. Deshalb der
+# Deckel bei 4 GB statt 2: Bei 2 warf das Aufräumen genau die Schichten
+# weg, die der nächste Lauf wiederverwenden soll. Anders einstellen mit
+# HOMEPILOT_BAU_CACHE (z. B. «6GB»); ältere Docker-Fassungen kennen
+# --keep-storage nicht - dann eben alles weg, und der nächste Lauf ist
+# wieder langsam.
+docker builder prune -f --keep-storage "${HOMEPILOT_BAU_CACHE:-4GB}" >/dev/null 2>&1 \
   || docker builder prune -f >/dev/null 2>&1 || true
+zeit_merken "Hub-Abbild"
 echo "✓ Abbild '$IMAGE' ist aktuell, alte Schichten aufgeräumt."
 
 # ── Optional: iOS-Build anstossen ───────────────────────────────────────
@@ -901,6 +956,8 @@ docker image rm -f "$WEB_IMAGE" "$DEPS_IMAGE" >/dev/null 2>&1 || true
 platz_notiz nachher
 FREI_NACHHER=$(platz_frei_kb)
 DIFF=$((FREI_NACHHER - FREI_VORHER))
+zeit_merken "App-Builds anstossen (iOS, Android)"
+zeiten_zeigen
 echo "→ Platz:"
 echo "  frei: $(numfmt --to=iec --from-unit=1024 "$FREI_NACHHER")"
 if [ "$DIFF" -lt 0 ]; then

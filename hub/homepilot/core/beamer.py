@@ -30,7 +30,7 @@ from __future__ import annotations
 import re
 import shlex
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from .verbindungen import gueltiger_host
 
@@ -135,12 +135,34 @@ def befehle_lesen(roh: Any) -> list[str]:
 WECK_GEDULD = 10.0
 
 
+#: Der Knopf, den die Vorlage `deploy/esphome/xgimi-wecker.yaml` anlegt.
+WECK_PFAD = "/button/wecken/press"
+
+
 def weck_adresse_lesen(roh: Any) -> str:
-    """Die Adresse des Weckers - nur ``http(s)://…`` ohne Leerraum (rein, testbar)."""
+    """Die Adresse des Weckers, ergänzt um das, was fehlt (rein, testbar).
+
+    Gemeldet aus dem Haus: Der Wecker war gebaut und eingetragen, sein
+    Taster schaltete den Beamer ein - der Hub tat es nicht. Wer nur
+    «192.168.1.90» eintrug, hatte danach ein leeres Feld (die Adresse fiel
+    still durch), und wer «http://192.168.1.90» eintrug, liess den Hub die
+    Startseite des Weckers aufrufen statt seines Knopfs. Beides sieht für
+    den, der es eintippt, richtig aus. Darum ergänzt der Hub: ohne
+    ``http://`` kommt es davor, ohne Pfad der Knopf der Vorlage dahinter.
+    Ein eigener Pfad bleibt, wie er ist.
+    """
     text = str(roh or "").strip()
-    if not re.fullmatch(r"https?://[^\s]{3,300}", text):
+    if not text or re.search(r"\s", text):
         return ""
-    return text
+    if "://" not in text:
+        text = f"http://{text}"
+    treffer = re.fullmatch(r"(https?://[A-Za-z0-9.\-]{1,253}(?::\d{1,5})?)(/[^\s]*)?", text)
+    if treffer is None:
+        return ""
+    stamm, pfad = treffer.group(1), treffer.group(2) or ""
+    if pfad in ("", "/"):
+        pfad = WECK_PFAD
+    return (stamm + pfad)[:300]
 
 
 def weck_hinweis(hat_wecker: bool, wecker_fehler: str = "") -> str:
@@ -214,29 +236,143 @@ def geht_an(alt: Any, neu: Any) -> bool:
     return nachher in _LAEUFT and vorher not in _LAEUFT
 
 
-def weck_geraet_satz(name: str, ergebnis: str, wecker_fehler: str = "") -> str:
+#: Das Wort im Feld «Nach dem Einschalten», das kein ADB-Befehl ist,
+#: sondern ein Auftrag an den Hub: den HDMI-Eingang beim Beamer erfragen
+#: und dorthin schalten (`hdmi_eingaenge`, `hdmi_befehle`).
+HDMI_MARKE = "hdmi"
+
+#: Die Fernbedienungstaste «HDMI 1» (KEYCODE_TV_INPUT_HDMI_1) - der
+#: Notbehelf, wenn der Beamer keinen HDMI-Eingang nennt.
+HDMI_TASTE = "input keyevent 243"
+
+#: Was der Hub nach dem Wecken schickt, solange niemand etwas anderes
+#: eingetragen hat.
+NACH_WECKEN_VORGABE = [HDMI_MARKE]
+
+#: So lange nach der ersten Antwort wartet der Hub damit: Der Beamer
+#: antwortet über ADB, bevor seine Oberfläche steht, und ein Wechsel in
+#: den Startbildschirm hinein geht verloren.
+NACH_WECKEN_PAUSE = 6.0
+
+#: Womit der Hub die Eingänge erfragt.
+HDMI_FRAGE = "dumpsys tv_input"
+
+_HDMI_EINGANG = re.compile(r"[\w.]+/[\w.$]*hdmi[\w.$]*/HW\d+", re.IGNORECASE)
+
+
+def nach_wecken_lesen(roh: Any) -> list[str]:
+    """Die Befehle nach dem Einschalten - ohne Eintrag die Vorgabe (rein, testbar).
+
+    Gemeldet aus dem Haus: «PS zocken» schaltet Beamer und PlayStation
+    ein, «aber ich muss noch manuell auf HDMI wechseln». Der Beamer
+    startet in seine eigene Oberfläche; wer ihn für die Konsole weckt,
+    will das Bild der Konsole. ``None`` (nie eingestellt) ergibt die
+    Vorgabe, eine **leere** Liste heisst «nichts schicken» - sonst liesse
+    es sich nicht abstellen.
+
+    Die erste Vorgabe war die blosse Taste «HDMI 1»; der Halo+ im Haus
+    nahm sie nicht. Wer genau sie gespeichert hat, hat sie nie gewählt -
+    sie wird zur heutigen Vorgabe.
+    """
+    if roh is None:
+        return list(NACH_WECKEN_VORGABE)
+    befehle = befehle_lesen(roh)
+    return list(NACH_WECKEN_VORGABE) if befehle == [HDMI_TASTE] else befehle
+
+
+def hdmi_eingaenge(auskunft: str) -> list[str]:
+    """Die HDMI-Eingänge aus ``dumpsys tv_input``, angeschlossene zuerst (rein, testbar).
+
+    Die Taste «HDMI 1» zu raten ging am Halo+ nicht. Android TV führt
+    seine Eingänge aber selbst, mit Kennungen wie
+    ``com.mediatek.tvinput/.hdmi.HDMIInputService/HW5`` - welche Nummer
+    es ist, weiss nur das Gerät. ``state: 0`` hinter einer Kennung
+    heisst: Dort hängt etwas dran.
+    """
+    funde: list[str] = []
+    verbunden: list[str] = []
+    for zeile in str(auskunft or "").splitlines():
+        for kennung in _HDMI_EINGANG.findall(zeile):
+            if kennung not in funde:
+                funde.append(kennung)
+            if re.search(r"state:\s*0\b", zeile) and kennung not in verbunden:
+                verbunden.append(kennung)
+    return [*verbunden, *(k for k in funde if k not in verbunden)]
+
+
+#: Die App, mit der ein XGIMI sein HDMI-Bild zeigt, und ihr Aufruf - am
+#: Halo+ im Haus ausgelesen (`dumpsys package com.xgimi.xhplayer`).
+XGIMI_HDMI = "-a com.xgimi.action.hdmiPlayer -n com.xgimi.xhplayer/.InputActivity"
+
+
+def hdmi_befehle(eingang: str) -> list[str]:
+    """Die ADB-Befehle, die auf diesen Eingang schalten - der Reihe nach zu versuchen (rein, testbar).
+
+    Zuerst der übliche Weg auf Android TV: die Adresse des Eingangs
+    ansehen lassen - die Fernseh-App des Geräts nimmt sie und zeigt sein
+    Bild. Der Halo+ im Haus hat keine solche App («unable to resolve
+    Intent»); er zeigt HDMI über seine eigene, und die muss man beim
+    Namen nennen. Ohne die Adresse des Eingangs geht sie zwar auf,
+    bleibt aber schwarz - am Gerät ausprobiert: erst mit beidem kam das
+    Bild der PlayStation.
+    """
+    adresse = "content://android.media.tv/passthrough/" + quote(eingang, safe="")
+    befehle = [f"am start -a android.intent.action.VIEW -d {adresse} -f 0x10000000"]
+    if eingang.startswith("com.xgimi."):
+        befehle.append(f"am start {XGIMI_HDMI} -d {adresse} -f 0x10000000")
+    return befehle
+
+
+def hdmi_satz(eingang: str, fehler: str = "") -> str:
+    """Was nach dem Wechsel in den Beamer-Einstellungen steht (rein, testbar).
+
+    Ohne diesen Satz wüsste niemand, ob der Hub es versucht hat: Der
+    Beamer bleibt in seiner Oberfläche, und es gibt drei Gründe dafür.
+    """
+    if fehler:
+        return f"Auf HDMI liess er sich nicht stellen ({fehler[:160]})."
+    if not eingang:
+        return "Er nennt keinen HDMI-Eingang - versucht ist die Taste «HDMI 1»."
+    return f"Auf HDMI gestellt ({eingang.rsplit('/', 1)[-1]})."
+
+
+def weck_geraet_satz(name: str, ergebnis: str, wecker_fehler: str = "", anlass: str = "") -> str:
     """Was nach «Gerät ging an» mit dem Beamer geschah (rein, testbar).
 
     `ergebnis`: ``lief`` (er war schon an), ``geweckt``, ``stumm`` (kam
     nicht) oder ``ohne`` (kein Wecker eingetragen). Der Satz steht in den
     Beamer-Einstellungen - sonst wüsste niemand, ob der Hub das
-    Einschalten überhaupt bemerkt hat.
+    Einschalten überhaupt bemerkt hat. `anlass` ersetzt den Satzanfang,
+    wenn kein Gerät anging, sondern jemand den Beamer selbst einschalten
+    wollte (Punkt 768).
     """
+    kopf = anlass or f"{name} ging an"
     if ergebnis == "lief":
-        return f"{name} ging an - der Beamer lief schon."
+        return f"{kopf} - der Beamer lief schon."
     if ergebnis == "geweckt":
-        return f"{name} ging an - der Beamer ist geweckt."
+        return f"{kopf} - der Beamer ist geweckt."
     if ergebnis == "ohne":
         return (
-            f"{name} ging an - aber es ist kein Bluetooth-Wecker eingetragen, "
+            f"{kopf} - aber es ist kein Bluetooth-Wecker eingetragen, "
             "und anders lässt sich der Beamer nicht einschalten."
         )
     if wecker_fehler:
-        return f"{name} ging an - der Bluetooth-Wecker antwortet nicht ({wecker_fehler})."
+        return f"{kopf} - der Bluetooth-Wecker antwortet nicht ({wecker_fehler})."
     return (
-        f"{name} ging an - der Wecker hat gesendet, der Beamer kam nicht. "
+        f"{kopf} - der Wecker hat gesendet, der Beamer kam nicht. "
         "Steht der Wecker nah genug, und ist die Fernbedienung angelernt?"
     )
+
+
+#: Was «Einschalten» an der Kachel eines Beamers antwortet, für den kein
+#: Wecker eingetragen ist (Punkt 768). Der Satz sagt, warum es nicht geht
+#: und wo man es ändert - «ist er am Strom und im selben Netz?» schickte
+#: jemanden zum Stecker, an dem nichts fehlte.
+OHNE_WECKER = (
+    "Der Beamer ist ausgeschaltet und dann nicht im Netz – er hört nur auf das "
+    "Bluetooth-Signal seiner Fernbedienung. Mit einem Bluetooth-Wecker schaltet ihn "
+    "der Hub ein: Beamer → «Beamer einrichten» → «Adresse eines Bluetooth-Weckers»."
+)
 
 
 def wecker_probe_satz() -> str:
@@ -409,6 +545,8 @@ def einstellungen_lesen(roh: Any) -> dict[str, Any]:
         # zuletzt von einer App gesehene Hub-Adresse.
         "adresse": str(roh.get("adresse") or "").strip().rstrip("/")[:200],
         "film": befehle_lesen(roh.get("film")),
+        # Was der Hub schickt, sobald der geweckte Beamer läuft.
+        "nach_wecken": nach_wecken_lesen(roh.get("nach_wecken")),
         "profile": {name: befehle_lesen(profile_roh.get(name)) for name in PROFILE},
         "licht_sync": bool(roh.get("licht_sync")),
         "lichter": [str(e) for e in lichter if str(e or "").strip()][:20]

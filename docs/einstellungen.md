@@ -41,10 +41,15 @@ Ansichten nach Tageszeit und meistbenutzte Räume zuerst (beide Schalter
 stehen unter Einstellungen → Konto → «Kacheln»; sie standen bis Punkt 507
 auf der Räume-Seite selbst) · Live-Karten auf dem Sperrbildschirm und welche
 Arten davon · Durchsage-Box und die eigenen Sätze · **der gewählte
-Anblick** (hell, dunkel, Pink, Mitternacht, Sand …) · **Reihenfolge und
+Anblick** (hell, dunkel, Pink, Mitternacht, Sand, Graphit, Neon …) · **Reihenfolge und
 Ausgeblendetes der Playlists je Musikkarte** · **welche Box ein Rezept
 vorliest** · **für wie viele Portionen ein Rezept gekocht wird** ·
-Lesemarke der «Was ist neu»-Karte.
+Lesemarke der «Was ist neu»-Karte · **das 3D-Haus** (`haus3dAus`: ob die
+Person den Reiter sehen will, Einstellungen → Konto → «Kacheln»; ab Werk
+sichtbar) und die **Reihenfolge der Reiter** (`reiterOrder`) - beides gilt
+auf allen ihren Geräten. Das Blatt «Reiter ordnen» zeigt nur, was am Gerät
+zu sehen ist; die übrigen behalten beim Speichern ihre Stelle
+(`lib/reiterordnung.ts`).
 
 Die vier fett gedruckten lagen bis zuletzt im Speicher des Telefons und
 waren nach jedem neuen Build weg. Sie werden beim ersten Öffnen einmalig
@@ -69,7 +74,7 @@ Einrichtungsprotokoll (wer hat was eingerichtet) · Geräte-Verlauf
 
 ## Absichtlich am Gerät
 
-Fünf Dinge bleiben, wo sie sind – sie gehören zur Installation, nicht zur
+Sechs Dinge bleiben, wo sie sind – sie gehören zur Installation, nicht zur
 Person:
 
 - **App-Symbol.** Wer sich am Wandpanel anmeldet, soll damit nicht das
@@ -82,6 +87,13 @@ Person:
 - **Grundriss-Ansicht.** Das Panel im Flur will den Wohnungsplan, das
   Telefon in der Tasche die Kacheln – und beide gehören derselben
   Person. Bild und Punkte selbst liegen auf dem Hub, für alle.
+- **Mit dem 3D-Haus öffnen** (`hausStart`, Einstellungen → Konto →
+  «Fest montiert», unter «Grundriss-Ansicht»). Das Wandtablet im Flur soll
+  im Haus aufmachen und dorthin zurückkehren, das Telefon in der Tasche
+  auf der Startseite. Es gibt den Schalter nur, wo das Haus in der App
+  selbst steht (Browser-Fassung, vom Hub ausgeliefert); hat die Person das
+  Haus ausgeblendet, bleibt das Panel auf der Startseite. Der Wandpanel-
+  Modus speichert wie dieser Schalter sofort.
 - **Ortung.** Die Erlaubnis dafür gibt das Betriebssystem je
   Installation; nach einer Neuinstallation muss man sie ohnehin neu
   erteilen.

@@ -341,6 +341,10 @@ Der Rechner des Hubs hat kein Bluetooth (`docker01` ist eine VM, siehe
    Reichweite des Beamers sendet das Signal der Fernbedienung; der Hub
    stösst ihn über eine Adresse an. Im Haus ist es ein M5Stack ATOM U.
    Aufbau und Einrichtung: «Der Bluetooth-Wecker» weiter unten.
+   Auch der Ein-Knopf an der Kachel «Beamer Büro» und der Schritt
+   «Beamer ein» in einer Szene gehen seit Punkt 768 über ihn - vorher
+   antwortete die Kachel «Fernseher nicht erreichbar», weil sie nur die
+   Power-Taste über das Netz kannte.
 3. **HDMI-CEC** - am Halo+ **weckt es nicht** (am 5. Dezember im Haus
    ausprobiert, siehe unten). Gedacht war es für «PlayStation an →
    Beamer an». Verkabelt ist es im Haus so: PlayStation und Switch an der Hue Sync Box im Büro, die Box
@@ -445,6 +449,14 @@ PlayStation an → Beamer an).
 Die Regeln fürs Wecken beim Start einer Szene stehen in `core/beamer.py`
 (`weck_hinweis`, `weck_absage`, `weck_adresse_lesen`), der Ablauf in
 `core/beamerdienst.py` (`_hochfahren`, `_wecksignal`).
+
+Weckt der Hub den Beamer über die Kachel oder weil ein Gerät anging
+(Punkt 772), schickt er danach die Befehle aus «Nach dem Einschalten»
+(`nach_wecken`) - als Vorgabe das Wort `hdmi`: Der Hub fragt den Beamer
+nach seinem HDMI-Eingang (`dumpsys tv_input`) und schaltet dorthin
+(`hdmi_eingaenge`, `hdmi_befehle`); nennt er keinen, bleibt die Taste
+«HDMI 1». Wie es ausging, steht hinter dem Satz vom letzten Wecken.
+Eine leere Liste stellt es ab.
 
 ## Im Alltag
 

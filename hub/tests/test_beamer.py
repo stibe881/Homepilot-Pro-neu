@@ -349,10 +349,60 @@ def test_the_waker_address_is_a_plain_http_address_or_nothing():
     lesen = beamer.weck_adresse_lesen
     assert lesen(" http://192.168.1.90/button/xgimi_wecken/press ") == "http://192.168.1.90/button/xgimi_wecken/press"
     assert lesen("https://wecker.haus/an") == "https://wecker.haus/an"
-    for unsinn in ("", None, "192.168.1.90", "ftp://x/y", "http://a b/c", "javascript:alert(1)"):
+    for unsinn in ("", None, "ftp://x/y", "http://a b/c", "javascript:alert(1)"):
         assert lesen(unsinn) == ""
     assert beamer.einstellungen_lesen({"weck_adresse": "http://10.0.0.9/button/w/press"})["weck_adresse"].endswith("/press")
     assert beamer.einstellungen_lesen({})["weck_adresse"] == ""
+
+
+def test_after_waking_the_projector_goes_to_hdmi_unless_someone_says_otherwise():
+    lesen = beamer.nach_wecken_lesen
+    # Nie eingestellt: die Vorgabe. Leer: ausdrücklich nichts.
+    assert lesen(None) == ["hdmi"]
+    assert lesen([]) == []
+    assert lesen("# nichts\nam start -n x/.y") == ["am start -n x/.y"]
+    # Die erste Vorgabe (die blosse Taste) hat niemand gewählt - sie wandert mit.
+    assert lesen(["input keyevent 243"]) == ["hdmi"]
+    assert beamer.einstellungen_lesen({})["nach_wecken"] == ["hdmi"]
+    assert beamer.einstellungen_lesen({"nach_wecken": []})["nach_wecken"] == []
+
+
+def test_the_hdmi_inputs_come_from_the_projector_connected_ones_first():
+    auskunft = (
+        "  com.mediatek.tvinput/.hdmi.HDMIInputService/HW4: {info: TvInputInfo{"
+        "id=com.mediatek.tvinput/.hdmi.HDMIInputService/HW4}, state: 2}\n"
+        "  com.mediatek.tvinput/.hdmi.HDMIInputService/HW5: {info: TvInputInfo{"
+        "id=com.mediatek.tvinput/.hdmi.HDMIInputService/HW5}, state: 0}\n"
+        "  com.netflix.ninja/.TvInput: {info: x, state: 0}\n"
+    )
+    assert beamer.hdmi_eingaenge(auskunft) == [
+        "com.mediatek.tvinput/.hdmi.HDMIInputService/HW5",
+        "com.mediatek.tvinput/.hdmi.HDMIInputService/HW4",
+    ]
+    assert beamer.hdmi_eingaenge("") == []
+    assert beamer.hdmi_befehle("a.b/.hdmi.X/HW5") == [
+        "am start -a android.intent.action.VIEW -d content://android.media.tv/passthrough/a.b%2F.hdmi.X%2FHW5 -f 0x10000000"
+    ]
+    # Der Halo+ im Haus: Seine eigene HDMI-App, beim Namen genannt und
+    # **mit** der Adresse des Eingangs - ohne sie blieb das Bild schwarz.
+    assert beamer.hdmi_befehle("com.xgimi.tvinput/.inputservice.Hdmi1TvInputService/HW1")[1] == (
+        "am start -a com.xgimi.action.hdmiPlayer -n com.xgimi.xhplayer/.InputActivity -d content://android.media.tv/"
+        "passthrough/com.xgimi.tvinput%2F.inputservice.Hdmi1TvInputService%2FHW1 -f 0x10000000"
+    )
+    assert "nicht stellen (Error: nix)" in beamer.hdmi_satz("", "Error: nix")
+
+
+def test_a_bare_waker_address_gets_its_scheme_and_the_button_of_the_template():
+    # Aus dem Haus: Der Wecker war eingetragen, sein Taster weckte den
+    # Beamer, der Hub nicht - die blosse Adresse fiel still durch.
+    lesen = beamer.weck_adresse_lesen
+    ziel = "http://192.168.1.90/button/wecken/press"
+    assert lesen("192.168.1.90") == ziel
+    assert lesen("http://192.168.1.90") == ziel
+    assert lesen("http://192.168.1.90/") == ziel
+    assert lesen("xgimi-wecker.local") == "http://xgimi-wecker.local/button/wecken/press"
+    # Ein eigener Pfad bleibt - nicht jeder Wecker stammt aus der Vorlage.
+    assert lesen("192.168.1.90/button/xgimi_wecken/press") == "http://192.168.1.90/button/xgimi_wecken/press"
 
 
 def test_while_the_projector_is_silent_the_text_says_what_to_do_not_what_failed():

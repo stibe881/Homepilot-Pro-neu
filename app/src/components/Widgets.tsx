@@ -14,6 +14,7 @@ import {
 
 import { Entity, Scene } from '../api/types';
 import { Card } from './Card';
+import { SzenenSymbol } from './SzenenSymbol';
 import { WidgetSetting } from './WidgetSetting';
 import { ablageStand, huelleZeile } from '../lib/huelle';
 import { autoSatz } from '../lib/auto';
@@ -31,8 +32,9 @@ import {
 import {
   Knopfstil,
   Knopfstile,
-  SYMBOLWAHL,
   ionicon,
+  iosHauptfassung,
+  symbolwahlFuer,
   mitStil,
   stilLoeschen,
   stilSetzen,
@@ -92,6 +94,9 @@ export function Widgets({
 }) {
   const colors = useColors();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  // Nur was dieses iPhone zeichnen kann - ein Zeichen, das sein iOS
+  // nicht kennt, wäre im Widget ein leerer Knopf.
+  const symbole = useMemo(() => symbolwahlFuer(iosHauptfassung(Platform.OS, Platform.Version)), []);
   const [adding, setAdding] = useState(false);
   const [query, setQuery] = useState('');
 
@@ -179,11 +184,7 @@ export function Widgets({
                 accessibilityRole="button"
                 accessibilityLabel={`${knopf.title} umbenennen oder Symbol wählen`}
               >
-                <Ionicons
-                  name={ionicon(knopf.symbol) as never}
-                  size={17}
-                  color={colors.inkSoft}
-                />
+                <SzenenSymbol icon={ionicon(knopf.symbol)} size={17} color={colors.inkSoft} />
                 <Text style={styles.rowTitle} numberOfLines={1}>
                   {knopf.title}
                 </Text>
@@ -273,7 +274,7 @@ export function Widgets({
                   maxLength={30}
                 />
                 <View style={styles.symbolwand}>
-                  {SYMBOLWAHL.map((eintrag) => {
+                  {symbole.map((eintrag) => {
                     const gewaehltesSymbol =
                       (stile?.[knopf.key]?.symbol ?? knopf.symbol) === eintrag.sf;
                     return (
@@ -293,8 +294,8 @@ export function Widgets({
                         accessibilityState={{ selected: gewaehltesSymbol }}
                         accessibilityLabel={eintrag.wort}
                       >
-                        <Ionicons
-                          name={eintrag.ionicon as never}
+                        <SzenenSymbol
+                          icon={eintrag.ionicon}
                           size={20}
                           color={gewaehltesSymbol ? colors.accent : colors.inkSoft}
                         />

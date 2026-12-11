@@ -11,7 +11,9 @@ import { join } from 'path';
 
 import type { Entity } from '../api/types';
 import {
+  ART_GEMELDET,
   GERAETEARTEN,
+  artGewaehlt,
   artNachWahl,
   artWaehlbar,
   deviceKindIcon,
@@ -176,6 +178,28 @@ describe('deviceKindIcon', () => {
     expect(artWaehlbar(geraet({ kind: 'cover' }))).toBe(false);
     expect(artWaehlbar(geraet({ kind: 'light', integration: 'group' }))).toBe(false);
     expect(artWaehlbar(geraet({ kind: 'switch', commands: ['select_input'] }))).toBe(false);
+  });
+
+  it('kennt den Bildschirm - «Monitore» sind kein Licht', () => {
+    // Gemeldet mit Bild: «Monitore – Licht», mit Glühbirne.
+    const monitore = geraet({ kind: 'switch', native_kind: 'light', device_art: 'bildschirm', name: 'Monitore' });
+    expect(deviceKindLabel(monitore)).toBe('Bildschirm');
+    expect(deviceKindIcon(monitore)).toBe('desktop-outline');
+  });
+
+  it('hakt im Blatt an, was gilt - auch wenn der Hub es aus dem Namen geschlossen hat', () => {
+    expect(artGewaehlt('drucker', 'drucker')).toBe(true);
+    expect(artGewaehlt('licht', 'drucker')).toBe(false);
+    // «Wie gemeldet» gilt, wenn nichts gewählt und nichts geraten ist - oder wenn es ausdrücklich gewählt wurde.
+    expect(artGewaehlt(ART_GEMELDET, null)).toBe(true);
+    expect(artGewaehlt(ART_GEMELDET, undefined)).toBe(true);
+    expect(artGewaehlt(ART_GEMELDET, ART_GEMELDET)).toBe(true);
+    expect(artGewaehlt(ART_GEMELDET, 'bildschirm')).toBe(false);
+  });
+
+  it('nennt «wie gemeldet» mit demselben Wort wie der Hub', () => {
+    const quelle = readFileSync(join(__dirname, '../../../hub/homepilot/core/geraeteart.py'), 'utf8');
+    expect(quelle).toContain(`GEMELDET = "${ART_GEMELDET}"`);
   });
 
   it('führt dieselben Arten wie der Hub', () => {

@@ -212,6 +212,10 @@ BEILAGEN_ORDNER: tuple[str, ...] = (
     "personenbilder",
     "raumbilder",
     "grundriss",
+    # Das gezeichnete 3D-Haus (core/haus3dablage.py, Punkt 782): Plan,
+    # Hintergrundbilder und Wiederherstellungspunkte. Stunden an Arbeit,
+    # die sich aus nichts anderem wieder herleiten lassen.
+    "haus3d",
     "config-history",
 )
 BEILAGEN_DATEIEN: tuple[str, ...] = (

@@ -45,7 +45,11 @@ export const GRUPPEN: readonly { key: string; titel: string; keys: readonly stri
   {
     key: 'bedienen',
     titel: 'Haus bedienen',
-    keys: ['search', 'automations', 'alarm', 'brand', 'speakers', 'energy', 'besuch'],
+    // Das 3D-Haus (Punkt 782) zuletzt: Es steht nur dort in dieser Liste,
+    // wo die Leiste keinen Platz für einen eigenen Reiter hat - auf dem
+    // Telefon. Am Schluss verschiebt es nichts, woran sich jemand gewöhnt
+    // hat.
+    keys: ['search', 'automations', 'alarm', 'brand', 'speakers', 'energy', 'besuch', 'haus3d'],
   },
   {
     key: 'wissen',
@@ -81,7 +85,7 @@ const SAMMELGRUPPE = { key: 'weitere', titel: 'Weitere' };
  * Eine Farbe je Punkt.
  *
  * Feste Töne und keine aus dem Farbschema: Das Plättchen liegt auf einer
- * Kartenfläche, und der Ton soll in allen fünf Erscheinungsbildern
+ * Kartenfläche, und der Ton soll in allen Erscheinungsbildern
  * derselbe sein – sonst ist «das Grüne» nachts ein anderes als tagsüber,
  * und genau das Zielen wäre wieder dahin.
  */
@@ -92,6 +96,7 @@ const FARBEN: Record<string, string> = {
   speakers: '#F5A524',
   energy: '#12A594',
   besuch: '#E93D82',
+  haus3d: '#0091FF',
   personen: '#2F6BF6',
   users: '#3E63DD',
   devices: '#5D6572',
@@ -121,7 +126,12 @@ const STICHWORTE: Record<string, readonly string[]> = {
   // «sitzung», «abmelden», «geräte»: Seit Punkt 244 wohnen der
   // Passwort-Wechsel und «Meine Geräte» im Konto - wer sein verlorenes
   // Telefon hinauswerfen will, tippt eines dieser Wörter, nicht «Konto».
-  account: ['push', 'benachrichtigung', 'mitteilung', 'profil', 'darstellung', 'design', 'farbe', 'symbol', 'sperre', 'passwort', 'sitzung', 'sitzungen', 'abmelden', 'geräte', 'reihenfolge', 'sortierung', 'kacheln', 'tageszeit', 'wandpanel', 'grundriss'],
+  // «3d-haus» und «reiter» (Punkt 782): Im Konto stehen «3D-Haus
+  // anzeigen» und «Mit dem 3D-Haus öffnen». Wer das Haus ausgeblendet
+  // hat, findet unter «3D» sonst gar nichts mehr - der Punkt «3D-Haus»
+  // ist dann ja weg -, und gerade er sucht den Schalter, der es
+  // zurückholt.
+  account: ['push', 'benachrichtigung', 'mitteilung', 'profil', 'darstellung', 'design', 'farbe', 'symbol', 'sperre', 'passwort', 'sitzung', 'sitzungen', 'abmelden', 'geräte', 'reihenfolge', 'sortierung', 'kacheln', 'tageszeit', 'wandpanel', 'grundriss', '3d-haus', 'reiter'],
   connection: ['token', 'hub', 'adresse', 'server', 'url', 'anmelden', 'kalender', 'spotify', 'google', 'mail', 'dienst', 'dienste'],
   automations: ['szene', 'szenen', 'automation', 'regel', 'zeitplan'],
   besuch: ['wlan', 'gast', 'gäste', 'babysitter', 'qr'],
@@ -136,6 +146,9 @@ const STICHWORTE: Record<string, readonly string[]> = {
   widgets: ['homescreen', 'sperrbildschirm', 'kachel', 'kurzbefehl'],
   personen: ['ortung', 'standort', 'zuhause', 'unterwegs', 'kontakt'],
   search: ['finden', 'suchen'],
+  // «grundriss» und «plan»: So nennt man es, bevor man weiss, wie es hier
+  // heisst. «neonplan» steht in der Seitenhilfe und wird von dort gesucht.
+  haus3d: ['3d', 'modell', 'grundriss', 'plan', 'zeichnen', 'neonplan', 'browser'],
   hilfe: ['einführung', 'tour', 'anleitung', 'fragen', 'faq', 'erklärung', 'erste', 'schritte'],
 };
 

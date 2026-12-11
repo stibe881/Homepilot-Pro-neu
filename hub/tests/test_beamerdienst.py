@@ -39,6 +39,10 @@ class Pappbeamer:
         self.global_: dict[str, str] = {}
         #: Was `dumpsys hdmi_control` antwortet.
         self.cec_dump = ""
+        #: Was `dumpsys tv_input` antwortet.
+        self.eingaenge = ""
+        #: Wie der Halo+: Den üblichen Android-TV-Aufruf nimmt niemand an.
+        self.ohne_fernseh_app = False
 
     async def shell(self, befehl: str) -> str:
         if self.aus:
@@ -53,6 +57,10 @@ class Pappbeamer:
             )
         if befehl.startswith("dumpsys hdmi_control"):
             return self.cec_dump
+        if befehl == "dumpsys tv_input":
+            return self.eingaenge
+        if befehl.startswith("am start -a android.intent.action.VIEW") and self.ohne_fernseh_app:
+            return "Error: Activity not started, unable to resolve Intent { act=android.intent.action.VIEW }"
         return self.fokus if befehl.startswith("dumpsys") else ""
 
     async def schliessen(self) -> None:
@@ -70,6 +78,7 @@ async def dienst(hub):
     d.geweckt = []
     d._wecken = lambda mac: d.geweckt.append(mac) or True
     d._pause = 0.0
+    d._nach_wecken_pause = 0.0
     d.einstellungen_setzen(EINST)
     return d
 
@@ -219,7 +228,7 @@ async def test_the_playstation_switching_on_wakes_the_projector_through_the_blue
     assert dienst.gerufen and set(dienst.gerufen) == {WECKER}
     dienst.pappe.aus = False
     await dienst._weck_task
-    assert dienst.sicht()["weck_zuletzt"]["text"] == "PlayStation ging an - der Beamer ist geweckt."
+    assert dienst.sicht()["weck_zuletzt"]["text"].startswith("PlayStation ging an - der Beamer ist geweckt.")
     # Keine Szene gestartet: Wer spielen will, will kein Kaminfeuer.
     assert dienst.sicht()["zustand"]["aktiv"] is False
 
@@ -963,3 +972,197 @@ async def test_the_display_s_figures_reach_the_app_without_waking_the_wall(diens
     # Ohne verbundene Anzeige sind es Zahlen von gestern.
     dienst.anzeigen = 0
     assert dienst.sicht()["anzeige_stand"] is None
+
+
+# ── «Einschalten» an der Kachel des Beamers (Punkt 768) ─────────────────
+
+
+async def test_switching_the_projector_tile_on_calls_the_bluetooth_waker(mit_konsole, hub):
+    """Gemeldet: «Beamer Büro: Fernseher nicht erreichbar – ist er am Strom
+    und im selben Netz?», am Beamer im Standby. Die Kachel gehört der
+    Android-TV-Integration, und die erreicht ein ausgeschaltetes Gerät
+    nicht; der Wecker schon."""
+    from homepilot.integrations.androidtv import AndroidTvIntegration
+
+    dienst = mit_konsole
+    dienst.pappe.aus = True
+    tv = AndroidTvIntegration(hub, {})
+    tv._geraete["androidtv.192_168_1_80"] = {"host": "192.168.1.80"}
+    kachel = Entity(
+        id="androidtv.192_168_1_80", kind=EntityKind.MEDIA_PLAYER, name="Beamer Büro",
+        integration="androidtv", state={"state": "off"}, commands=["turn_on"],
+    )
+    await tv.handle_command(kachel, "turn_on", {})
+    await asyncio.sleep(0.02)
+    assert dienst.gerufen and set(dienst.gerufen) == {WECKER}
+    dienst.pappe.aus = False
+    await dienst._weck_task
+    assert dienst.sicht()["weck_zuletzt"]["text"].startswith("«Beamer Büro» sollte angehen - der Beamer ist geweckt.")
+    # Nennt der Beamer keinen HDMI-Eingang, bleibt die Taste «HDMI 1» -
+    # und der Satz sagt, dass es nur ein Versuch war.
+    assert dienst.pappe.befehle[-1] == "input keyevent 243"
+    assert dienst.sicht()["weck_zuletzt"]["text"].endswith("versucht ist die Taste «HDMI 1».")
+
+
+async def test_after_waking_the_hub_asks_the_projector_for_its_hdmi_input(mit_konsole, hub):
+    """Gemeldet: «Es wechselt immer noch nicht auf die PlayStation.» Die
+    Taste «HDMI 1» nahm der Halo+ nicht; welcher Eingang es ist, weiss
+    nur er selbst."""
+    dienst = mit_konsole
+    dienst.pappe.eingaenge = (
+        "  com.google.android.videos/.tv.TvInputService: {info: TvInputInfo{id=x}, state: 0}\n"
+        "  com.mediatek.tvinput/.hdmi.HDMIInputService/HW5: {info: TvInputInfo{"
+        "id=com.mediatek.tvinput/.hdmi.HDMIInputService/HW5}, state: 0}\n"
+    )
+    assert dienst.wecken_fuer("192.168.1.80", "«Beamer» sollte angehen") is True
+    await dienst._weck_task
+    assert dienst.pappe.befehle[-1] == (
+        "am start -a android.intent.action.VIEW -d content://android.media.tv/passthrough/"
+        "com.mediatek.tvinput%2F.hdmi.HDMIInputService%2FHW5 -f 0x10000000"
+    )
+    assert dienst.sicht()["weck_zuletzt"]["text"].endswith("Auf HDMI gestellt (HW5).")
+
+
+async def test_the_tile_sends_the_wake_signal_before_it_looks_for_the_projector(mit_konsole, hub):
+    """Gemeldet: «Es dauert ca. 30 Sekunden, bis der Beamer eingeschaltet
+    ist.» Das Nachsehen über ADB lief am ausgeschalteten Beamer ins Leere,
+    und erst danach ging das Signal hinaus."""
+    dienst = mit_konsole
+    dienst.pappe.aus = True
+    reihenfolge: list[str] = []
+
+    async def wecker(adresse: str) -> None:
+        reihenfolge.append("signal")
+
+    async def erreichbar() -> bool:
+        reihenfolge.append("nachsehen")
+        return True
+
+    dienst._wecker_rufen = wecker
+    dienst._erreichbar = erreichbar
+    dienst.pappe.aus = False
+    assert dienst.wecken_fuer("192.168.1.80", "«Beamer» sollte angehen") is True
+    await dienst._weck_task
+    assert reihenfolge[:2] == ["signal", "nachsehen"]
+
+
+async def test_a_projector_that_dropped_off_the_network_is_woken_despite_an_open_line(mit_konsole, hub):
+    """Gemeldet: «Wenn der Beamer eine Zeit lang auf Standby ist, schaltet
+    er sich nicht mehr ein, wenn ich die Szene drücke.» Die Kachel hielt
+    ihre Leitung für offen und drückte nur die Power-Taste ins Leere."""
+    dienst = mit_konsole
+    signale: list[str] = []
+
+    async def wecker(adresse: str) -> None:
+        signale.append(adresse)
+
+    async def weg(einst) -> bool:
+        return False
+
+    dienst._wecker_rufen = wecker
+    dienst._im_netz = weg
+    assert dienst.wecken_fuer("192.168.1.80", "«Beamer» sollte angehen", sicher=False) is True
+    await dienst._weck_task
+    assert len(signale) >= 1
+
+
+async def test_a_running_projector_never_gets_the_wake_signal_on_a_mere_suspicion(mit_konsole, hub):
+    """Das Wecksignal ist der Ein-Knopf der Fernbedienung: An einem
+    laufenden Beamer schaltete es ihn aus."""
+    dienst = mit_konsole
+    signale: list[str] = []
+
+    async def wecker(adresse: str) -> None:
+        signale.append(adresse)
+
+    async def da(einst) -> bool:
+        return True
+
+    dienst._wecker_rufen = wecker
+    dienst._im_netz = da
+    assert dienst.wecken_fuer("192.168.1.80", "«Beamer» sollte angehen", sicher=False) is True
+    await dienst._weck_task
+    assert signale == []
+
+
+async def test_an_empty_list_switches_the_input_change_off(mit_konsole, hub):
+    dienst = mit_konsole
+    dienst.einstellungen_setzen({**dienst.einstellungen(), "nach_wecken": []})
+    assert dienst.wecken_fuer("192.168.1.80", "«Beamer» sollte angehen") is True
+    await dienst._weck_task
+    assert "input keyevent 243" not in dienst.pappe.befehle
+    assert "dumpsys tv_input" not in dienst.pappe.befehle
+
+
+async def test_without_a_waker_the_projector_tile_says_what_is_missing(dienst, hub):
+    from homepilot.integrations.androidtv import NICHT_ERREICHBAR, AndroidTvIntegration
+
+    tv = AndroidTvIntegration(hub, {})
+    tv._geraete["androidtv.192_168_1_80"] = {"host": "192.168.1.80"}
+    tv._geraete["androidtv.192_168_1_81"] = {"host": "192.168.1.81"}
+
+    def kachel(host: str) -> Entity:
+        return Entity(
+            id=f"androidtv.{host.replace('.', '_')}", kind=EntityKind.MEDIA_PLAYER, name="Gerät",
+            integration="androidtv", state={"state": "off"}, commands=["turn_on"],
+        )
+
+    with pytest.raises(ConnectionError) as ohne:
+        await tv.handle_command(kachel("192.168.1.80"), "turn_on", {})
+    assert str(ohne.value) == beamer.OHNE_WECKER
+    # Ein gewöhnlicher Fernseher bleibt bei seiner Absage - für ihn gibt
+    # es keinen Wecker.
+    with pytest.raises(ConnectionError) as fernseher:
+        await tv.handle_command(kachel("192.168.1.81"), "turn_on", {})
+    assert str(fernseher.value) == NICHT_ERREICHBAR
+
+
+async def test_the_tile_has_the_service_knock_even_when_its_own_line_looks_open(hub, monkeypatch):
+    """Fällt der Beamer im Standby vom WLAN, schliesst niemand die
+    Leitung der Fernbedienung - sie sieht offen aus, und die Power-Taste
+    verschwindet. Die Kachel fragt darum bei jedem «ein» den Dienst."""
+    from homepilot.integrations.androidtv import AndroidTvIntegration
+
+    gefragt: list[tuple[str, bool]] = []
+
+    def wecken_fuer(host: str, anlass: str, sicher: bool = True) -> bool:
+        gefragt.append((host, sicher))
+        return True
+
+    class Remote:
+        is_on = False
+
+    monkeypatch.setattr(hub.beamer, "wecken_fuer", wecken_fuer)
+    tv = AndroidTvIntegration(hub, {})
+    tv._geraete["androidtv.192_168_1_80"] = {"host": "192.168.1.80"}
+    tv._remotes["androidtv.192_168_1_80"] = Remote()
+    tasten: list[str] = []
+    tv._taste = lambda entity_id, remote, name: tasten.append(name)
+    kachel = Entity(
+        id="androidtv.192_168_1_80", kind=EntityKind.MEDIA_PLAYER, name="Beamer",
+        integration="androidtv", state={"state": "off"}, commands=["turn_on"],
+    )
+    await tv.handle_command(kachel, "turn_on", {})
+    assert gefragt == [("192.168.1.80", False)]
+    # Die Taste geht trotzdem hinaus: Ein Beamer, der nur döst und noch
+    # im Netz ist, hört auf sie.
+    assert tasten == ["KEYCODE_POWER"]
+
+
+async def test_an_xgimi_without_a_tv_app_gets_its_own_hdmi_player_called_by_name(mit_konsole, hub):
+    """Aus dem Haus: «unable to resolve Intent» auf den üblichen Aufruf -
+    der Halo+ zeigt HDMI über seine eigene App, und nur mit der Adresse
+    des Eingangs kam das Bild."""
+    dienst = mit_konsole
+    dienst.pappe.ohne_fernseh_app = True
+    dienst.pappe.eingaenge = (
+        "  com.xgimi.tvinput/.inputservice.Hdmi1TvInputService/HW1: {info: TvInputInfo{"
+        "id=com.xgimi.tvinput/.inputservice.Hdmi1TvInputService/HW1}, state: 0}\n"
+    )
+    assert dienst.wecken_fuer("192.168.1.80", "«Beamer» sollte angehen") is True
+    await dienst._weck_task
+    assert dienst.pappe.befehle[-1] == (
+        "am start -a com.xgimi.action.hdmiPlayer -n com.xgimi.xhplayer/.InputActivity -d content://android.media.tv/"
+        "passthrough/com.xgimi.tvinput%2F.inputservice.Hdmi1TvInputService%2FHW1 -f 0x10000000"
+    )
+    assert dienst.sicht()["weck_zuletzt"]["text"].endswith("Auf HDMI gestellt (HW1).")

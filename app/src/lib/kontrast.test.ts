@@ -7,7 +7,15 @@
  * macht. Wer eine Schwelle senken will, tut es hier – sichtbar, nicht
  * zufällig.
  */
-import { darkColors, graphitColors, lightColors, mitternachtColors, pinkColors, sandColors } from '../theme';
+import {
+  darkColors,
+  graphitColors,
+  lightColors,
+  mitternachtColors,
+  neonColors,
+  pinkColors,
+  sandColors,
+} from '../theme';
 import { contrast, parseColor, textContrast } from './kontrast';
 
 // Die mittlere Verlaufsfarbe ist das, was hinter den Glaskacheln liegt.
@@ -29,6 +37,7 @@ const paletten = [
   },
   { name: 'sand', colors: sandColors, hinter: sandColors.gradient[1], rohRand: [1, 1.1] },
   { name: 'graphit', colors: graphitColors, hinter: graphitColors.gradient[1], rohRand: [6, 10] },
+  { name: 'neon', colors: neonColors, hinter: neonColors.gradient[1], rohRand: [5.5, 9] },
 ];
 
 describe.each(paletten)('Palette $name', ({ colors, hinter, rohRand }) => {

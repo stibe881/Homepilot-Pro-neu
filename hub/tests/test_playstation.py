@@ -8,6 +8,8 @@ gegen einen gefälschten UDP-Kanal.
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from homepilot.integrations import playstation
@@ -17,6 +19,8 @@ from homepilot.integrations.playstation import (
     NICHT_ERREICHBAR,
     NICHT_GEKOPPELT,
     NICHT_REGISTRIERT,
+    RUNDRUF,
+    WECKEN_OHNE_ANTWORT,
     PlaystationIntegration,
     absage,
     ddp_antwort,
@@ -127,7 +131,7 @@ def test_tasten_und_aliasse():
 
 def test_jedes_kommando_des_vertrags_ist_eine_taste_oder_ein_schalter():
     for command in COMMANDS:
-        if command in ("turn_on", "turn_off", "toggle"):
+        if command in ("turn_on", "turn_off", "toggle", "key_sequence"):
             continue
         assert taste(command), command
 
@@ -164,7 +168,11 @@ def test_weck_kennung_bevorzugt_den_regist_key():
     # Ohne Registrierung bleibt die Konto-Kennung - so weckt die
     # zweite Bildschirm-App eine PS4.
     assert weck_kennung({}, "stibe", "0123456789ab", KONTO) == "deadbeef"
-    assert weck_kennung(PROFILE, "stibe", None, KONTO) == "deadbeef"
+    # Die Kennung der Konsole fehlt (Hub neu gestartet, Konsole schweigt):
+    # Ist nur eine registriert, ist es ihre (Punkt 768).
+    assert weck_kennung(PROFILE, "stibe", None, KONTO) == regist_key_zahl("3031323334353637")
+    zwei = {"stibe": {"hosts": {**PROFILE["stibe"]["hosts"], "ffffffffffff": {"data": {}}}}}
+    assert weck_kennung(zwei, "stibe", None, KONTO) == "deadbeef"
     assert weck_kennung({}, None, None, None) is None
 
 
@@ -223,9 +231,14 @@ class FakeKanal:
 
     def __init__(self):
         self.antwort = None
+        # Was auf den Rundruf kommt, wenn die gezielte Frage unbeantwortet bleibt.
+        self.antwort_rundruf = None
         self.gesendet = []
 
-    async def anfragen(self, host, ports, nachricht, timeout=2.0):
+    async def anfragen(self, host, ports, nachricht, timeout=2.0, rundruf=False):
+        if rundruf:
+            self.gesendet.append(("rundruf", host, tuple(ports)))
+            return self.antwort_rundruf
         self.gesendet.append(("anfrage", host, tuple(ports)))
         return self.antwort
 
@@ -303,21 +316,51 @@ async def test_die_geraeteschleife_fuehrt_zustand_und_spiel_nach(hub, tmp_path, 
     assert entity.state["state"] == "off" and entity.state["standby"] is True
     assert entity.state["app"] is None
 
-    # Schweigt sie, ist sie nicht erreichbar - und nicht bloss aus.
+    # Schweigt sie, ist sie nicht erreichbar - und nicht bloss aus. Aber
+    # erst, wenn sie mehrmals in Folge schweigt (AUSFALL_GEDULD).
     kanal.antwort = None
-    await integration._refresh(entity.id)
+    for _ in range(playstation.AUSFALL_GEDULD):
+        await integration._refresh(entity.id)
     assert entity.available is False
     assert entity.state["state"] == "off" and entity.state["standby"] is False
     await integration.teardown()
 
 
-async def test_wecken_braucht_konto_und_erreichbarkeit(hub, tmp_path, monkeypatch):
+async def test_ein_verlorenes_paket_schaltet_die_laufende_konsole_nicht_aus(hub, tmp_path, monkeypatch):
+    """Gemeldet mit Bild: dreimal die Karte «PlayStation 5 - eingeschaltet»
+    auf dem Sperrbildschirm, «es kommt immer wieder». Gefragt wird mit
+    einem einzelnen UDP-Paket; ging eines verloren, galt die Konsole zehn
+    Sekunden lang als aus - und beim nächsten als frisch eingeschaltet."""
     integration, kanal = await aufbau(hub, tmp_path, monkeypatch)
     entity = hub.registry.get("playstation.10_0_0_60")
+    kanal.antwort = ANTWORT_AN
+    await integration._refresh(entity.id)
+    assert entity.state["state"] == "on" and entity.available is True
 
-    with pytest.raises(ConnectionError) as ohne_netz:
-        await integration.handle_command(entity, "turn_on", {})
-    assert str(ohne_netz.value) == NICHT_ERREICHBAR
+    wechsel: list[str] = []
+    hub.bus.subscribe("state_changed", lambda _typ, daten: wechsel.append(str(daten["new_state"].get("state"))))
+
+    # Zwei Anfragen bleiben ohne Antwort, die dritte kommt wieder durch.
+    kanal.antwort = None
+    await integration._refresh(entity.id)
+    await integration._refresh(entity.id)
+    assert entity.state["state"] == "on" and entity.available is True
+    kanal.antwort = ANTWORT_AN
+    await integration._refresh(entity.id)
+    # Für den Hub ist nichts geschehen: kein Aus, kein neues Ein.
+    assert wechsel == []
+
+    # Wer sie vom Strom nimmt, sieht sie eine halbe Minute später als aus.
+    kanal.antwort = None
+    for _ in range(playstation.AUSFALL_GEDULD):
+        await integration._refresh(entity.id)
+    assert entity.state["state"] == "off" and entity.available is False
+    await integration.teardown()
+
+
+async def test_wecken_braucht_ein_konto(hub, tmp_path, monkeypatch):
+    integration, kanal = await aufbau(hub, tmp_path, monkeypatch)
+    entity = hub.registry.get("playstation.10_0_0_60")
 
     kanal.antwort = ANTWORT_RUHE
     await integration._refresh(entity.id)
@@ -326,6 +369,69 @@ async def test_wecken_braucht_konto_und_erreichbarkeit(hub, tmp_path, monkeypatc
     assert str(ohne_konto.value) == NICHT_GEKOPPELT
     assert not [s for s in kanal.gesendet if s[0] == "senden"]
     await integration.teardown()
+
+
+async def test_eine_stille_konsole_wird_trotzdem_geweckt(hub, tmp_path, monkeypatch):
+    """Gemeldet (Punkt 768): «PlayStation nicht erreichbar», an einer Konsole
+    im Ruhemodus. Der Hub sandte das Weckpaket gar nicht erst, weil seine
+    Statusfrage unbeantwortet blieb - jetzt klopft er, gezielt und als
+    Rundruf, und urteilt erst danach."""
+    monkeypatch.setattr(playstation, "remote_play_verfuegbar", lambda: False)
+    monkeypatch.setattr(playstation, "WECKEN_ANTWORT_WARTEN", 0.0)
+    integration, kanal = await aufbau(hub, tmp_path, monkeypatch)
+    entity = hub.registry.get("playstation.10_0_0_60")
+    integration._konto = dict(KONTO)
+    await integration._refresh(entity.id)
+    assert entity.available is False
+
+    # Sie bleibt stumm: Das Paket ging hinaus, und die Absage sagt, was
+    # an der Konsole eingestellt sein muss - nicht «ist sie am Strom?».
+    with pytest.raises(ConnectionError) as stumm:
+        await integration.handle_command(entity, "turn_on", {})
+    assert str(stumm.value) == WECKEN_OHNE_ANTWORT
+    assert "Einschalten der PS5 aus dem Netzwerk" in WECKEN_OHNE_ANTWORT
+    ziele = [s[1] for s in kanal.gesendet if s[0] == "senden"]
+    assert "10.0.0.60" in ziele and RUNDRUF in ziele
+
+    # Sie rührt sich nach dem Klopfen: kein Fehler, und die Kachel zieht
+    # sofort nach statt bis zur nächsten Runde zu warten.
+    async def antwortet_nach_dem_klopfen(host, ports, nachricht, timeout=2.0, rundruf=False):
+        return ANTWORT_RUHE if [s for s in kanal.gesendet if s[0] == "senden"] else None
+
+    kanal.gesendet.clear()
+    kanal.anfragen = antwortet_nach_dem_klopfen
+    await integration.handle_command(entity, "turn_on", {})
+    assert entity.available is True and entity.state["standby"] is True
+    await integration.teardown()
+
+
+async def test_schweigt_sie_unter_ihrer_adresse_fragt_der_hub_im_rundruf(hub, tmp_path, monkeypatch):
+    """Eine PS5 im Ruhemodus beantwortet die gezielte Frage nach ein paar
+    Stunden oft nicht mehr - den Rundruf schon. Dann ist sie «im
+    Ruhemodus» und nicht «nicht erreichbar»."""
+    integration, kanal = await aufbau(hub, tmp_path, monkeypatch)
+    entity = hub.registry.get("playstation.10_0_0_60")
+    kanal.antwort_rundruf = ANTWORT_RUHE
+    await integration._refresh(entity.id)
+    assert [s[0] for s in kanal.gesendet] == ["anfrage", "rundruf"]
+    assert entity.available is True
+    assert entity.state["state"] == "off" and entity.state["standby"] is True
+    await integration.teardown()
+
+
+async def test_der_kanal_nimmt_nach_einem_rundruf_nur_die_eigene_konsole():
+    """Auf einen Rundruf antwortet jede Konsole im Haus - die im
+    Nachbarzimmer darf nicht als die gefragte gelten."""
+    kanal = playstation.DdpKanal()
+    kanal.senden = lambda host, port, nachricht: None
+    frage = asyncio.ensure_future(
+        kanal.anfragen("10.0.0.60", [9302], ddp_suche(), timeout=0.2, rundruf=True)
+    )
+    await asyncio.sleep(0)
+    kanal.datagram_received(ANTWORT_AN, ("10.0.0.61", 9302))
+    assert not frage.done()
+    kanal.datagram_received(ANTWORT_RUHE, ("10.0.0.60", 9302))
+    assert await frage == ANTWORT_RUHE
 
 
 async def test_wecken_geht_ohne_bibliothek_mit_der_konto_kennung(hub, tmp_path, monkeypatch):
@@ -420,3 +526,61 @@ def test_die_leerlaufdauer_kommt_aus_der_konfiguration():
     assert leerlauf_dauer("45") == 45.0
     assert leerlauf_dauer(-5) == 0.0
 
+
+
+# ── Tastenfolge: «Kino Büro» soll Plex öffnen ────────────────────────────
+
+
+def test_eine_tastenfolge_wird_aus_text_gelesen():
+    from homepilot.integrations.playstation import tastenfolge
+
+    assert tastenfolge("ps warten:2 r1 rechts, RECHTS kreuz") == [
+        ("taste", "PS"), ("pause", 2.0), ("taste", "R1"),
+        ("taste", "RIGHT"), ("taste", "RIGHT"), ("taste", "CROSS"),
+    ]
+    # Die Befehlsnamen der Kachel gehen genauso, und eine Pause hat einen Deckel.
+    assert tastenfolge("dpad_down ok wait:999") == [("taste", "DOWN"), ("taste", "CROSS"), ("pause", 30.0)]
+
+
+def test_ein_tippfehler_in_der_tastenfolge_drueckt_nichts():
+    from homepilot.integrations.playstation import tastenfolge
+
+    for unsinn in ("", "ps rechtz kreuz", "warten:bald", " ".join(["ok"] * 41)):
+        with pytest.raises(ValueError):
+            tastenfolge(unsinn)
+
+
+async def test_die_tastenfolge_wartet_bis_die_konsole_laeuft(hub, tmp_path, monkeypatch):
+    """In einem Ablauf steht sie gleich hinter «einschalten» - die Konsole
+    fährt dann erst hoch, und Tasten in den Ruhemodus gingen ins Leere."""
+    integration, _ = await aufbau(hub, tmp_path, monkeypatch)
+    integration._folge_tempo = 0.002
+    gedrueckt: list[str] = []
+
+    async def taste_merken(entity, name):
+        gedrueckt.append(name)
+
+    geweckt: list[str] = []
+
+    async def wecken_merken(entity):
+        geweckt.append(entity.id)
+
+    integration._taste = taste_merken
+    integration._wecken = wecken_merken
+    kachel = hub.registry.get("playstation.10_0_0_60")
+    await integration.handle_command(kachel, "key_sequence", {"keys": "r1 rechts kreuz"})
+    await asyncio.sleep(0.01)
+    assert gedrueckt == []
+    # Sie weckt selbst - in der Szene lässt sich je Gerät nur eine
+    # Handlung wählen, «ein» steht also nicht davor.
+    assert geweckt == ["playstation.10_0_0_60"]
+    await hub.registry.update_state("playstation.10_0_0_60", {"state": "on"}, available=True)
+    for _ in range(50):
+        await asyncio.sleep(0.01)
+        if len(gedrueckt) == 3:
+            break
+    assert gedrueckt == ["R1", "RIGHT", "CROSS"]
+    # Ein Tippfehler fällt sofort auf, nicht erst im Hintergrund.
+    with pytest.raises(ValueError):
+        await integration.handle_command(kachel, "key_sequence", {"keys": "rechtz"})
+    await integration.teardown()

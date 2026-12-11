@@ -76,7 +76,7 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         if not user.can(Capability.EDIT_CONFIG):
             # Die ADB-Befehle sind Sache derer, die sie ändern dürfen.
             sicht["einstellungen"] = {
-                k: v for k, v in sicht["einstellungen"].items() if k not in ("film", "profile")
+                k: v for k, v in sicht["einstellungen"].items() if k not in ("film", "profile", "nach_wecken")
             }
         return sicht
 

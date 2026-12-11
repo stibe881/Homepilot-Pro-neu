@@ -1,0 +1,22 @@
+{
+  "quelle": "https://github.com/mastershort/neonplan3d",
+  "commit": "7db20a0de9f544ca2373e4384919d3f1bbcd74af",
+  "fassung": "4.1.2",
+  "dateien": {
+    "LICENSE": "5c9c5c82ecf832ea978615a3a7199d3dcf8676581100bddf5e64aa766f8489de",
+    "fonts/bricolage-grotesque-LICENSE.txt": "923f4ddf0fd39f9b7794ab0df7332f3d95dc43e8ad7ec2289d6d9e8491177f51",
+    "fonts/bricolage-grotesque.woff2": "a97804dc9fbe5fc972a08018c5eda4dab7ef2346f64c57e61419d05e6de4ea1c",
+    "fonts/figtree-LICENSE.txt": "ee23e6c84000126692e112ff067b456470493349f993ceaa8b4d3766dd6fad5d",
+    "fonts/figtree.woff2": "4ba7d3d096695818fe0686be4f1e82c6b05134e18a22260336130335027462dd",
+    "images/solar-pro.jpg": "5e1d3e8f9b3ccf8dbdfa87baf80367d52652e5091ec3f64c41f8b53a54cb3b34",
+    "neonplan3d-3d.js": "a20cb12efb385fbbda3a0808708ee3a0edd653ed8e51afc4bdea99f50ead13f4",
+    "neonplan3d-card-editor.js": "e36ab187df61d327ce10650a8a94f6f1c4a60d8c50a2e1786b5374765241f641",
+    "neonplan3d-editor.js": "a39407f1f73a077f63a489146af296e1a71d4266307e4edbe66804d3a33bef97",
+    "neonplan3d-fun.js": "16e12eebfdd2ddb1371fabc8db65ddefbbadefd6d4554017f6b717884e4c5c3c",
+    "neonplan3d-locate.js": "ba1aae6957346e23085180d628209bc63409904f6a686a5677475bd75bca67ca",
+    "neonplan3d-osm.js": "bd8282b252754a09e515026d0b39d22ebd68afe81425c0de86434464c7fe894d",
+    "neonplan3d-timetravel.js": "42f2afa59ed05dc14242f3747592435b472fea1882a66a56545abcf5079be1a5",
+    "neonplan3d-voice.js": "39fe5d3fbbd26f45c217a628107823e0f3496a9329030534f4e63ad473c17288",
+    "neonplan3d.js": "2dfe0e954e42cf37046585399cc509f8a6d67361901fff1faf9ff8ca58b340bc"
+  }
+}

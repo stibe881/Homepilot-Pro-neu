@@ -47,6 +47,8 @@ class EntityRegistry:
         if self.combined_provider is not None:
             entity.combined_into = self.combined_provider(entity.id)
         if self.meta_provider is None:
+            # Auch ohne Angaben aus der App gilt, was der Name sagt.
+            self._art_anwenden(entity, {})
             return
         meta = self.meta_provider(entity.id) or {}
         entity.display_name = meta.get("name") or None
@@ -71,10 +73,13 @@ class EntityRegistry:
         """
         if entity.native_kind is None:
             entity.native_kind = entity.kind
-        art = geraeteart.art_pruefen(meta.get("device_art"))
-        if entity.native_kind not in geraeteart.WAEHLBAR:
-            art = None
+        # Ohne Wahl schliesst der Hub aus dem Namen («Monitore» ist kein
+        # Licht) - mit dem Namen, den das Gerät in der App trägt.
+        art, geraten = geraeteart.art_bestimmen(
+            entity.native_kind, meta.get("device_art"), entity.display_name or entity.name
+        )
         entity.device_art = art
+        entity.device_art_guessed = geraten
         entity.kind = geraeteart.wirksame_art(entity.native_kind, art)
 
     def _aus_protokoll(self, entity: Entity, state: dict[str, Any]) -> bool:
@@ -185,6 +190,34 @@ class EntityRegistry:
         if entity is None or list(entity.commands) == list(commands):
             return
         entity.commands = list(commands)
+        await self.bus.publish(
+            "state_changed",
+            {
+                "entity_id": entity_id,
+                "old_state": dict(entity.state),
+                "new_state": dict(entity.state),
+                "entity": entity.as_dict(),
+                "source": current_source(),
+            },
+        )
+
+    async def set_name(self, entity_id: str, name: str) -> None:
+        """Das Gerät heisst bei seiner Integration jetzt anders - und die App muss es erfahren.
+
+        Gemeldet aus dem Haus: In der Hue-App eine Szene von
+        «Konzentrieren» in «Arbeiten» umbenannt, «in HomePilot wird aber
+        immer noch Konzentrieren angezeigt». Der Name kam nur beim
+        Anlegen mit; danach blieb er, bis jemand das Gerät löschte. Den
+        selbst vergebenen Namen (`label`) berührt das nicht - wer in
+        HomePilot umbenannt hat, behält seinen.
+
+        Meldet über ``state_changed`` wie ``set_commands``.
+        """
+        entity = self._entities.get(entity_id)
+        name = str(name or "").strip()
+        if entity is None or not name or entity.name == name:
+            return
+        entity.name = name
         await self.bus.publish(
             "state_changed",
             {

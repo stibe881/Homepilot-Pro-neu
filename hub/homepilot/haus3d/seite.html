@@ -1,0 +1,48 @@
+<!doctype html>
+<!--
+  3D-Haus (Punkt 782 der Werkbank): die Seite, die der Hub unter /haus3d/
+  ausliefert. Sie ist mit Absicht fast leer - die Oberfläche (NeonPlan 3D,
+  unverändert, im Ordner neonplan/) hängt die Brücke ein.
+
+  Kein Skript in dieser Datei und kein Stil an einem Element: Die Seite
+  läuft unter einer Content-Security-Policy mit script-src 'self', und die
+  ist die Sicherung gegen gespeicherte Inhalte aus Plan und Sicherung. Wer
+  hier ein Inline-Skript einträgt, bekommt eine leere Seite - und wer dafür
+  die Richtlinie lockert, baut die Sicherung aus.
+-->
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- Dunkel von der ersten Zeile an: kein weisser Blitz, bevor das Bild steht. -->
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#070b14" />
+    <meta name="referrer" content="no-referrer" />
+    <title>3D-Haus · HomePilot</title>
+    <link rel="stylesheet" href="bruecke.css" />
+  </head>
+  <body>
+    <!-- Der Platz für die Oberfläche. Sie misst sich selbst an der Höhe des
+         Dokuments - deshalb steht hier sonst nichts im Fluss. -->
+    <main id="haus"></main>
+
+    <!-- Laden und alles, was das Haus ganz verdeckt (abgemeldet, kein Zutritt,
+         Hub nicht erreichbar). Liegt als Überlagerung darüber. -->
+    <div id="tafel" role="status" aria-live="polite">
+      <div class="tafel-kasten">
+        <h1 id="tafel-titel">3D-Haus</h1>
+        <p id="tafel-text">Wird geladen …</p>
+        <div id="tafel-knoepfe" class="knoepfe"></div>
+      </div>
+    </div>
+
+    <!-- Kurze Meldungen und Hinweise am unteren Rand, über dem Haus. -->
+    <div id="meldungen" aria-live="polite"></div>
+
+    <noscript>
+      <div class="ohne-skript">Das 3D-Haus braucht JavaScript.</div>
+    </noscript>
+
+    <script type="module" src="bruecke.js"></script>
+  </body>
+</html>

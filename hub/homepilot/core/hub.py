@@ -52,6 +52,7 @@ from . import (
     pushruhe,
     pushverlauf,
     raumbilder,
+    spielszenen,
     stromrueckkehr,
     watchrules,
 )
@@ -67,6 +68,7 @@ from .eventlog import EventLog
 from .events import EventBus
 from .googlehomedienst import GoogleHomeDienst
 from .guestpass import PassStore
+from .haus3ddienst import Haus3dDienst
 from .integration import IntegrationManager
 from .jarvisdienst import JarvisDienst
 from .konsolenwache import Konsolenwache
@@ -169,6 +171,9 @@ class Hub:
         self.beamer = Beamerdienst(self)
         self.jarvis = JarvisDienst(self)
         self.googlehome = GoogleHomeDienst(self)
+        # Das 3D-Haus (core/haus3ddienst.py, Punkt 782): der gezeichnete
+        # Plan, seine Bilder und die Antworten an die 3D-Oberfläche.
+        self.haus3d = Haus3dDienst(self)
         # Wandelt Kamerabilder in HLS um – läuft nur, solange jemand zuschaut.
         # Bevorzugt über mediamtx (Low-Latency), sonst über ffmpeg.
         self.streams = StreamManager(
@@ -257,6 +262,27 @@ class Hub:
         if not any(entry.get("integration") == "brand" for entry in integrations):
             integrations.append({"integration": "brand"})
         await self.integrations.setup_all(integrations)
+        # Das 3D-Haus (Punkt 782) liest seinen Plan und zieht Kennungen
+        # nach, die sich geändert haben. Nach den Integrationen: Verglichen
+        # wird mit den Geräten, die es gibt, und eine vorgemerkte
+        # Raum-Umbenennung wird an der fertigen Raumliste fällig. Und
+        # **vor** den Abläufen: Der Dienst liest in einem Thread und gibt
+        # dabei die Ereignisschleife frei - stünde er weiter unten, liefe
+        # ein Ablauf «Nach Stromausfall» schon an, bevor der Start fertig
+        # ist (tests/test_stromrueckkehr.py hält das fest). Ein Fehler
+        # darf den Start nicht aufhalten - der Dienst liest dann beim
+        # ersten Aufruf noch einmal.
+        try:
+            await self.haus3d.start()
+        except Exception:
+            log.exception("Das 3D-Haus liess sich nicht laden")
+        # Die drei Abläufe fürs Büro - einmal, und erst hier, weil sie
+        # die Geräte kennen müssen (Punkt 769). Ein Fehler dabei darf den
+        # Start nicht aufhalten.
+        try:
+            await spielszenen.einrichten(self)
+        except Exception:
+            log.exception("Die Abläufe fürs Büro liessen sich nicht anlegen")
         self.scenes.load(self.config.scenes, self.data.get("scenes"))
         await self.automations.start(
             self.config.automations, self.data.get("automations")
@@ -647,7 +673,9 @@ class Hub:
         if device_art is not UNSET:
             # Punkt 757: nur eine bekannte Art - alles andere heisst
             # «wie gemeldet» und fällt unten als leeres Feld heraus.
-            current["device_art"] = geraeteart.art_pruefen(device_art)
+            # «gemeldet» ist auch eine Wahl: so, wie die Integration es
+            # sagt, und ohne dass der Hub aus dem Namen schliesst.
+            current["device_art"] = geraeteart.wahl_pruefen(device_art)
         # Leere Felder entfernen, damit der Eintrag nicht anwächst.
         #
         # `scene_toggles` geht andersherum: Der Normalfall ist «ja»,
@@ -946,6 +974,11 @@ class Hub:
         await self.timers.stop()
         await self.musik.stop()
         await self.beamer.stop()
+        # Vor den Integrationen, und ohne etwas zu schreiben: Solange die
+        # Geräte beim Abbau verschwinden, soll niemand mehr Kennungen
+        # vergleichen - und nach «Sicherung zurückspielen» liegt der
+        # zurückgelegte Plan schon auf der Platte (core/haus3ddienst.py).
+        await self.haus3d.stop()
         await self.konsolenwache.stop()
         await self.lautplan.stop()
         await self.automations.stop()

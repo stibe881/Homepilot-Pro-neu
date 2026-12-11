@@ -237,7 +237,7 @@ Gelöst wird das in der compose-Datei, beim Dienst `hub`:
 
 Damit überspringt Compose dieses Abbild beim Ziehen – und nur dieses;
 `mediamtx` kommt weiter von Docker Hub. `never` und nicht `build`, weil
-`rebuild-hub.sh` bereits gebaut hat, mit `--no-cache` und der
+`rebuild-hub.sh` bereits gebaut hat, mit der
 Commit-Kennung im Abbild.
 
 `rebuild-hub.sh` hängt zusätzlich `pullimage=false` an die

@@ -358,6 +358,8 @@ def test_the_hint_names_the_box_that_holds_the_bridge():
     # Nachgesehen, aber keine seiner Boxen: Dann ist es etwas ausserhalb.
     fremd = hue_sync.hinweis({"bridge": "busy", "busy_by": []})
     assert "keine der Sync Boxen im Hub" in fremd and "Hue-App" in fremd
+    # Der naheliegende Fall zuerst: die zweite Box, die nie gekoppelt wurde.
+    assert "noch nicht gekoppelt" in fremd
     for text in (satz, fremd):
         assert "Hue Bridge ist belegt" in text and "nur eines aufs Mal" in text
 

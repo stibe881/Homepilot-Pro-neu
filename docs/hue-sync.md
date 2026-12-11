@@ -82,9 +82,24 @@ Hub führt beide Boxen und sieht nach, welche es ist (`belegt_von`,
   ein Entertainment-Bereich in der Hue-App, ein Fernseher, Hue Sync am
   Computer. Das sagt der Satz dann, und einen Knopf gibt es nicht.
 
-Zwei Lichtspiele gleichzeitig gehen nur mit zwei Bridges. Ob beide
-Boxen an derselben hängen, liest der Hub aus `bridgeUniqueId`; fehlt die
-Angabe, nimmt er dieselbe an.
+Zwei Lichtspiele gleichzeitig gehen nur mit zwei Bridges - je Box
+eine. Der Hub führt beide (Punkt 771): in der config.yaml zwei Einträge
+`- integration: hue` untereinander, jeder mit `host` und `app_key`. So
+zieht ein Zimmer um:
+
+1. Die neue Bridge ans Netz, in der Hue-App hinzufügen.
+2. Die Lampen des Zimmers aus der alten Bridge entfernen und an der
+   neuen anlernen; dort den Entertainment-Bereich anlegen.
+3. Die Sync Box des Zimmers in der Hue-Sync-App mit der neuen Bridge
+   verbinden.
+4. Für die neue Bridge einen Schlüssel holen (`config.example.yaml`),
+   den zweiten Eintrag schreiben, Hub neu starten.
+5. Die Lampen stehen danach als **neue** Geräte da (die Bridge vergibt
+   neue Kennungen): unter Geräte → «Noch einzurichten» ins Zimmer
+   holen, in Szenen und Abläufen die alten ersetzen, die alten löschen.
+
+Ob beide Boxen an derselben Bridge hängen, liest der Hub aus
+`bridgeUniqueId`; fehlt die Angabe, nimmt er dieselbe an.
 
 ## Was gebaut ist, und woraus es entstand
 

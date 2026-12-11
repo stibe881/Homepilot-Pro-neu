@@ -13,6 +13,11 @@ declare module 'react-test-renderer' {
     /** Unterhalb dieses Knotens weitersuchen - für «der Chip, in dem
      *  dieses Wort steht». */
     findAll(treffer: (knoten: TestKnoten) => boolean): TestKnoten[];
+    /** Unterhalb dieses Knotens nach dem Bauteiltyp suchen - für «die
+     *  Texte, die in diesem Knopf stehen» (screens/SettingsScreen.test.tsx):
+     *  Ein Knopf ohne Beschriftung als Eigenschaft ist nur an seinem
+     *  Text zu erkennen. */
+    findAllByType(typ: unknown): TestKnoten[];
   }
 
   export interface ReactTestRenderer {
@@ -31,7 +36,14 @@ declare module 'react-test-renderer' {
 
   export function act(callback: () => void | Promise<void>): void;
 
-  function create(element: ReactElement): ReactTestRenderer;
+  /** Was `create` sonst noch annimmt - bisher nur, womit eine Referenz auf
+   *  ein Bauteil des Browsers gefüllt wird (`ref` an einem `iframe`):
+   *  ohne das ist sie im Test leer (screens/Haus3dScreen.web.test.tsx). */
+  export interface TestOptionen {
+    createNodeMock?: (element: { type: string }) => unknown;
+  }
+
+  function create(element: ReactElement, optionen?: TestOptionen): ReactTestRenderer;
 
   const renderer: { create: typeof create; act: typeof act };
   export { create };

@@ -4,6 +4,7 @@
  * Herausgelöst aus AutomationsScreen.tsx (Punkt 21 der Werkbank).
  */
 import { Ionicons } from '@expo/vector-icons';
+import { SzenenSymbol } from '../../components/SzenenSymbol';
 import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 
@@ -83,6 +84,11 @@ export const SCENE_ICONS = [
   'happy-outline',
   'people-outline',
   'restaurant-outline',
+  // Fürs Spielen (Punkt 769). Das Nintendo-Zeichen kommt aus einem
+  // zweiten Zeichensatz - siehe lib/szenensymbol.ts.
+  'game-controller-outline',
+  'logo-playstation',
+  'mdi:nintendo-switch',
 ];
 
 /** Geräte-Checkliste statt Zeilen mit Dropdown: antippen nimmt ein Gerät in
@@ -693,6 +699,30 @@ export function SceneDevices({
               </Unterfrage>
             ) : null}
 
+            {/* Tastenfolge der PlayStation (Punkt 776): Der Hub wartet,
+                bis die Konsole läuft, und drückt dann diese Tasten -
+                der einzige Weg zu einer App, weil die Konsole keinen
+                Befehl «öffne Plex» kennt. */}
+            {action.command === 'key_sequence' ? (
+              <Unterfrage label="Welche Tasten, der Reihe nach?">
+                <TextInput
+                  style={styles.input}
+                  value={action.keys ?? ''}
+                  onChangeText={(keys) => setField(entity.id, { keys })}
+                  placeholder="z.B. ps warten:2 r1 rechts rechts kreuz"
+                  placeholderTextColor={colors.inkFaint}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  maxLength={300}
+                />
+                <Text style={styles.unterfrageHinweis}>
+                  Tasten: hoch, runter, links, rechts, kreuz, kreis, dreieck, quadrat, ps,
+                  options, l1, r1 · Pause: warten:2 (Sekunden). Die Konsole wird vorher
+                  von selbst eingeschaltet.
+                </Text>
+              </Unterfrage>
+            ) : null}
+
             {action.command === 'set_position' ? (
               <Unterfrage label="Wie weit?">
                 <Choice
@@ -956,8 +986,8 @@ export function SceneEditor({
                 accessibilityState={{ selected: draft.icon === icon }}
                 style={[styles.choice, draft.icon === icon && styles.choiceActive]}
               >
-                <Ionicons
-                  name={icon as keyof typeof Ionicons.glyphMap}
+                <SzenenSymbol
+                  icon={icon}
                   size={18}
                   color={draft.icon === icon ? colors.surfaceStrong : colors.inkSoft}
                 />

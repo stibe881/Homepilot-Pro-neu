@@ -75,6 +75,21 @@ DDP_VERSION = "00030010"
 #: So lange wartet der Hub auf eine Antwort. Lokal, ein Paket hin, eines
 #: zurück - zwei Sekunden sind grosszügig.
 DDP_TIMEOUT = 2.0
+#: So viele Anfragen in Folge darf eine Konsole, die eben noch
+#: antwortete, unbeantwortet lassen, bevor sie als «aus» gilt.
+#:
+#: Gemeldet mit Bild: dreimal dieselbe Karte «PlayStation 5 -
+#: eingeschaltet» auf dem Sperrbildschirm, «es kommt immer wieder».
+#: Gefragt wird alle zehn Sekunden mit einem einzelnen UDP-Paket, und ein
+#: verlorenes hiess sofort «aus, nicht erreichbar» - zehn Sekunden
+#: später war sie wieder «an». Für den Hub ging die Konsole damit
+#: mehrmals am Abend aus und an, und alles, was am Einschalten hängt,
+#: lief jedes Mal neu: die Karte auf dem Sperrbildschirm, der Wecker des
+#: Beamers, Abläufe. Eine Konsole, die wirklich in den Ruhemodus geht,
+#: **sagt** das (sie antwortet weiter) - nur eine, die vom Strom
+#: genommen wird, schweigt, und die gilt jetzt eine halbe Minute später
+#: als aus.
+AUSFALL_GEDULD = 3
 
 #: So lange bleibt eine Remote-Play-Sitzung ohne weitere Taste offen.
 #: Wer durch ein Menü tippt, drückt alle paar Sekunden; wer aufhört,
@@ -88,6 +103,18 @@ SITZUNG_AUFBAU = 15.0
 #: und so oft dazwischen nachgesehen.
 WECKEN_ANMELDEN_WARTEN = 90.0
 WECKEN_ANMELDEN_TAKT = 3.0
+#: Wohin ein Paket geht, das eine Konsole erreichen soll, die der Hub
+#: unter ihrer Adresse gerade nicht findet (Punkt 768): an alle im
+#: Hausnetz. Eine PS5 im Ruhemodus beantwortet nach ein paar Stunden
+#: oft nicht einmal mehr die Frage «wem gehört diese Adresse?» - dann
+#: verlässt ein gezieltes Paket den Hub gar nicht erst. Den Rundruf hört
+#: sie trotzdem; die offizielle App sucht genau so.
+RUNDRUF = "255.255.255.255"
+#: So lange wartet «Einschalten» auf ein Lebenszeichen einer Konsole, die
+#: vorher schwieg - und so oft wird dazwischen nachgesehen. Kurz genug,
+#: dass die App nicht in ihr eigenes Zeitlimit läuft.
+WECKEN_ANTWORT_WARTEN = 8.0
+WECKEN_ANTWORT_TAKT = 1.0
 
 
 def ddp_anfrage(art: str, daten: dict[str, str] | None = None) -> bytes:
@@ -346,9 +373,18 @@ def weck_kennung(
     sie ist der Grund, warum das Wecken schon vor Schritt 2 versucht
     wird. ``None`` heisst: Es gibt gar nichts, womit man klopfen könnte.
     """
-    if profile and online_id and host_id:
+    if profile and online_id:
         hosts = (profile.get(online_id) or {}).get("hosts") or {}
-        daten = (hosts.get(host_id) or {}).get("data") or {}
+        if not isinstance(hosts, dict):
+            hosts = {}
+        if not host_id and len(hosts) == 1:
+            # Die Kennung der Konsole steht erst in ihrer ersten Antwort.
+            # Nach einem Neustart des Hubs kennt er sie nicht, solange
+            # die Konsole schweigt - also genau dann, wenn sie geweckt
+            # werden soll (Punkt 768). Ist nur eine registriert, ist es
+            # ihre.
+            host_id = next(iter(hosts))
+        daten = (hosts.get(host_id or "") or {}).get("data") or {}
         schluessel = daten.get("RegistKey")
         if schluessel:
             try:
@@ -377,6 +413,10 @@ TASTEN: dict[str, str] = {
     "options": "OPTIONS",
     "share": "SHARE",
     "ps": "PS",
+    # Die Schultertasten: Auf dem Startbildschirm der PS5 wechselt R1 von
+    # «Spiele» zu «Medien» - ohne sie kommt eine Tastenfolge nie zu Plex.
+    "l1": "L1",
+    "r1": "R1",
     "ok": "CROSS",
     "back": "CIRCLE",
     "home": "PS",
@@ -388,7 +428,60 @@ COMMANDS: list[str] = [
     "dpad_up", "dpad_down", "dpad_left", "dpad_right",
     "ok", "back", "home", "ps",
     "cross", "circle", "triangle", "square", "options", "share",
+    "l1", "r1", "key_sequence",
 ]
+
+#: So lange wartet eine Tastenfolge darauf, dass die Konsole läuft - sie
+#: steht in einem Ablauf gleich hinter «einschalten», und die PS5 braucht
+#: aus dem Ruhemodus eine Weile.
+FOLGE_WARTEN = 90.0
+#: Und so lange danach noch, bis der Startbildschirm Tasten annimmt.
+FOLGE_VORLAUF = 8.0
+#: Die Pause zwischen zwei Tasten, wenn die Folge keine nennt.
+FOLGE_TAKT = 0.6
+#: Wie oft die Folge nachsieht, ob die Konsole schon läuft.
+FOLGE_NACHSEHEN = 1.0
+#: Mehr ist kein Weg zu einer App mehr, sondern ein Versehen.
+FOLGE_HOECHSTENS = 40
+FOLGE_PAUSE_HOECHSTENS = 30.0
+
+
+def tastenfolge(text: Any) -> list[tuple[str, Any]]:
+    """Eine Tastenfolge lesen: «ps warten:2 r1 rechts rechts kreuz» (rein, testbar).
+
+    Gemeldet aus dem Haus: «Kino Büro» soll die PlayStation einschalten
+    «und das Plex öffnen». Einen Befehl «App starten» kennt die Konsole
+    nicht; bleibt, die Tasten zu drücken, die man selbst drücken würde.
+    Die Folge ist Text, damit man sie am Gerät ausprobieren und ändern
+    kann: Tasten mit ihrem Befehlsnamen (oder deutsch: hoch, runter,
+    links, rechts, kreuz, kreis), dazwischen ``warten:Sekunden``.
+    Antwort: ``("taste", "R1")`` und ``("pause", 2.0)`` der Reihe nach.
+    Ein unbekanntes Wort ist ein Fehler - lieber gar nichts drücken als
+    das Falsche.
+    """
+    deutsch = {
+        "hoch": "dpad_up", "runter": "dpad_down", "links": "dpad_left", "rechts": "dpad_right",
+        "kreuz": "cross", "kreis": "circle", "dreieck": "triangle", "quadrat": "square",
+    }
+    schritte: list[tuple[str, Any]] = []
+    for wort in str(text or "").replace(",", " ").split():
+        klein = wort.strip().lower()
+        if klein.startswith(("warten:", "wait:")):
+            try:
+                sekunden = float(klein.split(":", 1)[1])
+            except ValueError as err:
+                raise ValueError(f"«{wort}» ist keine Pause - etwa warten:2.") from err
+            schritte.append(("pause", max(0.0, min(FOLGE_PAUSE_HOECHSTENS, sekunden))))
+            continue
+        name = TASTEN.get(deutsch.get(klein, klein))
+        if name is None:
+            raise ValueError(f"Die Taste «{wort}» kennt die PlayStation nicht.")
+        schritte.append(("taste", name))
+    if not schritte:
+        raise ValueError("Die Tastenfolge ist leer - etwa: ps warten:2 r1 rechts kreuz.")
+    if len(schritte) > FOLGE_HOECHSTENS:
+        raise ValueError(f"Höchstens {FOLGE_HOECHSTENS} Schritte in einer Tastenfolge.")
+    return schritte
 
 
 def taste(command: str) -> str | None:
@@ -401,6 +494,16 @@ def taste(command: str) -> str | None:
 NICHT_ERREICHBAR = (
     "PlayStation nicht erreichbar – ist sie am Strom und im selben Netz? "
     "Ganz ausgeschaltet antwortet sie nicht; aus dem Ruhemodus schon."
+)
+#: Das Weckpaket ging hinaus, aber die Konsole rührt sich nicht. Der Satz
+#: nennt, was dann fast immer fehlt - die zwei Schalter an der Konsole,
+#: ohne die sie im Ruhemodus gar nicht aufs Netz hört (Punkt 768).
+WECKEN_OHNE_ANTWORT = (
+    "Weckpaket gesendet, aber die PlayStation antwortet nicht. Im Ruhemodus "
+    "hört sie nur aufs Netz, wenn an der Konsole unter Einstellungen → System → "
+    "Energie sparen → «Im Ruhemodus verfügbare Funktionen» beides an ist: «Mit "
+    "dem Internet verbunden bleiben» und «Einschalten der PS5 aus dem Netzwerk "
+    "aktivieren». Ganz ausgeschaltet lässt sie sich nicht wecken."
 )
 NICHT_GEKOPPELT = (
     "PlayStation nicht gekoppelt – unter Einstellungen → Verbindungen "
@@ -464,6 +567,9 @@ class DdpKanal(asyncio.DatagramProtocol):
     def __init__(self) -> None:
         self._transport: asyncio.DatagramTransport | None = None
         self._offen: dict[str, asyncio.Future[bytes]] = {}
+        #: Wartende, die nur die Antwort ihrer eigenen Adresse gelten
+        #: lassen: Auf einen Rundruf antwortet jede Konsole im Haus.
+        self._streng: set[str] = set()
 
     @classmethod
     async def oeffnen(cls) -> DdpKanal:
@@ -472,6 +578,9 @@ class DdpKanal(asyncio.DatagramProtocol):
         sock.setblocking(False)
         if hasattr(socket, "SO_REUSEPORT"):
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+        # Für den Rundruf an eine Konsole, die unter ihrer Adresse
+        # schweigt (RUNDRUF) - ohne diese Erlaubnis weist der Kernel ihn ab.
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
         try:
             sock.bind(("0.0.0.0", DDP_QUELLPORT))
         except OSError:
@@ -489,10 +598,11 @@ class DdpKanal(asyncio.DatagramProtocol):
     def datagram_received(self, data: bytes, addr: Any) -> None:
         absender = str(addr[0]) if addr else ""
         warten = self._offen.get(absender)
-        if warten is None and len(self._offen) == 1:
+        if warten is None and len(self._offen) == 1 and not self._streng:
             # Ein Name statt einer IP in der config.yaml: Der Absender
             # ist dann nicht der Schlüssel - aber wenn nur einer wartet,
-            # ist es seiner.
+            # ist es seiner. Nicht nach einem Rundruf: Dort antwortet
+            # auch die Konsole im Nachbarzimmer.
             warten = next(iter(self._offen.values()))
         if warten is not None and not warten.done():
             warten.set_result(data)
@@ -508,19 +618,31 @@ class DdpKanal(asyncio.DatagramProtocol):
         self._transport.sendto(nachricht, (host, port))
 
     async def anfragen(
-        self, host: str, ports: list[int], nachricht: bytes, timeout: float = DDP_TIMEOUT
+        self,
+        host: str,
+        ports: list[int],
+        nachricht: bytes,
+        timeout: float = DDP_TIMEOUT,
+        rundruf: bool = False,
     ) -> bytes | None:
-        """Anfragen und auf die erste Antwort warten - None, wenn keine kommt."""
+        """Anfragen und auf die erste Antwort warten - None, wenn keine kommt.
+
+        Mit ``rundruf`` geht die Frage an alle im Hausnetz, und es zählt
+        nur die Antwort von ``host`` (siehe RUNDRUF).
+        """
         loop = asyncio.get_running_loop()
         warten: asyncio.Future[bytes] = loop.create_future()
         self._offen[host] = warten
+        if rundruf:
+            self._streng.add(host)
         try:
             for port in ports:
-                self.senden(host, port, nachricht)
+                self.senden(RUNDRUF if rundruf else host, port, nachricht)
             return await asyncio.wait_for(warten, timeout)
         except (TimeoutError, OSError):
             return None
         finally:
+            self._streng.discard(host)
             if self._offen.get(host) is warten:
                 self._offen.pop(host, None)
 
@@ -540,6 +662,8 @@ class Sitzung:
 
 class PlaystationIntegration(Integration):
     name = "playstation"
+    #: Womit die Wartezeiten einer Tastenfolge malgenommen werden - im Test null.
+    _folge_tempo = 1.0
 
     def __init__(self, hub: Any, config: dict[str, Any]) -> None:
         """Die Tabellen entstehen hier und nicht in ``setup`` - aus
@@ -552,6 +676,8 @@ class PlaystationIntegration(Integration):
         # Die letzte gelesene DDP-Antwort je Konsole.
         self._status: dict[str, dict[str, Any]] = {}
         self._erreichbar: dict[str, bool] = {}
+        #: Wie viele Anfragen in Folge unbeantwortet blieben (AUSFALL_GEDULD).
+        self._verpasst: dict[str, int] = {}
         self._ddp: DdpKanal | None = None
         # Wer den Kanal öffnet - im Test eine Attrappe (Fehler aus dem
         # Haus, siehe _port_frei).
@@ -820,9 +946,13 @@ class PlaystationIntegration(Integration):
         geraet = self._geraete[entity_id]
         async with self._ddp_schloss:
             kanal = await self._kanal()
-            roh = await kanal.anfragen(
-                geraet["ip"], ddp_ports(geraet.get("konsole")), ddp_suche()
-            )
+            ports = ddp_ports(geraet.get("konsole"))
+            roh = await kanal.anfragen(geraet["ip"], ports, ddp_suche())
+            if roh is None:
+                # Schweigt sie unter ihrer Adresse, noch einmal als Rundruf
+                # (siehe RUNDRUF) - sonst stand eine Konsole im Ruhemodus
+                # als «nicht erreichbar» da, obwohl sie nur schlief.
+                roh = await kanal.anfragen(geraet["ip"], ports, ddp_suche(), rundruf=True)
         if roh is None:
             return None
         antwort = ddp_antwort(roh)
@@ -833,6 +963,12 @@ class PlaystationIntegration(Integration):
         geraet = self._geraete[entity_id]
         antwort = await self._ddp_status(entity_id)
         if antwort is None:
+            verpasst = self._verpasst.get(entity_id, 0) + 1
+            self._verpasst[entity_id] = verpasst
+            if self._erreichbar.get(entity_id, False) and verpasst < AUSFALL_GEDULD:
+                # Eben war sie noch da: Ein verlorenes Paket ist kein
+                # Ausschalten. Der Zustand bleibt, wie er war.
+                return
             if self._erreichbar.get(entity_id, True):
                 self.log.info("PlayStation %s antwortet nicht", geraet["host"])
             self._erreichbar[entity_id] = False
@@ -843,6 +979,7 @@ class PlaystationIntegration(Integration):
                 available=False,
             )
             return
+        self._verpasst[entity_id] = 0
         if not self._erreichbar.get(entity_id, False):
             self.log.info("PlayStation %s erreichbar", geraet["host"])
         self._erreichbar[entity_id] = True
@@ -885,16 +1022,72 @@ class PlaystationIntegration(Integration):
             await self._standby(entity)
             return
 
+        if command == "key_sequence":
+            # Erst lesen (ein Tippfehler soll sofort auffallen), dann im
+            # Hintergrund drücken: In einem Ablauf folgen danach noch
+            # Schritte, und die Konsole fährt vielleicht erst hoch.
+            schritte = tastenfolge(data.get("keys"))
+            # Die Folge weckt selbst: Im Szenen-Editor wählt man je Gerät
+            # genau eine Handlung, «ein» und «Tastenfolge» zugleich gibt
+            # es dort nicht - ohne das Wecken wartete sie auf eine
+            # Konsole, die niemand einschaltet.
+            if not an:
+                await self._wecken(entity)
+            self.start_task(self._folge(entity.id, schritte))
+            return
+
         name = taste(command)
         if name is None:
             raise ValueError(f"Unbekanntes Kommando für die PlayStation: {command}")
         await self._taste(entity, name)
 
+    async def _folge(self, entity_id: str, schritte: list[tuple[str, Any]]) -> None:
+        """Eine Tastenfolge drücken, sobald die Konsole läuft."""
+
+        def laeuft() -> bool:
+            entity = self.hub.registry.get(entity_id)
+            return entity is not None and entity.state.get("state") == "on"
+
+        try:
+            lief_schon = laeuft()
+            runden = 0
+            while not laeuft():
+                if runden * FOLGE_NACHSEHEN >= FOLGE_WARTEN:
+                    self.log.warning("Tastenfolge an %s verworfen: Die Konsole kam nicht hoch", entity_id)
+                    return
+                runden += 1
+                await asyncio.sleep(FOLGE_NACHSEHEN * self._folge_tempo)
+            if not lief_schon:
+                await asyncio.sleep(FOLGE_VORLAUF * self._folge_tempo)
+            for art, wert in schritte:
+                if art == "pause":
+                    await asyncio.sleep(float(wert) * self._folge_tempo)
+                    continue
+                entity = self.hub.registry.get(entity_id)
+                if entity is None:
+                    return
+                await self._taste(entity, str(wert))
+                await asyncio.sleep(FOLGE_TAKT * self._folge_tempo)
+            self.log.info("Tastenfolge an %s gedrückt (%d Schritte)", entity_id, len(schritte))
+        except asyncio.CancelledError:
+            raise
+        except Exception as err:
+            self.log.warning("Tastenfolge an %s abgebrochen: %s", entity_id, err)
+
     async def _wecken(self, entity: Entity) -> None:
-        """Aufwecken über DDP - geht auch ohne Bibliothek."""
+        """Aufwecken über DDP - geht auch ohne Bibliothek.
+
+        Auch wenn die Konsole gerade schweigt (Punkt 768). Gemeldet:
+        «PlayStation nicht erreichbar», an einer Konsole am Strom, im Netz
+        und im Ruhemodus. Der Hub hatte das Weckpaket gar nicht erst
+        gesendet, weil seine Statusfrage unbeantwortet blieb - dabei ist
+        Wecken genau der Befehl für ein Gerät, das nicht antwortet. Jetzt
+        klopft er trotzdem, gezielt und als Rundruf, und sagt erst danach,
+        ob sich etwas gerührt hat.
+        """
         geraet = self._geraete[entity.id]
         erreichbar = self._erreichbar.get(entity.id, False)
-        grund = absage(erreichbar, self._konto is not None)
+        grund = absage(True, self._konto is not None)
         if grund:
             raise ConnectionError(grund)
         kennung = weck_kennung(
@@ -905,6 +1098,11 @@ class PlaystationIntegration(Integration):
         kanal = await self._kanal()
         for port in ddp_ports(geraet.get("konsole")):
             kanal.senden(geraet["ip"], port, ddp_wecken(kennung))
+            if not erreichbar:
+                # Die Kennung gilt nur für diese eine Konsole - eine
+                # andere im Haus wirft das Paket weg.
+                with contextlib.suppress(OSError):
+                    kanal.senden(RUNDRUF, port, ddp_wecken(kennung))
         # Auch das Gelingen protokollieren - ein leeres Log unterscheidet
         # nicht zwischen «alles gut» und «kam nie an».
         self.log.info("Weck-Paket an PlayStation %s gesendet", geraet["host"])
@@ -919,6 +1117,25 @@ class PlaystationIntegration(Integration):
         # bleibt es beim Weckpaket, und die Profilauswahl von Hand.
         if self._ist_registriert(entity.id) and remote_play_verfuegbar():
             self.start_task(self._anmelden_nach_wecken(entity.id))
+        if not erreichbar and not await self._lebenszeichen(entity.id):
+            raise ConnectionError(WECKEN_OHNE_ANTWORT)
+
+    async def _lebenszeichen(self, entity_id: str) -> bool:
+        """Nach dem Klopfen an eine stille Konsole: Rührt sie sich?
+
+        Eine Antwort genügt, auch «Ruhemodus» - sie fährt dann gerade
+        hoch. Der Zustand der Kachel zieht gleich nach, statt bis zur
+        nächsten Runde der Geräteschleife «nicht erreichbar» zu zeigen.
+        """
+        loop = asyncio.get_running_loop()
+        frist = loop.time() + WECKEN_ANTWORT_WARTEN
+        while True:
+            if await self._ddp_status(entity_id) is not None:
+                await self._refresh(entity_id)
+                return True
+            if loop.time() >= frist:
+                return False
+            await asyncio.sleep(WECKEN_ANTWORT_TAKT)
 
     async def _anmelden_nach_wecken(self, entity_id: str) -> None:
         """Nach dem Wecken im Konto anmelden - sobald die Konsole oben ist.

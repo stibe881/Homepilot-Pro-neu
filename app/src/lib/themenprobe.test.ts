@@ -19,7 +19,17 @@ describe('themenprobe', () => {
   it('gibt für jedes Erscheinungsbild zwei verschiedene Farben', () => {
     // Ein Fleck aus zweimal derselben Farbe wäre kein Verlauf, sondern
     // ein Fehler, den niemand sieht.
-    for (const mode of ['system', 'auto', 'light', 'dark', 'pink', 'mitternacht', 'sand'] as const) {
+    for (const mode of [
+      'system',
+      'auto',
+      'light',
+      'dark',
+      'pink',
+      'mitternacht',
+      'sand',
+      'graphit',
+      'neon',
+    ] as const) {
       const [oben, unten] = themenprobe(mode);
       expect(oben).toMatch(/^#/);
       expect(unten).toMatch(/^#/);
@@ -49,6 +59,7 @@ describe('Graphit', () => {
       expect(formFuer(mode)).toEqual({
         rundung: { card: 26, control: 18, pill: 999 },
         flach: false,
+        schein: null,
       });
     }
   });
@@ -60,3 +71,51 @@ describe('Graphit', () => {
   });
 });
 
+describe('Neon', () => {
+  // Punkt 781: das Aussehen von NeonPlan 3D als wählbares Design.
+  const { formFuer, neonColors, graphitColors } = jest.requireActual('../theme');
+
+  it('zeigt Grund und Cyan, damit es nicht wie ein weiteres «Dunkel» aussieht', () => {
+    expect(themenprobe('neon')).toEqual([neonColors.gradient[2], neonColors.accent]);
+    expect(themenprobe('neon')).not.toEqual(themenprobe('dark'));
+    expect(themenprobe('neon')).not.toEqual(themenprobe('graphit'));
+  });
+
+  it('wirft einen Schein in der Farbe seines Akzents - das unterscheidet es von Neonpink', () => {
+    const form = formFuer('neon');
+    expect(form.flach).toBe(false);
+    expect(form.schein).not.toBeNull();
+    expect(form.schein.farbe.toLowerCase()).toBe(neonColors.accent.toLowerCase());
+    // Leise genug, dass sich die Scheine zweier Nachbarn im Spalt von
+    // 14 Punkt nicht zu einer hellen Fläche addieren.
+    expect(form.schein.staerke).toBeGreaterThan(0.1);
+    expect(form.schein.staerke).toBeLessThanOrEqual(0.3);
+    expect(form.schein.weite).toBeLessThanOrEqual(14);
+  });
+
+  it('hält alles Gewählte als Pille und die Kacheln weicher als Graphit', () => {
+    const form = formFuer('neon');
+    expect(form.rundung.pill).toBe(999);
+    expect(form.rundung.card).toBeGreaterThan(formFuer('graphit').rundung.card);
+    expect(form.rundung.card).toBeLessThan(26);
+  });
+
+  it('ist Nachtblau und nicht Grau: jede Fläche trägt mehr Blau als Rot', () => {
+    for (const key of ['surface', 'surfaceStrong', 'surfaceSoft', 'panel']) {
+      const farbe = neonColors[key];
+      expect(farbe).toMatch(/^#[0-9A-F]{6}$/i);
+      const rot = parseInt(farbe.slice(1, 3), 16);
+      const blau = parseInt(farbe.slice(5, 7), 16);
+      expect(blau).toBeGreaterThan(rot + 10);
+    }
+    // Graphit daneben ist neutral - sonst wären es zwei Namen für eines.
+    const grau = graphitColors.surface;
+    expect(parseInt(grau.slice(5, 7), 16) - parseInt(grau.slice(1, 3), 16)).toBeLessThan(10);
+  });
+
+  it('gibt keinem anderen Design einen Schein', () => {
+    for (const mode of ['system', 'auto', 'light', 'dark', 'pink', 'mitternacht', 'sand', 'graphit']) {
+      expect(formFuer(mode).schein).toBeNull();
+    }
+  });
+});

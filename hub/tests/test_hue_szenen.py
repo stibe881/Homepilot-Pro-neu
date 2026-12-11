@@ -301,3 +301,29 @@ async def test_szenen_entitaet_kennt_ihre_lampen():
     entity = hub.registry.get("hue.scene_s-1")
     assert entity is not None
     assert entity.state["lights"] == ["hue.l-7"]
+
+
+async def test_a_scene_renamed_in_the_hue_app_is_renamed_here_too():
+    """Gemeldet: «Konzentrieren» in der Hue-App in «Arbeiten» umbenannt -
+    «in HomePilot wird aber immer noch Konzentrieren angezeigt»."""
+    hub, hue = await _hue()
+    try:
+        await hue._apply_scenes(parse_scenes(bridge_scenes(("aaa", "Konzentrieren", "r1"))))
+        assert hub.registry.get("hue.scene_aaa").name == "Konzentrieren"
+        await hue._apply_scenes(parse_scenes(bridge_scenes(("aaa", "Arbeiten", "r1"))))
+        assert hub.registry.get("hue.scene_aaa").name == "Arbeiten"
+    finally:
+        await hub.stop()
+
+
+async def test_a_lamp_renamed_in_the_hue_app_is_renamed_here_too():
+    hub, hue = await _hue()
+    try:
+        await hue._apply_light({"id": "l1", "metadata": {"name": "Hue smart plug 1"}, "on": {"on": False}})
+        await hue._apply_light({"id": "l1", "metadata": {"name": "Drucker"}, "on": {"on": False}})
+        assert hub.registry.get("hue.l1").name == "Drucker"
+        # Eine Meldung ohne Namen (der Ereignisstrom schickt nur, was sich änderte) lässt ihn stehen.
+        await hue._apply_light({"id": "l1", "on": {"on": True}})
+        assert hub.registry.get("hue.l1").name == "Drucker"
+    finally:
+        await hub.stop()

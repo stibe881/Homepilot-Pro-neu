@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { SzenenSymbol } from '../components/SzenenSymbol';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Image, Pressable, ScrollView, Text, View } from 'react-native';
 
@@ -788,6 +789,7 @@ export function AutomationsScreen({
             device,
             shuffle,
             text,
+            keys,
             seconds,
             syncInput,
             syncMode,
@@ -818,6 +820,11 @@ export function AutomationsScreen({
                 },
               },
             ];
+          }
+          // Die Tastenfolge der PlayStation geht als Text zum Hub; lesen
+          // und prüfen tut er (`tastenfolge` in playstation.py).
+          if (command === 'key_sequence') {
+            return [{ entity_id, command, data: { keys: (keys ?? '').trim() } }];
           }
           if (command === 'set_volume') {
             return [{ entity_id, command, data: { volume: volume ?? 30 } }];
@@ -2007,8 +2014,8 @@ export function AutomationsScreen({
                         },
                       ]}
                     >
-                      <Ionicons
-                        name={szenenSymbol(scene) as keyof typeof Ionicons.glyphMap}
+                      <SzenenSymbol
+                        icon={szenenSymbol(scene)}
                         size={20}
                         color={laeuft(scene) ? colors.onAccent : colors.inkSoft}
                       />

@@ -23,6 +23,7 @@ from homepilot.core import (
     bilder,
     confighistory,
     dateien,
+    haus3dablage,
     heimgruss,
     offsite,
     personenbilder,
@@ -251,12 +252,69 @@ def test_die_beilagenliste_kennt_jeden_ordner_den_ein_modul_anlegt(tmp_path):
     ordner = set(BEILAGEN_ORDNER)
     for name in (*bilder.ORDNER.values(), *dateien.ORDNER.values()):
         assert name in ordner, f"bilder/dateien-Ordner «{name}» fehlt in BEILAGEN_ORDNER"
-    for modul in (personenbilder, raumbilder):
+    for modul in (personenbilder, raumbilder, haus3dablage):
         pfad = modul.ordner(daten)
         assert pfad is not None and pfad.name in ordner, f"{modul.__name__} fehlt"
     assert confighistory.folder(tmp_path / "config.yaml").name in ordner
     assert heimgruss.AUDIO_NAME in BEILAGEN_DATEIEN
     assert archivname_erlaubt(tokenstore.token_file(daten, None, "google").name)
+
+
+def test_das_3d_haus_geht_mit_plan_bildern_und_verlauf_in_die_sicherung_und_zurueck(tmp_path):
+    """Punkt 782: Das gezeichnete Haus liegt neben der Datendatei, nicht in
+    ihr - ohne den Ordner in der Sicherung wären nach einem Plattenschaden
+    Wochen an Zeichenarbeit weg, und die Datendatei sähe vollständig aus."""
+    alt = tmp_path / "config"
+    alt.mkdir()
+    plan = {
+        "version": 1,
+        "floors": [
+            {
+                "id": "eg",
+                "background": {"image_id": "img_ab12cd34"},
+                "rooms": [{"id": "r1", "area_id": "raum_kueche_a5e6"}],
+                "placements": [{"id": "g1", "entity_id": "light.demo_light_livingroom"}],
+                "furniture": [],
+                "openings": [],
+            }
+        ],
+    }
+    bild = "data:image/png;base64,iVBORw0KGgo="
+    ablage = haus3dablage.Ablage(haus3dablage.ordner(str(alt / "homepilot-data.json")))
+    ablage.plan_schreiben(3, plan)
+    ablage.punkt_schreiben(
+        {"id": "aaaaaaaaaaaa", "revision": 2, "saved_at": 100.0, "building": plan}
+    )
+    ablage.bild_schreiben("img_ab12cd34", bild)
+    ablage.kennungen_schreiben({"demo.light_livingroom": "light.demo_light_livingroom"}, {})
+    quelle = DataStore(alt / "homepilot-data.json")
+    quelle.load()
+    quelle.set("users", [{"name": "Anna", "role": "besitzer", "token": "t"}])
+
+    gemacht = quelle.backup()
+    assert gemacht is not None
+    assert [
+        name for name in _namen(alt / "backups" / gemacht["name"]) if name.startswith("haus3d/")
+    ] == [
+        "haus3d/bilder/img_ab12cd34.json",
+        "haus3d/kennungen.json",
+        "haus3d/plan-main.json",
+        "haus3d/verlauf/aaaaaaaaaaaa.json",
+    ]
+
+    neu = tmp_path / "neu"
+    neu.mkdir()
+    ziel = DataStore(neu / "homepilot-data.json")
+    ziel.load()
+    abgelegt = ziel.backup_ablegen(gemacht["name"], quelle.backup_bytes(gemacht["name"]))
+    ziel.restore_backup(abgelegt["name"])
+    zurueck = haus3dablage.Ablage(haus3dablage.ordner(str(neu / "homepilot-data.json")))
+    geladen = zurueck.laden()
+    assert (geladen.revision, geladen.building, geladen.vollstaendig) == (3, plan, True)
+    assert [punkt.id for punkt in geladen.verlauf] == ["aaaaaaaaaaaa"]
+    assert zurueck.punkt_lesen("aaaaaaaaaaaa") == plan
+    assert zurueck.bild_lesen("img_ab12cd34") == bild
+    assert geladen.kennbuch == {"demo.light_livingroom": "light.demo_light_livingroom"}
 
 
 def test_das_archiv_geht_als_gzip_in_den_bucket():

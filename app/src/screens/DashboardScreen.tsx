@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Linking,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -22,8 +23,8 @@ import { useBlaetter } from './dashboard/blaetter';
 import { lesen as dichteLesen, masse } from '../lib/dichte';
 import {
   SCHLUESSEL as WIEDERAUFNAHME,
+  aufmachen,
   merkbar,
-  zurueckZu,
 } from '../lib/wiederaufnahme';
 import {
   ADMIN_PUNKTE,
@@ -106,7 +107,7 @@ import {
 import { bewegungImRaum, bewegungsSignal } from '../lib/bewegung';
 import { rueckangebot } from '../lib/rueckgriff';
 import { oberstes } from '../lib/blattstapel';
-import { darfZurueck } from '../lib/rueckkehr';
+import { darfZurueck, rueckkehrWechsel } from '../lib/rueckkehr';
 import { gemerkteAktion, menuLabel } from '../lib/doppeltipp';
 import { leerbild } from '../lib/leerzustand';
 import { reihenfolge as nutzungsReihenfolge } from '../lib/raumnutzung';
@@ -164,6 +165,17 @@ import { Auftritt } from '../components/Auftritt';
 import { AutomationsScreen } from './AutomationsScreen';
 import { BereichRiegel } from '../components/BereichRiegel';
 import { BeamerScreen } from './BeamerScreen';
+import { Haus3dScreen } from './Haus3dScreen';
+import { Haus3dBleibt } from './dashboard/Haus3dBleibt';
+import { reiterOrdnungMerken } from '../lib/reiterordnung';
+import {
+  hausAusweg,
+  hausGibtEs,
+  hausHeimat,
+  hausImRahmen,
+  hausOrt,
+  hausStartAngebot,
+} from '../lib/haus3d';
 import { FamilyScreen } from './FamilyScreen';
 import { OverviewScreen } from './OverviewScreen';
 import { SettingsScreen } from './SettingsScreen';
@@ -186,7 +198,7 @@ import { WhatsNew } from '../components/WhatsNew';
 import { Einfuehrung } from '../components/Einfuehrung';
 import { Hilfeblatt } from '../components/Hilfeblatt';
 import { Seitenhilfe } from '../components/Seitenhilfe';
-import { alsGezeigtVermerken, hilfeFuer, nochNieGezeigt } from '../lib/seitenhilfe';
+import { alsGezeigtVermerken, hilfeFuer, hilfeGehtVonSelbstAuf } from '../lib/seitenhilfe';
 import { LightGroups } from '../components/LightGroups';
 import { DeviceTools } from '../components/DeviceTools';
 import { SceneSuggestion } from '../components/SceneSuggestion';
@@ -212,6 +224,7 @@ import { fernbedienungsSzenen } from '../lib/fernbedienungsszenen';
 import { altesUebernehmen } from '../lib/hausprefs';
 import {
   mitDirekt,
+  knoepfeVollstaendig,
   resolveButtons,
   standardDirekt,
   widgetCommand,
@@ -333,6 +346,7 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
     entities,
     activity,
     scenes,
+    scenesGeladen,
     energy,
     roomOrder,
     status,
@@ -408,7 +422,40 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
     (user?.capabilities ?? []).includes('edit_devices') ||
     (user?.capabilities ?? []).includes('edit_config');
 
-  const [section, setSection] = useState<Section>('start');
+  // Steht das 3D-Haus hier in der App selbst (Punkt 782)? Nur im
+  // Browser und nur, wenn die Seite vom Hub kommt - sonst ist der
+  // Abschnitt eine Karte, die das Haus anderswo öffnet. Davon hängt ab,
+  // ob «Mit dem 3D-Haus öffnen» an diesem Gerät etwas bewirkt.
+  const hausRahmen = hausImRahmen(
+    Platform.OS,
+    settings.url,
+    Platform.OS === 'web' ? (globalThis.location?.origin ?? null) : null
+  );
+  // Wo die App aufmacht: daheim (lib/haus3d.ts, `hausHeimat`) - das ist
+  // die Startseite, ausser dieses Gerät soll mit dem 3D-Haus öffnen.
+  // Gleich als Anfangswert und nicht als Wirkung danach: Sonst stünde
+  // am Wandtablet bei jedem Start erst einen Augenblick die Startseite
+  // da, bevor das Haus kommt.
+  //
+  // Entschieden wird mit dem, was das Gerät allein weiss. Wer angemeldet
+  // ist und ob die Person das Haus ausgeblendet hat, sagt erst der Hub -
+  // für wen es das Haus dann doch nicht gibt, der weicht unten über
+  // `hausAus` aus, und der Rahmen wartet ohnehin so lange (`rahmenFrei`).
+  const [section, setSection] = useState<Section>(() =>
+    hausHeimat({
+      hausStart: !!settings.hausStart,
+      imRahmen: hausRahmen,
+      ort: hausOrt({
+        gast: false,
+        kindPanel: !!(settings.kindPanel ?? '').trim(),
+        leiste: width >= breakpoints.rail,
+      }),
+      kindPanel: !!(settings.kindPanel ?? '').trim(),
+    })
+  );
+  // Der Abschnitt, mit dem dieser Bildschirm angefangen hat - gegen ihn
+  // wird unten verglichen, ob die Wiederaufnahme etwas zu wechseln hat.
+  const anfang = useRef(section);
   // Da weitermachen, wo man war (lib/wiederaufnahme.ts). Der Fall: Man
   // steht in den Abläufen, das Telefon sperrt sich, man entsperrt es -
   // und ist auf der Startseite. Nur die Seite, nicht der Zustand darin:
@@ -929,13 +976,18 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
     wiederaufnahmeGeprueft.current = true;
     AsyncStorage.getItem(WIEDERAUFNAHME)
       .then((roh) => {
-        const ziel = zurueckZu(roh ? JSON.parse(roh) : null, Date.now(), {
+        // Wer gerade woanders war, kommt dorthin zurück - sonst bleibt
+        // es bei dem Abschnitt, mit dem der Bildschirm angefangen hat:
+        // der Startseite, oder dem 3D-Haus, wenn dieses Gerät damit
+        // öffnen soll (Punkt 782). Die alte Regel gewinnt.
+        const ziel = aufmachen(roh ? JSON.parse(roh) : null, Date.now(), {
           // Am Wandtablet ist die Startseite kein Standardwert, sondern
           // der Zweck: Es hängt im Flur und soll zeigen, wie es im Haus
           // steht.
           tablet: !!settings.panel || !!user?.shared,
+          heimat: anfang.current,
         });
-        if (ziel) setSection(ziel);
+        if (ziel !== anfang.current) setSection(ziel);
       })
       .catch(() => {});
   }, [settings.panel, user?.shared]);
@@ -985,6 +1037,7 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
     setFavoriteOrder,
     setSchnellOrder,
     setReiterOrder,
+    setHaus3dAus,
     setSeitenhilfeGezeigt,
     setDurchsage,
     setBioLock,
@@ -996,27 +1049,6 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
     setWidgetStil,
     setEinkaufLernen,
   } = usePrefs(settings, status === 'connected');
-
-  // Die Seitenhilfe geht beim allerersten Besuch eines Bereichs von
-  // selbst auf, statt nur auf Antippen des Fragezeichens (Punkt 672 der
-  // Werkbank). Erst warten, bis die persönlichen Einstellungen wirklich
-  // da sind - sonst hielte ein noch leerer Stand jeden Bereich für nie
-  // besucht und öffnete die Hilfe bei jedem Neustart erneut.
-  useEffect(() => {
-    if (!eigenGeladen) return;
-    if (seitenhilfe) return;
-    if (!hilfeFuer(section)) return;
-    if (!nochNieGezeigt(eigenePrefs.seitenhilfeGezeigt, section)) return;
-    setSeitenhilfeGezeigt(alsGezeigtVermerken(eigenePrefs.seitenhilfeGezeigt, section));
-    setSeitenhilfe(true);
-  }, [
-    eigenGeladen,
-    section,
-    seitenhilfe,
-    eigenePrefs.seitenhilfeGezeigt,
-    setSeitenhilfeGezeigt,
-    setSeitenhilfe,
-  ]);
 
   // Jetzt, wo die Haus-Einstellungen da sind, bekommt das Abhaken in der
   // Kopfzeile sein Protokoll (die Ref kommt aus useFamilienlisten).
@@ -1106,10 +1138,14 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
   // Die Kurzbefehle am App-Symbol tragen dieselben Knöpfe wie das
   // Widget - eine zweite Liste für dieselbe Frage wäre eine zweite
   // Stelle, an der man sucht (lib/schnellaktionen.ts).
+  // Die Knopfliste ist erst vollständig, wenn der Hub die Szenen
+  // genannt hat - sonst fiele ein Szenenknopf heraus, den es sehr wohl
+  // gibt (`knoepfeVollstaendig`).
+  const knoepfeBereit = knoepfeVollstaendig(prefs.widgetButtons, scenesGeladen);
   useEffect(() => {
-    if (widgetButtons.length === 0) return;
+    if (widgetButtons.length === 0 || !knoepfeBereit) return;
     setzeSchnellaktionen(widgetButtons);
-  }, [widgetButtons]);
+  }, [widgetButtons, knoepfeBereit]);
   useEffect(() => hoereAufSchnellaktionen((url) => adresseAusfuehren.current(url)), []);
 
   // Welcher Raum ein Foto hat. Einmal beim Verbinden und nicht im Takt:
@@ -1167,6 +1203,7 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
     // fiele aus der Knopfliste heraus - das Widget stünde kurz mit
     // weniger Knöpfen da, als jemand eingestellt hat.
     if (entities.length === 0 && scenes.length === 0) return;
+    if (!knoepfeBereit) return;
     setWidgetAblage(syncWidget(settings, !!prefs.widgetData, widgetButtons));
     // Und dasselbe fürs Auto. Getrennt vom Widget, weil es ein anderer
     // Topf ist (SharedPreferences statt App-Gruppe) und weil der
@@ -1183,6 +1220,7 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
     widgetButtons,
     entities.length,
     scenes.length,
+    knoepfeBereit,
   ]);
 
   // Antippen einer Alarm-Nachricht führt direkt zur Kamera des betroffenen
@@ -1344,7 +1382,38 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
   );
   useNotificationTap(onNotificationTap, onKnopf);
 
-  // Zurück zur Startseite, wenn drei Minuten niemand tippt. Am
+  // Wo das 3D-Haus für diese Person an diesem Gerät steht (Punkt 782):
+  // als Reiter, als Punkt in den Einstellungen oder gar nicht - die
+  // Regel selbst steht in lib/haus3d.ts. Mit der Fensterbreite gefragt,
+  // weil es `hasRail` an dieser Stelle noch nicht gibt. Ein Wort und
+  // kein Objekt: So rechnet die Liste weiter unten nur neu, wenn sich
+  // die Antwort ändert, nicht bei jedem Ziehen am Fensterrand.
+  const hausLage = {
+    gast: user?.role === 'gast',
+    kindPanel: !!(settings.kindPanel ?? '').trim(),
+  };
+  // «3D-Haus anzeigen» in den Einstellungen, je Person beim Hub
+  // (hooks/usePrefs.ts): Nur ein ausdrückliches Aus blendet aus - fehlt
+  // der Wert, oder sind die Einstellungen noch unterwegs, ist das Haus
+  // da wie für alle, die den Schalter nie angefasst haben.
+  const hausAusgeblendet = eigenePrefs.haus3dAus === true;
+  const hausPlatz = hausOrt({
+    ...hausLage,
+    leiste: width >= breakpoints.rail,
+    ausgeblendet: hausAusgeblendet,
+  });
+  // Wo dieses Gerät daheim ist: die Startseite, im Kindermodus die
+  // Familie - und mit «Mit dem 3D-Haus öffnen» das 3D-Haus, sofern die
+  // Person es hat. Dieselbe Antwort für das Öffnen (oben), die Rückkehr
+  // des Wandpanels (gleich darunter) und das Ausweichen (`hausAus`).
+  const heimat = hausHeimat({
+    hausStart: !!settings.hausStart,
+    imRahmen: hausRahmen,
+    ort: hausPlatz,
+    kindPanel: hausLage.kindPanel,
+  });
+
+  // Zurück nach Hause, wenn drei Minuten niemand tippt. Am
   // Gemeinschaftsgerät genauso wie am Wandpanel - und dabei fällt der
   // Riegel wieder zu: Eine offene Einkaufsliste soll nicht im Flur
   // stehen bleiben, bloss weil vorhin jemand das Passwort kannte.
@@ -1358,9 +1427,15 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
   useTakt(
     () => {
       if (darfZurueck(Date.now(), lastTouch, blattstapel.haeltWach)) {
-        // Im Kindermodus ist «zuhause» die Kinderseite, nicht die
-        // Startseite - die gibt es auf diesem Gerät gar nicht.
-        setSection((settings.kindPanel ?? '').trim() ? 'family' : 'start');
+        // «Zuhause» ist nicht für jedes Gerät die Startseite: im
+        // Kindermodus die Kinderseite, mit «Mit dem 3D-Haus öffnen» das
+        // 3D-Haus (`heimat`, oben). Steht das Panel schon dort, bleibt
+        // der Abschnitt unberührt - der Takt schlägt alle dreissig
+        // Sekunden wieder, und im 3D-Haus hängt daran ein Rahmen mit
+        // einer ganzen Seite, die nicht neu laden soll
+        // (lib/rueckkehr.ts, `rueckkehrWechsel`).
+        const ziel = rueckkehrWechsel(section, heimat);
+        if (ziel) setSection(ziel);
         setEditing(false);
         setRoom(ALL_ROOMS);
         setRiegelBis(0);
@@ -1699,11 +1774,19 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
     // kein Rest der Wohnung. Die Einstellungen bleiben, sonst käme man
     // am Gerät nie wieder aus dem Modus heraus.
     if ((settings.kindPanel ?? '').trim()) {
-      return ['start', 'home', 'light', 'covers', 'cameras', 'beamer'];
+      return ['start', 'home', 'light', 'covers', 'cameras', 'haus3d', 'beamer'];
     }
     const result: Section[] = [];
     // Ohne Kameras kein Kamera-Reiter – ein leerer Bereich hilft niemandem.
     if (!entities.some((entity) => entity.kind === 'camera')) result.push('cameras');
+    // Das 3D-Haus (Punkt 782) ist nur dort ein Reiter, wo die Leiste
+    // senkrecht steht - unten auf dem Telefon ist für einen neunten kein
+    // Platz, dort ist es ein Punkt in den Einstellungen. Gäste bekommen
+    // es gar nicht (der Hub lehnt sie ab), und wer es für sich
+    // ausgeblendet hat, auch nicht («3D-Haus anzeigen»). Weil die Liste
+    // zum Ordnen der Reiter aus derselben Quelle gebaut wird, fehlt es
+    // dann auch dort.
+    if (hausPlatz !== 'reiter') result.push('haus3d');
     if (!user || user.role !== 'gast') return result;
     const features = user.features ?? [];
     if (!features.includes('raeume')) result.push('home');
@@ -1715,7 +1798,7 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
     // jemandes Film. Gäste sehen den Reiter nicht (und der Hub lehnt ab).
     result.push('beamer');
     return result;
-  }, [user, entities, settings.kindPanel]);
+  }, [user, entities, settings.kindPanel, hausPlatz]);
 
   // Der Kindermodus zwingt die Ansicht auf die Familie: Beim Start und
   // wenn jemand den Modus gerade einschaltet - alles andere ist auf
@@ -1724,11 +1807,65 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
   useEffect(() => {
     if (!kindPanelName) return;
     setSection((bisher) =>
-      (['start', 'home', 'light', 'covers', 'cameras', 'beamer'] as Section[]).includes(bisher)
+      // Auch das 3D-Haus (Punkt 782): Wird das Tablet dort in den
+      // Kindermodus geschaltet, bliebe es sonst auf einem Abschnitt
+      // stehen, den es auf diesem Gerät gar nicht mehr gibt.
+      (
+        ['start', 'home', 'light', 'covers', 'cameras', 'haus3d', 'beamer'] as Section[]
+      ).includes(bisher)
         ? 'family'
         : bisher
     );
   }, [kindPanelName]);
+
+  // Niemand bleibt im 3D-Haus stehen, das es für ihn nicht gibt (Punkt
+  // 782). Hinein kommt man auch ohne Reiter: «Da weitermachen, wo man
+  // war» (oben) merkt sich den Abschnitt am Gerät, nicht an der Person.
+  // Meldet sich nach dem Besitzer ein Gast an, stünde er sonst im Rahmen
+  // vor der Absage des Hubs, und in der Leiste wäre nichts gewählt - an
+  // der Probe im Browser aufgefallen. Als Wirkung und nicht beim
+  // Wiederaufnehmen selbst entschieden: Wer hier steht, weiss die App
+  // erst, wenn der Hub es sagt (bis dahin gilt die Person aus dem
+  // Zwischenspeicher). Die Regel steht in lib/haus3d.ts.
+  //
+  // Derselbe Weg für «3D-Haus anzeigen»: Ein Gerät mit «Mit dem 3D-Haus
+  // öffnen» macht im Haus auf, bevor die persönlichen Einstellungen da
+  // sind - hat die Person es ausgeblendet, landet sie von hier aus auf
+  // der Startseite.
+  const hausAus = hausAusweg(section, hausPlatz, !!kindPanelName);
+  useEffect(() => {
+    if (hausAus) setSection(hausAus);
+  }, [hausAus]);
+
+  // Die Seitenhilfe geht beim allerersten Besuch eines Bereichs von
+  // selbst auf, statt nur auf Antippen des Fragezeichens (Punkt 672 der
+  // Werkbank). Erst warten, bis die persönlichen Einstellungen wirklich
+  // da sind - sonst hielte ein noch leerer Stand jeden Bereich für nie
+  // besucht und öffnete die Hilfe bei jedem Neustart erneut.
+  //
+  // Und nicht für einen Abschnitt, den die App im selben Augenblick
+  // verlässt (`hausAus`, gleich darüber): Ein Gerät mit «Mit dem 3D-Haus
+  // öffnen» macht im Haus auf, bevor die persönlichen Einstellungen da
+  // sind. Wer das Haus ausgeblendet hat, bekäme sonst dessen Hilfe als
+  // «gezeigt» vermerkt - und das Blatt stünde dann offen über der
+  // Startseite, mit der Hilfe von dort. Deshalb steht diese Wirkung
+  // **unter** `hausAus` und nicht bei den Einstellungen weiter oben: Sie
+  // muss die Antwort kennen, bevor sie fragt.
+  useEffect(() => {
+    if (!eigenGeladen) return;
+    if (seitenhilfe) return;
+    if (!hilfeGehtVonSelbstAuf(section, eigenePrefs.seitenhilfeGezeigt, hausAus !== null)) return;
+    setSeitenhilfeGezeigt(alsGezeigtVermerken(eigenePrefs.seitenhilfeGezeigt, section));
+    setSeitenhilfe(true);
+  }, [
+    eigenGeladen,
+    section,
+    seitenhilfe,
+    hausAus,
+    eigenePrefs.seitenhilfeGezeigt,
+    setSeitenhilfeGezeigt,
+    setSeitenhilfe,
+  ]);
 
   // Nicht «eine Kamera, die klingelt», sondern «was gerade klingelt».
   // Die Haustüre ist hier eine Ring-Gegensprechanlage, und die legt der
@@ -2667,6 +2804,17 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
       show: true,
     },
     {
+      key: 'haus3d',
+      icon: 'cube-outline',
+      label: '3D-Haus',
+      detail: 'Das Haus als Modell - ansehen und schalten',
+      // Nur wo der Reiter fehlt (Punkt 782): Auf dem Telefon hat die
+      // untere Leiste keinen Platz für ihn. Steht er in der Leiste, wäre
+      // dieser Punkt derselbe Weg ein zweites Mal - und die Leiste
+      // höbe «Einstellungen» hervor statt des Reiters (`railAktiv`).
+      show: hausPlatz === 'punkt',
+    },
+    {
       key: 'sorgen',
       icon: 'medkit-outline',
       label: 'Nicht in Ordnung',
@@ -2833,8 +2981,15 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
   // «Geräte» steht nicht in `einstellungsSeiten` - die Liste hat ihr
   // eigenes Raster und ihre eigene rechte Spalte -, ist aber ein Punkt
   // der Einstellungen und bekommt darum denselben Kopf.
+  // Ebenso das 3D-Haus, wo es ein Punkt der Einstellungen ist (schmaler
+  // Bildschirm, Punkt 782): Ohne den Kopf stünde dort die Begrüssung,
+  // und zurück zur Liste führte nur die Leiste. Wo es ein Reiter ist,
+  // bleibt die Begrüssung wie bei jedem anderen Reiter.
   const aufEinstellungsseite =
-    section === 'settings' || section === 'devices' || einstellungsSeiten.includes(section);
+    section === 'settings' ||
+    section === 'devices' ||
+    (section === 'haus3d' && hausPlatz === 'punkt') ||
+    einstellungsSeiten.includes(section);
   const einstellungsKopf =
     zweispaltig || !aufEinstellungsseite ? null : (
       <EinstellungsKopf
@@ -2979,6 +3134,38 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
     if (section === 'beamer') {
       return (
         <BeamerScreen settings={settings} entities={entities} user={user} version={beamerVersion} />
+      );
+    }
+    if (section === 'haus3d') {
+      // Für wen es das Haus nicht gibt, der bekommt auch für den einen
+      // Augenblick bis zum Ausweichen (`hausAus`, oben) keinen Rahmen:
+      // Der klopfte sonst noch beim Hub an und holte sich die Absage.
+      if (hausAus) return null;
+      // Im Rahmen steht das Haus nicht in diesem Abschnitt, sondern unter
+      // ihm (`Haus3dBleibt`, unten): Es bleibt stehen, wenn man den Reiter
+      // verlässt, und gehört deshalb nicht in das, was mit dem Abschnitt
+      // wechselt.
+      if (hausRahmen) return null;
+      // `onBeruehrt`: Im Browser steht das Haus in einem Rahmen, und
+      // Tipps darin erreichen die Wurzel der App nicht - der Bildschirm
+      // meldet sie selbst weiter, sonst hielte das Wandpanel den, der
+      // gerade zeichnet, für abwesend (Punkt 782).
+      // `verbindung`: Der Rahmen steht erst, wenn die Leitung steht -
+      // bis dahin ist `user` die Person aus dem Zwischenspeicher, und
+      // der Rahmen klopfte für sie schon beim Hub an (`rahmenFrei` in
+      // lib/haus3d.ts).
+      // `bekannt`: ... und erst, wenn die persönlichen Einstellungen da
+      // sind. Ein Gerät mit «Mit dem 3D-Haus öffnen» macht hier auf,
+      // bevor es weiss, ob die Person das Haus ausgeblendet hat - der
+      // Rahmen lüde sonst die ganze Seite für jemanden, der gleich
+      // darauf über `hausAus` zur Startseite wechselt.
+      return (
+        <Haus3dScreen
+          settings={settings}
+          onBeruehrt={beruehrt}
+          verbindung={status}
+          bekannt={eigenGeladen}
+        />
       );
     }
     if (section === 'family') {
@@ -3150,7 +3337,29 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
               hiddenSections,
               eigenePrefs.reiterOrder
             ).map((key) => ({ id: key, name: SECTION_LABEL[key] }))}
-            onReiterOrder={setReiterOrder}
+            // Zusammen mit dem, was auf diesem Gerät nicht zu sehen ist:
+            // Wer am Telefon ordnet, soll dem 3D-Haus am iPad nicht die
+            // Stelle nehmen (lib/reiterordnung.ts).
+            onReiterOrder={(keys) =>
+              setReiterOrder(reiterOrdnungMerken(eigenePrefs.reiterOrder, keys))
+            }
+            // «3D-Haus anzeigen» (Punkt 782). Der Rückruf hängt daran, ob
+            // es das Haus für diese Person überhaupt gibt (Gast,
+            // Kindermodus) - **nicht** an `hausPlatz`: Der ist auch dann
+            // leer, wenn sie es selbst ausgeblendet hat, und genau dann
+            // braucht sie den Schalter, um es zurückzuholen.
+            haus3dZeigen={!hausAusgeblendet}
+            onHaus3dZeigen={
+              hausGibtEs(hausLage) ? (an: boolean) => setHaus3dAus(!an) : undefined
+            }
+            // «Mit dem 3D-Haus öffnen»: nur wo das Haus in der App selbst
+            // steht, und ausgegraut, solange es ausgeblendet ist
+            // (lib/haus3d.ts, `hausStartAngebot`).
+            hausStartWahl={hausStartAngebot({
+              ...hausLage,
+              imRahmen: hausRahmen,
+              ausgeblendet: hausAusgeblendet,
+            })}
             sicherheit={
               <Abschnitt
                 titel="Anmeldung und Sicherheit"
@@ -4803,6 +5012,23 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
                 content()
               )}
             </Auffangnetz>
+
+            {/* Das 3D-Haus im Rahmen (Punkt 782) steht nicht im Abschnitt
+                oben, sondern hier: Der Abschnitt wechselt mit dem Reiter
+                und hängt aus, was darin steht - der Rahmen aber soll
+                stehen bleiben, damit die Oberfläche darin fertig speichert
+                (`rahmenBleibt`, lib/haus3d.ts). Wann er steht und wann er
+                verborgen liegt, entscheidet der Baustein selbst. */}
+            <Haus3dBleibt
+              imRahmen={hausRahmen}
+              ort={hausPlatz}
+              aktiv={section === 'haus3d'}
+              settings={settings}
+              verbindung={status}
+              bekannt={eigenGeladen}
+              onBeruehrt={beruehrt}
+              onFehler={merkeAbsturz}
+            />
           </ScrollView>
           </Auftritt>
         </View>

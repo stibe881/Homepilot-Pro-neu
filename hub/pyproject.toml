@@ -99,7 +99,12 @@ include = ["homepilot*"]
 
 [tool.setuptools.package-data]
 # Die «Was ist neu»-Liste, die das Bau-Skript vor dem Abbild-Bau erzeugt.
-homepilot = ["changes.txt"]
+# Dazu das 3D-Haus (Punkt 782): Seite, Brücke und die mitgelieferte fremde
+# Oberfläche sind keine Python-Dateien - ohne diesen Eintrag liesse
+# «pip install» sie liegen, und im Abbild antwortete /haus3d/ mit 404, während
+# es aus dem Arbeitsbaum tadellos lief. Die zwei Sterne nehmen auch die
+# endungslose LICENSE und die Unterordner fonts/ und images/ mit.
+homepilot = ["changes.txt", "haus3d/**/*"]
 
 # ── Linter ─────────────────────────────────────────────────────────────
 # Ruff statt flake8+isort+pyupgrade: ein Werkzeug, eine Konfiguration, und

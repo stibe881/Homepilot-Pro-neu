@@ -98,6 +98,8 @@ export interface Entity {
    *  `native_kind` das, was die Integration gemeldet hat
    *  (lib/geraeteart.ts, GERAETEARTEN). */
   device_art?: string | null;
+  /** Die Art stammt aus dem Namen, nicht aus einer Wahl. */
+  device_art_guessed?: boolean;
   native_kind?: string;
   /** Kennung der Leuchte, in der dieses Licht aufgeht.
    *
@@ -214,8 +216,17 @@ export interface HubSettings {
   token: string;
   /** Optionaler Name für die Begrüssung. */
   name?: string;
-  /** Erscheinungsbild: system, auto (nach Uhrzeit), light oder dark. */
-  theme?: 'system' | 'auto' | 'light' | 'dark' | 'pink' | 'mitternacht' | 'sand' | 'graphit';
+  /** Erscheinungsbild - dieselben Namen wie `ThemeMode` in theme.tsx. */
+  theme?:
+    | 'system'
+    | 'auto'
+    | 'light'
+    | 'dark'
+    | 'pink'
+    | 'mitternacht'
+    | 'sand'
+    | 'graphit'
+    | 'neon';
   /** Welches App-Symbol auf dem Startbildschirm steht. `null` oder
    *  fehlend: das blaue. Am Gerät gespeichert und nicht an der Person -
    *  ein App-Symbol ist eine Eigenschaft der Installation. Wer sich am
@@ -239,7 +250,9 @@ export interface HubSettings {
   locked?: string[];
   /** Veraltet – siehe oben. Nur noch für die Übernahme. */
   order?: string[];
-  /** Wandpanel: Bildschirm bleibt an, kehrt von selbst zur Startseite zurück. */
+  /** Wandpanel: Bildschirm bleibt an, kehrt von selbst heim - zur
+   *  Startseite, im Kindermodus zur Familie und mit `hausStart` (unten)
+   *  zum 3D-Haus. */
   panel?: boolean;
   /** Grundriss-Ansicht: Die Räume-Seite zeigt den Wohnungsplan mit den
    *  Geräten als Punkten. Am Gerät gespeichert wie das App-Symbol - das
@@ -258,6 +271,14 @@ export interface HubSettings {
    *  sonst käme man am Gerät nie wieder heraus. Leer heisst: normale
    *  App. Wie panel und grundriss eine Eigenschaft dieses Geräts. */
   kindPanel?: string | null;
+  /** «Mit dem 3D-Haus öffnen» (Punkt 782): Dieses Gerät macht im 3D-Haus
+   *  auf statt auf der Startseite, und als Wandpanel kehrt es auch
+   *  dorthin zurück (`hausHeimat` in lib/haus3d.ts). Am Gerät und nicht
+   *  an der Person, aus demselben Grund wie der Grundriss: Das Wandtablet
+   *  im Flur soll das Haus zeigen, das Telefon derselben Person die
+   *  Startseite. Wirkt nur, wo das Haus in der App selbst steht - im
+   *  Browser; auf iPhone und iPad wird es weder angeboten noch gelesen. */
+  hausStart?: boolean;
 }
 
 /** Eine Zustandsänderung für die Liste „Zuletzt passiert“. */

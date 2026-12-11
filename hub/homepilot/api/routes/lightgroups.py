@@ -32,6 +32,16 @@ from ..models import (
 
 log = logging.getLogger(__name__)
 
+# Schloss und Alarmanlage schaltet eine Leuchte nie mit
+# (`never_switched` in integrations/group.py). Wer sie als Mitglied
+# einträgt, soll das hier lesen - und sich nicht später über einen
+# Schalter wundern, der die Anlage stumm auslässt.
+SATZ_NIE_MITGLIED = (
+    "'{name}' gehört nicht in eine Leuchte: Ein Schloss oder die "
+    "Alarmanlage schaltet man einzeln, nie mit dem Licht zusammen."
+)
+
+
 def register(app: FastAPI, ctx: ApiContext) -> None:
     hub = ctx.hub
     current_user = ctx.current_user
@@ -88,6 +98,10 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
                 raise HTTPException(
                     status_code=400,
                     detail="Eine Leuchte lässt sich nicht in eine andere stecken",
+                )
+            if group_module.never_switched(entity):
+                raise HTTPException(
+                    status_code=400, detail=SATZ_NIE_MITGLIED.format(name=entity.label)
                 )
             if entity_id in taken:
                 # Sonst wäre unklar, welche Leuchte den Spot schaltet, und
@@ -167,6 +181,13 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
                 raise HTTPException(
                     status_code=400,
                     detail="Eine Leuchte lässt sich nicht in eine andere stecken",
+                )
+            # Geprüft wird die neue Mitgliederliste, nicht die alte: Eine
+            # Leuchte, in der die Anlage von früher her steckt, lässt sich
+            # so weiter ändern - indem man sie herausnimmt.
+            if group_module.never_switched(entity):
+                raise HTTPException(
+                    status_code=400, detail=SATZ_NIE_MITGLIED.format(name=entity.label)
                 )
             if entity_id in fremd:
                 raise HTTPException(

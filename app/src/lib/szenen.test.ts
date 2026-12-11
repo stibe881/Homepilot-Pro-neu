@@ -243,6 +243,16 @@ describe('Lautstärke, Playlist und App beim Bearbeiten', () => {
         { entity_id: 'cast.stube', command: 'announce', data: { text: 'Es hat geklingelt' } },
       ])[0].text
     ).toBe('Es hat geklingelt');
+    // Dasselbe für die Tastenfolge der PlayStation (Punkt 776).
+    expect(
+      sceneActionsToDraft([
+        {
+          entity_id: 'playstation.buero',
+          command: 'key_sequence',
+          data: { keys: 'ps warten:2 r1 kreuz' },
+        },
+      ])[0].keys
+    ).toBe('ps warten:2 r1 kreuz');
     expect(zurueck[2].app).toBe('com.netflix.ninja');
   });
 

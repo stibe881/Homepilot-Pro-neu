@@ -25,6 +25,18 @@ describe('seitenSuchen', () => {
     expect(seitenSuchen('alarm')[0].section).toBe('alarm');
   });
 
+  it('führt mit «3D» ins Konto, wo die Schalter des 3D-Hauses stehen (Punkt 782)', () => {
+    // Das Haus selbst steht nicht in dieser Suche - aber wer es
+    // ausgeblendet hat, tippt «3D», um es wiederzufinden, und der
+    // Schalter dafür steht im Konto.
+    expect(seitenSuchen('3d')[0].section).toBe('account');
+    expect(seitenSuchen('3D-Haus')[0]).toMatchObject({
+      section: 'account',
+      wegen: '3d-haus anzeigen',
+    });
+    expect(seitenSuchen('reiter')[0].section).toBe('account');
+  });
+
   it('schweigt bei einem einzelnen Buchstaben', () => {
     // Sonst stünde bei jedem Tippen die halbe App in der Liste.
     expect(seitenSuchen('a')).toEqual([]);

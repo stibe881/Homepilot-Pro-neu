@@ -9,7 +9,7 @@ import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 
 
 import { CommandData, Entity } from '../../api/types';
 import { BATTERIETYPEN } from '../../lib/batterien';
-import { GERAETEARTEN } from '../../lib/geraeteart';
+import { ART_GEMELDET, GERAETEARTEN, artGewaehlt } from '../../lib/geraeteart';
 import { neuerRaumName } from '../../lib/einrichten';
 import { EINSCHALT_WAHL, einschaltWort, kannEinschalten } from '../../lib/einschaltverhalten';
 import {
@@ -743,11 +743,14 @@ export function BatterietypWahl({
 export function GeraeteartWahl({
   visible,
   current,
+  geraten,
   onClose,
   onSelect,
 }: {
   visible: boolean;
   current: string | null | undefined;
+  /** Der Hub hat die Art aus dem Namen geschlossen - niemand hat sie gewählt. */
+  geraten?: boolean;
   onClose: () => void;
   onSelect: (art: string | null) => void;
 }) {
@@ -758,9 +761,16 @@ export function GeraeteartWahl({
       <Pressable style={styles.roomBackdrop} onPress={onClose}>
         <Pressable style={styles.roomSheet} onPress={() => {}}>
           <Text style={styles.roomSheetTitle}>Was ist das?</Text>
+          {/* Der Hub schliesst aus dem Namen («Monitore» ist kein Licht).
+              Das soll man sehen - und berichtigen können. */}
+          {geraten ? (
+            <Text style={{ color: colors.inkSoft, fontSize: 13, lineHeight: 18, marginBottom: 6 }}>
+              Aus dem Namen geschlossen. Stimmt es nicht, wähl hier das Richtige.
+            </Text>
+          ) : null}
           <ScrollView>
-            {[{ key: '__gemeldet', label: 'Wie gemeldet', icon: 'refresh-outline' as const, value: null }, ...GERAETEARTEN.map((art) => ({ ...art, value: art.key as string | null }))].map((option) => {
-              const active = option.value === (current ?? null);
+            {[{ key: '__gemeldet', label: 'Wie gemeldet', icon: 'refresh-outline' as const, value: ART_GEMELDET as string | null }, ...GERAETEARTEN.map((art) => ({ ...art, value: art.key as string | null }))].map((option) => {
+              const active = artGewaehlt(option.value, current);
               return (
                 <Pressable
                   key={option.key}

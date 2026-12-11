@@ -112,6 +112,21 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         if bild:
             geaendert["bild"] = 1
 
+        # Das 3D-Haus (Punkt 782) führt im Plan je gezeichnetem Raum den
+        # Bereich, und der heisst nach dem Zimmer. Hier wird nur
+        # vorgemerkt: Der laufende Hub kennt das Zimmer weiter unter dem
+        # alten Namen, und die Oberfläche findet seine Geräte über genau
+        # diesen Bereich. Umgezogen wird beim Start, sobald die
+        # config.yaml den neuen Namen führt (core/haus3ddienst.py).
+        # Scheitert das Vormerken (die Platte nimmt nichts an), bleibt es
+        # beim Umbenennen: Alles andere ist an dieser Stelle schon
+        # umgezogen, und ein Fehler jetzt hiesse «hat nicht geklappt» für
+        # etwas, das zu neun Zehnteln geklappt hat.
+        try:
+            await hub.haus3d.raum_umbenannt(alt, neu)
+        except Exception:
+            log.exception("Raum «%s» → «%s»: Das 3D-Haus liess sich nicht nachführen", alt, neu)
+
         hub.aenderungen.merken(user, "raum", f"umbenannt in «{neu}»", alt)
         return {
             "ok": True,

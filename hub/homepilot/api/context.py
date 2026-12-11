@@ -26,3 +26,11 @@ class ApiContext:
     visible: Callable[..., Any]
     user_name: Callable[..., Any]
     token_from: Callable[..., Any]
+    # Wer zu einem Token gehört, und ob nur die Uhr dagegen ist - für
+    # Routen, die das Token nicht aus einer Anfrage lesen können: Der
+    # WebSocket des 3D-Hauses bekommt es in der ersten Nachricht (Punkt
+    # 782). Ein Routenmodul, das die Auflösung nachbaut statt diese zu
+    # nehmen, hängt irgendwann zurück - genau davor warnt der Docstring
+    # von ``resolve_token`` in server.py.
+    resolve_token: Callable[..., Any]
+    fenster_zu: Callable[..., Any]

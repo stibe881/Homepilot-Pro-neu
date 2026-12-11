@@ -9470,3 +9470,525 @@ Bild zeigte.
   ist es etwas Drittes.
 
 Stellen: `hub/homepilot/integrations/androidtv.py`, `hub/tests/test_androidtv_kopplung.py`, `app/src/lib/funkstille.ts`
+
+### 768. «Einschalten» klopft auch an ein Gerät, das schweigt – Beamer und PlayStation ✓ erledigt
+
+(766 und 767 sind auf einem anderen Zweig vergeben - Jarvis und Google
+Home -, deshalb geht es hier mit 768 weiter.)
+
+Gemeldet: «Der Beamer und die PlayStation sind nicht erreichbar, obwohl
+beide nur im Standby sind.» Beim Einschalten: «Beamer Büro: Fernseher
+nicht erreichbar – ist er am Strom und im selben Netz?» und
+«PlayStation 5: PlayStation nicht erreichbar – ist sie am Strom und im
+selben Netz?» Beide am Strom, im Netz, im Standby.
+
+- **Die Ursache, beide Male dieselbe:** Der Hub versuchte das
+  Einschalten gar nicht erst, weil das Gerät auf seine Statusfrage nicht
+  antwortete. Einschalten ist aber genau der Befehl für ein Gerät, das
+  nicht antwortet.
+- **Beamer:** Seine Kachel gehört der Android-TV-Integration, und die
+  kennt nur die Power-Taste über das Netz - an einem XGIMI, der
+  ausgeschaltet nicht im Netz ist (Punkt 753). Der Bluetooth-Wecker,
+  der ihn wirklich einschaltet, hing nur am Start einer Beamer-Szene
+  und an «ein Gerät ging an». Jetzt fragt die Kachel beim Beamerdienst
+  nach (`wecken_fuer` in `core/beamerdienst.py`, `_wecker` in
+  `integrations/androidtv.py`): Ist das Gerät der dort eingetragene
+  Beamer, stösst «Einschalten» den Wecker an. Ohne eingetragenen Wecker
+  sagt die Absage, was fehlt und wo man es einträgt.
+- **PlayStation:** Das Weckpaket geht jetzt auch an eine stille Konsole
+  hinaus - gezielt und als Rundruf ans Hausnetz, weil eine PS5 im
+  Ruhemodus nach ein paar Stunden oft nicht einmal mehr ihre Adresse
+  bestätigt und ein gezieltes Paket den Hub dann gar nicht verlässt.
+  Danach wartet der Hub acht Sekunden auf ein Lebenszeichen; bleibt es
+  aus, nennt die Absage die zwei Schalter an der Konsole, ohne die sie
+  im Ruhemodus nicht aufs Netz hört. Auch die Statusfrage geht im
+  zweiten Anlauf als Rundruf hinaus, und nach einem Neustart des Hubs
+  kennt er den Weckschlüssel der einzigen registrierten Konsole, bevor
+  sie das erste Mal geantwortet hat.
+- **Die Kachel:** «aus oder im Ruhezustand» statt «nicht erreichbar»
+  bei Fernseher, Beamer und Konsole (`offlineSatz` in
+  `lib/funkstille.ts`) - der alte Satz hielt davon ab, es zu versuchen.
+- **Nicht am Gerät bestätigt:** dass die PS5 im Haus auf den Rundruf
+  antwortet. Zeigt die Kachel nach dem Update weiter «aus oder im
+  Ruhezustand» und kommt beim Einschalten «Weckpaket gesendet, aber die
+  PlayStation antwortet nicht», fehlen an der Konsole die beiden
+  Schalter unter Energie sparen → «Im Ruhemodus verfügbare Funktionen».
+
+Stellen: `hub/homepilot/integrations/playstation.py`, `hub/homepilot/integrations/androidtv.py`, `hub/homepilot/core/beamerdienst.py`, `hub/homepilot/core/beamer.py`, `hub/tests/test_playstation.py`, `hub/tests/test_beamerdienst.py`, `app/src/lib/funkstille.ts`
+
+### 769. Drei Abläufe fürs Büro: «PS zocken», «Switch zocken», «Kino Büro» ✓ erledigt
+
+Der Wunsch: je ein Knopf im Büro, der den Beamer und die Konsole
+einschaltet, das Lichtspiel der Hue Sync Box startet (Eingang
+Playstation oder Nintendo-Switch, Modus Game oder Video), alle Lichter
+ausschaltet, die nicht über die Sync Box laufen, und die Google-Box
+ausschaltet - «PS zocken» mit dem PlayStation-Zeichen, «Switch zocken»
+mit dem von Nintendo.
+
+- **Gebaut:** Der Hub legt die drei Szenen beim Start einmal selbst an
+  (`core/spielszenen.py`), weil er genauer weiss als eine Geräteliste,
+  welche Lampen «über die Sync laufen»: Das steht im
+  Entertainment-Bereich der Hue Bridge (`bereich_lampen` in
+  `integrations/hue.py`). Danach sind es gewöhnliche Szenen - in der
+  App zu ändern und zu löschen, und gelöscht bleiben sie gelöscht.
+- **Die Schritte:** übriges Licht aus, Google-Box aus, Beamer ein (über
+  den Wecker, Punkt 768), PlayStation ein, zuletzt die Sync Box mit
+  Eingang und Modus in einem Befehl. Der Eingang wird am Namen
+  gefunden, den er in der Hue-Sync-App trägt.
+- **Das Nintendo-Zeichen:** Die Ionicons haben keines. Ein Szenensymbol
+  mit «mdi:» davor kommt aus den MaterialCommunityIcons
+  (`lib/szenensymbol.ts`, `components/SzenenSymbol.tsx`); im
+  Szenen-Editor stehen Controller, PlayStation und Nintendo jetzt zur
+  Wahl.
+- **Was nicht geht:** die Nintendo Switch einschalten. Sie hat kein
+  Netz, an das man klopfen könnte; «Switch zocken» stellt alles um sie
+  herum, die Konsole weckt der Controller.
+- **Nicht am Gerät bestätigt:** ob die Sync Box das Lichtspiel
+  annimmt, bevor die Konsole ein Bild liefert, und ob die Bridge die
+  Lampenliste des Bereichs so herausgibt wie erwartet. Antwortet sie
+  nicht, schaltet der Ablauf nur die Lampen ohne Farbe aus (die Spots) -
+  im Log steht dann eine Warnung, und die Szene lässt sich in der App
+  nachbessern.
+
+Stellen: `hub/homepilot/core/spielszenen.py`, `hub/homepilot/integrations/hue.py`, `hub/homepilot/core/hub.py`, `hub/tests/test_spielszenen.py`, `app/src/lib/szenensymbol.ts`, `app/src/components/SzenenSymbol.tsx`, `app/src/screens/automations/szenen-editor.tsx`
+
+### 770. Ein Update baut nur noch neu, was sich geändert hat ✓ erledigt
+
+Gemeldet: «Es dauert sehr lange, wenn ich auf den Update-Knopf klicke,
+bis es fertig ist.»
+
+- **Die Ursache:** Jeder Lauf installierte alles neu. Das Hub-Abbild
+  entstand mit `--no-cache` (ffmpeg, tesseract, ein Compiler und
+  sämtliche Python-Pakete), und in beiden Bau-Rezepten stand der Code
+  vor der Installation - jede geänderte Zeile machte die teure Schicht
+  ungültig. Bei der App kam dazu, dass das Skript in jedem Lauf
+  Build-Nummer und Commit in die `app.json` schreibt: `npm ci` lief
+  also ausnahmslos immer.
+- **Gebaut:** Im `hub/Dockerfile` kommen zuerst die Pakete (gegen ein
+  leeres Platzhalter-Paket aufgelöst), zuletzt der Code. Das Rezept für
+  die App-Abhängigkeiten kopiert erst `package.json` und
+  `package-lock.json`, installiert, und holt dann den Rest. Das
+  `--no-cache` ist weg; `HOMEPILOT_NO_CACHE=1` in der Zugangsdatei
+  bringt es für einen Lauf zurück.
+- **Damit nichts veraltet:** Systempakete und Python-Pakete entstehen
+  einmal im Monat frisch (`PAKETE_STAND`), yt-dlp einmal am Tag
+  (`YTDLP_STAND`) - «ein Update holt die neuste Fassung» bleibt wahr.
+- **Der Platz:** Der Bau-Zwischenspeicher wird jetzt gebraucht statt
+  nur weggeräumt; sein Deckel steht bei 4 GB statt 2
+  (`HOMEPILOT_BAU_CACHE`).
+- **Gemessen wird ab jetzt:** Am Ende des Laufs steht «Dauer der
+  Schritte» - Code holen, App-Abhängigkeiten, OTA, Web-Fassung,
+  Hub-Abbild, App-Builds.
+- **Geprüft, aber nicht im Haus:** Das Hub-Abbild auf einem
+  Prüfrechner dreimal gebaut - frisch 84 s, unverändert 0 s, mit einer
+  geänderten Codezeile 8 s, und der neue Code steckte darin. Das Rezept
+  der App ist nicht probegebaut. Wie viel es auf `docker01` ausmacht,
+  sagt die Liste der Zeiten nach dem zweiten Lauf (das Skript frischt
+  sich erst selbst auf, und der erste Bau legt die Schichten an).
+- **Offen:** Web-Fassung und OTA bündeln die App je einmal, und ein
+  Update, das nur den Hub berührt, baut die App trotzdem. Ob sich das
+  lohnt, zeigen die Zeiten.
+
+Stellen: `hub/Dockerfile`, `deploy/rebuild-hub.sh`, `hub/tests/test_abbild_schichten.py`
+
+### 771. Zwei Hue Bridges: jede Sync Box bekommt ihre eigene
+
+- **Gemeldet:** «PS zocken» startete Beamer und PlayStation, die Sync
+  Box im Büro aber lehnte ab: «400: 16 Invalid State … Die Hue Bridge
+  ist belegt.» Im Wohnzimmer lief ein Lichtspiel. «Ich habe doch zwei
+  Sync Boxen.»
+- **Warum:** Die Grenze liegt bei der Bridge, nicht bei den Boxen -
+  eine Hue Bridge führt ein Lichtspiel aufs Mal. Beide gleichzeitig
+  geht nur mit einer zweiten Bridge für das Büro.
+- **Was im Weg stand:** Der Hub führte genau eine Bridge. Ein zweiter
+  Eintrag `- integration: hue` legte eine zweite Instanz an und
+  verdrängte die erste - die Lampen der ersten Bridge hätten niemanden
+  mehr gehabt, der sie schaltet.
+- **Gebaut:** Eine Instanz führt alle Bridges (`bruecken_lesen`, wie
+  bei den Sync Boxen). Jede Lampe und jede Szene merkt sich ihre Bridge
+  (`_heimat`); Befehle gehen dorthin, jede Bridge hat ihren eigenen
+  Ereignisstrom, und fällt eine aus, gelten nur ihre Geräte als nicht
+  erreichbar. Der Entertainment-Bereich fürs Büro (Punkt 769) wird auf
+  allen Bridges gesucht.
+- **Dazu:** Scheitert ein Gerät in einer Szene, nennt die App Name und
+  Grund statt nur der Kennung (`szenenAbsageSatz`); «Bridge belegt»
+  ohne bekannten Halter nennt zuerst die Box, die im Hub nicht
+  gekoppelt ist; eine Wecker-Adresse ohne `http://` oder ohne den
+  Knopf-Pfad wird ergänzt (`weck_adresse_lesen`).
+- **Nicht im Haus geprüft:** Eine zweite Bridge gab es beim Bauen noch
+  nicht - geprüft ist mit nachgestellten Bridges.
+- **Beim Umzug zu wissen:** Die Lampen bekommen an der neuen Bridge
+  neue Kennungen. Sie stehen als neue Geräte da; die drei Büro-Abläufe
+  entstehen nicht neu (`einmalig`), ihre Lampen muss man von Hand
+  ersetzen. Schritte: `docs/hue-sync.md`.
+
+Stellen: `hub/homepilot/integrations/hue.py`, `hub/tests/test_hue_bruecken.py`, `docs/hue-sync.md`
+
+### 772. Beamer über die Kachel: sofort wecken, danach auf HDMI
+
+- **Gemeldet:** «PS zocken» schaltet Beamer und PlayStation ein, aber
+  «es dauert ca. 30 Sekunden, bis der Beamer eingeschaltet ist», und
+  «ich muss noch manuell auf HDMI wechseln».
+- **Die 30 Sekunden:** Vor dem Wecksignal sah der Hub nach, ob der
+  Beamer schon läuft - ein Verbindungsversuch über ADB, der an einem
+  ausgeschalteten Gerät bis zu einer halben Minute ins Leere läuft.
+  Wer über die Kachel kommt, weiss schon, dass er aus ist: Das Signal
+  geht jetzt zuerst hinaus (`gleich` in `_aufwecken`). Was bleibt, ist
+  die Zeit, die der Beamer selbst zum Hochfahren braucht.
+- **HDMI:** Sobald der geweckte Beamer antwortet, schickt der Hub die
+  Befehle aus «Nach dem Einschalten» (`nach_wecken`, Beamer einrichten).
+  Vorgabe ist die Taste «HDMI 1» (`input keyevent 243`); eine leere
+  Liste stellt es ab. Nur nach dem Wecken über Kachel oder Gerät, nicht
+  beim Start einer Beamer-Szene - die zeigt die eigene Anzeige.
+- **Die Taste nahm der Halo+ nicht** («es wechselt immer noch nicht
+  auf die PlayStation»). Seither fragt der Hub den Beamer selbst nach
+  seinem HDMI-Eingang (`dumpsys tv_input`, Vorgabe `hdmi`) und lässt
+  dessen Adresse öffnen; die Taste bleibt als Notbehelf. Was geschah,
+  steht hinter dem Satz vom letzten Wecken.
+- **Am Halo+ ausprobiert:** Den üblichen Aufruf nimmt er nicht an
+  («unable to resolve Intent»). Er zeigt HDMI über seine eigene App
+  (`com.xgimi.xhplayer/.InputActivity`); ohne die Adresse des Eingangs
+  geht sie auf und bleibt schwarz, mit ihr kommt das Bild. Der Hub
+  versucht darum beide Aufrufe der Reihe nach (`hdmi_befehle`).
+
+Stellen: `hub/homepilot/core/beamerdienst.py` (`_aufwecken`, `_nach_wecken`), `hub/homepilot/core/beamer.py` (`nach_wecken_lesen`), `app/src/screens/beamer/einstellungen.tsx`
+
+### 773. Der Name sagt, was es ist – «K2 Plus» ist ein Drucker, «Monitore» sind keine Lampe ✓ erledigt
+
+Gemeldet mit Bild: zwei Kacheln mit Glühbirne, «K2 Plus – Licht» und
+«Monitore – Licht». «Bei der Karte K2 Plus soll man besser erkennen,
+dass der Drucker gemeint ist (Creality K2 Plus) und nicht, dass es ein
+Licht ist. Bei Monitore soll man besser erkennen, dass Monitore gemeint
+sind.»
+
+Die Wahl «Was ist das?» gab es dafür schon (Punkt 757) - für genau
+diesen Drucker gebaut. Nur muss sie jemand finden und für jedes Gerät
+einzeln treffen, und «Bildschirm» stand nicht einmal zur Wahl.
+
+- **Der Hub schliesst aus dem Namen**, solange niemand etwas gewählt
+  hat (`art_aus_name`, `art_bestimmen` in `core/geraeteart.py`): «K2
+  Plus», «Drucker», «Bambu» … wird zum Drucker, «Monitor(e)» und
+  «Bildschirm» zum Bildschirm, dazu Ventilator und Ladegerät. Wie bei
+  der Wahl ändert sich die Art selbst: kein Licht mehr, also weder
+  Glühbirne noch Lichtschein, und bei «alle Lichter aus» geht es nicht
+  mit aus. Es zählt der Name, den das Gerät in der App trägt;
+  umbenennen wirkt sofort.
+- **Eine kurze Liste, mit Absicht.** Lampen heissen oft wie ihr Zimmer.
+  Steht im Namen «Licht», «Lampe», «Raum», «Keller» …, wird nicht
+  geraten - ein falsch geratener Schalter bliebe bei «alle Lichter aus»
+  an.
+- **Neu zur Wahl: «Bildschirm»**, mit eigenem Symbol.
+- **Eine Wahl gilt immer.** «Licht» für eine Lampe, die jemand
+  «Monitore» genannt hat, und auch «Wie gemeldet»: Das ist jetzt ein
+  eigener Wert (`gemeldet`), sonst käme das Geratene zurück. Im Blatt
+  steht bei einer geratenen Art «Aus dem Namen geschlossen. Stimmt es
+  nicht, wähl hier das Richtige.» (`device_art_guessed`).
+
+Stellen: `hub/homepilot/core/geraeteart.py`, `hub/homepilot/core/registry.py`, `hub/homepilot/core/entity.py`, `hub/homepilot/core/hub.py`, `hub/tests/test_registry.py`, `app/src/lib/geraeteart.ts`, `app/src/components/entity/anpassen.tsx`
+
+### 774. Im Hintergrund ruht die Live-Verbindung – das Telefon rechnet nicht mehr in der Hosentasche ✓ erledigt
+
+Gemeldet: «Weshalb braucht HomePilot seit dem letzten oder vorletzten
+Update auf iOS so viel Akku?»
+
+- **Gefunden, im Code:** Die Takte der App schweigen im Hintergrund
+  seit langem (`hooks/useTakt.ts`), die Live-Verbindung zum Hub aber
+  nicht - `useHub` verband beim Zurückkommen neu, schloss beim Weggehen
+  jedoch nie. Für sich wäre das harmlos, weil iOS eine App im
+  Hintergrund einfriert. Diese hier meldet aber den Standort («ich bin
+  zuhause»), und solange das läuft, friert iOS sie **nicht** ein. In der
+  Hosentasche nahm sie also jede Meldung jedes Geräts entgegen, rechnete
+  einen Bildschirm neu, den niemand sah, und klopfte nach jedem Neustart
+  des Hubs alle paar Sekunden wieder an, bis er zurück war. Startete iOS
+  die App nur für eine Standortmeldung, verband sie sich dabei ebenfalls.
+- **Warum gerade jetzt:** nicht gemessen, aber es passt. In den Tagen
+  davor kamen Geräte dazu, die viel melden (Sync Box, PlayStation,
+  Beamer), die Kacheln wurden aufwendiger zu zeichnen (Punkt 761), und
+  der Hub startete an einem Abend ein Dutzend Mal neu. Der Fehler
+  selbst ist älter; teurer geworden ist, was er kostet.
+- **Gebaut:** Liegt die App im Hintergrund, schliesst sie die
+  Verbindung und öffnet sie nicht von selbst wieder (`verbindungRuht` in
+  `lib/verbindungsstand.ts`, ausgeführt in `hooks/useHub.ts`). Beim
+  Öffnen verbindet sie neu; die erste Antwort des Hubs ist der ganze
+  Stand. Nur «background», nicht «inactive» - wer die Mitteilungen
+  herunterzieht, ist gleich wieder da. Und nicht im Browser.
+- **Was dadurch nicht fehlt:** Push-Nachrichten und die Karten auf dem
+  Sperrbildschirm schickt der Hub über Apple, der Standort geht über
+  eine eigene Anfrage. Nichts davon lief über diese Verbindung.
+- **Nicht am Telefon gemessen.** Ob das der ganze Mehrverbrauch war,
+  zeigt die Akku-Übersicht von iOS ein, zwei Tage nach dem Update:
+  «Hintergrundaktivität» bei HomePilot sollte deutlich sinken. Bleibt
+  sie hoch, ist der Standort selbst der nächste Verdächtige.
+
+Stellen: `app/src/hooks/useHub.ts`, `app/src/lib/verbindungsstand.ts`, `app/src/hooks/useHubHintergrund.test.tsx`
+
+### 775. In der Hue-App umbenannt, hier noch der alte Name
+
+- **Gemeldet:** An der neuen Bridge eine Szene «Konzentrieren»
+  angelegt und in «Arbeiten» umbenannt - «in HomePilot wird aber immer
+  noch Konzentrieren angezeigt».
+- **Warum:** Der Name einer Szene oder Lampe kam nur beim Anlegen mit.
+  Danach blieb er, bis das Gerät gelöscht wurde.
+- **Gebaut:** `set_name` in der Registry; die Hue-Anbindung gleicht den
+  Namen bei jedem Abgleich mit der Bridge ab (Szenen und Lampen). Der
+  in HomePilot selbst vergebene Name bleibt unberührt.
+
+Stellen: `hub/homepilot/core/registry.py` (`set_name`), `hub/homepilot/integrations/hue.py`, `hub/tests/test_hue_szenen.py`
+
+### 776. «Kino Büro» soll auf der PlayStation Plex öffnen
+
+- **Gewünscht:** «Kann man es auch so machen, dass wenn man auf die
+  Szene Kino Büro drückt, sich die PlayStation einschaltet und das Plex
+  öffnet?» Plex auf dem Beamer selbst fällt weg: Dessen Bild läuft
+  nicht durch die Hue Sync Box, das Licht spielte nicht mit.
+- **Warum es keinen Befehl dafür gibt:** Die PlayStation startet keine
+  App auf Zuruf - DDP weckt, Remote Play drückt Tasten, mehr gibt die
+  Konsole nicht her.
+- **Gebaut:** Der Befehl `key_sequence` an der PlayStation: eine Folge
+  von Tasten und Pausen als Text (`tastenfolge`, rein). Der Hub wartet,
+  bis die Konsole läuft, und drückt sie dann (`_folge`). Dazu die
+  Schultertasten L1/R1 - ohne R1 kommt man vom Reiter «Spiele» nicht zu
+  «Medien». In der App steht der Schritt «Tastenfolge» im Szenen- und
+  Ablauf-Editor, mit einem Textfeld.
+- **Nicht am Gerät geprüft:** Welche Folge im Büro wirklich bei Plex
+  landet, und ob die 8 Sekunden Vorlauf nach dem Aufwachen reichen. Die
+  Folge ist blind; die PS5 reiht Medien-Apps nach der letzten Benutzung.
+
+Stellen: `hub/homepilot/integrations/playstation.py` (`tastenfolge`, `_folge`), `hub/tests/test_playstation.py`, `app/src/screens/automations/szenen-editor.tsx`, `app/src/screens/automations/szenengeraete.ts`, `docs/playstation.md`
+
+### 777. Das Widget verliert seinen Szenenknopf nicht mehr, wenn die App im Hintergrund startet ✓ erledigt
+
+Gemeldet mit Bild, einen Tag nach Punkt 774: Im Widget standen nur noch
+Haustüre, Alles aus und Alarm. «Weshalb fehlt hier plötzlich die Szene
+Kino?»
+
+- **Die Ursache war Punkt 774.** Seit die App im Hintergrund nicht mehr
+  verbindet, lädt sie dort auch keine Szenen - die kommen erst nach dem
+  Verbinden vom Hub, während die Geräte beim Start aus dem
+  Zwischenspeicher da sind. Startet iOS die App für eine Standortmeldung,
+  hatte sie also Geräte, aber keine Szenen. `resolveButton` lässt eine
+  Szene, die es nicht gibt, still aus der Knopfliste fallen (so soll ein
+  gelöschter Knopf verschwinden), und die App schrieb das Widget ohne
+  den Kino-Knopf neu. Die Sperre davor fragte nur «ist überhaupt etwas
+  da?» - und Geräte waren da.
+- **Gebaut:** `useHub` sagt jetzt, ob der Hub die Szenen in diesem Lauf
+  schon genannt hat (`scenesGeladen`). Hängt die gewählte Knopfliste an
+  einer Szene, schreibt die App Widget, Kurzbefehle und Auto-Ablage
+  erst danach (`knoepfeVollstaendig` in `lib/widgetButtons.ts`); bis
+  dahin behält das Widget, was es hat. Eine wirklich gelöschte Szene
+  fällt weiterhin heraus.
+- **Dazu:** Ein Abruf der Szenen ohne Netz leerte die Liste
+  (`.catch(() => setScenes([]))`). Jetzt bleibt stehen, was vorher da war.
+- **Für das Widget im Haus:** Der Knopf steht in den Einstellungen noch;
+  einmal die App öffnen schreibt ihn zurück. Fehlt er danach weiter, gibt
+  es die Szene unter dieser Kennung nicht mehr - dann im Widget-Blatt neu
+  wählen.
+
+Stellen: `app/src/hooks/useHub.ts`, `app/src/lib/widgetButtons.ts`, `app/src/screens/DashboardScreen.tsx`, `app/src/hooks/useHubHintergrund.test.tsx`
+
+### 778. Mehr Symbole für die Widget-Knöpfe – PlayStation, Nintendo Switch, Beamer und weitere ✓ erledigt
+
+(Im Commit noch als 777 geführt: Die Nummer ging im selben Augenblick
+an den Punkt darüber, als eine zweite Sitzung ihn von 776 dorthin schob.)
+
+Gewünscht, mit Bild der Symbolwahl unter «PS zocken»: «Füge hier noch
+Icons für PlayStation und Nintendo Switch hinzu und zusätzlich noch
+weitere.» Zur Wahl standen 24 Zeichen, keines davon zum Spielen.
+
+- **Zwanzig neue**, 44 insgesamt (`SYMBOLWAHL` in `lib/widgetstil.ts`):
+  PlayStation, Nintendo Switch, Spielen · Beamer, Computer, Drucker,
+  Kamera, Klingel, Waschen, Laden, Kühlen · Wohnen, Kaffee, Lesen,
+  Sport, Party, Gäste, Weggehen, Ferien, Herz.
+- **PlayStation:** Apple führt das echte Zeichen (`playstation.logo`).
+- **Nintendo Switch:** Ein Zeichen von Nintendo führt Apple nicht. Im
+  Widget steht die Konsole zum In-die-Hand-Nehmen
+  (`formfitting.gamecontroller.fill`), in der Wahl in der App das
+  Nintendo-Zeichen, damit man es erkennt. Das echte Zeichen im Widget
+  bräuchte ein eigenes Bild in der Hülle - also einen TestFlight-Build.
+- **Kein leerer Knopf:** Ein Zeichen, das das iOS des Telefons nicht
+  kennt, zeichnet im Widget nichts. Was jünger ist als iOS 16.1 (das
+  Älteste, was das Widget verlangt), trägt seine Fassung (`ab`) und
+  steht auf älteren Telefonen nicht zur Wahl (`symbolwahlFuer`). Das
+  Zeichen für die Switch gibt es erst ab iOS 18.
+- **Geprüft statt geraten:** Ein Test liest Apples Symbolliste
+  (`sf-symbols-typescript`, liegt über `expo-quick-actions` bei) und
+  prüft jeden Namen und jede Fassung; ein zweiter, dass es jedes
+  Zeichen der App wirklich gibt (Ionicons oder, mit «mdi:» davor,
+  MaterialCommunityIcons - gezeichnet über `SzenenSymbol`).
+
+Stellen: `app/src/lib/widgetstil.ts`, `app/src/lib/widgetstil.test.ts`, `app/src/components/Widgets.tsx`
+
+### 780. Nach längerem Standby geht der Beamer mit der Szene nicht mehr an
+
+- **Gemeldet:** «Wenn der Beamer auf Standby ist eine Zeit lang,
+  schaltet er sich nicht mehr ein, wenn ich die Szene drücke.»
+- **Warum (aus dem Code geschlossen, nicht am Gerät gemessen):** Der
+  Bluetooth-Wecker ging nur hinaus, wenn die Kachel ihre Leitung zum
+  Beamer als geschlossen sah. Fällt der Beamer im Standby vom WLAN,
+  schliesst niemand diese Leitung - sie sieht offen aus, die
+  Power-Taste verschwindet lautlos, und der Wecker bleibt stumm. Kurz
+  nach dem Ausschalten ist der Beamer noch im Netz und hört auf die
+  Taste; darum ging es dann.
+- **Gebaut:** Bei jedem «ein» fragt die Kachel den Beamerdienst
+  (`wecken_fuer(..., sicher=False)`). Der klopft am Port des Beamers an
+  (zwei Sekunden, `_im_netz`) und weckt nur, wenn keiner aufmacht - an
+  einem laufenden Beamer schaltete das Wecksignal ihn aus.
+
+Stellen: `hub/homepilot/core/beamerdienst.py` (`_im_netz`, `_wecken_falls_weg`), `hub/homepilot/integrations/androidtv.py` (`_wecker`), `hub/tests/test_beamerdienst.py`
+
+### 779. Die Karte der PlayStation liegt nur einmal auf dem Sperrbildschirm ✓ erledigt
+
+Gemeldet mit Bild: dreimal dieselbe Karte «PlayStation 5 -
+eingeschaltet» untereinander. «Es kommt immer wieder dies. Dies sollte
+doch nur einmal da sein und, wenn die PlayStation z. B. ausgeschaltet
+oder im Standby ist, wieder verschwinden?»
+
+Zwei Dinge griffen ineinander, beide im Hub:
+
+- **Die Konsole ging für den Hub mehrmals aus und an.** Gefragt wird
+  alle zehn Sekunden mit einem einzelnen UDP-Paket, und ein verlorenes
+  hiess sofort «aus, nicht erreichbar» - zehn Sekunden später «an».
+  Jetzt braucht es drei unbeantwortete Anfragen in Folge
+  (`AUSFALL_GEDULD` in `integrations/playstation.py`). Der Ruhemodus ist
+  davon nicht betroffen: Den **sagt** die Konsole, sie antwortet weiter.
+  Nur eine, die vom Strom genommen wird, gilt eine halbe Minute später
+  als aus.
+- **Jedes neue «an» legte eine neue Karte dazu.** Konnte der Hub das
+  Ende der alten nicht senden (ihm fehlt das Token der Karte, solange
+  das Telefon gesperrt bleibt), lag sie noch - und er startete eine
+  zweite. «Lieber eine Karte zu viel» war die Lehre aus «es kommt keine
+  Karte mehr»; sie gilt weiter, wenn zwischen Aus und An Zeit liegt.
+  Kommt die Art aber innert zehn Minuten wieder, ist die liegen
+  gebliebene Karte sicher noch da, und dieselbe gilt weiter
+  (`WIEDERKEHR_SEKUNDEN`, `ende_seit` in `core/livekarten.py`).
+- **Offen - das Verschwinden.** Beenden kann der Hub eine Karte nur mit
+  ihrem Token, und das meldet die App, wenn iOS sie beim Start der Karte
+  kurz weckt oder wenn jemand sie öffnet. Ob das auf dem Telefon
+  ankommt, zeigt `tvcheck` (in der App unter Prüfwerkzeuge): Steht dort
+  bei der Karte kein Token, liegt es daran. Im Code war dafür keine
+  Ursache zu finden; es braucht die Ausgabe vom Haus.
+
+Stellen: `hub/homepilot/integrations/playstation.py`, `hub/homepilot/core/livekarten.py`, `hub/tests/test_playstation.py`, `hub/tests/test_livekarten.py`
+
+### 781. «Neon» – das Aussehen von NeonPlan 3D als wählbares Design ✓ erledigt
+
+Gewünscht mit einem Verweis auf die Vorschau von NeonPlan 3D (ein
+3D-Grundriss für Home Assistant): «Kannst du dies so umsetzen als
+zusätzliches Design zum Auswählen?»
+
+- **Gemessen, nicht geschätzt.** Die Farben stammen aus der laufenden
+  Oberfläche der Vorlage (`getComputedStyle` durch ihre Shadow-DOMs):
+  Grund `#070B14`, Flächen `#0F1729`, Cyan `#37E0FF` mit fast schwarzer
+  Schrift darauf, Text `#E6EEFC` und `#8A9BB8`, Gefahr `#FF6B8B`.
+- **Ein Design kann jetzt leuchten** (`schein` in `Form`, gelesen in
+  `Card`): statt des grauen Schlagschattens ein Schein rundum in der
+  Farbe der Kante. Neonpink hat nur die farbige Linie; hier kommt das
+  Licht dazu.
+- **Neon**: Nachtblau statt Schwarz oder Grau, deckende Flächen, Kante
+  und Schein in Cyan, Kacheln mit 18 Punkt Rundung, Knöpfe mit 12,
+  alles Gewählte als Pille.
+- **Wo es von der Vorlage abweicht:** Dort heisst Bernstein «brennt».
+  Hier bleibt «an» grün wie in jedem Bild, weil Bernstein in dieser App
+  die Warnung ist. Die Kante ist kräftiger als dort (Cyan statt
+  bläuliches Grau), weil hier viele kleine Kacheln stehen statt weniger
+  grosser Tafeln.
+- **Bekannte Grenzen:** Die Schriften der Vorlage (Figtree, Bricolage
+  Grotesque) sind nicht dabei - die App hat kein Schriftsystem je
+  Design. Der Schein ist ein Schatten: Auf Android zeichnet ihn das
+  System nicht, und auf iOS kann eine Kachel mit Verlauf oder Kamerabild
+  (`overflow: hidden`) ihn beschneiden - am Gerät nicht nachgemessen,
+  nur im Browser angesehen. Das 3D-Haus selbst ist ein eigener Punkt.
+
+Stellen: `app/src/theme.tsx` (`neonColors`, `FORM_NEON`, `Schein`), `app/src/components/Card.tsx`, `app/src/lib/themenprobe.ts`, `app/src/screens/SettingsScreen.tsx`, `app/src/api/types.ts`, `app/src/lib/kontrast.test.ts`, `app/src/lib/themenprobe.test.ts`
+
+### 782. Das 3D-Haus – NeonPlan 3D läuft im Hub ✓ erledigt
+
+Gewünscht gleich nach dem Design «Neon»: «Baue das 3D-Haus. Nicht nur
+das Design.» Gemeint ist NeonPlan 3D - ein Haus zum Drehen, in dem die
+Geräte an ihrem Platz stehen und sich im Bild schalten lassen. Es ist
+für Home Assistant gebaut; hier gibt es keinen.
+
+- **Nicht nachgebaut, sondern mitgeliefert.** Die Oberfläche (MIT,
+  Fassung 4.1.2) liegt unverändert unter
+  `hub/homepilot/haus3d/neonplan/`, jede Datei mit Prüfsumme. Eine
+  Brücke (`bruecke.js`) gibt sich ihr gegenüber als Home Assistant aus,
+  und der Hub übersetzt: Geräte und Zimmer in dessen Form, Dienste
+  zurück in Befehle (`core/haus3d.py`, rein). Der Plan, seine Bilder und
+  Wiederherstellungspunkte liegen im Ordner `haus3d` neben der
+  Datendatei und reisen in der Sicherung mit.
+- **Der Hub entscheidet, nicht die Oberfläche.** Gäste bekommen das Haus
+  nicht, jeder sieht nur seine Geräte, zeichnen darf, wer Geräte
+  bearbeiten darf und kein Probierkonto ist. Geschaltet wird über
+  dieselbe Route wie beim Tipp auf die Kachel - mit Kindersperre,
+  Raumschranke und Protokoll. Schlösser und die Alarmanlage sind zu
+  sehen, aber das 3D-Haus schaltet sie nie; eine Szene, in der ein
+  Schloss steckt, steht nicht zur Wahl.
+- **Bezahltes bleibt gesperrt.** NeonPlan verkauft Erweiterungen. Der
+  Hub meldet keine Pakete und keine Lizenz und nimmt auch keine an -
+  technisch wäre das Freischalten eine Zeile gewesen.
+- **Nichts verlässt das Haus.** Die Seite trägt eine
+  Content-Security-Policy, die nur die eigene Adresse erlaubt; der Hub
+  nennt keine Koordinaten (die Funktion «Umgebung aus der Karte» hätte
+  den Standort an einen fremden Kartendienst geschickt) und rechnet den
+  Sonnenstand selbst. Verweise nach aussen fragen zuerst. Das Token
+  steht in keiner Adresse.
+- **Wo es steht:** als Reiter «3D-Haus», wo die senkrechte Leiste steht,
+  sonst als Punkt unter «Haus bedienen». Im Browser im Rahmen; ein Tipp
+  darin hält das Wandpanel wach.
+- **Zwei Schalter, die alte Ansicht bleibt.** «3D-Haus anzeigen» (je
+  Person, beim Hub: `haus3dAus` in `/api/prefs`; Einstellungen → Konto →
+  «Kacheln») nimmt den Reiter weg, ohne den Plan anzufassen. «Mit dem
+  3D-Haus öffnen» (je Gerät: `HubSettings.hausStart`; unter «Fest
+  montiert») lässt das Wandtablet im Haus aufmachen und dorthin
+  zurückkehren - nur wo das Haus in der App selbst steht (Browser), nie
+  im Kindermodus, nie bei ausgeblendetem Haus. Die Entscheidungen sind
+  rein und stehen in `app/src/lib/haus3d.ts` (`hausOrt`, `hausHeimat`,
+  `hausStartAngebot`), die Reihenfolge der Reiter in
+  `lib/reiterordnung.ts`. Wer am Telefon umordnet, wirft das Haus nicht
+  aus der Reihenfolge des iPads.
+- **Was die Gegenprüfung fand und behoben ist:** Eine Leuchten-Gruppe, in
+  der eine Alarmanlage oder ein Schloss steckte, reichte «Ein/Aus» an sie
+  weiter - mit dem Haus hätte sich die Anlage aus der Oberfläche scharf
+  stellen lassen. Gruppen lassen beide seither aus (`never_switched`,
+  `integrations/group.py`) und nehmen sie nicht mehr als Mitglied an. Eine
+  Plandatei, die sich nicht lesen liess, galt als «leer» und wurde bei der
+  nächsten Speicherung überschrieben; Revisionen liefen nach einer
+  zurückgespielten Sicherung rückwärts. Ein schweigendes Gerät hielt alle
+  anderen in einem Aufruf auf. Dazu kleinere Dinge: doppelte
+  Szenenkennungen, Overkiz-Storen, die als abwesend gemeldet wurden,
+  Personen ohne Zustand, ein Weisston, der erst beim zweiten Befehl kam.
+  **Nicht nur das Haus betrifft:** Wer die Alarmanlage bisher über eine
+  Leuchte «Gehen» scharf schaltete, bemerkt die neue Regel nur über eine
+  Warnzeile im Log.
+- **Zweite Runde der Brücke (Version 1.5.41):** Das Token stand in der
+  Adresse, mit der die App den Browser öffnet, und damit im Verlauf des
+  Browsers - ein fertiger Anmelde-Link. Die App übergibt jetzt einen
+  Einmal-Code (`core/haus3duebergabe.py`, `uebergabe` und `einloesen` in
+  `api/routes/haus3d.py`); `einloesen` steht ohne Anmeldung offen, gehört
+  aber nicht ins Internet. Das Token liegt weiter im `sessionStorage` des
+  Reiters und damit im Profil des Browsers (UTF-16). Die Änderung der
+  letzten 700 Millisekunden geht beim Schliessen und Neuladen nicht mehr
+  verloren (`beimVerlassen`, `keepalive`, bis 60000 Byte; darüber legt
+  NeonPlan seinen Entwurf an). Die Meldezeile zeigt keine rohe Kennung
+  und keinen doppelten Namen mehr; die Warnung vor dem Shop ist auch mit
+  Shop-Pfad gegen Nachbar-Hosts festgehalten. Bekannte Grenzen stehen in
+  `docs/haus3d.md` (veralteter Entwurf, verlorene Antwort beim Einlösen).
+- **Offen geblieben, ausserhalb des 3D-Hauses:** Eine unmögliche Zahl von
+  einem Gerät (zum Beispiel 10^401) wirft ausserhalb des Hauses einen
+  `OverflowError` (Wächterrunde, Kurzverlauf, Ereignisprotokoll,
+  Storenposition) - das braucht ein eigenes Paket am Eingang der Zustände.
+- **Was erst die Probe im Browser zeigte:** Im Rahmen galt ein im Reiter
+  gemerkter Link vor der Anmeldung der App - nach einem Benutzerwechsel
+  lief das Haus als die vorige Person weiter. «Da weitermachen, wo man
+  war» stellte einen Gast ins 3D-Haus, wenn vorher der Besitzer dort
+  war. Und der Rahmen stand, bevor der Hub gesagt hatte, wer da ist.
+- **Bekannte Grenzen:** Auf iPhone und iPad öffnet das Haus im Browser -
+  in der App bräuchte es ein natives WebView-Modul, also eine neue
+  Laufzeit und einen TestFlight-Build. Ein Plan, nicht mehrere. Was
+  Home Assistant voraussetzt, fehlt (Sprachsteuerung, Zeitreise, Ortung,
+  Energie-Übernahme). Kein Kamerabild, kein Wetter. Am Bild geprüft ist
+  es mit Demo-Geräten in Chromium - nicht auf einem iPad, nicht mit
+  Safari, nicht mit den Geräten im Haus. Zeichnen muss man das Haus
+  selbst.
+
+Stellen: `hub/homepilot/core/haus3d.py`, `core/haus3dplan.py`, `core/haus3dablage.py`, `core/haus3ddienst.py`, `hub/homepilot/api/routes/haus3d.py`, `hub/homepilot/haus3d/` (`bruecke.js`, `seite.html`, `neonplan/`, `HERKUNFT.md`), `scripts/neonplan_holen.py`, `app/src/screens/Haus3dScreen.tsx`, `app/src/screens/Haus3dScreen.web.tsx`, `app/src/lib/haus3d.ts`, `app/src/lib/reiterordnung.ts`, `app/src/components/Rail.tsx`, `hub/homepilot/integrations/group.py`; Übersicht in `docs/haus3d.md`

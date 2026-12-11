@@ -65,6 +65,14 @@ SWITCH_COMMANDS = ("turn_on", "turn_off", "toggle")
 # Zustände, die als «an» zählen.
 ON_STATES = ("on", "true", "playing", "open")
 
+# Was eine Leuchte nie mitschaltet, auch wenn es als Mitglied eingetragen
+# ist: Türschloss und Alarmanlage. Dieselben beiden Arten, die ein Kind
+# nie schaltet (Punkt 497, ``KID_NIE_SCHALTEN`` in core/users.py) und die
+# das 3D-Haus nie schaltet (Punkt 782, ``NIE_SCHALTEN`` in core/haus3d.py)
+# - beide Sperren fragen nach der Art des angesprochenen Geräts, und das
+# ist hier die Leuchte.
+NEVER_SWITCHED = frozenset({EntityKind.LOCK, EntityKind.ALARM})
+
 
 def slug(name: str) -> str:
     """Aus «Deckenlampe Wohnzimmer» wird «deckenlampe_wohnzimmer».
@@ -95,6 +103,16 @@ def merged_commands(
         if member is not None:
             can.update(member.commands)
     return [command for command in allowed if command in can or command in SWITCH_COMMANDS]
+
+
+def never_switched(member: Entity) -> bool:
+    """Ein Schloss oder eine Alarmanlage - auch mit umgestellter Art (rein, testbar).
+
+    Beide Felder zählen, wie bei ``_gesperrt`` in core/haus3d.py: Was als
+    Schloss gemeldet ist, bleibt eines, egal was heute an der Kachel
+    steht («Was ist das?», Punkt 757).
+    """
+    return bool({str(member.kind or ""), str(member.native_kind or "")} & NEVER_SWITCHED)
 
 
 def combined_state(members: list[Entity | None], is_light: bool) -> dict[str, Any]:
@@ -169,6 +187,12 @@ class GroupIntegration(Integration):
         self.hub.registry.combined_provider = self._combined_of
 
         await self._build(self._configured() + self._stored())
+        # Wer die Anlage von früher her als Mitglied hat, soll es beim
+        # Start lesen - nicht erst, wenn er sich über einen Schalter
+        # wundert, der ohne Fehler nichts tut.
+        for group_id, members in self._members.items():
+            for member_id in members:
+                self._warn_if_never_switched(group_id, self.hub.registry.get(member_id))
 
         self.hub.bus.subscribe("state_changed", self._on_change)
         self.hub.bus.subscribe("entity_added", self._on_added)
@@ -182,7 +206,19 @@ class GroupIntegration(Integration):
     def _combined_of(self, entity_id: str) -> str | None:
         """Zu welcher Leuchte gehört diese Entität – und soll sie deswegen
         verschwinden? Nur dann steht hier etwas: ``combined_into`` ist für
-        die App das Zeichen zum Ausblenden, nicht bloss eine Notiz."""
+        die App das Zeichen zum Ausblenden, nicht bloss eine Notiz.
+
+        Ein Schloss oder die Alarmanlage geht nie in einer Leuchte auf: Die
+        Leuchte schaltet sie nicht mit (``handle_command``), also soll sie
+        auch nicht verschwinden - sonst stünde die Anlage in keinem Zimmer,
+        in keiner Suche und nicht im 3D-Haus, ohne dass die Leuchte sie
+        ersetzte. Kennt die Registry die Entität noch nicht (sie wird
+        gerade erst eingetragen), steht hier vorläufig die Leuchte;
+        ``_adopt`` stellt es richtig, sobald sie da ist.
+        """
+        entity = self.hub.registry.get(entity_id)
+        if entity is not None and never_switched(entity):
+            return None
         for group_id in self._groups_of.get(entity_id, []):
             if group_id in self._hides:
                 return group_id
@@ -245,7 +281,19 @@ class GroupIntegration(Integration):
 
     async def _adopt(self, entity_id: str, group_id: str) -> None:
         await self.hub.registry.set_combined(entity_id, self._combined_of(entity_id))
+        self._warn_if_never_switched(group_id, self.hub.registry.get(entity_id))
         await self._recompute(group_id)
+
+    def _warn_if_never_switched(self, group_id: str, member: Entity | None) -> None:
+        """Ein Schloss oder die Anlage steckt in einer Leuchte: sagen, dass
+        sie nicht mitgeschaltet wird, und dass sie dort nicht hingehört."""
+        if member is not None and never_switched(member):
+            self.log.warning(
+                "Leuchte %s: Mitglied %s ist ein Schloss oder eine Alarmanlage "
+                "und wird nicht mitgeschaltet - bitte aus der Leuchte nehmen",
+                group_id,
+                member.id,
+            )
 
     async def _recompute(self, group_id: str) -> None:
         members = [self.hub.registry.get(m) for m in self._members.get(group_id, [])]
@@ -279,6 +327,26 @@ class GroupIntegration(Integration):
             # sonst stünde für die ganze Leuchte ein Fehler da, obwohl vier
             # von fünf umgeschaltet haben.
             if member is None or command not in member.commands:
+                continue
+            # Ein Schloss oder die Alarmanlage schaltet keine Leuchte mit.
+            # Die Anlage führt «ein, aus, umschalten» mit Absicht - für
+            # den Knopf auf der Startseite (integrations/alarm.py) -, und
+            # als Mitglied ging sie damit bei jedem «Leuchte aus»
+            # unscharf: für ein Kind an der Sperre der Befehlsroute
+            # vorbei (Punkt 497), im 3D-Haus an der Zusage «Schlösser und
+            # Alarmanlage nie» (Punkt 782). Beide Sperren sehen nur die
+            # Leuchte, nicht ihre Mitglieder - also gilt es hier, wo
+            # weitergereicht wird. Erst hier und nicht beim Anlegen: Ein
+            # Mitglied, das sich später meldet, hat dort noch keine Art.
+            # Wer die Anlage schalten will, schaltet sie selbst.
+            if never_switched(member):
+                self.log.warning(
+                    "Leuchte %s: %s (%s) ist ein Schloss oder eine Alarmanlage "
+                    "und wird nicht mitgeschaltet",
+                    entity.id,
+                    member_id,
+                    command,
+                )
                 continue
             try:
                 await self.hub.integrations.dispatch_command(member_id, command, data)

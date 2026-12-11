@@ -1,4 +1,11 @@
-import { absageSatz, faelltAuf, standZeile, unbestaetigtZeile, zurueckgesetzt } from './kachelstand';
+import {
+  absageSatz,
+  faelltAuf,
+  standZeile,
+  szenenAbsageSatz,
+  unbestaetigtZeile,
+  zurueckgesetzt,
+} from './kachelstand';
 
 // Punkt 580 der Werkbank: Nach «Das Gerät antwortet nicht» behauptete
 // die Kachel weiter den Wunschzustand - eine Homematic-Lampe mit
@@ -103,5 +110,24 @@ describe('faelltAuf', () => {
     expect(faelltAuf({ hidden: true })).toBe(true);
     expect(faelltAuf({ locked: true })).toBe(true);
     expect(faelltAuf({ ungezaehlt: true })).toBe(true);
+  });
+});
+
+describe('szenenAbsageSatz', () => {
+  it('nennt je Gerät den Namen und den Grund des Hubs', () => {
+    // Gemeldet nach «PS zocken»: nichts ging an, und die App zeigte nur
+    // Kennungen - der Grund, den der Hub mitschickt, fiel weg.
+    const satz = szenenAbsageSatz(
+      [
+        { entity_id: 'playstation.ps5', error: 'Weckpaket gesendet, aber die PlayStation antwortet nicht.' },
+        { entity_id: 'hue_sync.box', error: '' },
+        { entity_id: 'unbekannt.x', error: 'weg' },
+      ],
+      (id) => ({ 'playstation.ps5': 'PlayStation 5', 'hue_sync.box': 'Hue Sync Büro' })[id],
+    );
+    expect(satz).toBe(
+      'PlayStation 5: Weckpaket gesendet, aber die PlayStation antwortet nicht. · ' +
+        'Hue Sync Büro antwortet nicht · unbekannt.x: weg',
+    );
   });
 });
