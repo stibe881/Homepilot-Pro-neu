@@ -157,7 +157,7 @@ def plan(*geraete: str) -> dict:
     stockwerk = {
         "id": "eg",
         "name": "Erdgeschoss",
-        "rooms": [{"id": "r0", "area_id": None}],
+        "rooms": [{"id": "r0", "name": "Stube", "area_id": None, "points": [[0, 0], [4, 0], [4, 3], [0, 3]]}],
         "placements": [{"id": f"g{n}", "entity_id": k} for n, k in enumerate(geraete)],
         "furniture": [],
         "openings": [],
@@ -727,6 +727,35 @@ def test_ein_veralteter_plan_wird_nicht_ueberschrieben(haus):
     assert antwort["ok"] is False
     assert antwort["error"]["code"] == "stale_plan"
     assert ruf(client, "building/get")["result"]["building"] == plan(STUBE_HA)
+
+
+def test_ein_einspielen_nur_wenn_leer_sagt_belegt_und_aendert_nichts(haus):
+    """Der Knopf unter dem leeren Haus sendet ``nur_wenn_leer``: Hat ein
+    anderes Gerät inzwischen gezeichnet, antwortet der Hub mit dem Code
+    ``belegt`` (den die Brücke kennt) - und hat nichts geändert."""
+    hub, client = haus
+    assert ruf(client, "building/save", building=plan(STUBE_HA), base_revision=0)["ok"]
+    antwort = ruf(client, "backup/import", building=plan(), packs=[], nur_wenn_leer=True)
+    assert antwort == {
+        "ok": False,
+        "error": {"code": "belegt", "message": haus3dplan.SATZ_BELEGT},
+    }
+    assert ruf(client, "building/get")["result"]["building"] == plan(STUBE_HA)
+    assert ruf(client, "history/list")["result"]["snapshots"] == []
+    assert hub.haus3d.stand_plan() == {"revision": 1, "leer": False}
+    # Ohne das Feld ersetzt es - wie die mitgelieferte Oberfläche es braucht.
+    assert ruf(client, "backup/import", building=plan(), packs=[])["ok"] is True
+
+
+def test_ein_beschaedigter_plan_bekommt_ueber_die_route_einen_satz_und_wird_nicht_abgelegt(haus):
+    _, client = haus
+    kaputt = plan()
+    kaputt["floors"][0]["rooms"][0]["points"] = "abc"
+    for befehl in ("building/save", "backup/import"):
+        antwort = ruf(client, befehl, building=kaputt)
+        assert antwort["ok"] is False and antwort["error"]["code"] == "invalid_format"
+        assert "Raum 1" in antwort["error"]["message"]
+    assert stand(client)["plan"] == {"revision": 0, "leer": True}
 
 
 def test_auch_unsinn_bekommt_eine_antwort_mit_code(haus):

@@ -36,7 +36,12 @@ from typing import Any
 
 import pytest
 
+from homepilot.core import haus3dplan
 from homepilot.core.haus3d import SATZ_NICHT_FREIGEGEBEN
+
+from .test_haus3dplan import KAPUTTE_GESTALT, KAPUTTE_LISTEN, RAUM
+from .test_haus3dplan import plan as hub_plan
+from .test_haus3dplan import stockwerk as hub_stockwerk
 
 WURZEL = Path(__file__).resolve().parents[2]
 PAKET = WURZEL / "hub" / "homepilot" / "haus3d"
@@ -1679,6 +1684,21 @@ function seite({ imRahmen = false, hash = '' } = {}) {
     get inert() { return this._inert; }
     get isConnected() { return !this.entfernt; }
     append(...neue) { for (const k of neue) { k.eltern = this; k.entfernt = false; this.kinder.push(k); } }
+    // Wie im Browser, soweit die Brücke es braucht: vor ein Kind setzen (ohne Bezug ans Ende) und suchen nach Tag oder .Klasse.
+    insertBefore(neu, bezug) {
+      neu.eltern = this; neu.entfernt = false;
+      const stelle = bezug ? this.kinder.indexOf(bezug) : -1;
+      if (stelle < 0) this.kinder.push(neu); else this.kinder.splice(stelle, 0, neu);
+      return neu;
+    }
+    querySelectorAll(wahl) {
+      const passt = (k) => (wahl.startsWith('.') ? k.className.split(' ').includes(wahl.slice(1)) : k.tag === wahl);
+      const treffer = [];
+      const lauf = (wurzel) => { for (const k of wurzel.kinder) { if (passt(k)) treffer.push(k); lauf(k); } };
+      lauf(this);
+      return treffer;
+    }
+    querySelector(wahl) { return this.querySelectorAll(wahl)[0] ?? null; }
     prepend(...neue) { for (const k of neue) { k.eltern = this; k.entfernt = false; this.kinder.unshift(k); } }
     replaceChildren(...neue) { for (const k of [...this.kinder]) k.remove(); this.append(...neue); }
     remove() {
@@ -1694,6 +1714,9 @@ function seite({ imRahmen = false, hash = '' } = {}) {
     removeEventListener() {}
     contains(k) { return enthaelt(this, k); }
     get firstElementChild() { return this.kinder[0] ?? null; }
+    // Wie im Browser: die Kinder als Liste und der Tag gross geschrieben (die Brücke sucht danach den Knopf, auf dem der Fokus stand).
+    get children() { return this.kinder; }
+    get tagName() { return this.tag.toUpperCase(); }
     // Ein gesperrtes oder abgehängtes Element nimmt keinen Fokus - wie im Browser.
     focus() {
       gewesen.versucht += 1;
@@ -1817,6 +1840,10 @@ const NAMEN = [
   'subscribeMessage', 'melden', 'meldeDauer', 'dateiAuswerten', 'bilderAuswaehlen', 'eingespieltSatz', 'planZahlen',
   'planGroesseSatz', 'dateiGroesseSatz', 'mitPunkt', 'HUB_PLAN_ZEICHEN', 'HUB_BILD_ZEICHEN', 'HUB_BILDER',
   'HUB_BILDER_GESAMT', 'HUB_TIEFE', 'DATEI_HOECHSTENS', 'DATEI_ENDUNGEN', 'dazwischenGespeichert', 'planBeschaffenheitSatz',
+  // Runde 3: ein offener Ausgang, die Form der Räume, was ein Plan an Bildern nennt.
+  'ausgangUnklar', 'unklarSatz', 'planTexte', 'planGestaltSatz', 'SATZ_UNKLAR', 'SATZ_ABGERISSEN', 'SATZ_SCHON_GEZEICHNET',
+  // Runde 4: wann sich ein Bild nachholen lässt.
+  'istWiederholbar', 'SATZ_BILD_NACHHOLEN', 'planZeile',
 ];
 const laden = (welt) =>
   new Function(
@@ -2591,6 +2618,10 @@ const leerStand = { states: {}, entities: {}, devices: {}, areas: {}, config: {}
       const gewoehnlich = (msg) => {
         if (msg.type === 'neonplan3d/building/get') return { status: 200, koerper: { ok: true, result: { building: stand.building, revision: stand.revision } } };
         if (msg.type === 'neonplan3d/backup/import') {
+          // Wie der Hub unter seiner Sperre: «nur wenn leer» (keine Etage mit einem Raum), sonst «belegt» - und nichts wird angefasst.
+          if (msg.nur_wenn_leer === true && stand.building.floors.some((e) => Array.isArray(e.rooms) && e.rooms.length > 0)) {
+            return { status: 200, koerper: { ok: false, error: { code: 'belegt', message: 'Im Haus ist inzwischen etwas gezeichnet.' } } };
+          }
           stand.building = msg.building;
           stand.revision += 1;
           return { status: 200, koerper: { ok: true, result: { revision: stand.revision, building: stand.building, packs: 0, skipped: [] } } };
@@ -2651,7 +2682,7 @@ const leerStand = { states: {}, entities: {}, devices: {}, areas: {}, config: {}
         rufe: h.rufe.map((m) => m.type.replace('neonplan3d/', '')),
         gesendet: h.rufe.filter((m) => /image\/set|backup\/import/.test(m.type)).map((m) => ({
           art: m.type.replace('neonplan3d/', ''), image_id: m.image_id, daten: m.data === undefined ? undefined : m.data.length,
-          building: m.building, packs: m.packs, schluessel: Object.keys(m),
+          building: m.building, packs: m.packs, nur_wenn_leer: m.nur_wenn_leer, schluessel: Object.keys(m),
         })),
         auswahl: s.gewesen.dateiauswahl.map((a) => ({ ...a })),
         felder: s.dok.body.kinder.filter((k) => k.tag === 'input').length,
@@ -2691,10 +2722,11 @@ const leerStand = { states: {}, entities: {}, devices: {}, areas: {}, config: {}
       const knopfVorher = x.knopf();
       x.b.planHinweis(); x.b.planHinweis();
       const unveraendert = x.s.orte.meldungen.kinder[0] === erste && x.knopf() === knopfVorher && x.s.orte.meldungen.kinder.length === 1;
-      // Kommt der 2D-Grundriss dazu, baut sie sich einmal neu - mit dem zweiten Knopf.
+      // Kommt der 2D-Grundriss dazu, bekommt sie den zweiten Knopf - ohne dass die Zeile oder ein Knopf ersetzt wird.
       x.b.alsGrundriss({ size: 5, type: 'image/png' });
       x.b.planHinweis();
-      return { unveraendert, danach: x.s.zeilen()[0].knoepfe };
+      const zeile = x.s.orte.meldungen.kinder[0];
+      return { unveraendert, zeile_dieselbe: zeile === erste, knopf_derselbe: x.knopf() === knopfVorher, danach: x.s.zeilen()[0].knoepfe };
     });
 
     // -- Die Dateiauswahl geht im Tipp auf --
@@ -2764,6 +2796,13 @@ const leerStand = { states: {}, entities: {}, devices: {}, areas: {}, config: {}
     await nichts('bild_vom_hub_abgelehnt', datei(sicherung(erfunden(), { images: { img_x: 'kein-bild' } })), {
       hub: { antwort: { 'neonplan3d/image/set': hubAbsage('invalid_format', 'Möglich sind Bilder als PNG, JPEG oder WebP.') } },
     });
+    // Der Hub antwortet nicht oder gerade nicht: Der Plan geht ohne die Vorlage hinaus, und die Zeile sagt, wie man sie nachholt.
+    await nichts('bild_hub_antwortet_502', datei(sicherung(erfunden(), { images: { img_x: PNG } })), {
+      hub: { antwort: { 'neonplan3d/image/set': () => ({ status: 502 }) } },
+    });
+    await nichts('bild_hub_zu_viele_anfragen', datei(sicherung(erfunden(), { images: { img_x: PNG } })), {
+      hub: { antwort: { 'neonplan3d/image/set': () => ({ status: 429, koerper: { detail: 'Zu viele Anfragen.' } }) } },
+    });
 
     // -- Der Hub und das Netz --
     await nichts('hub_lehnt_ab', datei(sicherung(erfunden())), { hub: { antwort: { 'neonplan3d/backup/import': hubAbsage('invalid_format', 'Stockwerk 1: Die Liste «rooms» fehlt.') } } });
@@ -2809,7 +2848,8 @@ const leerStand = { states: {}, entities: {}, devices: {}, areas: {}, config: {}
 
     // -- Wer dazwischen gespeichert hat --
     // Das andere Gerät speichert nach dem letzten Nachsehen und vor dem Einspielen: Die Revision springt um zwei.
-    const dazwischen = { 'neonplan3d/backup/import': ({ stand }) => { stand.building = anderswo(); stand.revision += 1; } };
+    // Eine Etage ohne Raum («Etage hinzufügen»): Der Plan gilt weiter als leer, sonst sagte der Hub «belegt».
+    const dazwischen = { 'neonplan3d/backup/import': ({ stand }) => { stand.building = plan(etage('Nur eine Etage', [])); stand.revision += 1; } };
     await fall('dazwischen_gespeichert', async () => einspielen(datei(sicherung(erfunden())), { hub: { antwort: dazwischen } }));
     await fall('dazwischen_gespeichert_mit_bild', async () => einspielen(datei(sicherung(erfunden(), { images: { img_x: PNG } })), { hub: { antwort: dazwischen } }));
     // Nennt der Hub keine Revision, lässt sich nichts vergleichen - und es wird auch nichts behauptet.
@@ -2885,6 +2925,161 @@ const leerStand = { states: {}, entities: {}, devices: {}, areas: {}, config: {}
       return { waehrend, nachher: x.bericht() };
     });
 
+    // -- Der Hub hat den Plan angewendet und antwortet nicht eindeutig (M1) --
+    // Er schreibt, und danach geht etwas schief: ein Proxy davor meldet 502 oder 504, die Antwort ist
+    // kein JSON, oder er «verschluckt» sich (200 mit unknown_error - das tut er auch nach dem Schreiben).
+    const wendetAn = (antwort) => ({ 'neonplan3d/backup/import': ({ msg, stand }) => { stand.building = msg.building; stand.revision += 1; return antwort; } });
+    const mitBild = () => datei(sicherung(erfunden(), { images: { img_x: PNG } }));
+    const unklareAntworten = {
+      '502': { status: 502 },
+      '504': { status: 504, koerper: { detail: 'Gateway Timeout' } },
+      unlesbar: { status: 200 },
+      verschluckt: { status: 200, koerper: { ok: false, error: { code: 'unknown_error', message: 'Das ging nicht.' } } },
+    };
+    for (const [name, antwort] of Object.entries(unklareAntworten)) {
+      await fall(`unklar_${name}`, async () => einspielen(mitBild(), { hub: { antwort: wendetAn(antwort) } }));
+    }
+    // Eine Absage VOR dem Schreiben (400): Dort ändert sich nichts, und das neue Bild geht wieder weg.
+    await fall('abgesagt_400', async () => einspielen(mitBild(), { hub: { antwort: { 'neonplan3d/backup/import': () => ({ status: 400, koerper: { detail: 'Das ist keine Anfrage.' } }) } } }));
+
+    // -- Aufräumen darf kein Bild eines Plans nehmen, den ein anderes Gerät eingespielt hat (M2) --
+    // Beide spielen DIESELBE Sicherung ein, der Plan des anderen nennt dasselbe Bild. Der Hub schützt beim
+    // Löschen nur, was ein Wiederherstellungspunkt nennt, nicht den jetzigen Plan.
+    await fall('zwei_geraete_dieselbe_datei_belegt', async () => einspielen(mitBild(), {
+      hub: { antwort: { 'neonplan3d/building/get': ({ nr, stand }) => { if (nr === 2) { stand.building = erfunden(); stand.revision = 1; } } } },
+    }));
+    await fall('abgelehnt_aber_der_plan_nennt_das_bild', async () => einspielen(mitBild(), {
+      hub: { antwort: { 'neonplan3d/backup/import': ({ stand }) => { stand.building = erfunden(); stand.revision += 1; return hubAbsage('too_large', 'Ein Plan hat höchstens 20 Stockwerke.')(); } } },
+    }));
+    await fall('abgelehnt_und_der_plan_laesst_sich_nicht_lesen', async () => einspielen(mitBild(), {
+      hub: { antwort: { ...abgelehntMitBild, 'neonplan3d/building/get': ({ nr }) => (nr === 3 ? null : undefined) } },
+    }));
+    // Der Hub antwortet auf das Nachlesen, aber ohne Plan (kein «building» im Ergebnis): Nichts, woran sich
+    // ablesen liesse, was der Plan nennt - also bleibt jedes Bild liegen (sonst rechnete die Brücke mit
+    // «der Plan nennt nichts» und nähme auch ein Bild weg, das er nennt).
+    await fall('abgelehnt_und_der_plan_nennt_kein_building', async () => einspielen(mitBild(), {
+      hub: { antwort: { ...abgelehntMitBild, 'neonplan3d/building/get': ({ nr }) => (nr === 3 ? { status: 200, koerper: { ok: true, result: { revision: 0 } } } : undefined) } },
+    }));
+
+    // -- Zwei neue Bilder, ein abgelehnter Plan: beide gehen wieder, und fällt das Netz aus, hört es auf --
+    const zweiBilder = () => datei(sicherung(erfunden(), { images: { a: PNG, b: PNG } }));
+    await fall('abgelehnt_zwei_neue_bilder', async () => einspielen(zweiBilder(), { hub: { antwort: abgelehntMitBild } }));
+    await fall('abgelehnt_netz_weg_beim_aufraeumen', async () => einspielen(zweiBilder(), {
+      hub: { antwort: { ...abgelehntMitBild, 'neonplan3d/image/delete': () => null } },
+    }));
+
+    // -- Gleichzeitig: zwischen dem letzten Nachsehen und dem Einspielen zeichnet ein anderes Gerät (N6) --
+    // Der Hub prüft «nur wenn leer» unter seiner Sperre und sagt «belegt», ohne etwas anzufassen.
+    await fall('gleichzeitig_gezeichnet', async () => einspielen(datei(sicherung(erfunden())), {
+      hub: { antwort: { 'neonplan3d/backup/import': ({ stand }) => { stand.building = anderswo(); stand.revision += 1; } } },
+    }));
+    await fall('gleichzeitig_gezeichnet_mit_bild', async () => einspielen(mitBild(), {
+      hub: { antwort: { 'neonplan3d/backup/import': ({ stand }) => { stand.building = anderswo(); stand.revision += 1; } } },
+    }));
+
+    // -- Die Bestätigung zählt, was der Hub abgelegt hat, nicht was in der Datei stand (N3e) --
+    await fall('zahlen_aus_der_antwort_des_hubs', async () => einspielen(datei(sicherung(erfunden())), {
+      hub: { antwort: { 'neonplan3d/backup/import': ({ msg, stand }) => {
+        stand.building = msg.building; stand.revision += 1;
+        return { status: 200, koerper: { ok: true, result: { revision: stand.revision, building: plan(etage('EG', [raum('q')])), packs: 0, skipped: [] } } };
+      } } },
+    }));
+
+    // -- Eine beschädigte Plandatei geht gar nicht erst hinaus (M3) --
+    await nichts('beschaedigt_raum_ohne_eckpunkte', datei(sicherung(plan(etage('EG', [raum('a'), { id: 'b', name: 'Raum b' }])))));
+    await nichts('beschaedigt_eckpunkte_text', datei(sicherung(plan(etage('EG', [{ ...raum('a'), points: 'abc' }])))));
+    await nichts('beschaedigt_waende_text', datei(sicherung(plan(etage('EG', [raum('a')], { walls: 'abc' })))));
+    await nichts('beschaedigt_mit_bild', datei(sicherung(plan(etage('EG', [{ ...raum('a'), points: [['a', 'b']] }])), { images: { img_x: PNG } })));
+    await nichts('beschaedigt_aussenflaeche_ohne_eckpunkte', datei(sicherung(plan(etage('EG', [raum('a')], { outdoor: [{ id: 'o1', type: 'terrace' }] })))));
+    await nichts('beschaedigt_wand_ohne_anfang', datei(sicherung(plan(etage('EG', [raum('a')], { walls: [{ id: 'w1', b: [4, 0] }] })))));
+    await nichts('beschaedigt_raum_ohne_namen', datei(sicherung(plan(etage('EG', [{ id: 'a', points: [[0, 0], [4, 0], [4, 3]] }])))));
+    await nichts('beschaedigt_moebel_ohne_art', datei(sicherung(plan(etage('EG', [raum('a')], { furniture: [{ id: 'm1' }] })))));
+
+    // -- Das Gewicht kommt zuerst: Ein riesiger Plan mit einer unendlichen Zahl heisst «zu gross» (N2) --
+    await fall('zu_gross_vor_unendlicher_zahl', async () => {
+      const grosser = JSON.stringify(sicherung(plan(etage('EG', [{ ...raum('a'), name: 'x'.repeat(4100000) }])))).replace('"points":[]', '"points":[[0,1e999]]');
+      return einspielen(datei(grosser));
+    });
+
+    // -- Der Fokus bleibt, wo er war, wenn sich die Zeile neu baut (N1) --
+    await fall('fokus_beim_spaeten_grundriss', async () => {
+      const x = einrichten();
+      const alt = x.knopf();
+      const zeileVorher = x.s.orte.meldungen.kinder[0];
+      alt.focus();
+      x.b.alsGrundriss({ size: 5, type: 'image/png' });
+      x.b.planHinweis();
+      const neu = x.knopf();
+      const zeileNachher = x.s.orte.meldungen.kinder[0];
+      return {
+        gleich_geblieben: neu === alt,
+        zeile_gleich: zeileNachher === zeileVorher,
+        zeilen_anzahl: x.s.orte.meldungen.kinder.length,
+        fokus_auf_neuem: x.s.dok.activeElement === neu,
+        fokus_text: x.s.dok.activeElement.textContent,
+        zeilen: x.s.zeilen(),
+      };
+    });
+    await fall('fokus_auf_dem_kreuz_beim_spaeten_grundriss', async () => {
+      const x = einrichten();
+      const kreuzSuchen = () => x.s.orte.meldungen.kinder.flatMap((z) => z.kinder).find((k) => k.tag === 'button' && k.textContent === '×');
+      const kreuz = kreuzSuchen();
+      kreuz.focus();
+      x.b.alsGrundriss({ size: 5, type: 'image/png' });
+      x.b.planHinweis();
+      const neues = kreuzSuchen();
+      return { kreuz_gleich: neues === kreuz, fokus_auf_neuem_kreuz: x.s.dok.activeElement === neues, fokus_text: x.s.dok.activeElement.textContent };
+    });
+    // Der Tipp des 2D-Knopfs und der Dateiknopf nach dem Erweitern: Beide tun, was sie sollen (der zweite Knopf
+    // kommt mit seiner eigenen Handlung, der erste behält seine - auch den Merker `dateiKnopf`).
+    await fall('knoepfe_nach_dem_erweitern_der_zeile', async () => {
+      const x = einrichten();
+      const merker = x.knopf();
+      x.b.alsGrundriss({ size: 5, type: 'image/png' });
+      x.b.planHinweis();
+      const zeile = x.s.orte.meldungen.kinder[0];
+      const knoepfe = zeile.kinder.filter((k) => k.tag === 'button');
+      return {
+        reihenfolge: knoepfe.map((k) => k.textContent),
+        klassen: zeile.className,
+        satz: zeile.kinder[0].textContent,
+        dateiknopf_ist_der_alte: knoepfe[0] === merker,
+        zweiter_hat_eine_handlung: (knoepfe[1].hoerer.click || []).length === 1,
+      };
+    });
+    // Eine Handlung, die ihren Knopf im Dokument wiederfinden will (`merken`, wie beim Dateiknopf), bekommt auch den
+    // Knopf, den die erweiterte Zeile neu hinzufügt - sonst wüsste die Brücke nach dem Erweitern nichts von ihm.
+    await fall('erweitern_gibt_neuen_knoepfen_ihren_merker', async () => {
+      const x = einrichten();
+      const dateiText = x.knopf().textContent;
+      let gemerkt = null;
+      x.b.planZeile('datei+bild', 'Neuer Satz', {
+        aktionen: [
+          { text: dateiText, tun() {} },
+          { text: 'Zusatz', tun() {}, merken(schalter) { gemerkt = schalter; } },
+        ],
+        zu() {},
+      });
+      const zeile = x.s.orte.meldungen.kinder[0];
+      const knoepfe = zeile.kinder.filter((k) => k.tag === 'button');
+      return {
+        reihenfolge: knoepfe.map((k) => k.textContent),
+        gemerkt_ist_der_neue: gemerkt !== null && gemerkt === knoepfe.find((k) => k.textContent === 'Zusatz'),
+        zeilen_anzahl: x.s.orte.meldungen.kinder.length,
+      };
+    });
+    await fall('fokus_wird_nicht_geholt', async () => {
+      // Steht der Fokus woanders (die Person arbeitet im Haus), nimmt der Neubau ihn niemandem weg.
+      const x = einrichten();
+      const woanders = new x.s.Ding('button');
+      woanders.id = 'woanders';
+      x.s.dok.body.append(woanders);
+      woanders.focus();
+      x.b.alsGrundriss({ size: 5, type: 'image/png' });
+      x.b.planHinweis();
+      return { fokus_id: x.s.dok.activeElement.id };
+    });
+
     // -- Die reinen Teile und die Grenzen des Hubs --
     await fall('rein', async () => {
       const b = laden(seite().welt);
@@ -2932,6 +3127,12 @@ const leerStand = { states: {}, entities: {}, devices: {}, areas: {}, config: {}
         },
         zahlen_kaputt: b.planZahlen({ floors: [null, { rooms: 'x', openings: [1] }, { rooms: [1, 2] }] }),
         dauer: { hinweis_kurz: b.meldeDauer('Kurz.', 'hinweis'), fehler_kurz: b.meldeDauer('Kurz.', 'fehler'), lang: b.meldeDauer('x'.repeat(200), 'hinweis'), sehr_lang: b.meldeDauer('x'.repeat(2000), 'fehler') },
+        unklar: Object.fromEntries(['not_connected', 'invalid_response', 'unknown_error', 'http_500', 'http_502', 'http_504', 'http_599', 'belegt', 'invalid_format', 'too_large', 'unauthorized', 'http_400', 'http_401', 'http_403', 'http_429', 'http_5', 'http_5000', 'http_50x', 'xhttp_502', 'http_502x', '', 'stale_plan'].map((code) => [code, b.ausgangUnklar({ code })])),
+        wiederholbar: Object.fromEntries(['not_connected', 'invalid_response', 'unknown_error', 'http_502', 'http_429', 'http_408', 'invalid_format', 'too_large', 'unauthorized', 'http_400', 'http_401', 'http_413', 'not_found'].map((code) => [code, b.istWiederholbar({ code })])),
+        wiederholbar_ohne_code: [b.istWiederholbar(null), b.istWiederholbar({})],
+        unklar_ohne_code: [b.ausgangUnklar(null), b.ausgangUnklar(undefined), b.ausgangUnklar({}), b.ausgangUnklar({ code: 502 }), b.ausgangUnklar('http_502')],
+        unklar_saetze: { netz: b.unklarSatz({ code: 'not_connected' }), antwort: b.unklarSatz({ code: 'http_502' }), nichts: b.unklarSatz(null) },
+        plan_texte: [...b.planTexte({ a: 'x, y', b: [{ c: 'z' }], n: 5, leer: null, tief: { t: { u: ['v,w'] } } })].sort(),
         grenzen: {
           plan: b.HUB_PLAN_ZEICHEN, bild: b.HUB_BILD_ZEICHEN, bilder: b.HUB_BILDER, bilder_gesamt: b.HUB_BILDER_GESAMT, tiefe: b.HUB_TIEFE,
           datei: b.DATEI_HOECHSTENS, endungen: b.DATEI_ENDUNGEN,
@@ -2943,6 +3144,16 @@ const leerStand = { states: {}, entities: {}, devices: {}, areas: {}, config: {}
         },
       };
     });
+  }
+
+  // ── Dieselben Pläne, die der Hub prüft: Die Brücke sagt es vor dem Senden, der Hub bleibt die Wahrheit ──
+  if (process.argv[3]) {
+    const korpus = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
+    const b = laden(seite().welt);
+    aus.gestalt = Object.fromEntries(Object.entries(korpus).map(([name, building]) => {
+      const r = b.dateiAuswerten(JSON.stringify({ format: 'neonplan3d-backup', version: 2, building, images: {}, packs: [], plans: [] }));
+      return [name, { ok: r.ok, satz: r.ok ? null : r.satz }];
+    }));
   }
 
   // ── Der Fehlersatz beim Speichern (Befund 9) ──
@@ -2979,14 +3190,46 @@ const leerStand = { states: {}, entities: {}, devices: {}, areas: {}, config: {}
 """
 
 
+#: Pläne, die der Hub annimmt und die Oberfläche lädt - was der Editor selbst ablegt, auch mit
+#: wenigen oder gar keinen Eckpunkten (keine Mindestzahl: Der Editor könnte weniger speichern).
+GUTE_GESTALT = {
+    "vom_editor": hub_stockwerk(
+        rooms=[
+            {"id": "room_a", "name": "Raum 1", "area_id": None, "floor_material": "wood",
+             "points": [[0.1, 0.75], [5.7, 0.75], [5.7, 5.3], [0.1, 5.3]]},
+            {"id": "room_b", "name": "Raum 2", "points": [[0, 0], [2, 0], [3, 1], [2.5, 2.25], [1, 2], [0, 1]]},
+        ],
+        walls=[{"id": "w1", "a": [0, 0], "b": [4, 0], "thickness": 0.12}],
+        outdoor=[{"id": "o1", "name": "Terrasse", "type": "terrace", "points": [[0, 3], [4, 3], [4, 5]]}],
+        furniture=[{"id": "m1", "type": "sofa", "x": 1, "z": 1, "rotation": 0, "w": 2, "d": 1, "h": 0.8, "variant": None}],
+    ),
+    "ohne_eckpunkte": hub_stockwerk(rooms=[{"id": "r1", "name": "Raum 1", "points": []}]),
+    "ein_eckpunkt": hub_stockwerk(rooms=[{"id": "r1", "name": "Raum 1", "points": [[0, 0]]}]),
+    "dritter_wert": hub_stockwerk(rooms=[{"id": "r1", "name": "Raum 1", "points": [[0, 0, 5], [1, 0, 5]]}]),
+    "leerer_name": hub_stockwerk(rooms=[{"id": "r1", "name": "", "points": []}]),
+    "ohne_waende": hub_stockwerk(rooms=[RAUM]),
+    "waende_null": hub_stockwerk(rooms=[RAUM], walls=None, outdoor=None),
+    "aussenflaeche_ohne_ecken": hub_stockwerk(rooms=[RAUM], outdoor=[{"id": "o1", "type": "terrace", "points": []}]),
+    # Höhe, Höhenlage und Kennung der Etage verlangt der Hub nicht: Ein Eingabefeld des Editors
+    # kann sie leer hinterlassen, und er wäre dann strenger als die Oberfläche.
+    "etage_ohne_hoehe": {k: v for k, v in hub_stockwerk(rooms=[RAUM]).items() if k not in ("height", "elevation", "id")},
+}
+
+
 @pytest.fixture(scope="module")
-def bedienung() -> dict[str, Any]:
+def bedienung(tmp_path_factory) -> dict[str, Any]:
     """Was die Brücke in der Seite mit Fokus, Sperre und Uhr getan hat (ein Lauf für alle)."""
     node = shutil.which("node")
     if node is None:
         pytest.skip("node ist nicht installiert")
+    # Dieselben Pläne, an denen der Hub seine Prüfung übt: Die Probe liest sie aus dieser Datei.
+    korpus = tmp_path_factory.mktemp("gestalt") / "korpus.json"
+    korpus.write_text(
+        json.dumps({name: hub_plan(stock) for name, stock in {**KAPUTTE_GESTALT, **KAPUTTE_LISTEN, **GUTE_GESTALT}.items()}),
+        encoding="utf-8",
+    )
     lauf = subprocess.run(
-        [node, "-", str(PAKET / "bruecke.js")],
+        [node, "-", str(PAKET / "bruecke.js"), str(korpus)],
         input=BEDIENUNGS_PROBE,
         capture_output=True,
         text=True,
@@ -3296,6 +3539,10 @@ def test_unter_dem_leeren_haus_steht_der_dateiknopf_auch_wenn_es_keinen_2d_grund
     assert zeilen[0]["knoepfe"] == [DATEI_KNOPF, "×"]
     assert "Datei von NeonPlan 3D" in zeilen[0]["text"]
     assert "spielst du hier ein" in zeilen[0]["text"]
+    # Auch mit einem einzigen Knopf stapelt die Zeile (Satz über dem Knopf): Daneben quetschte der Knopf
+    # den Satz am iPhone auf 31 Punkte Breite. Ohne Knopf (nur das Kreuz) steht der Satz allein davor.
+    assert "stapel" in zeilen[0]["klasse"]
+    assert "stapel" not in _datei(bedienung, "ohne_recht")["zeilen"][0]["klasse"]
 
 
 def test_neben_dem_dateiknopf_bleibt_der_2d_grundriss_zum_herunterladen_stehen(bedienung):
@@ -3335,10 +3582,12 @@ def test_die_hinweiszeile_baut_sich_nicht_bei_jedem_gelesenen_stand_neu_auf(bedi
     """Der Fall: Der Plan wird bei jeder Speicherung gelesen, und der Hinweis
     richtet sich danach. Eine Zeile, die sich dabei jedes Mal ersetzt, nähme
     einem Finger auf dem Knopf den Knopf weg und der Tab-Taste den Fokus.
-    Nur wenn sie anders aussehen soll (der 2D-Grundriss kommt dazu), wird
-    sie neu gebaut."""
+    Kommt der 2D-Grundriss dazu, bekommt die stehende Zeile den zweiten Knopf -
+    die Zeile und der Dateiknopf bleiben, was sie waren."""
     fall = _datei(bedienung, "zeile_bleibt_stehen")
     assert fall["unveraendert"] is True
+    assert fall["zeile_dieselbe"] is True
+    assert fall["knopf_derselbe"] is True
     assert fall["danach"] == [DATEI_KNOPF, "2D-Grundriss als Vorlage herunterladen", "×"]
 
 
@@ -3398,8 +3647,10 @@ def test_eine_sicherung_legt_das_bild_vor_dem_plan_ab_und_spielt_den_plan_ohne_p
     assert bild["image_id"] == "img_x"
     assert bild["daten"] == len("data:image/png;base64,AAAA")
     assert bild["schluessel"] == ["type", "image_id", "data"]
-    assert einspielen["schluessel"] == ["type", "building", "packs"]
+    assert einspielen["schluessel"] == ["type", "building", "packs", "nur_wenn_leer"]
     assert einspielen["packs"] == []
+    # Der Hub prüft unter seiner Sperre, ob noch nichts gezeichnet ist (Punkt 782, Runde 3).
+    assert einspielen["nur_wenn_leer"] is True
     # Die Etage behält die Verweise auf ihr Bild: Es liegt beim Hub, bevor der Plan es nennt.
     assert einspielen["building"]["floors"][0]["background"]["image_id"] == "img_x"
     assert [r["id"] for r in einspielen["building"]["floors"][0]["rooms"]] == ["a", "b"]
@@ -3627,7 +3878,7 @@ def test_reisst_die_verbindung_beim_einspielen_ab_behauptet_die_zeile_nicht_dass
         ("nach_dem_lesen_schon_gezeichnet", ["building/get"], 7),
         (
             "nach_den_bildern_schon_gezeichnet",
-            ["building/get", "image/get", "image/set", "building/get", "image/delete"],
+            ["building/get", "image/get", "image/set", "building/get"],
             9,
         ),
     ],
@@ -3702,19 +3953,19 @@ def test_ein_plan_der_nicht_angenommen_wird_nimmt_seine_neuen_bilder_wieder_mit(
     seine Grenze von 200 Bildern und 64 MB. Die Brücke nimmt wieder weg, was sie
     selbst neu abgelegt hat."""
     fall = _datei(bedienung, "plan_abgelehnt_bild_geht_zurueck")
+    # Vor dem Wegnehmen wird der Plan gelesen: Was er nennt, bleibt (siehe unten).
     assert fall["rufe"] == [
         "building/get",
         "image/get",
         "image/set",
         "building/get",
         "backup/import",
+        "building/get",
         "image/delete",
     ]
     assert fall["geloescht"] == ["img_x"]
     assert fall["bilder_beim_hub"] == []
     assert fall["zeilen"][1]["text"] == f"Ein Plan hat höchstens 20 Stockwerke. {NICHTS_GEAENDERT}"
-    # Auch dort, wo der Plan gar nicht erst hinausgeht, weil inzwischen gezeichnet ist.
-    assert _datei(bedienung, "nach_den_bildern_schon_gezeichnet")["geloescht"] == ["img_x"]
 
 
 def test_ein_bild_das_es_beim_hub_schon_gab_bleibt_auch_wenn_der_plan_abgelehnt_wird(bedienung):
@@ -3772,13 +4023,14 @@ def test_reisst_die_verbindung_beim_einspielen_ab_bleiben_die_bilder_liegen(bedi
 
 
 def test_zeichnet_jemand_zwischen_dem_nachsehen_und_dem_einspielen_sagt_es_die_bestaetigung(bedienung):
-    """Der Fall: Der Hub kennt kein «nur wenn leer» unter seiner Sperre. Genau
-    zwischen dem letzten Nachsehen und dem Einspielen kann ein anderes Gerät
-    speichern; sein Plan ist dann ersetzt, und er läge nur noch als
-    Wiederherstellungspunkt da - ohne dass die Zeile ein Wort davon sagte.
-    Die Revision verrät es: Nach dem Nachsehen zählt der Hub genau eine hoch
-    (das Einspielen), war es mehr, hat jemand dazwischen gespeichert. Die Zeile
-    sagt es - als Warnung -, und sagt, wo der Stand liegt."""
+    """Der Fall: Ein Plan mit Räumen lässt der Hub nicht ersetzen (``nur_wenn_leer``),
+    aber «Etage hinzufügen» legt eine Etage OHNE Raum an - der Plan gilt weiter
+    als leer, und das Einspielen ersetzt diesen Stand. Zwischen dem letzten
+    Nachsehen und dem Einspielen kann ein anderes Gerät so speichern; sein Stand
+    läge nur noch als Wiederherstellungspunkt da - ohne dass die Zeile ein Wort
+    davon sagte. Die Revision verrät es: Nach dem Nachsehen zählt der Hub genau
+    eine hoch (das Einspielen), war es mehr, hat jemand dazwischen gespeichert.
+    Die Zeile sagt es - als Warnung -, und sagt, wo der Stand liegt."""
     for name in ("dazwischen_gespeichert", "dazwischen_gespeichert_mit_bild"):
         fall = _datei(bedienung, name)
         assert fall["plan_beim_hub"]["revision"] == 2, name
@@ -4000,6 +4252,283 @@ def test_es_bleibt_keine_ablehnung_unbehandelt(bedienung):
     assert bedienung["unbehandelt"] == []
 
 
+# ── Runde 3: der Dateiknopf nach der Gegenprüfung ──────────────────────────
+
+UNKLAR = (
+    "Der Hub hat nicht eindeutig geantwortet - ob der Grundriss angekommen ist, zeigt das Haus. "
+    "Steht danach noch der Hinweis, versuch es noch einmal."
+)
+
+
+@pytest.mark.parametrize("name", ["unklar_502", "unklar_504", "unklar_unlesbar", "unklar_verschluckt"])
+def test_hat_der_hub_den_plan_angewendet_und_antwortet_unklar_bleibt_die_vorlage_und_die_zeile_behauptet_nichts(
+    bedienung, name
+):
+    """Der Fall: Der Hub wendet den Plan an und antwortet dann nicht eindeutig -
+    ein Proxy davor meldet 502 oder 504, die Antwort ist kein JSON, oder er
+    «verschluckt» sich (``unknown_error`` kommt auch NACH dem Schreiben). Der Plan
+    liegt (Revision 1, mit der Vorlage); die Zeile sagte «Am Plan hat sich nichts
+    geändert», und die Brücke nahm die gerade abgelegte Vorlage per
+    ``image/delete`` wieder weg - der Plan nannte sie weiter, die Vorlage war
+    verloren (sie liesse sich nur aus der Datei holen: Der Wiederherstellungspunkt
+    enthält sie nicht). Jetzt: kein Wegnehmen, und der Satz sagt, dass es offen ist."""
+    fall = _datei(bedienung, name)
+    assert fall["rufe"] == ["building/get", "image/get", "image/set", "building/get", "backup/import"]
+    assert fall["geloescht"] == []
+    assert fall["bilder_beim_hub"] == ["img_x"]
+    assert fall["plan_beim_hub"]["revision"] == 1
+    zeile = fall["zeilen"][1]
+    assert zeile["text"] == UNKLAR
+    assert NICHTS_GEAENDERT not in zeile["text"]
+    assert "fehler" in zeile["klasse"]
+
+
+def test_eine_absage_vor_dem_schreiben_bleibt_ein_nichts_geaendert_und_raeumt_das_neue_bild_auf(bedienung):
+    """Der Gegenfall zu «unklar»: Ein 400 kommt, bevor der Hub schreibt. Dort
+    stimmt «Am Plan hat sich nichts geändert», und das neue Bild geht wieder weg."""
+    fall = _datei(bedienung, "abgesagt_400")
+    assert fall["zeilen"][1]["text"] == f"Das ist keine Anfrage. {NICHTS_GEAENDERT}"
+    assert fall["geloescht"] == ["img_x"]
+    assert fall["bilder_beim_hub"] == []
+    assert fall["plan_beim_hub"]["revision"] == 0
+
+
+def test_welche_antworten_den_ausgang_offen_lassen_und_welche_nicht(bedienung):
+    """Der Fall: Die Unterscheidung steckt in einer reinen Funktion. Offen:
+    Netz, unlesbare Antwort, «verschluckt», jeder 5xx. Nicht offen: jede Absage
+    mit Code und Satz, 401, 403, 429, 400 - und was nur so aussieht (``http_5``,
+    ``http_502x``, ein Code mit etwas davor). Ohne Code (eine Ausnahme auf dem
+    Rückweg): offen."""
+    rein = _datei(bedienung, "rein")
+    offen = {code for code, wert in rein["unklar"].items() if wert}
+    assert offen == {"not_connected", "invalid_response", "unknown_error", "http_500", "http_502", "http_504", "http_599"}
+    # Ohne Code (eine Ausnahme irgendwo auf dem Rückweg, nachdem der Hub geschrieben haben kann): offen -
+    # «nichts geändert» zu sagen und Bilder wegzunehmen wäre dort das Teure, wenn es falsch ist.
+    assert rein["unklar_ohne_code"] == [True, True, True, True, True]
+    assert rein["unklar_saetze"]["netz"].startswith("Die Verbindung zum Hub ist während des Einspielens abgerissen")
+    assert rein["unklar_saetze"]["antwort"] == UNKLAR
+    assert rein["unklar_saetze"]["nichts"] == UNKLAR
+
+
+@pytest.mark.parametrize(
+    ("name", "grund"),
+    [("bild_hub_antwortet_502", "Der Hub antwortet mit 502."), ("bild_hub_zu_viele_anfragen", "Zu viele Anfragen.")],
+)
+def test_kommt_ein_bild_nicht_an_weil_der_hub_nicht_konnte_sagt_die_zeile_wie_man_es_nachholt(bedienung, name, grund):
+    """Der Fall: Beim Ablegen der Vorlage antwortet der Hub nicht oder gerade nicht (502, 429).
+    Der Plan geht ohne sie ein - ein zweiter Versuch mit derselben Datei geht hier nicht mehr (der
+    Plan ist nicht mehr leer). Die Zeile sagt, dass die Vorlage fehlt, und nennt den Weg, der bleibt:
+    dieselbe Datei im Editor unter Einstellungen → Sicherung einspielen. Warnung, nicht Erfolg."""
+    fall = _datei(bedienung, name)
+    assert fall["plan_beim_hub"]["revision"] == 1
+    (zeile,) = fall["zeilen"]
+    assert zeile["text"] == (
+        "Grundriss eingespielt: 1 Etage, 2 Räume, 3 Öffnungen. "
+        f"Ein Bild wurde nicht abgelegt: {grund} "
+        "Die Vorlage holst du nach, wenn du dieselbe Datei im Editor unter Einstellungen → Sicherung noch einmal einspielst."
+    ), zeile["text"]
+    assert "fehler" in zeile["klasse"]
+
+
+def test_ein_bild_das_der_hub_selbst_ablehnt_bekommt_keinen_hinweis_zum_nachholen(bedienung):
+    """Gegenprobe: Lehnt der Hub das Bild als Bild ab (kein PNG, JPEG, WebP), hülfe ein zweiter Versuch
+    nicht - der Satz verspräche etwas, das nicht stimmt."""
+    (zeile,) = _datei(bedienung, "bild_vom_hub_abgelehnt")["zeilen"]
+    assert "Die Vorlage holst du nach" not in zeile["text"]
+    rein = _datei(bedienung, "rein")
+    nachholbar = {code for code, wert in rein["wiederholbar"].items() if wert}
+    assert nachholbar == {"not_connected", "invalid_response", "unknown_error", "http_502", "http_429", "http_408"}
+    assert rein["wiederholbar_ohne_code"] == [True, True]
+
+
+def test_spielen_zwei_geraete_dieselbe_datei_ein_behaelt_der_fertige_plan_sein_bild(bedienung):
+    """Der Fall: Beide Geräte spielen DIESELBE Sicherung mit Bild ein; der Plan des
+    anderen nennt dieselbe Bildkennung. Der Hub schützt beim ``image/delete`` nur
+    Bilder, die ein Wiederherstellungspunkt nennt - nicht die des jetzigen Plans.
+    Nachgestellt: A legt das Bild ab, B ist fertig (Revision 1, sein Plan nennt das
+    Bild), A findet «belegt» und räumte auf - das Bild war weg, der Plan nannte
+    es weiter (stiller Verlust der Vorlage). Bei «belegt» wird nicht aufgeräumt."""
+    fall = _datei(bedienung, "zwei_geraete_dieselbe_datei_belegt")
+    assert fall["rufe"] == ["building/get", "image/get", "image/set", "building/get"]
+    assert fall["geloescht"] == []
+    assert fall["bilder_beim_hub"] == ["img_x"]
+    assert fall["zeilen"] == [{"text": SCHON_GEZEICHNET, "knoepfe": [], "klasse": "zeile fehler"}]
+
+
+def test_vor_dem_aufraeumen_wird_der_plan_gelesen_und_was_er_nennt_bleibt(bedienung):
+    """Der Fall: Lehnt der Hub den Plan ab, nimmt die Brücke ihre neuen Bilder wieder
+    weg - aber nicht, was der Plan inzwischen nennt (ein anderes Gerät hat dieselbe
+    Datei eingespielt, ehe unsere Absage kam), und nichts, wenn sich der Plan nicht
+    lesen lässt (im Zweifel liegen lassen: Der Hub räumt Bilder, die keiner nennt,
+    beim Start von selbst weg)."""
+    nennt = _datei(bedienung, "abgelehnt_aber_der_plan_nennt_das_bild")
+    assert nennt["rufe"][-2:] == ["backup/import", "building/get"]
+    assert nennt["geloescht"] == []
+    assert nennt["bilder_beim_hub"] == ["img_x"]
+    unlesbar = _datei(bedienung, "abgelehnt_und_der_plan_laesst_sich_nicht_lesen")
+    assert unlesbar["rufe"][-2:] == ["backup/import", "building/get"]
+    assert "image/delete" not in unlesbar["rufe"]
+    assert unlesbar["bilder_beim_hub"] == ["img_x"]
+    # Auch wenn die Antwort lesbar ist, aber keinen Plan enthält: nichts löschen.
+    ohne_plan = _datei(bedienung, "abgelehnt_und_der_plan_nennt_kein_building")
+    assert ohne_plan["rufe"][-2:] == ["backup/import", "building/get"]
+    assert "image/delete" not in ohne_plan["rufe"]
+    assert ohne_plan["bilder_beim_hub"] == ["img_x"]
+
+
+def test_alle_neuen_bilder_eines_abgelehnten_plans_gehen_wieder_nicht_nur_das_erste(bedienung):
+    """Der Fall: Zwei Bilder liegen neu beim Hub, der Plan wird abgelehnt - beide gehen
+    wieder (eine Schleife, die nach dem ersten aufhörte, bliebe unbemerkt)."""
+    fall = _datei(bedienung, "abgelehnt_zwei_neue_bilder")
+    assert fall["geloescht"] == ["a", "b"]
+    assert fall["bilder_beim_hub"] == []
+    assert fall["rufe"][-3:] == ["building/get", "image/delete", "image/delete"]
+
+
+def test_faellt_das_netz_beim_aufraeumen_aus_wird_kein_zweites_bild_mehr_versucht(bedienung):
+    """Der Fall: Der Hub ist beim Wegnehmen des ersten Bildes weg. Das zweite
+    wartete nur auf seine Frist - die Brücke hört auf, und der Satz bleibt der des Hubs."""
+    fall = _datei(bedienung, "abgelehnt_netz_weg_beim_aufraeumen")
+    assert fall["rufe"].count("image/delete") == 1
+    assert fall["bilder_beim_hub"] == ["a", "b"]
+    assert fall["zeilen"][1]["text"] == f"Ein Plan hat höchstens 20 Stockwerke. {NICHTS_GEAENDERT}"
+
+
+@pytest.mark.parametrize("name", ["gleichzeitig_gezeichnet", "gleichzeitig_gezeichnet_mit_bild"])
+def test_zeichnet_ein_anderes_geraet_genau_zwischen_nachsehen_und_einspielen_sagt_der_hub_belegt(bedienung, name):
+    """Der Fall: Das letzte Nachsehen der Brücke und das Einspielen liegen eine
+    Anfrage auseinander; dazwischen kann ein anderes Gerät zeichnen. Die Brücke
+    sendet ``nur_wenn_leer``, der Hub prüft unter seiner Sperre und sagt «belegt»,
+    ohne etwas anzufassen. Die Zeile nennt den Weg über den Editor, der Plan des
+    anderen Geräts bleibt (Revision 1, «Anderswo»), und nichts wird aufgeräumt:
+    Das Bild kann der Plan des anderen nennen (siehe oben). Der Stand wird danach
+    noch einmal gelesen, damit der Hinweis mit dem Knopf verschwindet."""
+    fall = _datei(bedienung, name)
+    assert fall["rufe"][-2:] == ["backup/import", "building/get"]
+    assert "image/delete" not in fall["rufe"]
+    assert [e["name"] for e in fall["plan_beim_hub"]["building"]["floors"]] == ["Anderswo"]
+    assert fall["plan_beim_hub"]["revision"] == 1
+    assert fall["zeilen"] == [{"text": SCHON_GEZEICHNET, "knoepfe": [], "klasse": "zeile fehler"}]
+    assert fall["plan_leer"] is False
+    assert fall["gesendet"][-1]["nur_wenn_leer"] is True
+
+
+def test_die_bestaetigung_zaehlt_den_plan_aus_der_antwort_des_hubs_nicht_den_der_datei(bedienung):
+    """Der Fall: Was der Hub ablegt, kann von der Datei abweichen (er zieht Kennungen
+    nach, räumt auf). Die Bestätigung nennt, was er zurückgibt - «1 Raum» - und nicht,
+    was in der Datei stand (2 Räume, 3 Öffnungen)."""
+    fall = _datei(bedienung, "zahlen_aus_der_antwort_des_hubs")
+    assert fall["zeilen"][0]["text"] == "Grundriss eingespielt: 1 Etage, 1 Raum, 0 Öffnungen."
+
+
+def test_die_mitgelieferte_oberflaeche_kennt_nur_wenn_leer_nicht_und_sendet_es_nie():
+    """Der Fall: Das Feld ist eine Zugabe der Brücke. Die Oberfläche von NeonPlan
+    (fremder Code, unverändert) schickt ``backup/import`` ohne - dort bleibt das
+    Verhalten wie vorher: Wer unter Sicherung wiederherstellt, ersetzt den Plan."""
+    for datei in sorted(NEONPLAN.rglob("*")):
+        if datei.is_file() and datei.stat().st_size > 0:
+            assert b"nur_wenn_leer" not in datei.read_bytes(), datei.name
+
+
+@pytest.mark.parametrize(
+    "name", sorted(n for n in {**KAPUTTE_GESTALT, **KAPUTTE_LISTEN, **GUTE_GESTALT})
+)
+def test_die_bruecke_sagt_vor_dem_senden_was_der_hub_sagen_wuerde(bedienung, name):
+    """Der Fall: Raum ohne ``points``, ``points`` als Text oder als Buchstabenpaare,
+    ``walls`` als Text: Der Hub nahm das an (Revision 1), danach warf das Haus
+    ``….map is not a function``, der Editor lud nicht mehr, und der Hinweis mit dem
+    Knopf war weg. Die Brücke prüft vor dem Senden mit denselben Plänen wie der Hub
+    (``test_haus3dplan.KAPUTTE_GESTALT``) - und dem, was der Editor selbst ablegt:
+    Wo der Hub abweist, weist sie ab, wo er annimmt, nimmt sie an."""
+    plan = hub_plan({**KAPUTTE_GESTALT, **KAPUTTE_LISTEN, **GUTE_GESTALT}[name])
+    try:
+        haus3dplan.pruefen(plan)
+        hub_nimmt_an = True
+    except haus3dplan.PlanFehler:
+        hub_nimmt_an = False
+    bruecke = bedienung["gestalt"][name]
+    assert bruecke["ok"] is hub_nimmt_an, (name, bruecke)
+    assert hub_nimmt_an is (name in GUTE_GESTALT), name
+    if not hub_nimmt_an:
+        assert bruecke["satz"].startswith("Die Plandatei ist beschädigt - Etage 1"), bruecke["satz"]
+
+
+@pytest.mark.parametrize(
+    ("name", "satz"),
+    [
+        ("beschaedigt_raum_ohne_eckpunkte", "Die Plandatei ist beschädigt - Etage 1, Raum 2: Die Eckpunkte («points») fehlen oder sind keine Zahlenpaare."),
+        ("beschaedigt_eckpunkte_text", "Die Plandatei ist beschädigt - Etage 1, Raum 1: Die Eckpunkte («points») fehlen oder sind keine Zahlenpaare."),
+        ("beschaedigt_waende_text", "Die Plandatei ist beschädigt - Etage 1: «walls» muss eine Liste von Objekten sein."),
+        ("beschaedigt_mit_bild", "Die Plandatei ist beschädigt - Etage 1, Raum 1: Die Eckpunkte («points») fehlen oder sind keine Zahlenpaare."),
+        # Runde 4: Am laufenden Bild gemessen brachen Editor (Aussenfläche, Wand) und Haus samt
+        # Editor (Name, Art) an diesen Plänen - der Hub nahm sie an.
+        ("beschaedigt_aussenflaeche_ohne_eckpunkte", "Die Plandatei ist beschädigt - Etage 1, Aussenfläche 1: Die Eckpunkte («points») fehlen oder sind keine Zahlenpaare."),
+        ("beschaedigt_wand_ohne_anfang", "Die Plandatei ist beschädigt - Etage 1, Wand 1: Anfang und Ende («a» und «b») fehlen oder sind keine Zahlenpaare."),
+        ("beschaedigt_raum_ohne_namen", "Die Plandatei ist beschädigt - Etage 1, Raum 1: Der Name («name») fehlt oder ist kein Text."),
+        ("beschaedigt_moebel_ohne_art", "Die Plandatei ist beschädigt - Etage 1, Möbel 1: Die Art («type») fehlt oder ist kein Text."),
+    ],
+)
+def test_eine_beschaedigte_plandatei_geht_gar_nicht_erst_hinaus_auch_ihre_bilder_nicht(bedienung, name, satz):
+    """Der Fall: Die Prüfung steht vor dem Nachsehen beim Hub - es geht keine
+    einzige Anfrage hinaus (auch kein Bild), der Satz nennt Etage und Raum, und am
+    Plan ändert sich nichts."""
+    fall = _datei(bedienung, name)
+    assert fall["rufe"] == []
+    assert fall["plan_beim_hub"]["revision"] == 0
+    assert fall["zeilen"][1]["text"] == f"{satz} {NICHTS_GEAENDERT}"
+
+
+def test_die_groesse_wird_vor_der_beschaffenheit_geprueft(bedienung):
+    """Der Fall: Die Prüfung der Zahlen und der Tiefe legt je Wert ein Paar an
+    (gemessen: 30 Millionen Zahlen, 57 MB, also unter der Grenze für die Datei,
+    brauchten 5,1 Sekunden und 2,9 Gigabyte), und danach erst hiess es «zu
+    gross». Die billige Frage zuerst: Ein Plan über der Grenze des Hubs mit einer
+    unendlichen Zahl darin heisst «zu gross», nicht «Zahl, die keine ist»."""
+    fall = _datei(bedienung, "zu_gross_vor_unendlicher_zahl")
+    assert fall["rufe"] == []
+    satz = fall["zeilen"][1]["text"]
+    assert satz.startswith("Der Plan in der Datei ist zu gross (4")
+    assert "Zahl, die keine ist" not in satz
+
+
+def test_kommt_der_2d_grundriss_spaet_bleibt_die_zeile_stehen_und_der_dateiknopf_behaelt_fokus_und_tipp(bedienung):
+    """Der Fall: Der 2D-Grundriss kommt nach ein paar Sekunden an. Die Zeile baute sich
+    dann mit dem zweiten Knopf neu auf: ``document.activeElement`` war danach ``body``
+    (ein Tipp genau dann ging verloren, die Tab-Taste begann von vorn), und ein Tippen,
+    dessen Druck vor und dessen Loslassen nach dem Neubau lag, öffnete keine
+    Dateiauswahl (gemessen am laufenden Bild). Jetzt wird die stehende Zeile erweitert:
+    Dieselbe Zeile, derselbe Dateiknopf, derselbe Fokus - der neue Knopf steht zwischen
+    ihm und dem Kreuz, das im Dokument das Letzte bleibt."""
+    spaet = _datei(bedienung, "fokus_beim_spaeten_grundriss")
+    assert spaet["gleich_geblieben"] is True
+    assert spaet["zeile_gleich"] is True
+    assert spaet["zeilen_anzahl"] == 1
+    assert spaet["fokus_auf_neuem"] is True
+    assert spaet["fokus_text"] == DATEI_KNOPF
+    assert spaet["zeilen"][0]["knoepfe"] == [DATEI_KNOPF, "2D-Grundriss als Vorlage herunterladen", "×"]
+    kreuz = _datei(bedienung, "fokus_auf_dem_kreuz_beim_spaeten_grundriss")
+    assert kreuz == {"kreuz_gleich": True, "fokus_auf_neuem_kreuz": True, "fokus_text": "×"}
+    assert _datei(bedienung, "fokus_wird_nicht_geholt")["fokus_id"] == "woanders"
+    neu = _datei(bedienung, "knoepfe_nach_dem_erweitern_der_zeile")
+    assert neu["reihenfolge"] == [DATEI_KNOPF, "2D-Grundriss als Vorlage herunterladen", "×"]
+    assert neu["klassen"] == "zeile stapel"
+    assert neu["satz"].startswith("Einen fertigen Grundriss aus einer Datei von NeonPlan 3D spielst du hier ein.")
+    assert neu["dateiknopf_ist_der_alte"] is True
+    assert neu["zweiter_hat_eine_handlung"] is True
+    merker = _datei(bedienung, "erweitern_gibt_neuen_knoepfen_ihren_merker")
+    assert merker == {
+        "reihenfolge": [DATEI_KNOPF, "Zusatz", "×"],
+        "gemerkt_ist_der_neue": True,
+        "zeilen_anzahl": 1,
+    }
+
+
+def test_die_bildkennungen_eines_plans_werden_wie_beim_hub_gesucht(bedienung):
+    """Der Fall: Was ein Plan nennt, bleibt beim Aufräumen - auch ein Teil einer
+    Komma-Liste und was tief im Plan steht; Zahlen und ``null`` nennen nichts."""
+    assert _datei(bedienung, "rein")["plan_texte"] == ["v", "w", "x", "y", "z"]
+
+
 def test_ein_satz_bekommt_genau_einen_punkt(bedienung):
     """Der Fall: Sätze des Hubs haben mal einen Punkt, mal keinen; dahinter steht
     «Am Plan hat sich nichts geändert.» Ohne Punkt hiesse es «… fehlt Am Plan»,
@@ -4144,23 +4673,71 @@ def test_am_finger_sind_alle_knoepfe_der_zeilen_44_punkte_hoch_und_der_satz_steh
     assert re.search(r"\.zeile\.stapel span \{\s*flex: 1 1 100%;", STIL)
 
 
-def test_am_schmalen_telefon_steht_das_kreuz_oben_rechts_statt_in_einer_eigenen_reihe():
-    """Der Fall: Bei 320 Punkten Breite (iPhone SE) und auch mit zwei Knöpfen bei 390
-    stand das Kreuz allein in einer dritten Reihe unter den Knöpfen: eine ganze
-    Knopfhöhe mehr für eine Zeile, die dort schon ein Drittel bis die Hälfte des
-    Fensters deckt (gemessen bei 390 Punkten mit dem 2D-Grundriss: 288 statt 232
-    Punkte, und «Zeichnen geht am besten am PC oder Tablet» war halb verdeckt).
-    Es geht in die obere rechte Ecke; der Satz lässt ihm Platz, aber nur neben den
-    ersten Zeilen (ein Rand für den ganzen Satz machte ihn länger). Im Dokument
-    steht es weiter hinter den Knöpfen: Die Tab-Taste geht, wie sie ging."""
-    schmal = re.search(r"@media \(max-width: 480px\) \{(.*?)\n\}", STIL, re.DOTALL)
-    assert schmal, "keine Regel für das schmale Fenster"
-    regeln = schmal.group(1)
-    assert re.search(r"\.zeile\.stapel \{\s*position: relative;", regeln)
+def _ohne_medienregeln(stil: str) -> str:
+    """Der Stil ohne seine ``@media``-Blöcke - nur, was in jedem Fenster gilt."""
+    return re.sub(r"@media [^{]*\{.*?\n\}", "", stil, flags=re.DOTALL)
+
+
+def test_das_kreuz_steht_in_jeder_breite_oben_rechts_statt_in_einer_eigenen_reihe():
+    """Der Fall: Mit dem Dateiknopf (233 Punkte) und dem 2D-Grundriss (277
+    Punkte) füllen die Knöpfe schon die 560 Punkte der Zeile. Das Kreuz stand
+    nur unter 481 Punkten Breite oben rechts; darüber (iPad quer, Wandpanel)
+    stand es allein in einer dritten Reihe - 193 statt 140 Punkte Höhe, und die
+    Zeile deckte mehr vom leeren Haus. Es geht in jeder Breite in die obere
+    rechte Ecke; der Satz lässt ihm Platz, aber nur neben den ersten Zeilen (ein
+    Rand für den ganzen Satz machte ihn länger). Im Dokument steht es weiter
+    hinter den Knöpfen: Die Tab-Taste geht, wie sie ging."""
+    immer = _ohne_medienregeln(STIL)
+    assert re.search(r"\.zeile\.stapel \{\s*flex-wrap: wrap;\s*position: relative;", immer)
     assert re.search(
-        r"\.zeile\.stapel \.zu \{\s*position: absolute;\s*top: 4px;\s*right: 4px;\s*margin-left: 0;", regeln
+        r"\.zeile\.stapel \.zu \{\s*position: absolute;\s*top: 4px;\s*right: 4px;\s*margin-left: 0;", immer
     )
-    assert re.search(r"\.zeile\.stapel span::before \{\s*content: '';\s*float: right;\s*width: 34px;", regeln)
+    assert re.search(r"\.zeile\.stapel span::before \{\s*content: '';\s*float: right;\s*width: 34px;", immer)
+    # Das alte «ans Ende der Reihe schieben» ist weg: Es liess das Kreuz in eine eigene Reihe fallen.
+    assert not re.search(r"\.zeile\.stapel \.zu \{[^}]*margin-left: auto", STIL)
+
+
+def test_in_einem_niedrigen_fenster_steht_die_zeile_in_einer_reihe_und_deckt_editor_oeffnen_nicht_zu():
+    """Der Fall: Ein Telefon quer (844 x 390) und ein 7-Zoll-Wandpanel (800 x
+    480) sind nur 390 und 480 Punkte hoch. Die Zeile stand dort als Stapel aus
+    Satz und zwei Knöpfen 193 Punkte hoch und deckte «Editor öffnen» zu, den
+    Knopf von NeonPlan mitten im leeren Haus (gemessen: 50 Prozent ohne, 100
+    Prozent mit 2D-Grundriss). Ab 640 Punkten Breite stehen Satz und Knöpfe
+    unter 520 Punkten Höhe in einer Reihe (70 und 89 Punkte hoch, gemessen: keine
+    Überdeckung), die Aufschrift der Knöpfe bricht um, und das Kreuz behält seine
+    Ecke."""
+    breit = re.search(r"@media \(max-height: 520px\) and \(min-width: 640px\) \{(.*?)\n\}", STIL, re.DOTALL)
+    assert breit, "keine Regel für das niedrige, breite Fenster"
+    regeln = breit.group(1)
+    assert re.search(r"\.zeile\.stapel \{\s*flex-wrap: nowrap;", regeln)
+    assert re.search(r"\.zeile\.stapel span \{\s*flex: 1 1 0;", regeln)
+    # Der Rand für das Kreuz hängt dann am Rand der Zeile, nicht mehr am Satz.
+    assert re.search(r"\.zeile\.stapel span::before \{\s*display: none;", regeln)
+    assert re.search(r"padding: 8px 52px 8px 12px;", regeln)
+    assert re.search(r"\.zeile\.stapel \.knopf \{[^}]*white-space: normal;", regeln)
+    niedrig = re.search(r"@media \(max-height: 520px\) \{(.*?)\n\}", STIL, re.DOTALL)
+    assert niedrig, "keine Regel für das niedrige Fenster"
+    assert re.search(r"#meldungen \{\s*bottom: max\(8px,", niedrig.group(1))
+
+
+def test_die_reihe_gilt_nicht_in_einem_schmalen_fenster_dort_wurde_der_satz_zur_saeule():
+    """Der Fall: Die erste Fassung der Reihe galt in jedem Fenster unter 520
+    Punkten Höhe. Ohne Umbruch blieb dem Satz neben zwei Knöpfen unter etwa 560
+    Punkten Breite keine Breite mehr: bei 440 mal 500 Punkten war die Zeile 981,
+    bei 412 mal 360 und 360 mal 300 Punkten 2873 Punkte hoch, das Kreuz lag
+    ausserhalb des Bildschirms (mit 2D-Grundriss). ``nowrap`` steht darum nur in
+    der Regel, die zugleich eine Mindestbreite verlangt - in der für jedes niedrige
+    Fenster nicht. Dort teilen sich die Knöpfe die Reihe unter dem Satz (gemessen:
+    568 mal 320 Punkte 137 statt 185, 412 mal 360 Punkte 171, alles auf dem Bildschirm)."""
+    niedrig = re.search(r"@media \(max-height: 520px\) \{(.*?)\n\}", STIL, re.DOTALL)
+    assert niedrig
+    assert "nowrap" not in niedrig.group(1)
+    assert "flex-wrap" not in niedrig.group(1)
+    assert re.search(r"\.zeile\.stapel \.knopf \{[^}]*flex: 1 1 140px;", niedrig.group(1))
+    # Jede Regel mit ``nowrap`` an der Zeile hängt an einer Mindestbreite.
+    for block in re.finditer(r"@media ([^{]*)\{(.*?)\n\}", STIL, re.DOTALL):
+        if "nowrap" in block.group(2) and "stapel" in block.group(2):
+            assert "min-width" in block.group(1), block.group(1)
 
 
 def test_ein_gescheitertes_speichern_endet_im_band_nicht_mit_zwei_punkten(bedienung):

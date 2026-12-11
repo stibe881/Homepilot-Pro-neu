@@ -2444,13 +2444,44 @@ function planHinweis() {
  * Plan wird bei jeder Speicherung gelesen, und eine Zeile, die sich dabei jedes
  * Mal ersetzt, nähme einem Finger auf dem Knopf den Knopf weg und der Tab-Taste
  * den Fokus. `null` als Text räumt sie ab.
+ *
+ * Kommt der 2D-Grundriss erst nach ein paar Sekunden an, steht die Zeile schon -
+ * mit dem Dateiknopf, auf dem vielleicht gerade ein Finger liegt oder der Fokus
+ * steht. Sie wird dann nicht ersetzt, sondern um den zweiten Knopf erweitert
+ * (`zeileErweitern`): Ein Neubau liess `document.activeElement` auf <body> fallen
+ * und ein Tippen, dessen Druck vor und dessen Loslassen nach dem Neubau lag, ohne
+ * Wirkung (gemessen: keine Dateiauswahl).
  */
 function planZeile(schluessel, text, optionen) {
   if (text && schluessel === planZeileSchluessel && dauerZeilen.has('plan')) return;
+  const stehende = dauerZeilen.get('plan');
+  if (text && stehende && stehende.isConnected && planZeileSchluessel === 'datei' && schluessel === 'datei+bild') {
+    zeileErweitern(stehende, text, optionen.aktionen);
+    planZeileSchluessel = schluessel;
+    return;
+  }
   planZeileSchluessel = text ? schluessel : null;
   // Der Knopf der alten Zeile ist mit ihr weg; die neue meldet ihren (`merken`).
   dateiKnopf = null;
   dauerMeldung('plan', text, optionen);
+}
+
+/**
+ * Eine stehende Zeile um Knöpfe erweitern, die ihr noch fehlen (und ihren Satz
+ * ersetzen), ohne einen der vorhandenen anzufassen. Neue Knöpfe stehen vor dem
+ * Kreuz: im Dokument bleibt es der letzte (die Tab-Taste geht, wie sie ging).
+ */
+function zeileErweitern(zeile, text, aktionen) {
+  const wort = zeile.querySelector('span');
+  if (wort) wort.textContent = text;
+  const kreuz = zeile.querySelector('.zu');
+  const vorhanden = new Set([...zeile.querySelectorAll('.knopf')].map((schalter) => schalter.textContent));
+  for (const aktion of aktionen) {
+    if (vorhanden.has(aktion.text)) continue;
+    const schalter = knopf(aktion.text, aktion.tun);
+    if (typeof aktion.merken === 'function') aktion.merken(schalter);
+    zeile.insertBefore(schalter, kreuz);
+  }
 }
 
 // ═════════════════════════════════════════════════════════════════════════
@@ -2473,11 +2504,14 @@ function planZeile(schluessel, text, optionen) {
 // Überschrieben wird NIE ein Plan, in dem schon etwas steht: Zwischen dem
 // Anzeigen und dem Tippen kann ein anderes Gerät gezeichnet haben. Darum wird
 // beim Tipp, nach dem Lesen der Datei UND so kurz wie möglich vor dem Senden
-// nachgesehen. Ein Rest bleibt, den die Brücke allein nicht schliessen kann: Der
-// Hub kennt kein «nur wenn leer» unter seiner Sperre, und zwischen dem letzten
-// Nachsehen und dem Einspielen vergeht die Zeit einer Anfrage. Dort hilft der
-// Wiederherstellungspunkt, den der Hub immer anlegt - und die Brücke sagt es,
-// wenn es geschah (`dazwischenGespeichert`).
+// nachgesehen - und das Einspielen selbst sagt dem Hub «nur wenn leer»
+// (`nur_wenn_leer`): Er prüft es unter seiner Sperre und antwortet sonst mit
+// dem Code `belegt`, ohne etwas zu ändern. Zwischen dem letzten Nachsehen der
+// Brücke und dem Einspielen vergeht die Zeit einer Anfrage; ohne dieses Feld
+// stünde dazwischen ein Fenster, das nur der Hub schliessen kann. Übrig bleibt,
+// was der Hub nicht «belegt» nennt, weil noch nichts gezeichnet ist (eine Etage
+// ohne Raum): Dort hilft der Wiederherstellungspunkt, den der Hub immer
+// anlegt - und die Brücke sagt es, wenn es geschah (`dazwischenGespeichert`).
 
 const KNOPF_DATEI = 'Grundriss aus Datei einspielen …';
 const SATZ_EINSPIELEN_LAEUFT = 'Grundriss wird eingespielt …';
@@ -2494,6 +2528,11 @@ const SATZ_DAZWISCHEN =
   'Zwischendurch wurde im Haus noch etwas gespeichert - dieser Stand ist jetzt ersetzt und liegt ' +
   'unter Einstellungen → Sicherung als Wiederherstellungspunkt.';
 const SATZ_KEINE_PLANDATEI = 'Das ist keine Plandatei von NeonPlan 3D';
+// Ein Bild kam beim Hub nicht an, obwohl er hätte können (er antwortete nicht, 5xx, zu viele Anfragen): Der
+// Plan steht ohne die Vorlage, und ein zweiter Versuch mit derselben Datei geht hier nicht mehr (der Plan ist
+// nicht mehr leer). Der Weg, der bleibt, ist derselbe, den die Oberfläche selbst anbietet.
+const SATZ_BILD_NACHHOLEN =
+  'Die Vorlage holst du nach, wenn du dieselbe Datei im Editor unter Einstellungen → Sicherung noch einmal einspielst.';
 // Die Verbindung riss, während der Plan hinausging: Der Hub kann ihn
 // angenommen haben, und nur die Antwort ging verloren. «Nichts geändert» wäre
 // dann falsch - und der Hinweis unter dem Haus verschwindet von selbst, sobald
@@ -2501,6 +2540,13 @@ const SATZ_KEINE_PLANDATEI = 'Das ist keine Plandatei von NeonPlan 3D';
 const SATZ_ABGERISSEN =
   'Die Verbindung zum Hub ist während des Einspielens abgerissen - ob der Grundriss angekommen ist, ' +
   'zeigt das Haus, sobald die Verbindung wieder steht. Steht dann noch der Hinweis, versuch es noch einmal.';
+// Der Hub hat geantwortet, aber nicht so, dass sich daraus etwas lesen liesse (ein Proxy
+// davor meldet 502, die Antwort ist kein JSON, oder der Hub «verschluckt» sich nach dem
+// Schreiben): Auch dann kann der Plan angekommen sein. «Nichts geändert» wäre falsch,
+// und aufgeräumt wird nichts - das Bild, das der Plan nennt, wäre sonst weg, obwohl er liegt.
+const SATZ_UNKLAR =
+  'Der Hub hat nicht eindeutig geantwortet - ob der Grundriss angekommen ist, zeigt das Haus. ' +
+  'Steht danach noch der Hinweis, versuch es noch einmal.';
 
 /** Ein Objekt, kein Feld und nichts (rein, testbar). */
 function istObjekt(wert) {
@@ -2570,8 +2616,15 @@ function dateiAuswerten(text) {
     form = 'plan';
     building = { ...plan, floors: plan.floors.map((etage) => (istObjekt(etage) ? { ...etage, background: null } : etage)) };
   }
+  // Zuerst die billige Frage: Wie gross ist der Plan? Die Beschaffenheit (Zahlen, Tiefe)
+  // läuft über jeden Wert, und bei einer Datei an der Grenze kostete das Sekunden und
+  // Gigabyte, bevor es hiesse «zu gross» (gemessen: 30 Mio. Zahlen, 5 s und 2,9 GB).
+  const zuGross = planGroesseSatz(building);
+  if (zuGross) return { ok: false, satz: zuGross };
   const unbrauchbar = planBeschaffenheitSatz(building);
   if (unbrauchbar) return { ok: false, satz: unbrauchbar };
+  const beschaedigt = planGestaltSatz(building);
+  if (beschaedigt) return { ok: false, satz: beschaedigt };
   // Ein Plan ohne Raum zeigt dasselbe «Noch kein Grundriss vorhanden» wie das
   // Haus, aus dem man ihn holt: Einspielen änderte nichts und meldete trotzdem Erfolg.
   if (planIstLeer(building)) {
@@ -2609,6 +2662,84 @@ function planBeschaffenheitSatz(building) {
   return null;
 }
 
+/** Eine Zahl, kein Wahrheitswert (rein, testbar): JSON kennt `true` nicht als Zahl, und in JavaScript ist es keine. */
+function istEchteZahl(wert) {
+  return typeof wert === 'number' && Number.isFinite(wert);
+}
+
+/** Ein Punkt `[x, z]` (rein, testbar): zwei Zahlen, ein dritter Wert stört nicht - wie `_ist_paar` beim Hub. */
+function istPaar(punkt) {
+  return Array.isArray(punkt) && punkt.length >= 2 && istEchteZahl(punkt[0]) && istEchteZahl(punkt[1]);
+}
+
+/** Eine Liste von Zahlenpaaren - die Eckpunkte eines Raums (rein, testbar), wie `_sind_punkte` beim Hub. */
+function sindPunkte(punkte) {
+  return Array.isArray(punkte) && punkte.every(istPaar);
+}
+
+/**
+ * Der Satz, wenn etwas im Plan die Oberfläche beim Laden brechen liesse -
+ * sonst `null` (rein, testbar). Dieselbe Prüfung wie beim Hub (`haus3dplan._gestalt`):
+ * Eine Etage ist ein Objekt, ihre vier Listen (`rooms`, `placements`, `furniture`,
+ * `openings`) bestehen aus Objekten; `walls` und `outdoor` sind - wenn sie da sind - Listen
+ * von Objekten; jeder Raum trägt `points` als Zahlenpaare und einen Namen (Text), jede
+ * Aussenfläche `points`, jede freie Wand `a` und `b` als Zahlenpaare, jedes Möbel eine Art
+ * (Text). Ein Plan, der das nicht erfüllt, wäre beim Hub angenommen worden (die Brücke sagte
+ * es nur nicht), und danach würfe das Haus `….map is not a function`, der Editor lüde nicht
+ * mehr - und der Hinweis mit dem Knopf wäre weg, weil der Plan nicht mehr leer ist. Hier
+ * kommt es vor dem Senden, und ohne dass Bilder hinausgehen. Keine Mindestzahl von Punkten:
+ * Was der Editor selbst ablegen kann, geht durch - und nicht verlangt wird, was ein
+ * Eingabefeld des Editors leer hinterlassen könnte (Höhe und Höhenlage der Etage).
+ */
+function planGestaltSatz(building) {
+  const etagen = istObjekt(building) && Array.isArray(building.floors) ? building.floors : [];
+  const wo = (nummer) => `Etage ${nummer}`;
+  const kaputt = (stelle, was) => `Die Plandatei ist beschädigt - ${stelle}: ${was}`;
+  for (let i = 0; i < etagen.length; i += 1) {
+    const etage = etagen[i];
+    const nummer = i + 1;
+    if (!istObjekt(etage)) return `Die Plandatei ist beschädigt - ${wo(nummer)} ist kein Objekt.`;
+    for (const feld of ['rooms', 'placements', 'furniture', 'openings']) {
+      if (!Array.isArray(etage[feld]) || !etage[feld].every(istObjekt)) {
+        return kaputt(wo(nummer), `«${feld}» muss eine Liste von Objekten sein.`);
+      }
+    }
+    if (!etage.placements.every((platz) => typeof platz.entity_id === 'string')) {
+      return kaputt(wo(nummer), 'Ein platziertes Gerät nennt keine Kennung.');
+    }
+    for (const feld of ['walls', 'outdoor']) {
+      const liste = etage[feld];
+      if (liste === undefined || liste === null) continue;
+      if (!Array.isArray(liste) || !liste.every(istObjekt)) {
+        return kaputt(wo(nummer), `«${feld}» muss eine Liste von Objekten sein.`);
+      }
+    }
+    for (let r = 0; r < etage.rooms.length; r += 1) {
+      const stelle = `${wo(nummer)}, Raum ${r + 1}`;
+      if (!sindPunkte(etage.rooms[r].points)) return kaputt(stelle, 'Die Eckpunkte («points») fehlen oder sind keine Zahlenpaare.');
+      if (typeof etage.rooms[r].name !== 'string') return kaputt(stelle, 'Der Name («name») fehlt oder ist kein Text.');
+    }
+    const waende = Array.isArray(etage.walls) ? etage.walls : [];
+    for (let w = 0; w < waende.length; w += 1) {
+      if (!istPaar(waende[w].a) || !istPaar(waende[w].b)) {
+        return kaputt(`${wo(nummer)}, Wand ${w + 1}`, 'Anfang und Ende («a» und «b») fehlen oder sind keine Zahlenpaare.');
+      }
+    }
+    const aussen = Array.isArray(etage.outdoor) ? etage.outdoor : [];
+    for (let a = 0; a < aussen.length; a += 1) {
+      if (!sindPunkte(aussen[a].points)) {
+        return kaputt(`${wo(nummer)}, Aussenfläche ${a + 1}`, 'Die Eckpunkte («points») fehlen oder sind keine Zahlenpaare.');
+      }
+    }
+    for (let m = 0; m < etage.furniture.length; m += 1) {
+      if (typeof etage.furniture[m].type !== 'string') {
+        return kaputt(`${wo(nummer)}, Möbel ${m + 1}`, 'Die Art («type») fehlt oder ist kein Text.');
+      }
+    }
+  }
+  return null;
+}
+
 /**
  * Der Satz, wenn der Plan der Datei für den Hub zu gross ist - sonst `null`
  * (rein, testbar). Gezählt wird die Länge des Plans als kompaktes JSON, wie
@@ -2617,7 +2748,14 @@ function planBeschaffenheitSatz(building) {
  * Brücke sagt «zu gross» also nie zu spät, höchstens um eine Spur zu früh.
  */
 function planGroesseSatz(building) {
-  const zeichen = JSON.stringify(building).length;
+  let zeichen;
+  try {
+    zeichen = JSON.stringify(building).length;
+  } catch {
+    // Zu tief verschachtelt, um es überhaupt zu schreiben (`RangeError`): Das sagt die
+    // Prüfung der Beschaffenheit, die danach kommt, mit ihrem eigenen Satz.
+    return null;
+  }
   if (zeichen <= HUB_PLAN_ZEICHEN) return null;
   return `Der Plan in der Datei ist zu gross (${Math.ceil(zeichen / 1000)} kB) - der Hub nimmt höchstens ${HUB_PLAN_ZEICHEN / 1000} kB an.`;
 }
@@ -2678,6 +2816,8 @@ function eingespieltSatz(zahlen, bilder, zusatz = []) {
     const gruende = [...new Set(bilder.fehlend)];
     if (gruende.length === 1) saetze.push(`${wer} nicht abgelegt: ${mitPunkt(gruende[0])}`);
     else saetze.push(`${wer} nicht abgelegt, aus verschiedenen Gründen - zum Beispiel: ${gruende.slice(0, 2).map((g) => mitPunkt(g)).join(' ')}`);
+    // Nur wo ein neuer Versuch etwas ändern kann: Ein Bild, das der Hub als Bild ablehnt, bliebe abgelehnt.
+    if (bilder.nachholbar > 0) saetze.push(SATZ_BILD_NACHHOLEN);
   }
   return [...saetze, ...zusatz].join(' ');
 }
@@ -2792,6 +2932,48 @@ function absageSatz(fehler) {
 }
 
 /**
+ * Lässt die Absage offen, ob der Hub den Befehl ausgeführt hat? (rein, testbar)
+ *
+ * Ja, wo die Antwort fehlt oder nichts besagt, nachdem der Hub schon geschrieben
+ * haben kann:
+ *  - `not_connected`: Die Verbindung riss, die Anfrage war womöglich schon
+ *    angekommen (Frist, WLAN am Rand);
+ *  - `invalid_response`: Die Antwort war kein JSON (ein Proxy davor);
+ *  - `unknown_error`: Der Hub «verschluckte» sich - und das geschieht auch NACH dem
+ *    Schreiben (er meldet das Ereignis nach dem Ablegen);
+ *  - `http_5xx`: ein Fehler des Hubs oder eines Proxys davor, 502 und 504 meist
+ *    erst, nachdem der Hub längst angewendet hat.
+ *  - ohne Code: Kein Fehler, der vom Hub oder von `ruf` stammt, sondern eine Ausnahme
+ *    irgendwo auf dem Weg zurück (nach dem Schreiben kann sie noch kommen). Von einer
+ *    Absage weiss die Brücke dann nichts - und «nichts geändert» zu sagen und Bilder
+ *    wegzunehmen wäre das Teure, wenn es falsch ist; ein offener Satz kostet nichts.
+ * Nein, wo der Hub vor dem Schreiben absagt: eine Absage mit Code und Satz (`belegt`,
+ * `invalid_format`, `too_large` ...), 401, 403, 429, 413. Ohne «Rückschau» in einem
+ * regulären Ausdruck (ältere Safari-Fassungen verwerfen sonst die ganze Datei).
+ */
+function ausgangUnklar(fehler) {
+  if (!fehler || typeof fehler.code !== 'string') return true;
+  const code = fehler.code;
+  if (code === 'not_connected' || code === 'invalid_response' || code === 'unknown_error') return true;
+  return /^http_5\d\d$/.test(code);
+}
+
+/**
+ * Könnte ein zweiter Versuch dasselbe Bild ablegen? (rein, testbar) Ja, wo der Hub nicht
+ * geantwortet hat oder gerade nicht konnte: keine eindeutige Antwort (`ausgangUnklar`), zu
+ * viele Anfragen (429), Zeitüberschreitung (408). Nein, wo er das Bild selbst ablehnt
+ * («Möglich sind Bilder als PNG, JPEG oder WebP», zu gross, kein Recht).
+ */
+function istWiederholbar(fehler) {
+  return ausgangUnklar(fehler) || (Boolean(fehler) && (fehler.code === 'http_429' || fehler.code === 'http_408'));
+}
+
+/** Der Satz zu einem Ausgang, der offen bleibt (rein, testbar): beim Netz ein anderer als bei einer Antwort, die nichts sagt. */
+function unklarSatz(fehler) {
+  return fehler && fehler.code === 'not_connected' ? SATZ_ABGERISSEN : SATZ_UNKLAR;
+}
+
+/**
  * Etwas ging nicht, und am Plan hat sich nichts geändert. `netz` sagt, dass der
  * Hub nicht zu erreichen war: Dann wartet nichts mehr auf eine weitere Anfrage.
  */
@@ -2840,6 +3022,26 @@ async function bildGibtEs(id) {
 }
 
 /**
+ * Alle Zeichenketten in einem Plan, auch die Teile einer Komma-Liste (rein, testbar) - so
+ * sucht der Hub, welche Bilder ein Plan nennt (`bild_ids`): Der Hintergrund einer Etage, die
+ * Bilder an einem Möbel, die Fotos eines Rahmens, und was sonst wie eine Kennung aussieht.
+ * Lieber ein Bild zu viel behalten als eines zu wenig. Ohne Rekursion.
+ */
+function planTexte(building) {
+  const texte = new Set();
+  const stapel = [building];
+  while (stapel.length > 0) {
+    const wert = stapel.pop();
+    if (typeof wert === 'string') {
+      for (const teil of wert.split(',')) texte.add(teil.trim());
+    } else if (wert !== null && typeof wert === 'object') {
+      for (const kind of Array.isArray(wert) ? wert : Object.values(wert)) stapel.push(kind);
+    }
+  }
+  return texte;
+}
+
+/**
  * Bilder wieder wegnehmen, die dieser Lauf beim Hub neu abgelegt hat, wenn der
  * Plan dazu nicht angenommen wurde: Sonst blieben sie liegen, ohne dass sie
  * einer nennt (der Hub räumt solche erst beim Start nach einem Tag weg), und
@@ -2850,7 +3052,22 @@ async function bildGibtEs(id) {
  * Stand, und ist der Hub weg, wartet er nicht auf jede Frist.
  */
 async function bilderZurueck(kennungen) {
+  if (kennungen.length === 0) return;
+  // Zuerst nachsehen, was der Plan JETZT nennt: Spielt ein anderes Gerät dieselbe Sicherung
+  // ein, nennt sein Plan dieselbe Bildkennung - und der Hub schützt beim Löschen nur Bilder,
+  // die ein Wiederherstellungspunkt nennt, nicht die des jetzigen Plans. Was ein Plan
+  // nennt, bleibt; lässt sich der Plan nicht lesen, bleibt alles (im Zweifel liegen lassen:
+  // der Hub räumt Bilder, die niemand nennt, beim Start von selbst weg).
+  let stand;
+  try {
+    stand = await callWS({ type: 'neonplan3d/building/get' });
+  } catch {
+    return;
+  }
+  if (!stand || !istObjekt(stand.building)) return;
+  const genannt = planTexte(stand.building);
   for (const id of kennungen) {
+    if (genannt.has(id)) continue;
     try {
       await callWS({ type: 'neonplan3d/image/delete', image_id: id });
     } catch (fehler) {
@@ -2883,11 +3100,10 @@ async function dateiEinspielen(datei) {
   } catch {
     return abgelehnt('Die Datei liess sich nicht lesen.');
   }
+  // Die Grösse des Plans prüft `dateiAuswerten` selbst (als Erstes, bevor es ihn Wert für Wert ansieht).
   const lesen = dateiAuswerten(text);
   text = null;
   if (!lesen.ok) return abgelehnt(lesen.satz);
-  const planZuGross = planGroesseSatz(lesen.building);
-  if (planZuGross) return abgelehnt(planZuGross);
   const bilder = bilderAuswaehlen(lesen.bilder);
 
   // Erst nachsehen, bevor Bilder hinausgehen, die ein belegter Plan nie braucht.
@@ -2896,10 +3112,12 @@ async function dateiEinspielen(datei) {
 
   const neu = [];
   const ausgang = await bilderUndPlan(lesen, bilder, stand, neu);
-  // Wurde der Plan nicht angenommen, brauchen seine neuen Bilder niemand mehr.
-  // Nicht bei «abgerissen» (der Plan kann angekommen sein und sie nennen) und
+  // Hat der Hub den Plan abgelehnt, brauchen seine neuen Bilder niemand mehr. Nicht bei
+  // «abgerissen» (der Plan kann angekommen sein und sie nennen), nicht bei «belegt» (dort
+  // steht ein Plan, den jemand anderes eingespielt oder gezeichnet hat - er kann dieselben
+  // Bilder nennen, und ein Bild zu viel kostet nichts, eines zu wenig die Vorlage) und
   // nicht, wenn der Hub nicht zu erreichen war (kein Warten auf jede Frist).
-  if ((ausgang.art === 'nein' || ausgang.art === 'belegt') && !ausgang.netz) await bilderZurueck(neu);
+  if (ausgang.art === 'nein' && !ausgang.netz) await bilderZurueck(neu);
   return ausgang;
 }
 
@@ -2911,6 +3129,7 @@ async function dateiEinspielen(datei) {
 async function bilderUndPlan(lesen, bilder, stand, neu) {
   const fehlend = bilder.weg.map((bild) => bild.satz);
   let abgelegt = 0;
+  let nachholbar = 0;
   for (const [id, data] of bilder.senden) {
     try {
       const gab = await bildGibtEs(id);
@@ -2922,6 +3141,7 @@ async function bilderUndPlan(lesen, bilder, stand, neu) {
       // Bild wartete umsonst auf seine Frist.
       if (fehler && fehler.code === 'not_connected') return abgelehnt(SATZ_NETZ_WEG, true);
       fehlend.push(absageSatz(fehler));
+      if (istWiederholbar(fehler)) nachholbar += 1;
     }
   }
 
@@ -2935,10 +3155,19 @@ async function bilderUndPlan(lesen, bilder, stand, neu) {
 
   let ergebnis;
   try {
-    // Packs reisen nie mit (Regel 4), und weitere Pläne gibt es nicht.
-    ergebnis = await callWS({ type: 'neonplan3d/backup/import', building: lesen.building, packs: [] });
+    // Packs reisen nie mit (Regel 4), und weitere Pläne gibt es nicht. `nur_wenn_leer`: Der
+    // Hub prüft unter seiner Sperre, ob noch nichts gezeichnet ist, und sagt sonst `belegt`.
+    ergebnis = await callWS({ type: 'neonplan3d/backup/import', building: lesen.building, packs: [], nur_wenn_leer: true });
   } catch (fehler) {
-    if (fehler && fehler.code === 'not_connected') return { art: 'abgerissen', satz: SATZ_ABGERISSEN };
+    // Ein anderes Gerät war schneller: Der Hub hat nichts angefasst. Den Stand lesen wir
+    // gleich noch einmal (`planGelesen`): Sonst stünde der Hinweis mit dem Knopf weiter unter
+    // einem Haus, in dem schon etwas steht, bis das Ereignis des anderen Geräts hier ankommt.
+    if (fehler && fehler.code === 'belegt') {
+      await planNochLeer();
+      return { art: 'belegt', satz: SATZ_SCHON_GEZEICHNET };
+    }
+    // Keine Antwort, die etwas sagt: Der Plan kann liegen - weder «nichts geändert» noch aufräumen.
+    if (ausgangUnklar(fehler)) return { art: 'abgerissen', satz: unklarSatz(fehler) };
     return abgelehntDurch(fehler);
   }
   const abgelegtPlan = istObjekt(ergebnis) && istObjekt(ergebnis.building) ? ergebnis.building : lesen.building;
@@ -2946,11 +3175,11 @@ async function bilderUndPlan(lesen, bilder, stand, neu) {
   if (lesen.weitere > 0) {
     zusatz.push(`Übernommen ist nur der Hauptplan - weitere Pläne (${lesen.weitere}) gibt es in dieser Fassung nicht.`);
   }
-  // Der Hub hat zwischen dem letzten Nachsehen und dem Einspielen kein «nur wenn
-  // leer» unter seiner Sperre: Zeichnet ein anderes Gerät genau dazwischen,
-  // ersetzt das Einspielen dessen Plan. Verloren ist nichts - der Hub legt vor
-  // dem Einspielen immer einen Wiederherstellungspunkt an -, aber der, dessen
-  // Plan es war, soll nicht ahnungslos davorstehen. Die Revision verrät es.
+  // Ein Plan mit Räumen lässt der Hub nicht ersetzen (`nur_wenn_leer`). Gespeichert haben
+  // kann dazwischen aber doch jemand: «Etage hinzufügen» legt eine Etage ohne Raum an, und
+  // der Plan gilt weiter als leer. Das Einspielen ersetzt dann diesen Stand. Verloren ist
+  // nichts - der Hub legt vor dem Einspielen immer einen Wiederherstellungspunkt an -, aber
+  // der, dessen Stand es war, soll nicht ahnungslos davorstehen. Die Revision verrät es.
   const dazwischen = dazwischenGespeichert(zuletzt.revision, ergebnis && ergebnis.revision);
   if (dazwischen) zusatz.push(SATZ_DAZWISCHEN);
   else if (planZahlen(zuletzt.building).etagen > 0) {
@@ -2964,7 +3193,7 @@ async function bilderUndPlan(lesen, bilder, stand, neu) {
   return {
     art: 'ok',
     warnung: fehlend.length > 0 || dazwischen,
-    satz: eingespieltSatz(planZahlen(abgelegtPlan), { abgelegt, fehlend }, zusatz),
+    satz: eingespieltSatz(planZahlen(abgelegtPlan), { abgelegt, fehlend, nachholbar }, zusatz),
   };
 }
 

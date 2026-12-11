@@ -113,11 +113,180 @@ def test_ein_platziertes_geraet_muss_seine_kennung_nennen():
     assert absage(plan(stockwerk(placements=[{"entity_id": None}]))).code == "invalid_format"
 
 
+# ── Die Gestalt eines Raums und der Wände (Runde 3 des Dateiknopfs) ──
+#
+# Der Fall: Ein Plan mit einem Raum ohne ``points``, mit ``points`` als Text
+# oder ``walls`` als Text bestand die Prüfung der vier Listen - und liess das
+# Haus danach ``….map is not a function`` werfen. Der Hinweis unter dem leeren
+# Haus ist dann weg (der Plan ist nicht leer), und auch der Editor lädt den
+# Plan nicht mehr; zurück ging es nur über einen Wiederherstellungspunkt.
+
+RAUM = {"id": "r1", "name": "Stube", "points": [[0, 0], [4, 0], [4, 3], [0, 3]]}
+
+KAPUTTE_GESTALT = {
+    "raum_ohne_points": stockwerk(rooms=[{"id": "r1", "name": "Raum 1"}]),
+    "points_null": stockwerk(rooms=[{"id": "r1", "name": "Raum 1", "points": None}]),
+    "points_text": stockwerk(rooms=[{"id": "r1", "name": "Raum 1", "points": "abc"}]),
+    "points_zahl": stockwerk(rooms=[{"id": "r1", "name": "Raum 1", "points": 7}]),
+    "points_flach": stockwerk(rooms=[{"id": "r1", "name": "Raum 1", "points": [1, 2, 3, 4]}]),
+    "points_buchstaben": stockwerk(rooms=[{"id": "r1", "name": "Raum 1", "points": [["a", "b"], ["c", "d"]]}]),
+    "points_nur_ein_wert": stockwerk(rooms=[{"id": "r1", "name": "Raum 1", "points": [[0], [1]]}]),
+    "points_wahrheitswerte": stockwerk(rooms=[{"id": "r1", "name": "Raum 1", "points": [[True, False]]}]),
+    "points_leere_paare": stockwerk(rooms=[{"id": "r1", "name": "Raum 1", "points": [[], []]}]),
+    # Gemischte Paare: Jede Zahl jedes Paares zählt, nicht nur die erste, nicht nur das erste Paar.
+    "points_zahl_und_text": stockwerk(rooms=[{"id": "r1", "name": "Raum 1", "points": [1, "x"]}]),
+    "points_zweites_paar_text": stockwerk(rooms=[{"id": "r1", "name": "Raum 1", "points": [[1, 2], ["x", "y"]]}]),
+    "points_zweite_zahl_text": stockwerk(rooms=[{"id": "r1", "name": "Raum 1", "points": [[1, "y"]]}]),
+    "points_zweites_paar_wahrheitswerte": stockwerk(
+        rooms=[{"id": "r1", "name": "Raum 1", "points": [[1, 2], [True, False]]}]),
+    "points_zweite_zahl_wahrheitswert": stockwerk(rooms=[{"id": "r1", "name": "Raum 1", "points": [[1, True]]}]),
+    "zweiter_raum_kaputt": stockwerk(rooms=[RAUM, {"id": "r2", "name": "Raum 2", "points": "x"}]),
+    "walls_text": stockwerk(rooms=[RAUM], walls="abc"),
+    "walls_zahlen": stockwerk(rooms=[RAUM], walls=[1, 2]),
+    "walls_kein_objekt": stockwerk(rooms=[RAUM], walls=[None]),
+    "walls_objekt": stockwerk(rooms=[RAUM], walls={"a": 1}),
+    "outdoor_text": stockwerk(rooms=[RAUM], outdoor="abc"),
+    "outdoor_kein_objekt": stockwerk(rooms=[RAUM], outdoor=["x"]),
+    "outdoor_points_text": stockwerk(rooms=[RAUM], outdoor=[{"id": "o1", "points": "abc"}]),
+    # Runde 4, am laufenden Bild gemessen: Diese Pläne nahm der Hub an, und der Editor
+    # lud sie danach nicht mehr (``Cannot read properties of undefined (reading 'map')``).
+    "aussenflaeche_ohne_eckpunkte": stockwerk(rooms=[RAUM], outdoor=[{"id": "o1", "type": "terrace"}]),
+    "aussenflaeche_eckpunkte_null": stockwerk(rooms=[RAUM], outdoor=[{"id": "o1", "points": None}]),
+    "aussenflaeche_leer": stockwerk(rooms=[RAUM], outdoor=[{}]),
+    "wand_leer": stockwerk(rooms=[RAUM], walls=[{}]),
+    "wand_ohne_anfang": stockwerk(rooms=[RAUM], walls=[{"id": "w1", "b": [4, 0]}]),
+    "wand_ende_text": stockwerk(rooms=[RAUM], walls=[{"id": "w1", "a": "xy", "b": [4, 0]}]),
+    "wand_ohne_ende": stockwerk(rooms=[RAUM], walls=[{"id": "w1", "a": [0, 0]}]),
+    "wand_ende_ein_wert": stockwerk(rooms=[RAUM], walls=[{"id": "w1", "a": [0], "b": [4, 0]}]),
+    "moebel_leer": stockwerk(rooms=[RAUM], furniture=[{}]),
+    "moebel_art_zahl": stockwerk(rooms=[RAUM], furniture=[{"id": "m1", "type": 5}]),
+    "raum_ohne_namen": stockwerk(rooms=[{"id": "r1", "points": [[0, 0], [4, 0], [4, 3]]}]),
+    "raum_name_zahl": stockwerk(rooms=[{"id": "r1", "name": 7, "points": []}]),
+    "raum_name_null": stockwerk(rooms=[{"id": "r1", "name": None, "points": []}]),
+}
+
+#: Was schon die Prüfung der Listen abweist - auch beim Laden von der Platte (``streng=False``).
+#: Im Korpus, den die Brücke gegen den Hub hält: Ihre Prüfung dieser Fälle gibt es nur dort,
+#: und eine, die nie ein Test ansieht, könnte sich unbemerkt lockern.
+KAPUTTE_LISTEN = {
+    "etage_kein_objekt": "Erdgeschoss",
+    "etage_ohne_raumliste": {k: v for k, v in stockwerk().items() if k != "rooms"},
+    "oeffnungen_text": stockwerk(rooms=[RAUM], openings="abc"),
+    "moebel_null": stockwerk(rooms=[RAUM], furniture=[None]),
+    "geraet_kennung_zahl": stockwerk(rooms=[RAUM], placements=[{"entity_id": 5, "x": 1, "z": 2}]),
+}
+
+
+@pytest.mark.parametrize("name", sorted(KAPUTTE_GESTALT))
+def test_ein_raum_ohne_eckpunkte_und_wande_die_keine_listen_sind_werden_abgewiesen(name):
+    fehler = absage(plan(KAPUTTE_GESTALT[name]))
+    assert fehler.code == "invalid_format"
+    # Der Satz sagt, wo: Stockwerk und - bei einem Raum - welcher.
+    assert "Stockwerk 1" in fehler.message
+
+
+def test_der_satz_zu_einem_kaputten_raum_nennt_den_raum_und_das_feld():
+    fehler = absage(plan(stockwerk(rooms=[RAUM, RAUM, {"id": "r3", "points": "x"}])))
+    assert "Raum 3" in fehler.message and "points" in fehler.message
+    assert "extra keys" not in fehler.message.lower()
+
+
+@pytest.mark.parametrize("name", sorted(KAPUTTE_LISTEN))
+def test_eine_etage_ohne_ihre_listen_wird_auch_von_der_platte_nicht_gelesen(name):
+    """Gegenstück: Was an den Listen scheitert, lädt die Oberfläche auch von der Platte nicht -
+    dort bleibt der Hub so streng wie vorher (``pruefen_von_platte`` lockert nur die Gestalt)."""
+    haus = plan(KAPUTTE_LISTEN[name])
+    for pruefung in (p.pruefen, p.pruefen_von_platte):
+        with pytest.raises(p.PlanFehler) as fehler:
+            pruefung(haus)
+        assert fehler.value.code == "invalid_format"
+    assert p.plan_brauchbar(haus) is False
+
+
+@pytest.mark.parametrize("name", sorted(KAPUTTE_GESTALT))
+def test_was_schon_auf_der_platte_liegt_bleibt_so_nachsichtig_wie_vorher(name):
+    """Ein Plan, der vor dem Update abgelegt wurde, darf nach dem Update nicht
+    «unbrauchbar» sein: Der Hub führte das Haus sonst leer. Streng ist nur,
+    was NEU hereinkommt (Speichern, Einspielen)."""
+    haus = plan(KAPUTTE_GESTALT[name])
+    assert p.pruefen_von_platte(haus) is haus
+    assert p.plan_brauchbar(haus) is True
+    with pytest.raises(p.PlanFehler):
+        p.pruefen(haus)
+
+
+def test_was_der_editor_selbst_ablegt_geht_durch():
+    """Gemessen am laufenden Bild (Editor: Raum aufziehen, speichern; ein
+    eingespielter Plan mit 20 Räumen, Wänden und Aussenflächen, vom Editor neu
+    gespeichert): Räume tragen ``points`` als Paare, ``walls`` und ``outdoor``
+    sind Listen von Objekten, und eine Aussenfläche trägt ``points``. Hier mit
+    erfundenen Zahlen."""
+    editor = stockwerk(
+        rooms=[
+            {"id": "room_ubxv1ol9", "name": "Raum 1", "area_id": None, "floor_material": "wood",
+             "points": [[0.1, 0.75], [5.7, 0.75], [5.7, 5.3], [0.1, 5.3]]},
+            {"id": "room_vieleck", "name": "Raum 2", "points": [[0, 0], [2, 0], [3, 1], [2.5, 2.25], [1, 2], [0, 1]]},
+        ],
+        walls=[{"id": "w1", "a": [0, 0], "b": [4, 0], "thickness": 0.12}],
+        outdoor=[{"id": "o1", "name": "Terrasse", "type": "terrace", "points": [[0, 3], [4, 3], [4, 5]]}],
+        furniture=[{"id": "m1", "type": "sofa", "x": 1, "z": 1, "rotation": 0, "w": 2, "d": 1, "h": 0.8, "variant": None}],
+    )
+    haus = plan(editor)
+    assert p.pruefen(haus) is haus
+
+
+@pytest.mark.parametrize(
+    "stock",
+    [
+        # Keine Mindestzahl von Punkten: Was der Editor selbst weniger speichern
+        # könnte, darf nicht daran scheitern.
+        stockwerk(rooms=[{"id": "r1", "name": "Raum 1", "points": []}]),
+        stockwerk(rooms=[{"id": "r1", "name": "Raum 1", "points": [[0, 0]]}]),
+        # Ein dritter Wert stört die Oberfläche nicht (sie liest die ersten zwei).
+        stockwerk(rooms=[{"id": "r1", "name": "Raum 1", "points": [[0, 0, 5], [1, 0, 5]]}]),
+        # Ein Raum mit leerem Namen: Das Namensfeld des Editors kann leer sein - ein Text bleibt es.
+        stockwerk(rooms=[{"id": "r1", "name": "", "points": []}]),
+        # Fehlt ``walls`` oder ``outdoor``, setzt die Oberfläche selbst ``[]`` ein.
+        stockwerk(rooms=[RAUM]),
+        stockwerk(rooms=[RAUM], walls=None, outdoor=None),
+        # Eine Aussenfläche ohne Eckpunkte gibt es nicht (der Editor legt sie nie so an):
+        # eine mit leerer Liste schon, wie ein Raum ohne Eckpunkte.
+        stockwerk(rooms=[RAUM], outdoor=[{"id": "o1", "type": "terrace", "points": []}]),
+        # Ein Stockwerk ohne Kennung, Höhe oder Höhenlage: Das 3D-Bild verträgt es nicht
+        # überall, aber ein Eingabefeld des Editors kann sie leer hinterlassen - der Hub ist
+        # dort nicht strenger als die Oberfläche (siehe ``_gestalt``).
+        {k: v for k, v in stockwerk(rooms=[RAUM]).items() if k not in ("height", "elevation")},
+    ],
+)
+def test_was_die_oberflaeche_selbst_laden_kann_wird_nicht_abgewiesen(stock):
+    p.pruefen(plan(stock))
+
+
+@pytest.mark.parametrize(
+    ("stock", "leer"),
+    [
+        (stockwerk(), True),
+        (stockwerk(rooms=[RAUM]), False),
+        # Nach derselben Regel wie die Oberfläche und die Brücke: keine Etage mit einem Raum.
+        (stockwerk(rooms=[], furniture=[{"id": "m1"}]), True),
+    ],
+)
+def test_ein_plan_ist_leer_wenn_keine_etage_einen_raum_hat(stock, leer):
+    assert p.ist_leer(plan(stock)) is leer
+    assert p.ist_leer(plan(stockwerk(), stock)) is leer
+
+
+@pytest.mark.parametrize("kaputt", [None, [], {}, {"floors": None}, {"floors": [None, {"rooms": 3}]}])
+def test_ist_leer_wirft_nie_und_ein_plan_ohne_lesbare_raeume_ist_leer(kaputt):
+    assert p.ist_leer(kaputt) is True
+    assert p.ist_leer(p.leerer_plan()) is True
+
+
 def test_unbekannte_felder_gehen_durch_und_bleiben_erhalten():
     """Geprüft wird die Form, nicht der Inhalt: Was die Oberfläche morgen
     an Feldern dazuerfindet, darf der Hub nicht wegwerfen."""
     haus = plan(
-        stockwerk(neues_feld={"a": [1, 2]}, rooms=[{"id": "r1", "kuerzel": "wz"}]),
+        stockwerk(neues_feld={"a": [1, 2]}, rooms=[{"id": "r1", "name": "Stube", "kuerzel": "wz", "points": []}]),
         energy={"solar": []}, etwas_von_morgen=True,
     )
     vorher = copy.deepcopy(haus)
@@ -204,7 +373,7 @@ def test_ein_zu_tief_verschachtelter_plan_wird_abgewiesen():
 
 def test_ein_gewoehnlich_verschachtelter_plan_ist_nicht_zu_tief():
     mods = {"rahmen": {"bilder": [{"quellen": [{"id": "pic_abcd1234"}]}]}}
-    p.pruefen(plan(stockwerk(furniture=[{"id": "m1", "mods": mods}])))
+    p.pruefen(plan(stockwerk(furniture=[{"id": "m1", "type": "frame", "mods": mods}])))
 
 
 def test_plan_brauchbar_ist_die_pruefung_als_frage():
