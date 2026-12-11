@@ -10147,8 +10147,19 @@ darauf baut, nichts in Gang.
   `sessions.identity`, `scenes.activate` über alle `haus3d*`-Routen- und
   Dienstdateien. **Anwendungsfehler der Erweiterungs-Routen sind nie 401,
   403 oder 429** (die Brücke deutet diese hausweit als Zutritt verloren und
-  Bremse): 404, 409 oder 422; ein Test sucht im Quelltext und fragt zur
+  Bremse): 404, 409 oder 422; ein Test liest den Quelltext als Syntaxbaum
+  (auch `HTTPException(401, …)`, `status.HTTP_429_…`, Konstanten,
+  Zuweisungen an `.status_code`; Unlesbares zählt als Fund) und fragt zur
   Laufzeit mit Unsinn.
+- **Nachgebessert nach der ersten Prüfung** (Zwischenstand 2): Die Schleife
+  hat eine Fehlergrenze (ein werfendes `ms()` eines Takts hielt vorher
+  alle Ebenen an), ein Takt tickt nie schneller als einmal je Sekunde, die
+  Gruppe «HomePilot» bricht um und bleibt auch mit fünf Knöpfen bei 390 und
+  320 px im Fenster, der Pfadriegel der Brücke dekodiert den Abfrageteil
+  (`?%74oken=x`) und weist `?token` ohne `=` und `//` ab (mit der echten
+  Funktion getestet, nicht mit einer Abschrift), die Verdrahtung von 401/403/429
+  an den Erweiterungen hat einen Test, und die Wächter erkennen mehr
+  Schreibweisen (Statuscodes, Packnamen, `DOMParser`).
 - **Gemessen** (Chromium, zwei Etagen, 1180 × 820 / 820 × 1180 / 390 × 844,
   Demo-Hub): Ringe pixelgenau auf den Pins (0,0 px in 95 Bildern); beim
   Gleiten der Etage in 17 von 18 Bildern der Ist-Wert (nie das Ziel, das um
@@ -10159,4 +10170,4 @@ darauf baut, nichts in Gang.
   iPhones und iPads, Wandtablets, ein im Hintergrund verdeckter Reiter am
   echten Browser (nur mit gefälschtem Dokument geprüft).
 
-Stellen: `hub/homepilot/haus3d/buehne.js`, `hub/homepilot/haus3d/bruecke.js` (Abschnitt «Eigene Erweiterungen», `ERWEITERUNGEN`, `WERKZEUG`, `erweiterungenRufen`), `hub/homepilot/api/routes/haus3d.py` (`EIGENE_SKRIPTE`), `hub/homepilot/haus3d/HERKUNFT.md`, `hub/tests/test_haus3d_buehne.py`, `hub/tests/js/buehne_harness.mjs`, `hub/tests/test_haus3d_erweiterungen.py`, `hub/tests/test_haus3d_waechter.py`, `hub/tests/test_haus3d_paket.py`, `hub/tests/test_haus3d_api.py`; Übersicht in `docs/haus3d.md` («Die gemeinsame Grundlage der eigenen Erweiterungen»)
+Stellen: `hub/homepilot/haus3d/buehne.js`, `hub/homepilot/haus3d/bruecke.js` (Abschnitt «Eigene Erweiterungen», `ERWEITERUNGEN`, `WERKZEUG`, `erweiterungenRufen`), `hub/homepilot/api/routes/haus3d.py` (`EIGENE_SKRIPTE`), `hub/homepilot/haus3d/HERKUNFT.md`, `hub/tests/test_haus3d_buehne.py`, `hub/tests/js/buehne_harness.mjs`, `hub/tests/js/bruecke_erweiterung_harness.mjs`, `hub/tests/test_haus3d_erweiterungen.py`, `hub/tests/test_haus3d_waechter.py`, `hub/tests/test_haus3d_paket.py`, `hub/tests/test_haus3d_api.py`; Übersicht in `docs/haus3d.md` («Die gemeinsame Grundlage der eigenen Erweiterungen»)

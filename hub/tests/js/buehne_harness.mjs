@@ -865,6 +865,7 @@ const szenen = {
       sichtbarMitKnopf: gruppe.style.display,
       aufschrift: gruppe.kinder.map((k) => k.textContent),
       ariaLabel: gruppe.attribute['aria-label'],
+      stil: gruppe.style.cssText,
       ort: m.diagnose().dockOrt,
       titel: griff.element.title,
     };
@@ -985,6 +986,137 @@ const szenen = {
     griff.abmelden();
     await tick(1000);
     return { laeuft, danach: { hoerer: anzahlHoerer(), laeuft: m.diagnose().laeuft, zeitgeber: zeitgeber.size, bilder: bilder.size }, kinder: haus.buehne.kinder.length };
+  },
+
+  async ein_werfender_takt_haelt_die_schleife_und_die_ebenen_nicht_an() {
+    const m = await lade();
+    const haus = neuesHaus();
+    m.start(werkzeugFuer(haus));
+    const s = schreiber();
+    m.anmelden('probe-ebene', s.ebene);
+    let gut = 0;
+    // Die Zeit, die `ms` liefert, ist Code der Erweiterung - und wirft.
+    m.takt('boese', () => {
+      throw new Error('ms wirft');
+    }, () => {});
+    m.takt('gut', 1000, () => void (gut += 1));
+    await tick(500);
+    const vorher = s.zeichnungen.length;
+    haus.viewer.viewKey[0] = 7;
+    anstossen();
+    await tick(500);
+    await tick(5000);
+    const d = m.diagnose();
+    return { vorher, nachher: s.zeichnungen.length, gut, fehler: d.zaehler.fehler, laeuft: d.laeuft, schritte: d.zaehler.schritte };
+  },
+
+  async ein_wurf_beim_anhaengen_trifft_nur_diese_ebene() {
+    const m = await lade();
+    const haus = neuesHaus();
+    m.start(werkzeugFuer(haus));
+    // NeonPlan hat die Knoten anders verschachtelt: `insertBefore` wirft für die eine Wurzel.
+    const echt = haus.buehne.insertBefore.bind(haus.buehne);
+    haus.buehne.insertBefore = (neu, vor) => {
+      if (neu.attribute['data-hp-ebene'] === 'boese-ebene') throw new Error('NotFoundError');
+      return echt(neu, vor);
+    };
+    const boese = schreiber();
+    const brav = schreiber();
+    m.anmelden('boese-ebene', boese.ebene);
+    m.anmelden('brave-ebene', brav.ebene);
+    await tick(1000);
+    haus.viewer.viewKey[0] = 3;
+    anstossen();
+    await tick(500);
+    const d = m.diagnose();
+    return { ebenen: d.ebenen, bravZeichnungen: brav.zeichnungen.length, boeseZeichnungen: boese.zeichnungen.length, boeseAufgeraeumt: boese.aufgeraeumt, laeuft: d.laeuft, fehler: d.zaehler.fehler };
+  },
+
+  async ein_wurf_im_zeichnen_haelt_die_schleife_nicht_an_und_wird_nachgeholt() {
+    const m = await lade();
+    const haus = neuesHaus();
+    m.start(werkzeugFuer(haus));
+    const s = schreiber();
+    m.anmelden('probe-ebene', s.ebene);
+    await tick(500);
+    const vorher = s.zeichnungen.length;
+    // Die Fläche der Bühne wird in jedem Schritt dreimal gelesen (Sichtbar-Prüfung,
+    // Stempel, Zeichnen): Der dritte Zugriff wirft - ausserhalb jeder Ebene, nach dem
+    // Stempel, den der Schritt schon als «gesehen» gemerkt hat.
+    const echt = haus.buehne.getBoundingClientRect.bind(haus.buehne);
+    let werfen = false;
+    let zugriffe = 0;
+    haus.buehne.getBoundingClientRect = () => {
+      zugriffe += 1;
+      if (werfen && zugriffe % 3 === 0) throw new Error('Fläche wirft');
+      return echt();
+    };
+    werfen = true;
+    haus.viewer.viewKey[0] = 9; // die Ansicht ändert sich - und der Schritt wirft
+    anstossen();
+    await tick(1500);
+    const waehrend = { zeichnungen: s.zeichnungen.length, laeuft: m.diagnose().laeuft, fehler: m.diagnose().zaehler.fehler };
+    werfen = false;
+    await tick(1500);
+    return { vorher, waehrend, danach: s.zeichnungen.length, laeuft: m.diagnose().laeuft };
+  },
+
+  async kein_takt_tickt_schneller_als_einmal_je_sekunde() {
+    const m = await lade();
+    const haus = neuesHaus();
+    m.start(werkzeugFuer(haus));
+    const z = { null: 0, funktion: 0, aendern: 0 };
+    m.takt('null-takt', 0, () => void (z.null += 1));
+    m.takt('funktions-takt', () => 5, () => void (z.funktion += 1));
+    const griff = m.takt('aender-takt', 5000, () => void (z.aendern += 1));
+    await tick(1500);
+    griff.aendern(1);
+    z.aendern = 0;
+    await tick(10_000);
+    return z;
+  },
+
+  async dieselbe_ebene_zweimal_anmelden_ersetzt_die_erste() {
+    const m = await lade();
+    const haus = neuesHaus();
+    m.start(werkzeugFuer(haus));
+    const a = schreiber();
+    const b = schreiber();
+    const griffA = m.anmelden('probe-ebene', a.ebene);
+    await tick(300);
+    const wurzelA = griffA.wurzel;
+    m.anmelden('probe-ebene', b.ebene);
+    await tick(300);
+    haus.viewer.viewKey[0] = 1;
+    anstossen();
+    await tick(300);
+    const wurzeln = haus.buehne.kinder.filter((k) => k.attribute['data-hp-ebene'] === 'probe-ebene');
+    return {
+      ebenen: m.diagnose().ebenen,
+      aAufgeraeumt: a.aufgeraeumt,
+      aNachher: a.zeichnungen.length,
+      bZeichnungen: b.zeichnungen.length,
+      wurzeln: wurzeln.length,
+      alteWurzelDa: wurzeln.includes(wurzelA),
+    };
+  },
+
+  async ruhen_setzt_haengende_takte_zurueck_damit_weiter_sie_wieder_startet() {
+    const m = await lade();
+    const haus = neuesHaus();
+    m.start(werkzeugFuer(haus));
+    let n = 0;
+    // Eine Antwort, die nie kommt (der Zugang pausierte mitten in der Anfrage).
+    m.takt('haengend', 1000, () => {
+      n += 1;
+      return new Promise(() => {});
+    });
+    await tick(5000);
+    const vorRuhen = n;
+    m.ruhen('pause');
+    m.weiter();
+    await tick(5000);
+    return { vorRuhen, nachWeiter: n };
   },
 
   async ein_zeigerereignis_weckt_die_schlafende_schleife() {

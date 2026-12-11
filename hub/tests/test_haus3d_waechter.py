@@ -374,6 +374,9 @@ REGELN: dict[str, re.Pattern[str]] = {
     "markup": re.compile(
         r"\b(?:innerHTML|outerHTML|insertAdjacentHTML|srcdoc)\b|\bdocument\s*\.\s*write(?:ln)?\b"
         r"|\beval\s*\(|\bFunction\s*\(|\bnew\s+Function\b"
+        # Dasselbe wie ``innerHTML``, nur anders geschrieben: ein Bereich oder ein
+        # Parser, der aus Text Knoten baut (und ``setHTML`` der neuen Bereinigungs-Schnittstelle).
+        r"|\bcreateContextualFragment\b|\bDOMParser\b|\bparseFromString\b|\bsetHTML(?:Unsafe)?\b"
         r"|\bset(?:Timeout|Interval)\s*\(\s*[`'\"]"
     ),
     # Anfragen gehen über ``anfrage()`` der Brücke - dort liegen Frist, Token im
@@ -420,7 +423,13 @@ GESPERRTE_NAMEN = re.compile(
 #: das es hier nicht gibt. Die Packnamen zählen als Teil jeder Zeichenkette, die
 #: Menüpunkte nur, wenn sie die ganze Beschriftung sind (``'Spur'`` ja,
 #: ``'Spur der Ereignisse'`` nein).
-PACKNAMEN = re.compile(r"Kamera-Cockpit|Bildschirme live|Wetter draussen|Durchsagen-Modul|Klang\s*&\s*Kino|Klang\s*&amp;\s*Kino", re.I)
+#: Auch in den Schreibweisen, in denen man sie beim Abtippen findet: mit Bindestrich,
+#: Leerzeichen oder zusammen, mit scharfem S, «Klang und Kino», «Klang + Kino».
+PACKNAMEN = re.compile(
+    r"Kamera[-\s_]*Cockpit|Bildschirme[-\s_]*live|Wetter[-\s_]*drau(?:ss|ß)en|Durchsagen[-\s_]*Modul"
+    r"|Klang\s*(?:&|&amp;|und|and|\+)\s*Kino",
+    re.I,
+)
 MENUEPUNKTE = re.compile(
     r"""(['"`])\s*(?:\S{1,3}\s+)?(?:Kameras|Spur|Wetter|Zeitreise|Durch die Kamera schauen)\s*\1"""
 )
@@ -530,6 +539,10 @@ def test_keine_eigene_datei_bricht_die_regeln_der_brueckendateien(datei):
         ("markup", "const f = new Function('return 1');"),
         ("markup", "const f = Function('return 1');"),
         ("markup", "setTimeout('alarm()', 10);"),
+        ("markup", "const f = bereich.createContextualFragment(text);"),
+        ("markup", "const d = new DOMParser().parseFromString(text, 'text/html');"),
+        ("markup", "knoten.setHTMLUnsafe(text);"),
+        ("markup", "knoten.setHTML(text);"),
         ("netz", "const a = await fetch(adresse);"),
         ("netz", "const a = new XMLHttpRequest();"),
         ("netz", "const a = new WebSocket(adresse);"),
@@ -605,6 +618,19 @@ def test_die_namen_der_gesperrten_vertraege_kommen_in_keiner_eigenen_datei_vor(z
         "const t = 'Durchsagen-Modul';",
         "const t = 'Klang & Kino';",
         "const t = 'Klang &amp; Kino';",
+        # Abgewandelte Schreibweisen: ohne Bindestrich, zusammen, mit «und», scharfem S.
+        "const t = 'Kamera Cockpit';",
+        "const t = 'KameraCockpit';",
+        "const t = 'Kamera_Cockpit';",
+        "const t = 'Bildschirme Live';",
+        "const t = 'Bildschirme-live';",
+        "const t = 'Wetter-draussen';",
+        "const t = 'Wetter draußen';",
+        "const t = 'Durchsagen Modul';",
+        "const t = 'Durchsagenmodul';",
+        "const t = 'Klang und Kino';",
+        "const t = 'Klang + Kino';",
+        "const t = 'Klang&Kino';",
         "const t = 'Das Kamera-Cockpit öffnen';",
         "const t = 'Kameras';",
         "const t = 'Spur';",

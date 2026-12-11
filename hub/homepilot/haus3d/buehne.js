@@ -77,7 +77,7 @@
  *   viewer       das Engine-Objekt (nur lesen; die Felder stehen in PROBE_FELDER)
  */
 
-// ── Feste Größen ─────────────────────────────────────────────────────────
+// ── Feste Grössen ─────────────────────────────────────────────────────────
 
 /** Wie oft die Schleife wach ist, wenn die Ansicht ruht (ms). */
 const RUHE_TAKT = 300;
@@ -91,6 +91,12 @@ const ETAGE_RUHIG = 0.01;
 const ETAGE_DECKT = 0.5;
 /** Eine Ebene, deren `zeichnen` so oft in Folge wirft, wird abgeschaltet. */
 const FEHLER_HOECHSTENS = 3;
+/**
+ * Kürzer als eine Sekunde tickt kein Takt. Der Taktgeber soll die Last auf dem
+ * Hub begrenzen; ohne Untergrenze liess `takt('x', 0, …)` die Abfrage so oft
+ * laufen, wie die Schleife dreht (gemessen: 22 Anfragen in 3 s von einer Seite).
+ */
+const TAKT_KUERZESTER = 1000;
 
 /**
  * Die Felder des Engine-Objekts `viewer`, auf die sich diese Hilfe stützt
@@ -123,7 +129,7 @@ const takte = new Map(); // name → Auftrag
 const knoepfe = new Map(); // id → Eintrag
 const blobs = new Set();
 const ablagen = new Map();
-const zaehler = { schritte: 0, zeichnungen: 0, takte: 0, anfragen: 0, anhaengen: 0 };
+const zaehler = { schritte: 0, zeichnungen: 0, takte: 0, anfragen: 0, anhaengen: 0, fehler: 0 };
 
 let laufend = false;
 let rafId = 0;
@@ -446,7 +452,7 @@ function dockAnhaengen(ueber, buehne) {
   } else if (buehne) {
     if (dockGruppe.parentNode === buehne) return;
     buehne.append(dockGruppe);
-    dockGruppe.style.cssText = `${GRUPPE_STIL};display:${knoepfe.size ? 'flex' : 'none'};position:absolute;right:12px;bottom:12px;z-index:5`;
+    dockGruppe.style.cssText = `${GRUPPE_STIL};display:${knoepfe.size ? 'flex' : 'none'};position:absolute;right:12px;bottom:12px;z-index:5;max-width:calc(100% - 24px)`;
     dockOrt = 'leiste';
   }
 }
@@ -560,7 +566,14 @@ function ebenenZeichnen(viewer, buehne, geaendert) {
   };
   for (const eintrag of [...ebenen.values()]) {
     if (eintrag.tot) continue;
-    wurzelAnhaengen(eintrag, buehne);
+    try {
+      wurzelAnhaengen(eintrag, buehne);
+    } catch {
+      // `insertBefore` wirft, wenn eine aufgefrischte Fassung von NeonPlan die
+      // Knoten verschachtelt hat: Das trifft nur diese Ebene, nicht die Schleife.
+      ebeneFehlgeschlagen(eintrag);
+      continue;
+    }
     const fehlt = eintrag.braucht.find((feld) => viewer[feld] === undefined || viewer[feld] === null);
     if (fehlt !== undefined) {
       // Ein Feld, das diese Ebene zusätzlich liest, fehlt: nur sie schaltet sich ab.
@@ -581,16 +594,22 @@ function ebenenZeichnen(viewer, buehne, geaendert) {
       eintrag.fehler = 0;
       zaehler.zeichnungen += 1;
     } catch {
-      eintrag.fehler += 1;
-      if (eintrag.fehler >= FEHLER_HOECHSTENS) {
-        // Eine Ebene, die immer wieder wirft, soll das Haus nicht bei jedem Bild
-        // mit Fehlern fluten: Sie wird abgemeldet, die übrigen laufen weiter.
-        abmelden(eintrag.name);
-      } else {
-        eintrag.schmutzig = true;
-      }
+      ebeneFehlgeschlagen(eintrag);
     }
   }
+}
+
+/**
+ * Eine Ebene ist gescheitert (Anhängen oder Zeichnen): beim nächsten Bild noch
+ * einmal, nach `FEHLER_HOECHSTENS` Fehlern in Folge abgemeldet. Eine Ebene,
+ * die immer wieder wirft, soll das Haus nicht bei jedem Bild mit Fehlern
+ * fluten; die übrigen laufen weiter.
+ */
+function ebeneFehlgeschlagen(eintrag) {
+  eintrag.fehler += 1;
+  zaehler.fehler += 1;
+  if (eintrag.fehler >= FEHLER_HOECHSTENS) abmelden(eintrag.name);
+  else eintrag.schmutzig = true;
 }
 
 // ═════════════════════════════════════════════════════════════════════════
@@ -628,7 +647,15 @@ function takteAbarbeiten() {
   const jetzt = Date.now();
   for (const auftrag of [...takte.values()]) {
     if (auftrag.laeuft) continue;
-    const ms = typeof auftrag.ms === 'function' ? Number(auftrag.ms()) : auftrag.ms;
+    // `ms` ist Code der Erweiterung (Klang gibt eine Funktion): Wirft sie, trifft
+    // es nur diesen Takt - nicht die Schleife, die auch alle Ebenen zeichnet.
+    let ms;
+    try {
+      ms = Math.max(TAKT_KUERZESTER, typeof auftrag.ms === 'function' ? Number(auftrag.ms()) : Number(auftrag.ms));
+    } catch {
+      zaehler.fehler += 1;
+      continue;
+    }
     if (!Number.isFinite(ms) || !faellig(auftrag.zuletzt, ms, jetzt)) continue;
     auftrag.zuletzt = jetzt;
     auftrag.laeuft = true;
@@ -770,12 +797,52 @@ function panelBeobachten(panel) {
 /**
  * Ein Schritt der Schleife: finden, was da ist; wenn niemand hinsieht,
  * schlafen; sonst Probe, Vergleich mit dem letzten Bild, Zeichnen, Takte.
+ *
+ * Der Schritt trägt den nächsten IMMER ein, auch wenn etwas in ihm wirft
+ * (eine Funktion einer Erweiterung, ein Knoten, den NeonPlan anders gehängt
+ * hat): Es ist EINE Schleife für alle Ebenen, und eine unbehandelte
+ * Ausnahme hätte ohne den nächsten Eintrag alle zugleich stillgelegt
+ * (gemessen: ein werfendes `ms` eines Takts hielt das Zeichnen an). Nach
+ * einem Fehler geht es im ruhigen Takt weiter, damit ein dauernder Fehler
+ * nicht im Bildtakt läuft.
  */
 function schritt() {
   rafId = 0;
   uhrId = 0;
   if (!laufend || !laeuftWirklich()) return;
   zaehler.schritte += 1;
+  let wie = 'ruhe';
+  try {
+    wie = schrittMachen();
+  } catch {
+    zaehler.fehler += 1;
+    // Was in diesem Schritt an der Ansicht geändert war, ist nicht gezeichnet:
+    // Der nächste Schritt soll es als Änderung sehen, nicht als «unverändert».
+    letzterStempel = null;
+  }
+  naechsterSchritt(wie);
+}
+
+/**
+ * Trägt den nächsten Schritt ein: `bild` (nach dem nächsten Bild), `ruhe`
+ * oder `verborgen` (langsamer). Hat ein Wecker (`wachen`) im Schritt schon
+ * einen eingetragen, bleibt es dabei - sonst liefen zwei.
+ */
+function naechsterSchritt(wie) {
+  if (!laufend || uhrId || rafId) return;
+  if (wie === 'bild') {
+    // Wieder NACH dem Bild eintragen (siehe `wachen`).
+    uhrId = setTimeout(() => {
+      uhrId = 0;
+      if (laufend && !rafId) rafId = requestAnimationFrame(schritt);
+    }, 0);
+  } else {
+    uhrId = setTimeout(schritt, wie === 'verborgen' ? VERBORGEN_TAKT : RUHE_TAKT);
+  }
+}
+
+/** Der Inhalt eines Schritts (ohne das Eintragen des nächsten): `bild`, `ruhe` oder `verborgen`. */
+function schrittMachen() {
   const lage = ansichtFinden();
   panelBeobachten(lage.panel);
   if (lage.buehne !== buehneNeu || lage.ueberlagerung !== ueberlagerung) {
@@ -784,18 +851,11 @@ function schritt() {
   // Das Dock hängt auch dann, wenn das Haus gerade nicht zu sehen ist - sonst
   // fehlt es, wenn es wieder auftaucht.
   dockAnhaengen(lage.ueberlagerung, lage.buehne);
-  if (!lage.buehne || !buehneSichtbar(lage.buehne)) {
-    uhrId = setTimeout(schritt, VERBORGEN_TAKT);
-    return;
-  }
+  if (!lage.buehne || !buehneSichtbar(lage.buehne)) return 'verborgen';
   takteAbarbeiten();
-  let geaendert = false;
   const viewer = lage.viewer;
-  if (!viewer) {
-    // Die Ansicht steht, ihr Engine-Objekt noch nicht: noch nicht da ist kein Fehler.
-    uhrId = setTimeout(schritt, RUHE_TAKT);
-    return;
-  }
+  // Die Ansicht steht, ihr Engine-Objekt noch nicht: noch nicht da ist kein Fehler.
+  if (!viewer) return 'ruhe';
   const fehlt = probe(viewer);
   if (fehlt !== null) {
     if (abgeschaltet === null) {
@@ -807,8 +867,7 @@ function schritt() {
         // Keine Konsole.
       }
     }
-    uhrId = setTimeout(schritt, RUHE_TAKT);
-    return;
+    return 'ruhe';
   }
   if (abgeschaltet !== null) {
     abgeschaltet = null;
@@ -816,6 +875,7 @@ function schritt() {
   }
   const rechteck = lage.buehne.getBoundingClientRect();
   const stempel = stempelNehmen(viewer, rechteck.width, rechteck.height, window.devicePixelRatio || 1);
+  let geaendert = false;
   if (!stempelGleich(stempel, letzterStempel)) {
     letzterStempel = stempel;
     geaendert = true;
@@ -824,24 +884,23 @@ function schritt() {
     still += 1;
   }
   ebenenZeichnen(viewer, lage.buehne, geaendert);
-  if (still < RUHE_NACH_BILDERN) {
-    // Im Bildtakt: wieder NACH dem Bild eintragen (siehe `wachen`).
-    uhrId = setTimeout(() => {
-      uhrId = 0;
-      if (laufend && !rafId) rafId = requestAnimationFrame(schritt);
-    }, 0);
-  } else {
-    uhrId = setTimeout(schritt, RUHE_TAKT);
-  }
+  // Im Bildtakt, solange sich etwas bewegt hat.
+  return still < RUHE_NACH_BILDERN ? 'bild' : 'ruhe';
 }
 
 // ═════════════════════════════════════════════════════════════════════════
 // 9. Das Dock: die Gruppe «HomePilot»
 // ═════════════════════════════════════════════════════════════════════════
 
+// Die Gruppe bricht um, statt aus dem Fenster zu laufen: Mit vier Knöpfen
+// (Kamerablick, Durchsage, Klang, Wetterlage) ist sie rund 430 px breit und
+// ragte auf dem Telefon (390 px) und im schmalen Fenster (320 px) beidseitig
+// hinaus (gemessen). `max-width:100%` bezieht sich auf das Dock von NeonPlan
+// beziehungsweise - in der Ausweichleiste - auf die Bühne.
 const GRUPPE_STIL =
-  'display:flex;align-items:center;gap:6px;pointer-events:auto;height:34px;box-sizing:border-box;' +
-  'padding:0 5px 0 12px;border-radius:999px;border:1px solid rgba(255,196,120,.45);' +
+  'display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;pointer-events:auto;min-height:34px;' +
+  'box-sizing:border-box;max-width:100%;padding:4px 5px 4px 12px;border-radius:17px;' +
+  'border:1px solid rgba(255,196,120,.45);' +
   'background:rgba(14,21,38,.86);box-shadow:0 8px 30px rgba(0,0,0,.5);color:#e6eefc;' +
   'font:500 13px Figtree,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif';
 const NAME_STIL = 'font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:rgba(255,196,120,.9)';

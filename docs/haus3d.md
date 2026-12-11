@@ -590,11 +590,13 @@ Verlauf, Sitzungen, Nutzungsstatistik).
   fünf Funktionen (Kamerablick, Bildschirme, Wetterlage, Durchsage, Klang)
   sind eigene, spätere Stufen.
 - **Noch nicht gebaut:** Kamerabild im Kegel (das Livebild bleibt in der
-  App), Wetter, Personen, Etagen aus dem Hub, der Grill. Für die ersten
-  vier Dinge dieser Liste, dazu Durchsagen, Klang und Bildschirme, steht
+  App), Wetter, Personen, Etagen aus dem Hub, der Grill. Für die fünf
+  Funktionen (Kamerablick, Bildschirme, Wetterlage, Durchsage, Klang) steht
   seit Punkt 784 das gemeinsame Gerüst (siehe «Die gemeinsame Grundlage der
   eigenen Erweiterungen»); **die Funktionen selbst fehlen noch** - das
-  Gerüst lädt, hängt, hält an und räumt auf, es zeigt noch nichts.
+  Gerüst lädt, hängt, hält an und räumt auf, es zeigt noch nichts. Personen
+  und Etagen aus dem Hub gehören nicht zu den fünf Funktionen und haben kein
+  Gerüst.
 
 ## Wo es liegt
 
@@ -745,14 +747,26 @@ setzt keinen Zeitgeber, keinen Bildabruf und keinen Hörer in Gang).
 - **Was eine Erweiterung von der Brücke bekommt**, und nichts darüber
   hinaus (`WERKZEUG`): `anfrage(pfad, wahl)`, `melden(text, art)`,
   `panel()`. `anfrage` ist der EINZIGE Weg zum Hub: nur Pfade relativ zu
-  `/api/haus3d/` (Buchstaben, Ziffern, `_.-/`, ein Abfrageteil ohne
-  `token`/`zugang`, kein Schema, kein `..`), Zugang im Kopf, Frist bis zum
-  letzten Byte, und 401/403/429 deutet die Brücke hausweit aus (nachsehen,
+  `/api/haus3d/` (Buchstaben, Ziffern, `_.-/`, kein Schema, kein `..`, kein
+  `//`; ein Abfrageteil ohne Schlüssel `token`, `…token` oder `zugang` -
+  mit und ohne `=` und **nach dem Dekodieren**, auch mehrfach: `?%74oken=x`
+  und `?token` gelten nicht; ein Prozentzeichen, das sich nicht dekodieren
+  lässt, auch nicht; `erweiterungPfadGueltig`, rein, mit der echten Funktion
+  getestet), Zugang im Kopf, Frist bis zum letzten Byte, und 401/403/429
+  deutet die Brücke hausweit aus (nachsehen,
   ob der Zugang noch gilt; Bremse). **Darum ist ein Anwendungsfehler der
   Erweiterungs-Routen nie 401, 403 oder 429, sondern 404, 409 oder 422**
-  (ein Test sucht im Quelltext aller `api/routes/haus3d*.py` und
-  `core/haus3d*dienst.py` danach und lässt nur die Anmeldung selbst und
-  die Bremse von `einloesen` zu).
+  (ein Test liest den Quelltext aller `api/routes/haus3d*.py` und
+  `core/haus3d*dienst.py` als Syntaxbaum und lässt nur die Anmeldung selbst
+  und die Bremse von `einloesen` zu). Er erkennt `status_code=`/`status=`,
+  die Statusstelle in `HTTPException(401, …)` und `JSONResponse(x, 429)`,
+  `status.HTTP_429_…`, `HTTPStatus.FORBIDDEN`, Konstanten des Moduls und
+  Zuweisungen an `….status_code`; ein Wert, den er nicht lesen kann (eine
+  Variable), zählt als Fund und zwingt zum Hinsehen. **Grenze:** Ein Status,
+  der erst zur Laufzeit zusammengesetzt wird (`int(…)`, ein Wörterbuch),
+  fällt dem Quelltextwächter nicht auf - dafür steht das Laufzeitnetz: Jede
+  Route bekommt feste Unsinn-Körper und darf nie mit den drei Zahlen
+  antworten.
 
 ### Die Bühnenhilfe `buehne.js`
 
@@ -763,7 +777,7 @@ festen Liste):
 | Name | Was |
 | --- | --- |
 | `anmelden(name, ebene)` | Eine **Ebene** in der Bühne (`div.fp3d-stage` im offenen Shadow-Root von `fp3d-view3d`). `ebene`: `zeichnen(z)` (bei jeder Änderung der Ansicht), `aufraeumen(grund)`, `gehaengt(wurzel)` (bei jeder neuen Bühne), `schicht` (`'hinter'` unter dem Haus, `'vor'` Standard: über dem Haus, unter Etagenkarten, Knöpfen und Pins, `'oben'`), `braucht` (weitere `viewer`-Felder). Gibt `{ wurzel, neu(), abmelden() }`. Die Wurzel hat `pointer-events:none`: Ziehen, Rad und Tippen gehen zum Haus durch. |
-| `takt(name, ms, fn)` | EIN Taktgeber für alle Abfragen. Läuft nur, wenn `sichtbar()`; `ms` darf eine Funktion sein (Klang 5 s bei offener Karte, sonst 30 s); ein Auftrag, der noch läuft, wird nicht zum zweiten Mal gestartet; was verborgen fällig wurde, wird nicht nachgeholt. Gibt `{ aendern(ms), abmelden() }`. Vorgesehen: Kamerablick 5 s, Bildschirme 15 s, Wetterlage 120 s, Klang 5/30 s. Genauigkeit: Die ruhende Schleife schläft in Schritten von 300 ms, ein Takt kommt höchstens so viel später, nie früher. |
+| `takt(name, ms, fn)` | EIN Taktgeber für alle Abfragen. Läuft nur, wenn `sichtbar()`; `ms` darf eine Funktion sein (Klang 5 s bei offener Karte, sonst 30 s); ein Auftrag, der noch läuft, wird nicht zum zweiten Mal gestartet; was verborgen fällig wurde, wird nicht nachgeholt. Gibt `{ aendern(ms), abmelden() }`. **Kürzer als 1000 ms tickt kein Takt** (`ms` wird dort geklemmt, auch als Funktionswert und bei `aendern`): Ohne Untergrenze liess `takt('x', 0, …)` die Abfrage so oft laufen, wie die Schleife dreht. Wirft `ms()` oder `fn`, trifft das nur diesen Takt. Vorgesehen: Kamerablick 5 s, Bildschirme 15 s, Wetterlage 120 s, Klang 5/30 s. Genauigkeit: Die ruhende Schleife schläft in Schritten von 300 ms, ein Takt kommt höchstens so viel später, nie früher. |
 | `sichtbar()` | Die eine Frage, die jede Ebene und jede Abfrage stellt: Dokument sichtbar **und** Bühne mit Fläche > 0 **und** `IntersectionObserver` sieht sie. |
 | `dockKnopf(id, {name, titel, beiTipp})` | Ein Knopf in der Gruppe **«HomePilot»** im Dock von NeonPlan. Gibt `{ element, aktiv(an), entfernen() }`. Die Gruppe zeigt sich erst mit dem ersten Knopf. |
 | `anfrage(pfad, wahl)`, `melden(text, art)` | Der Weg der Brücke zum Hub und zur Meldezeile. |
@@ -802,7 +816,14 @@ Ebene nie selbst nachbilden soll:
    eigenen Gruppe** dort hinein, getrennt von NeonPlans Einträgen (Rand in
    Bernstein, Aufschrift «HomePilot»). Fehlt das Overlay in einer
    aufgefrischten Fassung, hängt eine eigene Leiste in der Bühne
-   (`diagnose().dockOrt` sagt `dock` oder `leiste`).
+   (`diagnose().dockOrt` sagt `dock`, `leiste` oder `keiner`). **Grenze:
+   Im leeren Haus (noch kein Plan) gibt es weder Overlay noch Bühne -
+   `dockOrt` ist dort `keiner`, `buehneDa` falsch, und der Dock-Knopf
+   erscheint nie.** Eine Funktion, die nur dort erreichbar sein soll
+   (Durchsage, Klang), hat im leeren Haus keinen Einstieg; eine Stufe, die
+   das braucht, legt einen eigenen an. Die Gruppe **bricht um** (`flex-wrap`,
+   `max-width:100%`): Mit vier bis fünf Knöpfen ist sie rund 430 px breit
+   und ragte sonst auf dem Telefon aus dem Fenster.
 
 **Die Probe.** Die Hilfe stützt sich auf `camera`, `devices`,
 `devicePins`, `viewKey`, `roomId`, `floorId`, `floorBase` und `floors` des
@@ -812,6 +833,15 @@ Fassung hat es umbenannt -, räumen alle Ebenen auf und ruhen still, mit
 einer einzigen Zeile in der Konsole; kommt es zurück, zeichnen sie wieder.
 Ein Feld, das nur eine Ebene braucht, gibt sie als `braucht` an und sperrt
 nur sich.
+
+**Fehlergrenze der Schleife.** Es ist EINE Schleife für alle Ebenen. Jeder
+Schritt trägt darum den nächsten **immer** ein (äusserstes `try`, danach im
+ruhigen Takt), und was Code einer Erweiterung berührt, hat sein eigenes
+`try`: `ms()` und `fn` eines Takts, das Anhängen und das Zeichnen einer
+Ebene (drei Fehler in Folge melden sie ab), `gehaengt`, `aufraeumen`. Ein
+Schritt, der trotzdem wirft, lässt die Ansicht als «geändert» gelten, damit
+der nächste nachholt, was nicht gezeichnet wurde. `diagnose().zaehler.fehler`
+zählt es.
 
 **Sichtbar, Takt und Leerlauf.** Eine Schleife (`setTimeout` 0 →
 `requestAnimationFrame`, damit sie NACH NeonPlans Bild läuft und dessen
@@ -839,7 +869,8 @@ kommt, kann nichts mehr hängen).
 `neonplan/` (Glob, keine Liste: eine später dazukommende Datei fällt von
 selbst darunter, auch mit ungewohnter Endung) und verlangt: kein
 `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval`,
-`new Function`, kein Zeichenketten-`setTimeout`; kein `fetch`,
+`new Function`, kein Zeichenketten-`setTimeout`, kein
+`createContextualFragment`, `DOMParser`, `parseFromString`, `setHTML`; kein `fetch`,
 `XMLHttpRequest`, `WebSocket`, `EventSource`, `sendBeacon`, `Worker`,
 `importScripts`, `serviceWorker`; kein `window.open`/`.open(`/`postMessage`;
 kein Anker, `iframe`, `script`, `link`, `form` und kein `src`/`href`-Setzen;
@@ -850,7 +881,8 @@ kein `packs/` und `license/` (ausser der einen leeren Antwort in
 Verträge (`setWeather`, `setScreens`, `setSound`, `lookThrough`,
 `setAnchors`, `camera-look`, `camera-wall`, `frame_source`, `pictures`,
 `viewer.weather/screens/sound/anchors`) **nirgends**, auch nicht in einem
-Kommentar; keine Beschriftung mit den Namen der Bezahl-Erweiterungen und
+Kommentar; keine Beschriftung mit den Namen der Bezahl-Erweiterungen (auch ohne
+Bindestrich oder Und-Zeichen, mit «und», zusammengeschrieben) und
 keine mit den gesperrten Menüpunkten von NeonPlan als ganzer Aufschrift.
 Die Ausnahmen von `bruecke.js` stehen mit **genauer Zahl** in `AUSNAHMEN`:
 Eine Zeile mehr ist ein Verstoss, eine weniger auch. Ein Test mit einer
@@ -898,8 +930,14 @@ Ringe an die Geräte der gewählten Etage zeichnet (1180 × 820, 820 × 1180,
   hängt nichts und nichts zeichnet.
 - Die Gruppe «HomePilot» steht im Dock neben «Anzeige ▾», «Zeitreise» und
   «Zurück», ohne eines zu überdecken (Rechtecke gemessen), und bleibt in
-  allen drei Fenstergrössen im Fenster (auf dem Telefon in einer eigenen
-  Zeile des umbrechenden Docks). Ein Tipp auf den Knopf ruft `beiTipp`.
+  allen Fenstergrössen im Fenster (auf dem Telefon in einer eigenen
+  Zeile des umbrechenden Docks). Erst mit **zwei** Knöpfen gemessen; die
+  späteren Stufen bringen vier bis fünf. Mit fünf Knöpfen (Kamerablick,
+  Durchsage, Klang, Wetterlage, «Zuletzt bewegt») gemessen, nachdem die
+  Gruppe umbrechen kann: 1180 × 820, 820 × 1180, 390 × 844 und 320 × 568
+  liegen alle Knöpfe im Fenster, ohne seitlichen Überlauf der Seite; vorher
+  ragte sie bei 390 und 320 px beidseitig hinaus. Ein Tipp auf den Knopf
+  ruft `beiTipp`.
 - Ein verborgener Rahmen (`display:none`, derselbe Ursprung, 60 s): **null
   Zeichnungen, null Takte, null Anfragen**; die Schleife sieht einmal in
   der Sekunde nach (60 Schritte). Danach wieder sichtbar: der Takt läuft

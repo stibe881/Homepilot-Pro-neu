@@ -3398,10 +3398,41 @@ const erweiterungen = new Map();
 let erweiterungenStand = 'laeuft';
 
 // Ein Pfad relativ zu /api/haus3d/: Buchstaben, Ziffern und ein paar Zeichen,
-// nie ein Schema, nie `..`, nie doppelte Schrägstriche. Nach dem Fragezeichen
-// dürfen Werte stehen - aber kein Zugang.
+// nie ein Schema, nie `..`, nie doppelte Schrägstriche (beides prüft
+// `erweiterungPfadGueltig`). Nach dem Fragezeichen dürfen Werte stehen - aber
+// kein Zugang.
 const ERWEITERUNG_PFAD = /^[a-z0-9][a-z0-9_.\/-]{0,120}(\?[a-z0-9_.,=&%-]{0,300})?$/i;
-const ERWEITERUNG_ZUGANG = /(^|[?&])(\w*token|zugang)=/i;
+// Ein Schlüssel `token`, `…token` oder `zugang` im Abfrageteil - mit und ohne
+// Gleichheitszeichen (`?token` allein heisst für manche Server dasselbe).
+const ERWEITERUNG_ZUGANG = /(^|[?&])(\w*token|zugang)(=|&|$)/i;
+
+/**
+ * Darf eine Erweiterung diesen Pfad anfragen? (rein, testbar)
+ *
+ * Der Abfrageteil wird vor der Prüfung dekodiert, auch mehrfach: `%74oken=x`
+ * ist `token=x`, und `%2574oken` wird es nach einer zweiten Runde. Ein
+ * Prozentzeichen, das sich nicht dekodieren lässt (`%zz`) oder nach vier
+ * Runden noch etwas ändert, weist der Pfad ab. Ohne das hielte der Riegel nur
+ * für Klarschrift: Der Hub antwortete auf einen Zugang in der Adresse zwar mit
+ * 401, aber die Brücke liest ein 401 als «Zutritt nachsehen», und wiederholte
+ * zählen gegen die Bremse.
+ */
+function erweiterungPfadGueltig(pfad) {
+  if (typeof pfad !== 'string' || !ERWEITERUNG_PFAD.test(pfad)) return false;
+  if (pfad.includes('..') || pfad.includes('//')) return false;
+  const frage = pfad.indexOf('?');
+  if (frage < 0) return true;
+  let abfrage = pfad.slice(frage);
+  for (let runde = 0; abfrage.includes('%'); runde += 1) {
+    if (runde >= 4) return false;
+    try {
+      abfrage = decodeURIComponent(abfrage);
+    } catch {
+      return false;
+    }
+  }
+  return !ERWEITERUNG_ZUGANG.test(abfrage);
+}
 
 /**
  * Eine Anfrage einer Erweiterung an den Hub - der EINZIGE Weg: kein eigenes
@@ -3417,7 +3448,7 @@ const ERWEITERUNG_ZUGANG = /(^|[?&])(\w*token|zugang)=/i;
  * ganze Haus unter eine Tafel.
  */
 async function erweiterungAnfragen(pfad, wahl = {}) {
-  if (typeof pfad !== 'string' || !ERWEITERUNG_PFAD.test(pfad) || pfad.includes('..') || ERWEITERUNG_ZUGANG.test(pfad)) {
+  if (!erweiterungPfadGueltig(pfad)) {
     throw new TypeError('Dieser Pfad gehört nicht zu den Anfragen einer Erweiterung.');
   }
   const adresse = new URL(pfad, API);

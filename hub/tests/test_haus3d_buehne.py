@@ -351,6 +351,64 @@ def test_ein_einzelner_wurf_wird_beim_naechsten_bild_wiederholt():
     assert r["ebenen"] == ["probe-ebene"] and r["zeichnungen"] == 1
 
 
+@braucht_node
+def test_ein_takt_dessen_ms_wirft_haelt_weder_die_schleife_noch_die_ebenen_an():
+    """Die Zeit, die ein Takt liefert (Klang gibt eine Funktion), ist Code der
+    Erweiterung. Sie lief ausserhalb jedes ``try``: Wirft sie, brach der Schritt ab,
+    ohne den nächsten einzutragen - EINE Schleife für alle Ebenen stand still."""
+    r = szene("ein_werfender_takt_haelt_die_schleife_und_die_ebenen_nicht_an")
+    assert r["laeuft"] is True
+    assert r["nachher"] > r["vorher"], "die Ebene zeichnet nach der Bewegung der Kamera weiter"
+    assert r["gut"] >= 5, "der brave Takt daneben tickt weiter"
+    assert r["fehler"] > 0
+
+
+@braucht_node
+def test_ein_wurf_beim_anhaengen_trifft_nur_diese_ebene():
+    r = szene("ein_wurf_beim_anhaengen_trifft_nur_diese_ebene")
+    assert r["laeuft"] is True
+    assert r["ebenen"] == ["brave-ebene"], "nach drei Fehlern in Folge abgemeldet"
+    assert r["boeseAufgeraeumt"] == ["abgemeldet"] and r["boeseZeichnungen"] == 0
+    assert r["bravZeichnungen"] >= 2
+
+
+@braucht_node
+def test_ein_wurf_im_zeichnen_haelt_die_schleife_nicht_an_und_wird_nachgeholt():
+    """Der Schritt trägt den nächsten immer ein; und was in ihm an der Ansicht
+    geändert war, aber nicht gezeichnet wurde, holt der nächste nach."""
+    r = szene("ein_wurf_im_zeichnen_haelt_die_schleife_nicht_an_und_wird_nachgeholt")
+    assert r["waehrend"]["laeuft"] is True and r["waehrend"]["fehler"] > 0
+    assert r["waehrend"]["zeichnungen"] == r["vorher"]
+    assert r["danach"] == r["vorher"] + 1 and r["laeuft"] is True
+
+
+@braucht_node
+def test_kein_takt_tickt_schneller_als_einmal_je_sekunde():
+    """Ohne Untergrenze liess ``takt('x', 0, …)`` die Abfrage so oft laufen,
+    wie die Schleife dreht (gemessen: 22 Anfragen in 3 s von einer Seite)."""
+    r = szene("kein_takt_tickt_schneller_als_einmal_je_sekunde")
+    # 1,5 s bzw. 10 s Uhr: höchstens ein Lauf je volle Sekunde (und der erste sofort).
+    assert r["null"] <= 12 and r["funktion"] <= 12 and r["aendern"] <= 11
+    assert r["null"] >= 8 and r["aendern"] >= 8
+
+
+@braucht_node
+def test_dieselbe_ebene_zweimal_anmelden_ersetzt_die_erste_und_raeumt_sie_auf():
+    r = szene("dieselbe_ebene_zweimal_anmelden_ersetzt_die_erste")
+    assert r["ebenen"] == ["probe-ebene"]
+    assert r["aAufgeraeumt"] == ["abgemeldet"]
+    assert r["aNachher"] == 1, "die alte Ebene zeichnet nicht mehr"
+    assert r["bZeichnungen"] >= 2
+    assert r["wurzeln"] == 1 and r["alteWurzelDa"] is False
+
+
+@braucht_node
+def test_ruhen_gibt_einen_haengenden_takt_frei_damit_er_nach_weiter_wieder_laeuft():
+    """Eine Anfrage, deren Antwort wegen der Pause nie kommt, sperrte ihren Takt
+    für immer («läuft noch»); ``ruhen`` setzt es zurück."""
+    assert szene("ruhen_setzt_haengende_takte_zurueck_damit_weiter_sie_wieder_startet") == {"vorRuhen": 1, "nachWeiter": 2}
+
+
 # ── Dock ────────────────────────────────────────────────────────────────────
 
 
@@ -364,6 +422,10 @@ def test_das_dock_ist_ohne_knopf_unsichtbar_und_haengt_im_overlay_von_neonplan()
     assert r["ariaLabel"] == "HomePilot"
     assert r["getippt"] == 1 and r["aktiv"] == "true"
     assert r["nachEntfernen"] == "none" and r["knoepfe"] == []
+    # Mit vier bis fünf Knöpfen ist die Gruppe breiter als ein Telefon: Sie bricht
+    # um und bleibt im Dock, statt beidseitig aus dem Fenster zu laufen (gemessen).
+    assert "flex-wrap:wrap" in r["stil"] and "max-width:100%" in r["stil"]
+    assert not re.search(r"(^|;)\s*height:", r["stil"]), "eine feste Höhe verträgt keinen Umbruch"
 
 
 @braucht_node
@@ -371,6 +433,7 @@ def test_fehlt_das_dock_von_neonplan_haengt_eine_eigene_leiste_in_der_buehne():
     r = szene("ohne_overlay_von_neonplan_haengt_eine_eigene_leiste_in_der_buehne")
     assert r["ort"] == "leiste" and r["vorhanden"] is True
     assert "position:absolute" in r["stil"]
+    assert "flex-wrap:wrap" in r["stil"] and "max-width:calc(100% - 24px)" in r["stil"]
 
 
 @braucht_node
@@ -454,61 +517,115 @@ def test_die_erweiterungen_laden_erst_nachdem_das_buendel_haengt():
     assert buendel.index("einhaengen()") < buendel.index("erweiterungenLaden()")
 
 
-def regex_aus_der_bruecke(name: str) -> re.Pattern[str]:
-    treffer = re.search(rf"const {name} = /(.*)/(\w*);", BRUECKE)
-    assert treffer, name
-    # ``$`` heisst in JavaScript «Ende des Texts», in Python auch «vor einem
-    # letzten Zeilenumbruch»: ``\Z`` ist das Gleiche wie das JS-``$``.
-    muster = treffer.group(1).replace("\\/", "/").replace("$", r"\Z")
-    return re.compile(muster, re.I if "i" in treffer.group(2) else 0)
+BRUECKEN_HARNESS = Path(__file__).resolve().parent / "js" / "bruecke_erweiterung_harness.mjs"
 
 
-@pytest.mark.parametrize(
-    "pfad",
-    [
-        "stand",
-        "kamera/bild",
-        "kamera/bild?id=1&breite=640",
-        "wetter",
-        "klang/status?ort=Zimmer%201",
-    ],
-)
-def test_ein_erweiterungspfad_innerhalb_von_api_haus3d_ist_erlaubt(pfad):
-    erlaubt = regex_aus_der_bruecke("ERWEITERUNG_PFAD")
-    zugang = regex_aus_der_bruecke("ERWEITERUNG_ZUGANG")
-    assert erlaubt.match(pfad) and not zugang.search(pfad) and ".." not in pfad
+def bruecke_szene(name: str, eingabe: object = None) -> dict:
+    """Die echte Brücke in einer nachgestellten Seite (``js/bruecke_erweiterung_harness.mjs``)."""
+    befehl = [NODE, str(BRUECKEN_HARNESS), str(PAKET / "bruecke.js"), name]
+    if eingabe is not None:
+        befehl.append(json.dumps(eingabe))
+    lauf = subprocess.run(befehl, capture_output=True, text=True, timeout=60, check=False)
+    assert lauf.returncode == 0, lauf.stdout + lauf.stderr
+    ergebnis: dict = json.loads(lauf.stdout.strip().splitlines()[-1])
+    return ergebnis
 
 
-@pytest.mark.parametrize(
-    "pfad",
-    [
-        "https://fremd.example/x",
-        "//fremd.example/x",
-        "/api/anderes",
-        "../x",
-        "a/../b",
-        "javascript:alert(1)",
-        "x?token=abc",
-        "x?a=1&token=abc",
-        "x?access_token=abc",
-        "x?zugang=abc",
-        "x?TOKEN=abc",
-        "x y",
-        "x\nHost: fremd",
-        "stand\n",
-        "",
-        " stand",
-        "a" * 200,
-    ],
-)
-def test_ein_pfad_ausserhalb_oder_mit_zugang_wird_von_der_bruecke_abgewiesen(pfad):
+ERLAUBTE_PFADE = [
+    "stand",
+    "kamera/bild",
+    "kamera/bild?id=1&breite=640",
+    "wetter",
+    "klang/status?ort=Zimmer%201",
+    # Prozentschreibung in einem Wert ist erlaubt, solange der Schlüssel kein Zugang ist.
+    "x?a=%2574oken=1",
+]
+
+ABGEWIESENE_PFADE = [
+    "https://fremd.example/x",
+    "//fremd.example/x",
+    "/api/anderes",
+    "../x",
+    "a/../b",
+    "javascript:alert(1)",
+    "x?token=abc",
+    "x?a=1&token=abc",
+    "x?access_token=abc",
+    "x?zugang=abc",
+    "x?TOKEN=abc",
+    "x?mytoken=1",
+    # Ohne Gleichheitszeichen: ``?token`` allein ist für manche Server derselbe Schlüssel.
+    "x?token",
+    "x?a=1&token",
+    "x?zugang&b=2",
+    # In Prozentschreibung, auch mehrfach: nach dem Dekodieren steht dort ``token=``.
+    "x?%74oken=x",
+    "x?t%6Fken=abc",
+    "x?access%5Ftoken=1",
+    "x?zu%67ang=1",
+    "x?a=1%26token=2",
+    "x?%2574oken=x",
+    "x?%252574oken=x",
+    # Nicht dekodierbar oder nach vier Runden noch immer Prozent: abgewiesen.
+    "x?a=%zz",
+    "x?a=%25252525252574oken",
+    # Doppelte Schrägstriche und ``..`` im Pfad.
+    "a//b",
+    "kamera//bild",
+    "x y",
+    "x\nHost: fremd",
+    "stand\n",
+    "",
+    " stand",
+    "a" * 200,
+]
+
+
+@braucht_node
+def test_ein_erweiterungspfad_innerhalb_von_api_haus3d_ist_erlaubt():
+    ergebnis = bruecke_szene("pfade", ERLAUBTE_PFADE)
+    assert ergebnis == dict.fromkeys(ERLAUBTE_PFADE, True)
+
+
+@braucht_node
+def test_ein_pfad_ausserhalb_oder_mit_zugang_wird_von_der_bruecke_abgewiesen():
     """Der einzige Weg einer Erweiterung zum Hub: kein Schema, kein Host, kein
-    ``..``, kein Zugang in der Adresse. Die Regeln stehen in bruecke.js; hier
-    laufen sie gegen schlechte Eingaben."""
-    erlaubt = regex_aus_der_bruecke("ERWEITERUNG_PFAD")
-    zugang = regex_aus_der_bruecke("ERWEITERUNG_ZUGANG")
-    abgewiesen = (not erlaubt.match(pfad)) or ".." in pfad or bool(zugang.search(pfad))
-    assert abgewiesen, pfad
+    ``..``, kein ``//``, kein Zugang in der Adresse - auch nicht in
+    Prozentschreibung oder ohne Gleichheitszeichen. Gelaufen wird die echte
+    Funktion der Brücke, nicht eine Abschrift ihres Ausdrucks: Ein ``?%74oken=x``
+    ging durch die Abschrift, weil das Prozentzeichen im Abfrageteil erlaubt ist."""
+    ergebnis = bruecke_szene("pfade", ABGEWIESENE_PFADE)
+    assert ergebnis == dict.fromkeys(ABGEWIESENE_PFADE, False)
+
+
+@braucht_node
+def test_ein_abgewiesener_pfad_erreicht_den_hub_nie_und_wirft_einen_typfehler():
+    ergebnis = bruecke_szene("abgewiesene_pfade_erreichen_den_hub_nie", ABGEWIESENE_PFADE)
+    assert ergebnis["anfragen"] == 0
+    assert set(ergebnis["aus"].values()) == {"TypeError"}
+
+
+@braucht_node
+def test_die_absage_auf_eine_anfrage_einer_erweiterung_wirkt_wie_im_ganzen_haus():
+    """Die Verdrahtung in ``erweiterungAnfragen``: Das 401, 403 und 429 auf einen
+    Aufruf einer Erweiterung deutet die Brücke hausweit. Darum dürfen die Routen
+    einen Anwendungsfehler nie so beantworten (409, 422 und 404 lassen alles
+    in Ruhe, siehe ``fehler_409``)."""
+    r = bruecke_szene("eine_absage_auf_den_aufruf_wirkt_wie_im_ganzen_haus")
+    stand = "/api/haus3d/stand"
+    aufruf = "/api/haus3d/kamera/x"
+    assert r["ok"] == {"status": 200, "rufe": [], "adressen": [aufruf]}
+    assert r["fehler_409"] == {"status": 409, "rufe": [], "adressen": [aufruf]}
+    # 401: Die Brücke sieht am Stand nach, und erst dessen Absage macht sie zum Ende.
+    assert r["401_und_stand_401"]["rufe"] == [["ende", "abgemeldet"]]
+    assert r["401_und_stand_401"]["adressen"] == [aufruf, stand]
+    assert r["401_aber_stand_gut"] == {"status": 401, "rufe": [], "adressen": [aufruf, stand]}
+    # 403: ohne Frist ebenso nachsehen; mit Frist ist es eine Pause, bei Gästen das Ende.
+    assert r["403_ohne_frist_stand_gut"] == {"status": 403, "rufe": [], "adressen": [aufruf, stand]}
+    assert r["403_und_stand_403"]["rufe"] == [["ende", "kein-zutritt"]]
+    assert r["403_mit_frist"]["rufe"] == [["ruhen", "pause"]]
+    # 429 setzt die Bremse sofort.
+    assert r["429"]["rufe"] == [["ruhen", "bremse"]]
 
 
 def test_das_werkzeug_der_erweiterungen_gibt_nur_diese_drei_dinge_her():

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import ast
 import re
+from http import HTTPStatus
 from pathlib import Path
 
 import pytest
@@ -239,25 +240,85 @@ def test_kein_token_in_der_adresse_gilt_auch_fuer_die_offene_einloesung(haus):
 # ── Statuscodes: ein Anwendungsfehler ist nie 401, 403 oder 429 ─────────────
 
 
+#: Wert für einen Status, den der Wächter nicht lesen kann (eine Variable, ein
+#: Ausdruck): Er zählt als Fund, damit ein Mensch hinsieht - die Zahl dahinter
+#: könnte 401, 403 oder 429 sein.
+UNKLAR = -1
+
+#: Die Namen aus ``http.HTTPStatus`` (``HTTPStatus.TOO_MANY_REQUESTS`` -> 429).
+STATUS_NAMEN = {status.name: status.value for status in HTTPStatus}
+
+
+def statuswert(knoten: ast.expr, konstanten: dict[str, int]) -> int:
+    """Welche Zahl ein Ausdruck als Status meint (rein, testbar): eine Zahl,
+    ``status.HTTP_429_TOO_MANY_REQUESTS``, ``HTTPStatus.FORBIDDEN``, eine
+    Konstante des Moduls - sonst ``UNKLAR``."""
+    if isinstance(knoten, ast.Constant):
+        return knoten.value if isinstance(knoten.value, int) and not isinstance(knoten.value, bool) else 0
+    name = knoten.attr if isinstance(knoten, ast.Attribute) else knoten.id if isinstance(knoten, ast.Name) else None
+    if name is not None:
+        treffer = re.match(r"HTTP_(\d{3})_", name)
+        if treffer:
+            return int(treffer.group(1))
+        if name in STATUS_NAMEN:
+            return STATUS_NAMEN[name]
+        if isinstance(knoten, ast.Name) and knoten.id in konstanten:
+            return konstanten[knoten.id]
+    return UNKLAR
+
+
+def aufrufname(aufruf: ast.Call) -> str:
+    funktion = aufruf.func
+    return funktion.attr if isinstance(funktion, ast.Attribute) else funktion.id if isinstance(funktion, ast.Name) else ""
+
+
 def statuszahlen(quelle: str) -> list[tuple[str, int, int]]:
     """Jede Stelle im Quelltext, an der eine Funktion einen Status 401/403/429
-    setzt: ``(Funktion, Zeile, Zahl)`` (rein, testbar).
+    setzt: ``(Funktion, Zeile, Zahl)`` (rein, testbar). ``Zahl`` ist ``UNKLAR``,
+    wo der Wächter den Wert nicht lesen kann.
 
-    Gefunden werden ``HTTPException(status_code=…)``, ``JSONResponse(…, status_code=…)``
-    und jede Zuweisung/Angabe eines ``status_code`` mit einer solchen Zahl,
-    auch in verschachtelten Funktionen (die Funktion ist die innerste)."""
+    Gefunden werden, auch in verschachtelten Funktionen (die Funktion ist die
+    innerste): ein Schlüsselwort ``status_code=`` oder ``status=`` (an jedem
+    Aufruf und Decorator), die Stelle des Status in ``HTTPException(401, …)``
+    und ``JSONResponse(x, 429)`` (und allem, was auf ``HTTPException`` oder
+    ``Response`` endet), eine Zahl in einem solchen Aufruf und eine Zuweisung an
+    ``….status_code``. Als Wert gelten Zahlen, ``status.HTTP_429_…``,
+    ``HTTPStatus.FORBIDDEN`` und Konstanten des Moduls (``ZAHL = 429``)."""
     baum = ast.parse(quelle)
+    konstanten: dict[str, int] = {}
+    for knoten in ast.walk(baum):
+        if (
+            isinstance(knoten, ast.Assign)
+            and isinstance(knoten.value, ast.Constant)
+            and isinstance(knoten.value.value, int)
+        ):
+            for ziel in knoten.targets:
+                if isinstance(ziel, ast.Name):
+                    konstanten[ziel.id] = knoten.value.value
     gefunden: list[tuple[str, int, int]] = []
+
+    def melde(funktion: str, knoten: ast.expr, wert: int) -> None:
+        if wert in ZUTRITT_ODER_BREMSE or wert == UNKLAR:
+            gefunden.append((funktion, knoten.lineno, wert))
 
     def besuche(knoten: ast.AST, funktion: str) -> None:
         for kind in ast.iter_child_nodes(knoten):
             name = funktion
             if isinstance(kind, ast.FunctionDef | ast.AsyncFunctionDef):
                 name = kind.name
-            if isinstance(kind, ast.keyword) and kind.arg == "status_code":
-                wert = kind.value
-                if isinstance(wert, ast.Constant) and wert.value in ZUTRITT_ODER_BREMSE:
-                    gefunden.append((funktion, kind.value.lineno, wert.value))
+            if isinstance(kind, ast.keyword) and kind.arg in ("status_code", "status"):
+                melde(funktion, kind.value, statuswert(kind.value, konstanten))
+            elif isinstance(kind, ast.Call) and aufrufname(kind).endswith(("HTTPException", "Response")):
+                # Die Stelle des Status: erstes Argument bei Ausnahmen, zweites bei Antworten.
+                stelle = 0 if aufrufname(kind).endswith("HTTPException") else 1
+                for index, arg in enumerate(kind.args):
+                    wert = statuswert(arg, konstanten)
+                    if index == stelle or wert in ZUTRITT_ODER_BREMSE:
+                        melde(funktion, arg, wert)
+            elif isinstance(kind, ast.Assign | ast.AnnAssign | ast.AugAssign):
+                ziele = kind.targets if isinstance(kind, ast.Assign) else [kind.target]
+                if kind.value is not None and any(isinstance(z, ast.Attribute) and z.attr == "status_code" for z in ziele):
+                    melde(funktion, kind.value, statuswert(kind.value, konstanten))
             besuche(kind, name)
 
     besuche(baum, "<Modul>")
@@ -304,10 +365,49 @@ def test_ein_anwendungsfehler_traegt_nie_401_403_oder_429():
         "def f():\n    return JSONResponse({'x': 1}, status_code=403)",
         "async def g():\n    raise HTTPException(status_code=429, detail='x')",
         "def f():\n    def g():\n        raise HTTPException(status_code=403)\n",
+        # Die anderen Schreibweisen: Zahl als Argument, Statusnamen, Konstante, Zuweisung.
+        "def f():\n    raise HTTPException(401, 'x')",
+        "def f():\n    raise HTTPException(429, detail='x')",
+        "def f():\n    return JSONResponse({}, 429)",
+        "def f():\n    return Response('x', 403)",
+        "def f():\n    raise HTTPException(status.HTTP_403_FORBIDDEN, 'x')",
+        "def f():\n    raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS)",
+        "def f():\n    return JSONResponse({}, status_code=HTTP_401_UNAUTHORIZED)",
+        "def f():\n    raise HTTPException(status_code=HTTPStatus.FORBIDDEN)",
+        "ZAHL = 429\ndef f():\n    raise HTTPException(status_code=ZAHL)",
+        "ZAHL = 403\ndef f():\n    raise HTTPException(ZAHL, 'x')",
+        "def f(r):\n    r.status_code = 403",
+        "def f(r):\n    r.status_code: int = 429",
+        "@router.get('/x', status_code=401)\ndef f():\n    pass",
+        # Ein Wert, den der Wächter nicht lesen kann, zählt als Fund: Ein Mensch sieht hin.
+        "def f(wert):\n    raise HTTPException(status_code=wert)",
+        "def f(wert):\n    raise HTTPException(wert, 'x')",
+        "def f(wert):\n    return JSONResponse({}, wert)",
+        "def f(r, wert):\n    r.status_code = wert",
     ],
 )
-def test_der_statuswaechter_erkennt_die_drei_zahlen(quelle):
+def test_der_statuswaechter_erkennt_die_drei_zahlen_in_jeder_schreibweise(quelle):
     assert statuszahlen(quelle) != []
+
+
+@pytest.mark.parametrize(
+    "quelle",
+    [
+        "def f():\n    raise HTTPException(409, 'x')",
+        "def f():\n    return JSONResponse({}, 422)",
+        "def f():\n    raise HTTPException(status.HTTP_404_NOT_FOUND, 'x')",
+        "def f():\n    raise HTTPException(status_code=status.HTTP_409_CONFLICT)",
+        "def f():\n    raise HTTPException(status_code=HTTPStatus.NOT_FOUND)",
+        "ZAHL = 422\ndef f():\n    raise HTTPException(status_code=ZAHL)",
+        "def f(r):\n    r.status_code = 404",
+        # Eine Zahl, die kein Status ist: die Schliess-Nummer eines WebSocket, ein Zähler.
+        "async def f(ws):\n    await ws.close(code=1008)",
+        "def f():\n    raise RuntimeError(f'Die Route {1} fehlt.')",
+        "def f():\n    return JSONResponse({'versuche': 429})",
+    ],
+)
+def test_der_statuswaechter_laesst_andere_schreibweisen_der_anwendungscodes_in_ruhe(quelle):
+    assert statuszahlen(quelle) == []
 
 
 @pytest.mark.parametrize("zahl", [400, 404, 409, 413, 422, 500])
