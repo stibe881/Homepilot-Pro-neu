@@ -10085,8 +10085,9 @@ alten Wegen nicht galten. Wer sie umgehen wollte, nahm eine andere Route.
   Stilen, Daten, Schriften und Bildern. Vier Mutationen, die ungemerkt
   überlebten, haben je einen Test (Jarvis ohne Nennung, Favoriten-Ziel,
   Wecker des Probierkontos mit unbekanntem Spieler, unbekannte Kennung mit
-  Raumschranke). **Offen:** der Lautstärkeplan nennt Boxen und wird nicht
-  nach Sichtbarkeit gefiltert (siehe `docs/haus3d.md`).
+  Raumschranke). **Der Lautstärkeplan** nennt Boxen: Lesen zeigt nur
+  die sichtbaren, Stellen dürfen nur Konten mit dem ganzen Haus (siehe
+  `docs/haus3d.md`).
 - **Ehrlich gemacht:** `docs/haus3d.md` sagte, die Seite komme «nirgends
   hin als zum Hub». Das stimmt für Verbindungen, nicht für Navigation der
   obersten Ebene (gemessen: `location.href` erreichte einen fremden

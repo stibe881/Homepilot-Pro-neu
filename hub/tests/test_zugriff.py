@@ -1798,3 +1798,58 @@ def test_das_probierkonto_aendert_die_senderliste_nicht_und_ein_gast_auch_nicht(
         assert client.delete("/api/radio/stations/Nicht gemerkt", headers=auth(PROBE)).status_code == 404
         assert client.delete("/api/radio/stations/Radio Pilatus", headers=auth(BEWOHNER)).status_code == 200
         assert namen(BESITZER) == ["SRF 3"]
+
+
+# ── Der Lautstärkeplan: gilt fürs ganze Haus, nennt aber Boxen ──────────────
+
+_PLAN = {
+    "plans": [
+        {"entities": [KUECHE], "steps": [{"at": "00:00", "volume": 99}]},
+        {"entities": [KUECHE, GRUPPE], "steps": [{"at": "00:00", "volume": 40}]},
+        {"entities": [], "steps": [{"at": "00:00", "volume": 30}]},
+    ]
+}
+
+
+def test_der_lautstaerkeplan_nennt_wem_er_nicht_gehoert_keine_fremde_box(haus):
+    hub, client = haus
+    assert client.put("/api/media/volumeplan", json=_PLAN, headers=auth(BESITZER)).status_code == 200
+    for token in (KIND_ZIMMER, BEWOHNER_ZIMMER, PROBE_ZIMMER):
+        antwort = client.get("/api/media/volumeplan", headers=auth(token)).json()
+        gesehen = {k for p in antwort["plans"] for k in p["entities"]}
+        # Die Küchenbox liegt im Kinderzimmer-Konto ausserhalb der Schranke.
+        assert KUECHE not in gesehen, token
+        assert len(antwort["now"]) == len(antwort["plans"])
+    # Wer die Gruppe im Zimmer hat, sieht den zweiten Plan - ohne die Küche darin.
+    zimmer = client.get("/api/media/volumeplan", headers=auth(KIND_ZIMMER)).json()["plans"]
+    assert [p["entities"] for p in zimmer] == [[GRUPPE], []]
+    # Der Plan ohne Nennung gilt allen Boxen und nennt keine: bleibt sichtbar.
+    # Der erste Plan nannte nur die Küche und fehlt ganz.
+    besitzer = client.get("/api/media/volumeplan", headers=auth(BESITZER)).json()["plans"]
+    assert [p["entities"] for p in besitzer] == [[KUECHE], [KUECHE, GRUPPE], []]
+
+
+def test_wer_nur_seine_zimmer_hat_stellt_den_lautstaerkeplan_nicht(haus):
+    hub, client = haus
+    client.put("/api/media/volumeplan", json=_PLAN, headers=auth(BESITZER))
+    vorher = client.get("/api/media/volumeplan", headers=auth(BESITZER)).json()["plans"]
+    for token in (KIND_ZIMMER, BEWOHNER_ZIMMER, BEWOHNER_GARTEN, PROBE_ZIMMER):
+        antwort = client.put("/api/media/volumeplan", json={"plans": []}, headers=auth(token))
+        assert antwort.status_code == 403, token
+        assert "Raumschranke" in antwort.json()["detail"]
+    assert client.get("/api/media/volumeplan", headers=auth(BESITZER)).json()["plans"] == vorher
+    # Ein Kind ohne Raumliste sieht das ganze Haus: Für es ändert sich nichts
+    # (die Raumliste ist der Schnitt, nicht die Rolle).
+    assert client.put("/api/media/volumeplan", json=_PLAN, headers=auth(KIND)).status_code == 200
+
+
+def test_der_lautstaerkeplan_bleibt_fuer_besitzer_bewohner_und_probierkonto_wie_er_war(haus):
+    hub, client = haus
+    for token in (BESITZER, BEWOHNER):
+        antwort = client.put("/api/media/volumeplan", json=_PLAN, headers=auth(token))
+        assert antwort.status_code == 200 and antwort.json().get("sandbox") is None
+    gelesen = client.get("/api/media/volumeplan", headers=auth(BEWOHNER)).json()["plans"]
+    assert len(gelesen) == 3 and gelesen[0]["entities"] == [KUECHE]
+    probe = client.put("/api/media/volumeplan", json={"plans": []}, headers=auth(PROBE))
+    assert probe.status_code == 200 and probe.json()["sandbox"] is True
+    assert len(client.get("/api/media/volumeplan", headers=auth(BESITZER)).json()["plans"]) == 3

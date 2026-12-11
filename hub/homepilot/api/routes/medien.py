@@ -163,6 +163,25 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
             if zugriff.sieht(user, hub.registry.get(str(zeile.get("entity_id"))))
         ]
 
+    def plan_sichtbar(user: Any, plaene: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Der Lautstärkeplan, so weit diese Person die Boxen darin sieht.
+
+        Ein Plan nennt seine Boxen mit Kennung; das Lesen zeigte jedem
+        Konto, welche fremden Boxen es gibt. Wer nicht das ganze Haus hat,
+        bekommt nur die sichtbaren Boxen je Plan, und ein Plan, dessen Boxen
+        er alle nicht sieht, fehlt. Ein Plan ohne Nennung gilt allen Boxen
+        und nennt keine."""
+        if zugriff.hat_ganzes_haus(user):
+            return plaene
+        ergebnis: list[dict[str, Any]] = []
+        for eintrag in plaene:
+            genannt = [str(k) for k in (eintrag.get("entities") or [])]
+            sichtbar = [k for k in genannt if box_sichtbar(user, k)]
+            if genannt and not sichtbar:
+                continue
+            ergebnis.append({**eintrag, "entities": sichtbar})
+        return ergebnis
+
     def musik() -> Any:
         buch = getattr(hub, "musik", None)
         if buch is None:  # pragma: no cover - nur in Teststummeln
@@ -235,11 +254,12 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
     @app.get("/api/media/volumeplan")
     async def volume_plan(request: Request) -> dict[str, Any]:
         """Lautstärke nach Tageszeit - und was gerade daraus gilt."""
-        current_user(request)
+        user = current_user(request)
         plan = hub.lautplan
         jetzt = plan.jetzt_min()
+        plaene = plan_sichtbar(user, plan.plaene())
         return {
-            "plans": plan.plaene(),
+            "plans": plaene,
             # Was jetzt gälte: Ohne diese Zeile müsste man die Stufen im
             # Kopf gegen die Uhr halten, um zu sehen, ob der Plan das
             # tut, was man wollte.
@@ -251,13 +271,21 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
                     ).get("volume"),
                     "at": (lautplan.stufe_jetzt(eintrag.get("steps"), jetzt) or {}).get("at"),
                 }
-                for eintrag in plan.plaene()
+                for eintrag in plaene
             ],
         }
 
     @app.put("/api/media/volumeplan")
     async def set_volume_plan(body: LautplanRequest, request: Request) -> dict[str, Any]:
-        if haus_einstellung(request):
+        testmodus = haus_einstellung(request)
+        # Der Plan stellt Boxen im ganzen Haus und wird als Ganzes ersetzt:
+        # Wer nur seine Zimmer sieht, könnte weder fremde Boxen ausschliessen
+        # noch den Plan so zurückschreiben, dass die ausgeblendeten Einträge
+        # erhalten bleiben. Das Probierkonto wird gleich beurteilt wie ein
+        # echtes Konto - nur ändert es danach nichts.
+        if not zugriff.hat_ganzes_haus(current_user(request)):
+            raise HTTPException(status_code=403, detail=zugriff.SATZ_LAUTPLAN_EINGESCHRAENKT)
+        if testmodus:
             return {"plans": hub.lautplan.plaene(), "sandbox": True}
         try:
             return {"plans": hub.lautplan.setzen(body.plans)}

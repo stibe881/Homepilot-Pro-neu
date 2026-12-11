@@ -49,6 +49,7 @@ SATZ_DURCHSAGE_KIND = "Durchsagen machen die Erwachsenen."
 SATZ_DURCHSAGE_TESTMODUS = "Testmodus: Die Durchsage wurde nicht gemacht."
 SATZ_KEINE_BOX = "Kein Lautsprecher erreichbar, der Durchsagen kann."
 SATZ_EINSTELLUNG_GAST = "Die Einstellungen der Musik ändern die Hausbewohner."
+SATZ_LAUTPLAN_EINGESCHRAENKT = "Den Lautstärkeplan fürs ganze Haus stellen die Erwachsenen ohne Raumschranke."
 SATZ_KAMERA_TESTMODUS = "Im Testmodus zeigt der Hub keine Kamerabilder."
 
 

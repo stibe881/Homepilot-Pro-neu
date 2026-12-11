@@ -232,10 +232,16 @@ benutzt sie auch, ein Test hält die Gleichheit fest):
   Favoriten, Wecker, der Verlauf und die wartenden Lautstärkewünsche
   (`pending` in `/api/media/settings`) nennen nur Boxen, die diese Person
   sieht; ein Wecker oder Favorit einer unsichtbaren Box lässt sich weder
-  löschen noch per `id` überschreiben (404). **Ausnahme:** Der
-  Lautstärkeplan nennt in seinen Plänen (`entities`) Boxen und wird nicht
-  gefiltert - ein Konto mit Raumschranke, das ihn zurückschriebe, löschte
-  sonst die ausgeblendeten Boxen aus dem Plan des ganzen Hauses.
+  löschen noch per `id` überschreiben (404). **Der Lautstärkeplan**
+  nennt in seinen Plänen (`entities`) Boxen und wird als Ganzes ersetzt:
+  Lesen zeigt einem Konto mit Raumschranke nur die sichtbaren Boxen (ein
+  Plan, dessen Boxen es alle nicht sieht, fehlt; ein Plan ohne Nennung
+  gilt allen Boxen und bleibt), und **Stellen** dürfen nur Konten, die das
+  ganze Haus haben (403 sonst, auch für das Probierkonto mit Raumschranke).
+  Ein gefilterter Plan, den ein solches Konto zurückschriebe, löschte sonst
+  die ausgeblendeten Boxen aus dem Plan des ganzen Hauses - und über einen
+  fremden Eintrag liesse sich die Lautstärke fremder Boxen einstellen. Ein
+  Kind ohne Raumliste hat das ganze Haus und stellt ihn wie bisher.
 - **Die Klingelton-Probe** (`POST /api/push/doorbell-sound/test`) fragt die
   Durchsage-Stelle: Gast und Kind 403, eine fremde oder unbekannte Box 404,
   das Probierkonto wird angenommen und spielt nichts. Ohne Angabe gilt die
