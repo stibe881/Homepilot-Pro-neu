@@ -468,8 +468,9 @@ def test_ungueltige_namen_und_ebenen_werden_abgelehnt():
 @braucht_node
 def test_der_browser_speicher_steht_nur_fuer_schluessel_aus_der_festen_liste_offen():
     r = szene("der_speicher_kennt_nur_schluessel_aus_der_festen_liste")
-    # Zurzeit gibt es genau einen Schlüssel: Stufe und Blitze der Wetterlage (Punkt 785).
-    assert r["liste"] == ["homepilot.haus3d.wetter"]
+    # Zurzeit gibt es zwei Schlüssel: Stufe und Blitze der Wetterlage (Punkt 785) und
+    # die Schalter des Kamerablicks (Punkt 786).
+    assert r["liste"] == ["homepilot.haus3d.wetter", "homepilot.haus3d.kamera"]
     assert "SPEICHER_SCHLUESSEL" in r["lesen"] and "SPEICHER_SCHLUESSEL" in r["speichern"]
 
 
@@ -668,7 +669,7 @@ def test_das_werkzeug_der_erweiterungen_gibt_nur_diese_vier_dinge_her():
     treffer = re.search(r"const WERKZEUG = Object\.freeze\(\{(.*?)\}\);", BRUECKE, re.S)
     assert treffer
     schluessel = re.findall(r"^\s*(\w+)\s*[:,]", treffer.group(1), re.M)
-    assert schluessel == ["anfrage", "melden", "wandgeraet", "panel"]
+    assert schluessel == ["anfrage", "melden", "wandgeraet", "panel", "beiMehrInfo"]
     assert "anfrage: erweiterungAnfragen" in treffer.group(1)
     assert "zugang" not in treffer.group(1).lower()
 

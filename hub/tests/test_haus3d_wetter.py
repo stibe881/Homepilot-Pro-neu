@@ -354,7 +354,8 @@ def test_wetter_js_liest_nur_felder_die_in_der_probe_der_buehnenhilfe_oder_im_bu
 def test_wetter_js_ist_in_beiden_listen_eingetragen_und_der_schluessel_in_der_whitelist():
     assert "['wetter.js', () => import('./wetter.js')]" in BRUECKE
     buehne = (PAKET / "buehne.js").read_text(encoding="utf-8")
-    assert re.search(r"SPEICHER_SCHLUESSEL = Object\.freeze\(\['homepilot\.haus3d\.wetter'\]\)", buehne)
+    # Der Schlüssel der Wetterlage steht in der Liste (der des Kamerablicks kommt dazu, Punkt 786).
+    assert re.search(r"SPEICHER_SCHLUESSEL = Object\.freeze\(\['homepilot\.haus3d\.wetter'(?:, '[a-z.0-9]+')*\]\)", buehne)
     assert "const SPEICHER_KEY = 'homepilot.haus3d.wetter'" in WETTER.replace("export ", "")
 
 

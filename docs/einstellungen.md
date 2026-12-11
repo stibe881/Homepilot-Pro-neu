@@ -104,6 +104,13 @@ Person:
   `hub/homepilot/haus3d/buehne.js` - die Ausnahme von der Regel «nie in
   den Speicher der App», und die einzige Stelle, an der diese Dateien
   überhaupt in den Speicher schreiben dürfen.
+- **Kamerablick im 3D-Haus** (Punkt 786): vier Schalter (Marker, Sichtfeld,
+  «Zuletzt bewegt», Bilder) stehen im Browser-Speicher der 3D-Seite unter
+  `homepilot.haus3d.kamera` - aus demselben Grund je Gerät wie bei der
+  Wetterlage, und mit derselben Ausnahme in `SPEICHER_SCHLUESSEL`. Was nicht
+  gewählt ist, bestimmt der Standard: überall an, auf einem **geteilten**
+  Tablet (`user.shared`) alles aus. Welche Kameras ein Konto sieht und ob es
+  Bilder bekommt, entscheidet der Hub, nie dieser Schlüssel.
 - **Ortung.** Die Erlaubnis dafür gibt das Betriebssystem je
   Installation; nach einer Neuinstallation muss man sie ohnehin neu
   erteilen.

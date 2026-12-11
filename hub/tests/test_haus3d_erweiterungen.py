@@ -336,9 +336,19 @@ def statuszahlen(quelle: str) -> list[tuple[str, int, int]]:
 
 #: Die einzigen Stellen, an denen eine Route 401/403/429 meldet - und warum es
 #: dort stimmt: ``bewohner`` ist die Anmeldung selbst (Token in der Adresse -> 401,
-#: Gast -> 403), ``haus3d_einloesen`` ist die Bremse gegen Raten von Codes. Eine
-#: neue Stelle gehört mit Begründung hierher oder auf 404/409/422.
-ERLAUBTE_STELLEN = [("bewohner", 401), ("bewohner", 403), ("haus3d_einloesen", 429)]
+#: Gast -> 403), ``haus3d_einloesen`` ist die Bremse gegen Raten von Codes,
+#: ``haus3d_kamerabild`` sagt dem Probierkonto «kein Kamerabild» (Punkt 786,
+#: Entscheid des Hausherrn: 403 mit dem Satz der übrigen Bildwege). Das ist ein
+#: Recht und kein Anwendungsfehler - und die Seite fragt nie danach: Sie liest in
+#: ``kameras`` das Feld ``bilder`` und holt für das Probierkonto kein Bild, sonst
+#: liesse jeder Abruf die Brücke den Zutritt nachsehen. Eine neue Stelle gehört mit
+#: Begründung hierher oder auf 404/409/422.
+ERLAUBTE_STELLEN = [
+    ("bewohner", 401),
+    ("bewohner", 403),
+    ("haus3d_einloesen", 429),
+    ("haus3d_kamerabild", 403),
+]
 
 
 def routenquellen() -> list[Path]:

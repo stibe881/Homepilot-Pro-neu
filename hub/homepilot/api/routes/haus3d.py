@@ -70,7 +70,15 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from starlette.requests import ClientDisconnect
 
-from ...core import haus3d, haus3ddienst, haus3duebergabe, haus3dwetter
+from ...core import (
+    haus3d,
+    haus3dbild,
+    haus3ddienst,
+    haus3dkamera,
+    haus3duebergabe,
+    haus3dwetter,
+    zugriff,
+)
 from ...core import throttle as throttle_module
 from ...core.entity import EntityKind
 from ...core.haus3dplan import HAUPTPLAN, PlanFehler
@@ -92,7 +100,7 @@ ORDNER = Path(__file__).resolve().parents[2] / "haus3d"
 # herausholen. Dieselbe Liste steht in bruecke.js (``ERWEITERUNGEN``); ein Test
 # hält beide und die Dateien im Ordner gegeneinander. Offen, ohne Anmeldung, wie
 # die Brücke selbst: Im Skript steht kein Geheimnis und nichts Persönliches.
-EIGENE_SKRIPTE = ("buehne.js", "wetter.js")
+EIGENE_SKRIPTE = ("buehne.js", "wetter.js", "kamera.js")
 
 # So viel nimmt ``ruf`` höchstens an. Ein Bild kommt als Data-URL und darf
 # acht Megabyte haben (haus3dplan.MAX_BILD_ZEICHEN), eine Sicherung trägt
@@ -110,6 +118,12 @@ MAX_EINLOESEN = 1024
 MAX_NACHRICHT = 4096
 # So lange darf sie auf sich warten lassen (Sekunden).
 ANMELDEFRIST = 10.0
+# Der Körper von ``kamerazugriff``: eine Liste von Kennungen und ein Wort.
+MAX_ZUGRIFF = 4096
+# So lange wartet der Hub auf ein Standbild vom Controller einer Kamera
+# (Sekunden); die Seite fragt im Takt weiter, ein Hängenbleiben kostet sie
+# nur einen Takt.
+BILDFRIST = 10.0
 # So viele Meldungen dürfen für eine Leitung anstehen, die nicht abnimmt.
 WARTESCHLANGE = 2000
 # Der Takt für alles, wofür es kein Ereignis gibt: Sonne, Szenen (Sekunden).
@@ -134,6 +148,8 @@ SATZ_ZU_GROSS = "Das ist zu gross für den Hub - höchstens {mb} MB je Anfrage."
 SATZ_OHNE_LAENGE = "Der Anfrage fehlt die Angabe, wie lang sie ist."
 SATZ_VERSCHLUCKT = "Der Hub hat sich dabei verschluckt - Näheres steht in seinem Log."
 SATZ_ABGEBROCHEN = "Die Anfrage ist unterwegs abgebrochen."
+SATZ_KEIN_BILD = "Die Kamera liefert gerade kein Bild."
+SATZ_ZUGRIFF_FORM = "Der Aufruf braucht «kameras» (eine Liste von Kennungen) und «wie» (blatt oder wand)."
 # Für jeden Code, der nicht gilt - erfunden, schon eingelöst, abgelaufen:
 # Der Hub unterscheidet es in der Antwort nicht (nur im Log).
 SATZ_CODE_TOT = "Dieser Code gilt nicht mehr - öffne das 3D-Haus noch einmal aus HomePilot."
@@ -563,13 +579,24 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         # nicht kennt - fest, damit derselbe Zustand zweimal gleich aussieht.
         return datetime.fromtimestamp(hub.started_at, UTC)
 
+    def sichtbar(user: User, entities: Any) -> list[dict[str, Any]]:
+        """Die Geräte, die dieses Konto im 3D-Haus sieht.
+
+        ``ctx.visible`` plus eine Regel, die nur das 3D-Haus kennt: Ein Kind
+        **ohne Raumliste** sieht keine Kamera (Punkt 786) - in der App gilt für
+        «keine Raumliste» das ganze Haus. Eine Stelle für den Stand, den
+        WebSocket, die Dienste und den Kamerablick: Was eine von ihnen
+        verschweigt, nennt keine andere."""
+        liste: list[dict[str, Any]] = ctx.visible(user, entities)
+        return haus3dkamera.ohne_gesperrte_kameras(liste, user.role, user.rooms, user.simple_rooms)
+
     def lage(user: User) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """Die Geräte, die dieser Benutzer sieht, und alle Szenen des Hubs.
 
         Welche Szenen davon erlaubt sind, entscheidet die Übersetzung an
         genau dieser Geräteliste.
         """
-        geraete: list[dict[str, Any]] = ctx.visible(user, hub.registry.all())
+        geraete = sichtbar(user, hub.registry.all())
         return geraete, [szene.as_dict() for szene in hub.scenes.scenes]
 
     def stand_aus(
@@ -723,6 +750,203 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         # danach ihre Standardstufe. Eigenschaft des Kontos, kein Geheimnis.
         antwort["geteilt"] = bool(user.shared)
         return JSONResponse(antwort, headers={"Cache-Control": "no-store"})
+
+    # ── Kamerablick (Punkt 786) ─────────────────────────────────────────
+
+    bilder = haus3dbild.Bildablage()
+    protokollpause = haus3dkamera.Protokollpause()
+    # Was sich nur mit dem Plan ändert, wird je Revision gerechnet und
+    # aufgehoben: die Plätze samt gekappten Fächern und die Kennungen der
+    # Geräte darin. Die Namen kommen je Anfrage dazu, nach den Rechten.
+    plan_stand: dict[str, Any] = {"revision": None, "plaetze": {}, "geraete": []}
+
+    def plan_der_kameras() -> tuple[int, dict[str, dict[str, Any]], list[tuple[str, str, float, float]]]:
+        revision, plan = hub.haus3d.plan_lesen()
+        if plan_stand["revision"] != revision:
+            plaetze = haus3dkamera.kameraplaetze(plan)
+            gesehen = haus3dkamera.geraeteplaetze(plan)
+            for platz in plaetze.values():
+                platz["blick"] = haus3dkamera.blick_kennungen(platz["etage"], platz["fach"], gesehen)
+            plan_stand.update(revision=revision, plaetze=plaetze, geraete=gesehen)
+        return revision, plan_stand["plaetze"], plan_stand["geraete"]
+
+    def kameras_von(user: User) -> dict[str, dict[str, Any]]:
+        """Die Kameras, die dieses Konto sehen darf, nach ihrer Kennung der Oberfläche.
+
+        Dieselbe Auswahl wie im Stand (``sichtbar``), nur auf Kameras
+        eingeengt: Der Gleichheitstest in ``test_haus3d_kamera.py`` hält beide
+        für jedes Konto gegeneinander."""
+        sehen = sichtbar(
+            user, [e for e in hub.registry.all() if e.kind == EntityKind.CAMERA]
+        )
+        aus: dict[str, dict[str, Any]] = {}
+        for entity in sehen:
+            ha_id = haus3d.kennung(entity)
+            if ha_id is not None and ha_id.startswith("camera."):
+                aus.setdefault(ha_id, entity)
+        return aus
+
+    @app.get("/api/haus3d/kameras")
+    async def haus3d_kameras(request: Request) -> JSONResponse:
+        """Die Kameras, die dieses Konto sieht - Zustand, Ort, Fächer, Spur (Punkt 786).
+
+        Nur lesend, nie ein Bild und nie eine Adresse: Die Seite bekommt, was
+        sie zeichnet (``core/haus3dkamera.py``), und holt ein Bild erst, wenn
+        jemand eine Kamera öffnet (``kamerabild``). Wer keine Kamera sieht -
+        ein Kind ohne Raumliste -, bekommt eine leere Liste, keine Absage:
+        Die Seite soll nichts zeichnen, nicht zusammenbrechen.
+
+        Ein Probierkonto sieht Marker und Zustand, aber ``bilder`` ist
+        ``false``: Die Seite fragt dann gar nicht erst nach Bildern (jede
+        Absage liesse die Brücke den Zutritt nachsehen)."""
+        user = bewohner(request)
+        jetzt = time.time()
+        revision, plaetze, geraete = plan_der_kameras()
+        sehen = kameras_von(user)
+        bilder_ok = zugriff.kamerabild_erlaubt(user)
+        namen: dict[str, str] = {}
+        for entity in sichtbar(user, hub.registry.all()):
+            ha_id = haus3d.kennung(entity)
+            if ha_id is not None and not ha_id.startswith("camera."):
+                namen.setdefault(ha_id, str(entity.get("name") or ha_id))
+        ansichten: list[dict[str, Any]] = []
+        for ha_id, entity in sorted(sehen.items()):
+            eine = haus3dkamera.ansicht(entity, ha_id, haus3d._bereich(entity), jetzt)
+            eine["hinweis"] = haus3dkamera.hinweis_zum_bild(eine["lage"], not bilder_ok)
+            eine["bild"] = bool(eine["bild"]) and bilder_ok
+            platz = plaetze.get(ha_id)
+            if platz is None:
+                eine["ort"] = None
+            else:
+                eine["ort"] = {k: v for k, v in platz.items() if k != "blick"}
+                eine["im_blick"] = haus3dkamera.im_blick(platz["blick"], namen)
+            ansichten.append(eine)
+        etagen = []
+        _revision, plan = hub.haus3d.plan_lesen()
+        for etage in plan.get("floors") or []:
+            if isinstance(etage, dict):
+                etagen.append({"id": str(etage.get("id")), "name": str(etage.get("name") or "")})
+        return JSONResponse(
+            {
+                "revision": revision,
+                "bilder": bilder_ok,
+                "geteilt": bool(user.shared),
+                "etagen": etagen,
+                "kameras": ansichten,
+                "spur": haus3dkamera.spur(
+                    ansichten, {k: v["etage"] for k, v in plaetze.items() if k in sehen}
+                ),
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.get("/api/haus3d/kamerabild/{kennung}")
+    async def haus3d_kamerabild(kennung: str, request: Request) -> Response:
+        """Ein Standbild der Kamera - verkleinert, geteilt, nie im Zwischenspeicher (Punkt 786).
+
+        Standbilder im Takt statt eines Stroms: Die Richtlinie der Seite bleibt,
+        wie sie ist. Das Bild kommt mit dem Zugang im Kopf der Anfrage; mit
+        ``?token=`` gibt die Route 401 (``bewohner``). Die Reihenfolge der
+        Prüfungen ist die von ``bild_erlaubt``: **Eine** 404 für «gibt es
+        nicht» und «für dich nicht freigegeben» - die Antwort verrät nicht,
+        dass es die Kamera gibt. Danach das Probierkonto (403, mit dem Satz
+        der übrigen Bildwege: Es sieht auf keinem Weg ein Kamerabild), dann
+        was an der Kamera selbst ist (409: nicht erreichbar, im Privatmodus)."""
+        user = bewohner(request)
+        entity = kameras_von(user).get(kennung)
+        if entity is None:
+            raise HTTPException(status_code=404, detail="Diese Kamera gibt es nicht.")
+        hub_id = str(entity.get("id"))
+        lage = haus3dkamera.lage_der(entity)
+        erlaubt, grund = haus3dkamera.bild_erlaubt(
+            gast=user.role == Role.GUEST,
+            probekonto=not zugriff.kamerabild_erlaubt(user),
+            sichtbar=True,
+            lage=lage,
+        )
+        if not erlaubt:
+            if grund in ("offline", "privat"):
+                # Nichts aufheben, was eine Kamera zuletzt zeigte, die jetzt
+                # nicht zeigen soll.
+                bilder.vergessen(hub_id)
+            satz = haus3dkamera.hinweis_zum_bild(lage, grund == "probekonto") or "Kein Bild."
+            if grund == "probekonto":
+                raise HTTPException(status_code=403, detail=satz)
+            raise HTTPException(status_code=409, detail=satz)
+        integration = hub.integrations.get(str(entity.get("integration") or ""))
+        if integration is None:
+            raise HTTPException(status_code=409, detail=SATZ_KEIN_BILD)
+
+        async def abruf() -> bytes | None:
+            # Der Eintrag von jetzt, nicht der der Anfrage: Zwischen beiden
+            # kann die Kamera aus der Registry verschwunden sein.
+            aktuell = hub.registry.get(hub_id)
+            if aktuell is None:
+                return None
+            return await asyncio.wait_for(integration.snapshot(aktuell), BILDFRIST)
+
+        try:
+            roh = await bilder.holen(hub_id, abruf)
+        except Exception as fehler:
+            # Die Kamera oder ihr Controller: nichts, woran die Seite etwas
+            # ändern könnte - sie versucht es im nächsten Takt wieder.
+            log.info("haus3d ereignis=kamerabild_fehler kamera=%s grund=%s", hub_id, type(fehler).__name__)
+            raise HTTPException(status_code=502, detail=SATZ_KEIN_BILD) from None
+        if roh is None:
+            raise HTTPException(status_code=502, detail=SATZ_KEIN_BILD)
+        daten, typ = await bilder.klein(
+            hub_id, haus3dbild.breite_lesen(request.query_params.get("breite")), roh
+        )
+        return Response(
+            content=daten,
+            media_type=typ,
+            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+        )
+
+    @app.post("/api/haus3d/kamerazugriff")
+    async def haus3d_kamerazugriff(request: Request) -> JSONResponse:
+        """Das Öffnen einer Kamera ins Zugriffsprotokoll schreiben (Punkt 786).
+
+        Einmal je Öffnen eines Blatts oder der Wand - nie je Bild. Ins
+        Protokoll kommt, **wer** **welche** Kamera **wann** ansah und ob am
+        Blatt oder an der Wand; kein Text, kein Bild. Dasselbe Protokoll wie
+        beim Schalten (``hub.audit``), damit «wer hat die Haustürkamera
+        angesehen?» dort steht, wo man auch «wer hat das Licht geschaltet?»
+        nachsieht. Dieselbe Person und dieselbe Kamera stehen höchstens alle
+        30 Sekunden darin, sonst füllte das Öffnen und Schliessen die 1000
+        Zeilen.
+
+        Eine unbekannte oder nicht freigegebene Kamera in der Liste macht die
+        ganze Anfrage zu einer 404 (es wird dann nichts geschrieben); ein
+        Körper, der nicht passt, eine 422. Das Probierkonto sieht keine Bilder
+        und hinterlässt keine Spur: ``protokolliert: false``."""
+        user = bewohner(request)
+        koerper = _objekt(await _koerper(request, MAX_ZUGRIFF))
+        kennungen = koerper.get("kameras") if koerper is not None else None
+        text = haus3dkamera.zugriffstext(str(koerper.get("wie"))) if koerper is not None else None
+        if (
+            text is None
+            or not isinstance(kennungen, list)
+            or not 0 < len(kennungen) <= haus3dkamera.MAX_ZUGRIFF_KAMERAS
+            or not all(isinstance(k, str) for k in kennungen)
+        ):
+            raise HTTPException(status_code=422, detail=SATZ_ZUGRIFF_FORM)
+        sehen = kameras_von(user)
+        if any(k not in sehen for k in kennungen):
+            raise HTTPException(status_code=404, detail="Diese Kamera gibt es nicht.")
+        if not zugriff.kamerabild_erlaubt(user):
+            return JSONResponse({"ok": True, "protokolliert": False})
+        wie = str(koerper.get("wie") if koerper is not None else "")
+        jetzt = time.monotonic()
+        geschrieben = 0
+        for ha_id in dict.fromkeys(kennungen):
+            if not protokollpause.faellig(user.name, ha_id, wie, jetzt):
+                continue
+            entity = hub.registry.get(str(sehen[ha_id].get("id")))
+            hub.audit.record(user.name, entity, text, throttle_module.client_address(request))
+            geschrieben += 1
+        log.info("haus3d ereignis=kamerazugriff wer=%s wie=%s anzahl=%d", user.name, wie, geschrieben)
+        return JSONResponse({"ok": True, "protokolliert": geschrieben > 0})
 
     @app.post("/api/haus3d/uebergabe")
     async def haus3d_uebergabe(request: Request) -> JSONResponse:
@@ -1210,9 +1434,9 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
                 # hinaus.
                 anstehend.discard(wert)
                 entity = hub.registry.get(wert)
-                sichtbar = ctx.visible(user, [entity]) if entity is not None else []
+                sicht = sichtbar(user, [entity]) if entity is not None else []
                 return gedaechtnis.raeume(hub.known_rooms()) + gedaechtnis.geraet(
-                    wert, sichtbar[0] if sichtbar else None, startzeit()
+                    wert, sicht[0] if sicht else None, startzeit()
                 )
             geraete, szenen = lage(user)
             return gedaechtnis.abgleich(

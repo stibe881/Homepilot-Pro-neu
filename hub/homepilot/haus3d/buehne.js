@@ -120,8 +120,9 @@ export const PROBE_FELDER = Object.freeze([
  * hub/tests/test_haus3d_waechter.py lässt den Zugriff nur in dieser Datei zu.
  *
  *   homepilot.haus3d.wetter   Stufe und Blitze der Wetterlage, je Gerät (Punkt 785)
+ *   homepilot.haus3d.kamera   Marker, Sichtfeld, Zuletzt bewegt und Bilder des Kamerablicks, je Gerät (Punkt 786)
  */
-export const SPEICHER_SCHLUESSEL = Object.freeze(['homepilot.haus3d.wetter']);
+export const SPEICHER_SCHLUESSEL = Object.freeze(['homepilot.haus3d.wetter', 'homepilot.haus3d.kamera']);
 
 // ── Zustand der Hilfe ────────────────────────────────────────────────────
 

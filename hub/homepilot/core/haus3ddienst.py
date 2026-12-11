@@ -388,6 +388,17 @@ class Haus3dDienst:
             "leer": not haus3dplan.hat_stockwerke(self._building),
         }
 
+    def plan_lesen(self) -> tuple[int, dict[str, Any]]:
+        """Die Revision und der Plan, wie sie jetzt gelten - nur zum Lesen (Punkt 786).
+
+        Für die Routen, die aus dem Plan etwas **ableiten** (der Kamerablick
+        rechnet Sichtfelder): Sie sollen den Plan nicht über ``_building``
+        anfassen, und sie dürfen ihn nicht verändern. Gibt den Plan selbst
+        zurück, keine Kopie - eine Kopie je Anfrage wäre für Dutzende
+        Zuschauer alle paar Sekunden vergeudet; wer ihn verändert, bricht
+        die Zusage, und ein Test sieht nach."""
+        return self._revision, self._building
+
     # ── Plan ───────────────────────────────────────────────────────────
 
     async def _plan_holen(self, msg: dict[str, Any], benutzer: str) -> dict[str, Any]:

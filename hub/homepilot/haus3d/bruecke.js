@@ -2054,6 +2054,15 @@ function zustandWort(zustand) {
  */
 function mehrZeigen(ereignis) {
   const id = ereignis.detail && ereignis.detail.entityId;
+  // Eine Erweiterung, die das Gerät selbst zeigt (der Kamerablick öffnet für eine
+  // Kamera sein Blatt), nimmt es an - dann bleibt die Meldezeile still.
+  for (const haken of [...mehrInfoHaken]) {
+    try {
+      if (typeof id === 'string' && haken(id) === true) return;
+    } catch {
+      // Ein Haken, der wirft, hält die Meldezeile nicht auf.
+    }
+  }
   const zustand = typeof id === 'string' ? kern.states[id] : null;
   if (!zustand) return;
   const wort = zustandWort(zustand);
@@ -3393,6 +3402,7 @@ const SYMBOLE = {
 const ERWEITERUNGEN = Object.freeze([
   ['buehne.js', () => import('./buehne.js')],
   ['wetter.js', () => import('./wetter.js')],
+  ['kamera.js', () => import('./kamera.js')],
 ]);
 
 const erweiterungen = new Map();
@@ -3483,12 +3493,29 @@ function istWandgeraet() {
   return zugang !== null && zugang !== undefined && zugang.panel === true;
 }
 
+/**
+ * Wer ein Gerät selbst zeigt, trägt sich hier ein (`beiMehrInfo`): Fragt die
+ * Oberfläche nach «mehr zu diesem Gerät» (`hass-more-info`), ruft die Brücke
+ * zuerst diese Haken mit der Kennung. Antwortet einer mit `true`, hat er es
+ * übernommen, und die Brücke schreibt nichts. Zurück kommt eine Funktion, die
+ * den Haken wieder austrägt. Der Haken sieht nur die Kennung - nie den Zustand.
+ */
+const mehrInfoHaken = new Set();
+function beiMehrInfo(haken) {
+  if (typeof haken !== 'function') return () => {};
+  mehrInfoHaken.add(haken);
+  return () => {
+    mehrInfoHaken.delete(haken);
+  };
+}
+
 // Alles, was die Brücke einer Erweiterung gibt - und nichts darüber hinaus.
 const WERKZEUG = Object.freeze({
   anfrage: erweiterungAnfragen,
   melden,
   wandgeraet: istWandgeraet,
   panel: () => (panel && panel.isConnected ? panel : null),
+  beiMehrInfo,
 });
 
 /**
