@@ -76,7 +76,14 @@ def test_the_route_rejects_a_slipped_button() -> None:
 def test_the_recording_goes_to_the_speakers_unchanged() -> None:
     """Der Hub wandelt nichts um - er reicht durch, was ankommt."""
     with TestClient(create_app(Hub(make_config()))) as client:
-        antwort = client.post("/api/broadcast/voice?volume=40", content=WEBM)
+        # Der Hub merkt sich seine Adresse nur noch aus dem Heimnetz (Punkt
+        # 783): «testserver», der Host-Kopf des Testclients, wäre keine, die
+        # eine Box erreichte.
+        antwort = client.post(
+            "/api/broadcast/voice?volume=40",
+            content=WEBM,
+            headers={"Host": "192.168.1.5:8000"},
+        )
         assert antwort.status_code == 200
         assert antwort.json()["sent"]
 
