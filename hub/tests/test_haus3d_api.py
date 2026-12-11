@@ -2368,6 +2368,7 @@ def test_ohne_anmeldung_stehen_nur_die_seite_und_das_einloesen_offen():
         "haus3d_seite",
         "haus3d_bruecke",
         "haus3d_stil",
+        "haus3d_skript",
         "haus3d_einloesen",
         "haus3d_ws",
     }

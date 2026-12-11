@@ -8,6 +8,7 @@ diese Datei:
 | Was | Von wem | Darf man es ändern? |
 | --- | --- | --- |
 | `seite.html`, `bruecke.css`, `bruecke.js` | von uns | ja – das ist die Brücke zwischen der fremden Oberfläche und dem Hub |
+| `buehne.js` (und jede weitere `.js`-Datei neben `bruecke.js`, Punkt 784) | von uns | ja – die eigenen Erweiterungen des Hauses; `bruecke.js` lädt sie über die feste Liste `ERWEITERUNGEN`, der Hub liefert jede als Einzelroute aus (`EIGENE_SKRIPTE` in `api/routes/haus3d.py`). Nie in `neonplan/` |
 | `neonplan/` | fremd: NeonPlan 3D, gebaut | **nein**, keine einzige Stelle – nur als Ganzes auffrischen (unten) |
 | `pruefsummen.json` | schreibt `scripts/neonplan_holen.py` | nicht von Hand |
 | `SYMBOLE-LIZENZ.txt` | fremd: Lizenztext zu den Symbolen in `bruecke.js` | nein |

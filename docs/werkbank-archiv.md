@@ -10107,3 +10107,56 @@ alten Wegen nicht galten. Wer sie umgehen wollte, nahm eine andere Route.
   echten Boxen, nicht in Safari.
 
 Stellen: `hub/homepilot/core/zugriff.py`, `core/say.py` (`adresse_lernbar`, `adresse_rang`, `adresse_lernen`, `adresse_der_anfrage`, `lautsprecher`), `core/musik.py` (`favorit_ziel`), `api/routes/haus.py`, `api/routes/medien.py`, `api/routes/entities.py`, `api/routes/beamer.py`, `api/routes/alarm.py`, `api/routes/automations.py`, `api/routes/jarvis.py`, `api/routes/push.py`, `api/routes/brand.py`, `api/routes/radio.py`, `core/timers.py`, `core/bildarchiv.py`, `app/src/api/client.ts`, `hub/tests/test_zugriff.py`, `hub/tests/test_haus3d_waechter.py`; Übersicht in `docs/haus3d.md`
+
+### 784. Die gemeinsame Grundlage der eigenen Erweiterungen des 3D-Hauses ✓ erledigt
+
+Das tragende Gerüst, das die fünf eigenen Funktionen des 3D-Hauses später
+gemeinsam benutzen (Kamerablick, Bildschirme, Wetterlage, Durchsage,
+Klang): eigene Fassungen dessen, was NeonPlan als bezahlte, signierte
+Erweiterungen verkauft. NeonPlan bleibt unverändert unter `neonplan/`; was
+HomePilot dazu schreibt, liegt **neben** `bruecke.js`. **Keine der Funktionen
+selbst ist gebaut** - das Gerüst zeigt nichts und setzt, solange niemand
+darauf baut, nichts in Gang.
+
+- **Ein Lader.** `ERWEITERUNGEN` in `bruecke.js` ist eine feste Liste von
+  Namen mit je einem ausgeschriebenen `import()`; der Hub liefert jede
+  Datei als Einzelroute (`EIGENE_SKRIPTE`, ohne Pfadparameter, ohne
+  Anmeldung wie `bruecke.js`). `seite.html`, `pruefsummen.json`,
+  `HERKUNFT.md` und jeder andere Name bleiben darüber unerreichbar. Der
+  Bestandstest «genau ein Import» ist auf die feste Liste verallgemeinert
+  (jede Datei der Liste liegt neben der Brücke, hat eine Route und steht
+  in beiden Listen), nicht aufgeweicht.
+- **Die Bühnenhilfe `buehne.js`.** Eine Schleife (nach NeonPlans Bild, im
+  Leerlauf 3 Schritte in der Sekunde), `anmelden(name, ebene)` mit Wurzel
+  in der Bühne (`pointer-events:none`), Wiederanhängen nach Editor → 3D,
+  Ist-Höhe der Etage statt des Ziels von `floorBase`, «keine Etage» bei
+  «Alle Etagen», eine Probe auf die acht benutzten Felder des Engine-Objekts
+  bei jedem Schritt (fehlt eines, ruhen die Ebenen still), EINE
+  «Sichtbar?»-Prüfung (Fläche, `IntersectionObserver`, `visibilityState`)
+  und EIN Taktgeber, EIN Aufräumen beim Abmelden (`blob:`, Ablagen,
+  Ebenen, Dock, Hörer), die Gruppe «HomePilot» im Dock von NeonPlan
+  (`.fp3d-overlay`; mit Ausweichleiste in der Bühne).
+- **Wächter und Routentest über alles, was später dazukommt.** Der Wächter
+  liest jede Datei im Ordner ausser `neonplan/` (Markup, zweiter Weg ins
+  Netz, Navigation, Token in Adressen, Speicher, Rückschau, die Namen der
+  gesperrten Verträge, Beschriftungen der Bezahl-Erweiterungen,
+  Importe); Ausnahmen von `bruecke.js` mit genauer Zahl. Der Routentest geht
+  über alle Routen unter `/api/haus3d/` (401 ohne und mit falschem Token und
+  mit `?token=`, 403 Gast; offen nur `einloesen` und `ws`, namentlich), der
+  Quelltextwächter gegen `dispatch_command`, `by_token`,
+  `sessions.identity`, `scenes.activate` über alle `haus3d*`-Routen- und
+  Dienstdateien. **Anwendungsfehler der Erweiterungs-Routen sind nie 401,
+  403 oder 429** (die Brücke deutet diese hausweit als Zutritt verloren und
+  Bremse): 404, 409 oder 422; ein Test sucht im Quelltext und fragt zur
+  Laufzeit mit Unsinn.
+- **Gemessen** (Chromium, zwei Etagen, 1180 × 820 / 820 × 1180 / 390 × 844,
+  Demo-Hub): Ringe pixelgenau auf den Pins (0,0 px in 95 Bildern); beim
+  Gleiten der Etage in 17 von 18 Bildern der Ist-Wert (nie das Ziel, das um
+  bis zu 6 m danebenläge); «Alle Etagen» ohne Ring; Ebene und Dock
+  überleben Editor → 3D; Dock ohne Überdeckung; verborgener Rahmen: in 60 s
+  null Zeichnungen, Takte und Anfragen; Abmelden räumt alles auf; Probe
+  schaltet ab und wieder ein. **Nicht gemessen:** Safari/WebKit, echte
+  iPhones und iPads, Wandtablets, ein im Hintergrund verdeckter Reiter am
+  echten Browser (nur mit gefälschtem Dokument geprüft).
+
+Stellen: `hub/homepilot/haus3d/buehne.js`, `hub/homepilot/haus3d/bruecke.js` (Abschnitt «Eigene Erweiterungen», `ERWEITERUNGEN`, `WERKZEUG`, `erweiterungenRufen`), `hub/homepilot/api/routes/haus3d.py` (`EIGENE_SKRIPTE`), `hub/homepilot/haus3d/HERKUNFT.md`, `hub/tests/test_haus3d_buehne.py`, `hub/tests/js/buehne_harness.mjs`, `hub/tests/test_haus3d_erweiterungen.py`, `hub/tests/test_haus3d_waechter.py`, `hub/tests/test_haus3d_paket.py`, `hub/tests/test_haus3d_api.py`; Übersicht in `docs/haus3d.md` («Die gemeinsame Grundlage der eigenen Erweiterungen»)

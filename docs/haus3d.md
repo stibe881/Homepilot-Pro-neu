@@ -582,8 +582,19 @@ Verlauf, Sitzungen, Nutzungsstatistik).
 - **Braucht Home Assistant und fehlt deshalb:** Sprachsteuerung,
   Zeitreise und Verläufe, Ortung von Personen, Übernahme aus dem
   Energie-Dashboard, Dashboard-Karten.
+- **Navigation ist nicht sperrbar.** Keine Richtlinie hält ein Wegnavigieren
+  der obersten Ebene auf (`navigate-to` gibt es in keinem Browser); die
+  Wächter (`test_haus3d_waechter.py`) halten es im Code fest, nicht im
+  Browser. Das gilt für jede eigene Datei, auch für die künftigen.
+- **Das Gerüst zeigt nichts.** Es lädt, hängt, hält an und räumt auf; die
+  fünf Funktionen (Kamerablick, Bildschirme, Wetterlage, Durchsage, Klang)
+  sind eigene, spätere Stufen.
 - **Noch nicht gebaut:** Kamerabild im Kegel (das Livebild bleibt in der
-  App), Wetter, Personen, Etagen aus dem Hub, der Grill.
+  App), Wetter, Personen, Etagen aus dem Hub, der Grill. Für die ersten
+  vier Dinge dieser Liste, dazu Durchsagen, Klang und Bildschirme, steht
+  seit Punkt 784 das gemeinsame Gerüst (siehe «Die gemeinsame Grundlage der
+  eigenen Erweiterungen»); **die Funktionen selbst fehlen noch** - das
+  Gerüst lädt, hängt, hält an und räumt auf, es zeigt noch nichts.
 
 ## Wo es liegt
 
@@ -595,6 +606,7 @@ Verlauf, Sitzungen, Nutzungsstatistik).
 | Dienst (`hub.haus3d`) | `hub/homepilot/core/haus3ddienst.py` |
 | Routen und WebSocket | `hub/homepilot/api/routes/haus3d.py` |
 | Seite und Brücke (von uns) | `hub/homepilot/haus3d/seite.html`, `bruecke.js`, `bruecke.css` |
+| Gemeinsame Grundlage der eigenen Erweiterungen (Punkt 784) | `hub/homepilot/haus3d/buehne.js` (und was später neben ihr dazukommt), Liste `ERWEITERUNGEN` in `bruecke.js`, `EIGENE_SKRIPTE` in `api/routes/haus3d.py`; Tests `hub/tests/test_haus3d_buehne.py` (mit `tests/js/buehne_harness.mjs`), `test_haus3d_erweiterungen.py`, `test_haus3d_waechter.py` |
 | NeonPlan 3D (fremd, unverändert) | `hub/homepilot/haus3d/neonplan/` - Herkunft und Auffrischen in `HERKUNFT.md` daneben |
 | App | `app/src/screens/Haus3dScreen.tsx` / `.web.tsx`, `app/src/screens/dashboard/Haus3dBleibt.tsx` (der Rahmen, der nach dem ersten Besuch bleibt), `app/src/lib/haus3d.ts`, `app/src/lib/reiterordnung.ts` |
 
@@ -692,6 +704,166 @@ ausgerichtet. Einige Eigenheiten, die sonst überraschen:
   wie sie heisst («Vorlage (Grundriss-Bild)» im Fenster einer Etage, die
   man vorher anlegt); ein Test hält die Beschriftung gegen das Bündel.
 
+## Die gemeinsame Grundlage der eigenen Erweiterungen
+
+Punkt 784. NeonPlan 3D verkauft Erweiterungen, und HomePilot schaltet keine
+davon frei (siehe «Was gesperrt bleibt»). Was das Haus darüber hinaus
+können soll - Kamerablick, Durchsagen, Klang, Wetter, Bildschirme -,
+schreibt HomePilot selbst, **neben** NeonPlan: als eigene Dateien neben
+`bruecke.js`, als eigene Ebenen in der Bühne, mit eigenen Routen unter
+`/api/haus3d/`. Diese Stufe ist das tragende Gerüst dafür; **keine der
+Funktionen selbst ist gebaut**, und solange keine Stufe darauf baut,
+ändert das Gerüst am Haus nichts (ein Test hält das fest: Laden der Datei
+setzt keinen Zeitgeber, keinen Bildabruf und keinen Hörer in Gang).
+
+### Wie eine eigene Datei zum Browser kommt
+
+- **Eine feste Liste, in zwei Händen.** `ERWEITERUNGEN` in `bruecke.js`
+  (je Eintrag ein Name mit seinem eigenen, ausgeschriebenen
+  `import('./name.js')`, nie aus Daten, Adressen oder dem Plan
+  zusammengesetzt) und `EIGENE_SKRIPTE` in `api/routes/haus3d.py` (je Name
+  eine **Einzelroute** `/haus3d/<name>`, ohne Pfadparameter, ohne
+  Anmeldung wie `bruecke.js`). Ein Test hält beide Listen und die
+  `.js`-Dateien im Ordner gleich; wer eine Datei zufügt, trägt sie an
+  beiden Stellen ein und sonst nirgends. `seite.html`, `pruefsummen.json`,
+  `HERKUNFT.md`, die Lizenzdateien und jeder andere Name sind darüber
+  **nicht** erreichbar (Test mit zwanzig Pfaden, darunter `Buehne.js`,
+  `buehne.js/x`, `..%2f`, `%00`). Ein ganzer Ordner als Mount kommt nicht
+  in Frage: `seite.html` darf nie ohne ihre Richtlinie hinaus.
+- **Neben `bruecke.js`, nie in `neonplan/`.** Neue Dateien stehen in
+  `HERKUNFT.md` als eigen. Die Paketdaten (`haus3d/**/*` in
+  `pyproject.toml`) nehmen sie von selbst mit.
+- **Geladen wird nach dem Bündel**, nicht davor und ohne dass der Start des
+  Hauses auf sie wartet (`erweiterungenLaden`, nicht awaited, nacheinander).
+  Eine Datei, die nicht lädt oder beim Start wirft, wird verworfen; das
+  Haus läuft ohne sie.
+- **Die Brücke ruft sie bei jedem Weg aus dem Zugang** (`erweiterungenRufen`):
+  `ruhen` bei Pause (Zeitfenster), Bremse (429), Verlassen der Seite und
+  neuem Zugang; `ende` bei Abmelden und Kein Zutritt; `weiter`, sobald der
+  Hub wieder einen Stand gibt. Eine Datei, die erst nach einem Abriss
+  fertig lädt, bekommt den Abriss nachgeholt.
+- **Was eine Erweiterung von der Brücke bekommt**, und nichts darüber
+  hinaus (`WERKZEUG`): `anfrage(pfad, wahl)`, `melden(text, art)`,
+  `panel()`. `anfrage` ist der EINZIGE Weg zum Hub: nur Pfade relativ zu
+  `/api/haus3d/` (Buchstaben, Ziffern, `_.-/`, ein Abfrageteil ohne
+  `token`/`zugang`, kein Schema, kein `..`), Zugang im Kopf, Frist bis zum
+  letzten Byte, und 401/403/429 deutet die Brücke hausweit aus (nachsehen,
+  ob der Zugang noch gilt; Bremse). **Darum ist ein Anwendungsfehler der
+  Erweiterungs-Routen nie 401, 403 oder 429, sondern 404, 409 oder 422**
+  (ein Test sucht im Quelltext aller `api/routes/haus3d*.py` und
+  `core/haus3d*dienst.py` danach und lässt nur die Anmeldung selbst und
+  die Bremse von `einloesen` zu).
+
+### Die Bühnenhilfe `buehne.js`
+
+Die Schnittstelle für die späteren Stufen (`import` aus `./buehne.js`
+innerhalb einer Erweiterungsdatei; der Wächter erlaubt nur Importe aus der
+festen Liste):
+
+| Name | Was |
+| --- | --- |
+| `anmelden(name, ebene)` | Eine **Ebene** in der Bühne (`div.fp3d-stage` im offenen Shadow-Root von `fp3d-view3d`). `ebene`: `zeichnen(z)` (bei jeder Änderung der Ansicht), `aufraeumen(grund)`, `gehaengt(wurzel)` (bei jeder neuen Bühne), `schicht` (`'hinter'` unter dem Haus, `'vor'` Standard: über dem Haus, unter Etagenkarten, Knöpfen und Pins, `'oben'`), `braucht` (weitere `viewer`-Felder). Gibt `{ wurzel, neu(), abmelden() }`. Die Wurzel hat `pointer-events:none`: Ziehen, Rad und Tippen gehen zum Haus durch. |
+| `takt(name, ms, fn)` | EIN Taktgeber für alle Abfragen. Läuft nur, wenn `sichtbar()`; `ms` darf eine Funktion sein (Klang 5 s bei offener Karte, sonst 30 s); ein Auftrag, der noch läuft, wird nicht zum zweiten Mal gestartet; was verborgen fällig wurde, wird nicht nachgeholt. Gibt `{ aendern(ms), abmelden() }`. Vorgesehen: Kamerablick 5 s, Bildschirme 15 s, Wetterlage 120 s, Klang 5/30 s. Genauigkeit: Die ruhende Schleife schläft in Schritten von 300 ms, ein Takt kommt höchstens so viel später, nie früher. |
+| `sichtbar()` | Die eine Frage, die jede Ebene und jede Abfrage stellt: Dokument sichtbar **und** Bühne mit Fläche > 0 **und** `IntersectionObserver` sieht sie. |
+| `dockKnopf(id, {name, titel, beiTipp})` | Ein Knopf in der Gruppe **«HomePilot»** im Dock von NeonPlan. Gibt `{ element, aktiv(an), entfernen() }`. Die Gruppe zeigt sich erst mit dem ersten Knopf. |
+| `anfrage(pfad, wahl)`, `melden(text, art)` | Der Weg der Brücke zum Hub und zur Meldezeile. |
+| `blobMerken(url)` / `blobFreigeben(url)`, `ablage(name)` | Alles, was beim Abmelden weg muss: `blob:`-Adressen, Bilder, Verläufe, Aufträge (eine Karte je Name). |
+| `lesen(schluessel)` / `speichern(schluessel, wert)` | Der Browser-Speicher, nur für Schlüssel aus `SPEICHER_SCHLUESSEL` (heute leer; wer einen braucht, trägt ihn dort **und hier** ein). Ausser in `bruecke.js` und diesen zwei Helfern greift keine eigene Datei an den Speicher. |
+| `probe(viewer, braucht)`, `gewaehlteEtage`, `istBasis`, `etagenRuhig`, `etageDeckt`, `projizieren`, `istSichtbar`, `faellig`, `stempelGleich` | Die reinen Hilfen (rein, testbar). |
+| `start`, `ruhen`, `weiter`, `ende`, `diagnose()` | Für die Brücke und für Messungen. |
+
+Der Zustand `z`, den `zeichnen` bekommt (Pixel der Bühne): `buehne`,
+`breite`, `hoehe`, `dpr`, `etage` (die gewählte Etage oder **`null`**),
+`raum`, `ruhig`, `basis(etageId)`, `etageSichtbar(etageId)`,
+`projiziere(x, y, z)` → `{x, y, vor}` (y absolut: `basis` plus Höhe im
+Stockwerk), `geraete`, `viewer`.
+
+Vier Eigenheiten von NeonPlan, die die Hilfe abfängt und die man in einer
+Ebene nie selbst nachbilden soll:
+
+1. **`floorBase` ist das Ziel, nicht der Ist-Wert.** Beim Etagenwechsel
+   springt es in einem Bild auf die neue Höhe, die Etage gleitet rund eine
+   Sekunde dorthin (`floors[i].group.position.y`). `z.basis(id)` liefert
+   den Ist-Wert: Gemessen folgt eine Ebene dem Bild darüber in jedem Bild
+   des Gleitens (bis auf das allererste), mit `floorBase` stünde sie eine
+   Sekunde lang bis zu sechs Meter daneben. `z.ruhig` ist falsch, solange
+   eine Etage gleitet.
+2. **«Alle Etagen» im Haus mit mehreren Etagen** setzt `floorId` auf
+   `null` und blendet alle Pins aus. Die Hilfe gibt dann `z.etage ===
+   null`: Eine Ebene zeichnet nichts an Geräte. Mit nur einer Etage ist es
+   immer diese.
+3. **Editor → 3D baut Ansicht, Bühne und Dock neu.** Die Hilfe sieht in
+   jedem Schritt nach, ob ihre Knoten noch im Dokument stehen, hängt die
+   Wurzeln der Ebenen und die Gruppe «HomePilot» an die neuen (und ruft
+   `gehaengt` erneut). Ein `MutationObserver` am Panel weckt sie dafür.
+4. **Das Dock von NeonPlan** ist `.fp3d-overlay` in der Wurzel des Panels
+   (ein Flex-Feld unten in der Mitte, das umbricht; Kinder «Anzeige ▾»,
+   «Zurück», das gesperrte «Zeitreise»). Eigene Knöpfe hängen **in einer
+   eigenen Gruppe** dort hinein, getrennt von NeonPlans Einträgen (Rand in
+   Bernstein, Aufschrift «HomePilot»). Fehlt das Overlay in einer
+   aufgefrischten Fassung, hängt eine eigene Leiste in der Bühne
+   (`diagnose().dockOrt` sagt `dock` oder `leiste`).
+
+**Die Probe.** Die Hilfe stützt sich auf `camera`, `devices`,
+`devicePins`, `viewKey`, `roomId`, `floorId`, `floorBase` und `floors` des
+Engine-Objekts `viewer` (NeonPlan 4.1.2). Bei **jedem** Schritt prüft
+`probe` sie auf Dasein und Gestalt. Fehlt eines - eine aufgefrischte
+Fassung hat es umbenannt -, räumen alle Ebenen auf und ruhen still, mit
+einer einzigen Zeile in der Konsole; kommt es zurück, zeichnen sie wieder.
+Ein Feld, das nur eine Ebene braucht, gibt sie als `braucht` an und sperrt
+nur sich.
+
+**Sichtbar, Takt und Leerlauf.** Eine Schleife (`setTimeout` 0 →
+`requestAnimationFrame`, damit sie NACH NeonPlans Bild läuft und dessen
+Matrizen liest), die schläft, wenn nichts zu tun ist: im Bildtakt, solange
+sich das Bild ändert; nach zwölf unveränderten Bildern alle 300 ms; ohne
+Fläche, ohne sichtbares Dokument oder ohne Schnitt alle 1000 ms (nur ein
+Blick, keine Zeichnung, keine Anfrage). Ein Fingerzug, ein Rad, eine Taste,
+ein Wechsel der Sichtbarkeit oder eine Änderung am Panel weckt sie sofort.
+Ohne Ebene, Takt und Knopf läuft gar keine. `display:none` lässt
+`visibilityState` auf «visible» und `requestAnimationFrame` weiterlaufen
+(gemessen) - nur die Fläche verrät es. `visibility:hidden` verrät es
+**nicht** (die Fläche bleibt): Die App hält den Rahmen mit `display:none`
+verborgen (`Haus3dBleibt`).
+
+**Aufräumen.** `ruhen` (Zugang pausiert, reversibel) und `ende` (abgemeldet,
+kein Zutritt, endgültig) geben alle `blob:`-Adressen frei, leeren die
+Ablagen, rufen `aufraeumen` der Ebenen, nehmen Wurzeln und Dock aus dem
+Dokument, halten Schleife und Takte an und entfernen alle Hörer. Nach `ende`
+liefert jede spätere Anmeldung eine tote Hülle (eine Antwort, die zu spät
+kommt, kann nichts mehr hängen).
+
+### Was die Wächter festhalten
+
+`hub/tests/test_haus3d_waechter.py` liest **jede** Datei im Ordner ausser
+`neonplan/` (Glob, keine Liste: eine später dazukommende Datei fällt von
+selbst darunter, auch mit ungewohnter Endung) und verlangt: kein
+`innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval`,
+`new Function`, kein Zeichenketten-`setTimeout`; kein `fetch`,
+`XMLHttpRequest`, `WebSocket`, `EventSource`, `sendBeacon`, `Worker`,
+`importScripts`, `serviceWorker`; kein `window.open`/`.open(`/`postMessage`;
+kein Anker, `iframe`, `script`, `link`, `form` und kein `src`/`href`-Setzen;
+kein `?token=`, `access_token`, `zugang=`, `searchParams`; Speicher nur in
+`bruecke.js` und den zwei Helfern von `buehne.js`; keine Rückschau-Regex;
+kein `packs/` und `license/` (ausser der einen leeren Antwort in
+`bruecke.js`); Importe nur aus der festen Liste; die Namen der gesperrten
+Verträge (`setWeather`, `setScreens`, `setSound`, `lookThrough`,
+`setAnchors`, `camera-look`, `camera-wall`, `frame_source`, `pictures`,
+`viewer.weather/screens/sound/anchors`) **nirgends**, auch nicht in einem
+Kommentar; keine Beschriftung mit den Namen der Bezahl-Erweiterungen und
+keine mit den gesperrten Menüpunkten von NeonPlan als ganzer Aufschrift.
+Die Ausnahmen von `bruecke.js` stehen mit **genauer Zahl** in `AUSNAHMEN`:
+Eine Zeile mehr ist ein Verstoss, eine weniger auch. Ein Test mit einer
+Wegwerf-Datei belegt, dass eine neue Datei mit Verstoss rot wird.
+
+`hub/tests/test_haus3d_erweiterungen.py` geht über **alle**
+`app.routes` unter `/api/haus3d/`: ohne Token 401, falsches Token 401,
+`?token=` 401 (auch neben richtigem Kopf), Gast 403 - ausser den zwei
+namentlich aufgezählten offenen Routen (`einloesen`, `ws`; eine neue
+WebSocket-Route fällt durch, bis sie dort steht). Der Quelltextwächter gegen
+`dispatch_command`, `by_token`, `sessions.identity`, `scenes.activate` gilt
+für alle `api/routes/haus3d*.py` und `core/haus3d*dienst.py`.
+
 ## Im Browser geprüft
 
 Mit einem Demo-Hub und Chromium, gemessen statt angesehen: zeichnen im
@@ -707,6 +879,47 @@ antwortet, beschädigte Dateien, Pläne, die vom Editor gespeichert werden
 und danach wieder einspielbar sind. Dabei kein Abruf an eine
 fremde Adresse, kein Verstoss gegen die Content-Security-Policy und kein
 Token in einer Adresse.
+
+**Die gemeinsame Grundlage (Punkt 784)** ist am laufenden Bild gemessen,
+mit einem Demo-Hub, einem Haus mit zwei Etagen und einer Probe-Ebene, die
+Ringe an die Geräte der gewählten Etage zeichnet (1180 × 820, 820 × 1180,
+390 × 844, Chromium, Software-GL):
+
+- Die Ebene hängt in der Bühne zwischen dem 3D-Bild und den Etagenkarten;
+  ihre Ringe liegen **pixelgenau** auf den Pins von NeonPlan (Abstand
+  0,0 px in 95 gemessenen Bildern), im EG wie im OG.
+- Beim Etagenwechsel EG → OG folgt sie dem Ist-Wert: in 17 von 18 Bildern
+  des Gleitens genau der gezeichneten Höhe, im ersten (dem Bild, in dem
+  die Bedienung das Ziel setzt) ein Bild dahinter; in **keinem** Bild mit
+  dem Zielwert von `floorBase`, der um bis zu 6 m danebenläge.
+- «Alle Etagen»: `z.etage` ist `null`, kein Ring, kein Pin.
+- Editor → 3D: Ebene und Dock hängen danach an der neuen Bühne und am
+  neuen Overlay, `gehaengt` wurde ein zweites Mal gerufen; im Editor selbst
+  hängt nichts und nichts zeichnet.
+- Die Gruppe «HomePilot» steht im Dock neben «Anzeige ▾», «Zeitreise» und
+  «Zurück», ohne eines zu überdecken (Rechtecke gemessen), und bleibt in
+  allen drei Fenstergrössen im Fenster (auf dem Telefon in einer eigenen
+  Zeile des umbrechenden Docks). Ein Tipp auf den Knopf ruft `beiTipp`.
+- Ein verborgener Rahmen (`display:none`, derselbe Ursprung, 60 s): **null
+  Zeichnungen, null Takte, null Anfragen**; die Schleife sieht einmal in
+  der Sekunde nach (60 Schritte). Danach wieder sichtbar: der Takt läuft
+  (4 Läufe in 20 s bei 5 s), mit Höhe 0 wieder 0 Anfragen.
+- Abmelden (der Hub antwortet 401): Ebene, Dock und Wurzel weg, die
+  `blob:`-Adresse ungültig (mit einem `Image` geprüft), die Ablage leer,
+  kein Takt mehr, die Tafel «Anmeldung abgelaufen».
+- Probe: Ein am echten `viewer` entferntes Feld schaltet die Ebene ab
+  (`aufraeumen('probe')`, eine Zeile in der Konsole), das Feld zurück
+  schaltet sie wieder ein.
+- Dabei keine Verletzung der Content-Security-Policy, kein Seitenfehler
+  (ausser den eigenen von NeonPlan nach dem absichtlich entfernten Feld),
+  kein Abruf an eine fremde Adresse, kein Token in einer Adresse. Die
+  Konsole zeigt vier `THREE.BufferGeometry … NaN`-Meldungen von NeonPlan
+  selbst; sie stehen genauso ohne `buehne.js`.
+
+Ohne Browser (`hub/tests/test_haus3d_buehne.py`, gefälschtes Dokument und
+Uhr): jeder Zweig der Schleife, die Probe für jedes der acht Felder, die
+drei Gründe für «nicht sichtbar», der Taktgeber über 60 Sekunden, Aufräumen
+und Wiederaufnehmen.
 
 ## Am Gerät zu prüfen
 
@@ -725,6 +938,16 @@ Token in einer Adresse.
   eigenen Boxen?), das Probierkonto (bleibt es still?). Gemessen ist das
   an der Demo mit abgefangener Sprachausgabe; echte Cast-Boxen und Piper
   sind es nicht.
+- Punkt 784 in Safari/WebKit **und auf dem Gerät**: ob die Ebene dem Haus
+  in jedem Bild folgt (die Reihenfolge «NeonPlans Bild, dann unsere»
+  beruht auf `setTimeout` 0 → `requestAnimationFrame` und ist nur in
+  Chromium gemessen), ob die Gruppe «HomePilot» im Dock auf iPhone und iPad
+  nichts verdeckt, ob der Rahmen mit `display:none` in WebKit wirklich
+  null Anfragen macht (`IntersectionObserver` und `getBoundingClientRect`
+  im verborgenen Rahmen), ob ein Wandtablet die Schleife im Leerlauf (rund
+  drei Schritte in der Sekunde) verträgt. Ungemessen auch: der verdeckte
+  Reiter (`visibilityState = 'hidden'`) am echten Browser - dort sorgt der
+  Test mit gefälschtem Dokument dafür, nicht eine Messung.
 - Safari/WebKit: Alles Obige ist nur in Chromium (und im Hub-Test)
   gemessen. Ob Safari die Navigation der obersten Ebene anders behandelt,
   ist ungeprüft.

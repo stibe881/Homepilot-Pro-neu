@@ -473,6 +473,9 @@ function zugangOhneLink() {
 async function zugangEinloesen(meinLauf) {
   const getauscht = await codeTauschen(zugang.code);
   if (getauscht.art === 'ok') {
+    // Ein anderes Token als das vorige: Was die Erweiterungen unter dem alten
+    // gesammelt haben (Bilder, Verläufe), gehört nicht in die neue Sitzung.
+    erweiterungenRufen('ruhen', 'neuer-zugang');
     zugang = { token: getauscht.token, quelle: 'link', panel: false };
     zugangMerken(getauscht.token);
   }
@@ -952,6 +955,9 @@ function anhalten() {
  */
 function beimVerlassen(ereignis) {
   anhalten();
+  // Bilder und Speicher der Erweiterungen frei; sie hängen sich wieder, wenn die
+  // Seite doch weiterlebt und der Hub einen Stand gibt (`standGekommen`).
+  erweiterungenRufen('ruhen', 'verlassen');
   if (ereignis && ereignis.persisted) return;
   if (!panel || !panel.isConnected) return;
   schliesst = true;
@@ -983,6 +989,7 @@ function hausZurueck() {
 function abgemeldet() {
   ende = true;
   anhalten();
+  erweiterungenRufen('ende', 'abgemeldet');
   zugangVergessen();
   if (zugang.quelle === 'link') {
     tafelZeigen('Anmeldung abgelaufen', 'Öffne das 3D-Haus neu aus HomePilot.', zurueckKnopf());
@@ -1001,6 +1008,7 @@ function abgemeldet() {
 function keinZutritt(satz) {
   ende = true;
   anhalten();
+  erweiterungenRufen('ende', 'kein-zutritt');
   tafelZeigen('Kein Zutritt', satz || 'Das 3D-Haus ist für dieses Konto nicht freigegeben.', zurueckKnopf());
 }
 
@@ -1022,6 +1030,7 @@ function fensterSatz(wann, jetzt) {
  */
 function pause(giltAb, satz) {
   anhalten();
+  erweiterungenRufen('ruhen', 'pause');
   const wann = new Date(String(giltAb));
   const jetzt = new Date();
   const bekannt = Number.isFinite(wann.getTime());
@@ -1042,6 +1051,7 @@ function pause(giltAb, satz) {
 /** Zu viele Fehlversuche von dieser Adresse: die genannten Sekunden abwarten. */
 function gebremst(sekunden) {
   anhalten();
+  erweiterungenRufen('ruhen', 'bremse');
   const zahl = Number.isFinite(sekunden) && sekunden > 0 ? Math.ceil(sekunden) : 60;
   tafelZeigen(
     'Zu viele Fehlversuche',
@@ -1186,6 +1196,8 @@ function nachrichtVomHub(nachricht) {
 }
 
 function standGekommen(stand, ueberLeitung) {
+  // Der Hub gibt heraus: Was Pause oder Bremse bei den Erweiterungen angehalten hat, läuft wieder.
+  erweiterungenRufen('weiter');
   if (ueberLeitung) {
     // Erst der Stand über den WebSocket heisst: Die Leitung steht. Dann
     // beginnt die Pause beim nächsten Abriss wieder von vorn. Nach dem
@@ -1789,6 +1801,9 @@ async function buendelLaden() {
   }
   buendelDa = true;
   einhaengen();
+  // Nach dem Haus und ohne darauf zu warten: Eine Erweiterung, die nicht lädt,
+  // hält das Haus nicht auf.
+  erweiterungenLaden();
 }
 
 /** Das Haus steht, sobald beides da ist: das Bündel und der erste Stand. */
@@ -3356,6 +3371,109 @@ const SYMBOLE = {
   heart:
     'M12,21.35L10.55,20.03C5.4,15.36 2,12.27 2,8.5C2,5.41 4.42,3 7.5,3C9.24,3 10.91,3.81 12,5.08C13.09,3.81 14.76,3 16.5,3C19.58,3 22,5.41 22,8.5C22,12.27 18.6,15.36 13.45,20.03L12,21.35Z',
 };
+
+// ═════════════════════════════════════════════════════════════════════════
+// 8. Eigene Erweiterungen (Punkt 784)
+// ═════════════════════════════════════════════════════════════════════════
+
+/**
+ * Die eigenen Dateien neben dieser, die die Brücke nachlädt - eine FESTE
+ * Liste, nie aus Daten, Adressen oder dem Plan zusammengesetzt: Jeder Eintrag
+ * ist ein Name mit seinem eigenen, ausgeschriebenen Ladeaufruf. Dieselben
+ * Namen stehen im Hub (`EIGENE_SKRIPTE` in api/routes/haus3d.py, je eine
+ * Einzelroute ohne Pfadparameter) und werden von hub/tests/ gegeneinander
+ * gehalten; wer eine Datei zufügt, trägt sie an beiden Stellen ein, und ein
+ * Test wird rot, wenn nur eine Stelle davon weiss. Dazu NIE etwas aus
+ * neonplan/ - dort liegt fremder Code, den nur das Auffrischen ändert.
+ *
+ * `buehne.js` ist das tragende Gerüst (Schleife, Sichtbarkeit, Takt, Dock,
+ * Aufräumen); die Funktionen kommen als weitere Dateien in diese Liste und
+ * hängen sich dort an.
+ */
+const ERWEITERUNGEN = Object.freeze([['buehne.js', () => import('./buehne.js')]]);
+
+const erweiterungen = new Map();
+// Was die Erweiterungen wissen müssen, wenn sie erst nach einem Abriss laden:
+// 'laeuft', 'ruht' (Pause, Bremse) oder 'ende' (abgemeldet, kein Zutritt).
+let erweiterungenStand = 'laeuft';
+
+// Ein Pfad relativ zu /api/haus3d/: Buchstaben, Ziffern und ein paar Zeichen,
+// nie ein Schema, nie `..`, nie doppelte Schrägstriche. Nach dem Fragezeichen
+// dürfen Werte stehen - aber kein Zugang.
+const ERWEITERUNG_PFAD = /^[a-z0-9][a-z0-9_.\/-]{0,120}(\?[a-z0-9_.,=&%-]{0,300})?$/i;
+const ERWEITERUNG_ZUGANG = /(^|[?&])(\w*token|zugang)=/i;
+
+/**
+ * Eine Anfrage einer Erweiterung an den Hub - der EINZIGE Weg: kein eigenes
+ * `fetch`, kein anderes Ziel als /api/haus3d/, der Zugang im Kopf und nie in
+ * der Adresse, mit Frist bis zum letzten Byte. Wirft bei einem Pfad, der nicht
+ * passt, und wie `anfrage` bei Netzfehler und Fristablauf.
+ *
+ * Absagen wertet die Brücke hausweit aus (wie bei `callService`): 401 und 403
+ * lassen sie nachsehen, ob der Zugang noch gilt, 429 setzt die Bremse. Darum
+ * dürfen die Routen der Erweiterungen einen Anwendungsfehler NIE so
+ * beantworten (404, 409 oder 422 - hub/tests/test_haus3d_erweiterungen.py
+ * prüft es an jeder Route): Ein «zu schnell getippt» als 429 legte sonst das
+ * ganze Haus unter eine Tafel.
+ */
+async function erweiterungAnfragen(pfad, wahl = {}) {
+  if (typeof pfad !== 'string' || !ERWEITERUNG_PFAD.test(pfad) || pfad.includes('..') || ERWEITERUNG_ZUGANG.test(pfad)) {
+    throw new TypeError('Dieser Pfad gehört nicht zu den Anfragen einer Erweiterung.');
+  }
+  const adresse = new URL(pfad, API);
+  if (adresse.origin !== API.origin || !adresse.pathname.startsWith(API.pathname)) {
+    throw new TypeError('Dieser Pfad liegt nicht unter /api/haus3d/.');
+  }
+  const frist = Math.min(Math.max(Number(wahl.frist) || WARTEN_STAND, 1000), WARTEN_RUF);
+  const antwort = await anfrage(adresse, { inhalt: wahl.inhalt, frist, alsBlob: wahl.alsBlob === true });
+  if (antwort.status === 401 || antwort.status === 403 || antwort.status === 429) {
+    absageBeimAufruf(antwort.status, await absageVon(antwort));
+  }
+  return antwort;
+}
+
+// Alles, was die Brücke einer Erweiterung gibt - und nichts darüber hinaus.
+const WERKZEUG = Object.freeze({
+  anfrage: erweiterungAnfragen,
+  melden,
+  panel: () => (panel && panel.isConnected ? panel : null),
+});
+
+/**
+ * Ruft eine Funktion mit diesem Namen an jeder geladenen Erweiterung, die sie
+ * hat (`ruhen`, `ende`, `weiter`). Ein Fehler in einer Erweiterung hält die
+ * Brücke nie auf - und nie die übrigen.
+ */
+function erweiterungenRufen(art, ...argumente) {
+  if (art === 'ende') erweiterungenStand = 'ende';
+  else if (art === 'ruhen' && erweiterungenStand !== 'ende') erweiterungenStand = 'ruht';
+  else if (art === 'weiter' && erweiterungenStand === 'ruht') erweiterungenStand = 'laeuft';
+  for (const modul of erweiterungen.values()) {
+    if (typeof modul[art] !== 'function') continue;
+    try {
+      modul[art](...argumente);
+    } catch {
+      // Siehe oben.
+    }
+  }
+}
+
+async function erweiterungenLaden() {
+  for (const [name, laden] of ERWEITERUNGEN) {
+    if (erweiterungenStand === 'ende' || erweiterungen.has(name)) continue;
+    try {
+      const modul = await laden();
+      erweiterungen.set(name, modul);
+      if (typeof modul.start === 'function') modul.start(WERKZEUG);
+      // Der Zugang kann zwischen Laden und Start pausiert haben.
+      if (erweiterungenStand === 'ruht' && typeof modul.ruhen === 'function') modul.ruhen('pause');
+      else if (erweiterungenStand === 'ende' && typeof modul.ende === 'function') modul.ende('abgemeldet');
+    } catch {
+      // Eine Datei, die nicht lädt oder beim Start scheitert: Das Haus läuft ohne sie.
+      erweiterungen.delete(name);
+    }
+  }
+}
 
 // ═════════════════════════════════════════════════════════════════════════
 // Los

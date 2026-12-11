@@ -5,6 +5,8 @@ spricht daneben ihre Sprache. Hier steht nur, was an der Tür geschieht:
 
   /haus3d/               die Seite, mit ihrer Content-Security-Policy
   /haus3d/bruecke.js|css die Brücke
+  /haus3d/<name>.js      die eigenen Erweiterungen neben der Brücke - nur die
+                         Namen aus ``EIGENE_SKRIPTE``, je eine Einzelroute
   /haus3d/neonplan/…     die mitgelieferte Oberfläche
   /api/haus3d/stand      das Haus in der Form von Home Assistant
   /api/haus3d/ruf        die Backend-Befehle der Oberfläche (Plan, Bilder)
@@ -79,6 +81,16 @@ log = logging.getLogger(__name__)
 # Seite, Brücke und die mitgelieferte Oberfläche liegen als Daten im Paket
 # (``hub/homepilot/haus3d``) - von hier aus zwei Ordner höher.
 ORDNER = Path(__file__).resolve().parents[2] / "haus3d"
+
+# Die eigenen Dateien neben der Brücke, die sie nachlädt (Punkt 784) - HomePilots
+# eigene Fassungen dessen, was NeonPlan als Erweiterung verkauft. Eine feste
+# Liste von Namen, je mit einer eigenen Einzelroute nach dem Muster von
+# ``/haus3d/bruecke.js`` und ohne Pfadparameter: Aus ``/haus3d/{name}`` könnte man
+# ``seite.html`` ohne ihre Richtlinie, ``pruefsummen.json`` oder ``HERKUNFT.md``
+# herausholen. Dieselbe Liste steht in bruecke.js (``ERWEITERUNGEN``); ein Test
+# hält beide und die Dateien im Ordner gegeneinander. Offen, ohne Anmeldung, wie
+# die Brücke selbst: Im Skript steht kein Geheimnis und nichts Persönliches.
+EIGENE_SKRIPTE = ("buehne.js",)
 
 # So viel nimmt ``ruf`` höchstens an. Ein Bild kommt als Data-URL und darf
 # acht Megabyte haben (haus3dplan.MAX_BILD_ZEICHEN), eine Sicherung trägt
@@ -648,6 +660,19 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
     @app.get("/haus3d/bruecke.css", include_in_schema=False)
     async def haus3d_stil(request: Request) -> Response:
         return await paket.get_response("bruecke.css", request.scope)
+
+    def eigenes_skript(name: str) -> None:
+        # Eine Route je Name, der Name steht im Pfad ausgeschrieben - nie als
+        # Parameter, nie aus der Anfrage gelesen.
+        async def haus3d_skript(request: Request) -> Response:
+            return await paket.get_response(name, request.scope)
+
+        app.add_api_route(
+            f"/haus3d/{name}", haus3d_skript, methods=["GET"], include_in_schema=False
+        )
+
+    for skript in EIGENE_SKRIPTE:
+        eigenes_skript(skript)
 
     # ── Schnittstelle ───────────────────────────────────────────────────
 
