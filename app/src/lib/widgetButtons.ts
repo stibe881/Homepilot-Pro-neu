@@ -38,6 +38,10 @@ export interface WidgetButton {
   /** Was er dann aufruft – Pfad am Hub und JSON-Body. */
   actionPath?: string;
   actionBody?: string;
+  /** Alles, worunter man den Knopf suchen darf: der volle Name (`title`
+   *  ist auf 14 Zeichen gekürzt), dazu Zimmer und Art. Nur für die Suche
+   *  in der Auswahl, ins Widget gelangt es nicht. */
+  suchtext?: string;
 }
 
 /** Acht, seit die Knöpfe im Widget in Reihen umbrechen: mittel und
@@ -140,6 +144,7 @@ export function resolveButton(
     return {
       key,
       title: kurz(scene.name),
+      suchtext: `${scene.name} ${scene.room ?? ''} szene`,
       symbol: 'sparkles',
       url: `homepilot://scene/${encodeURIComponent(id)}`,
     };
@@ -151,6 +156,9 @@ export function resolveButton(
     return {
       key,
       title: kurz(entity.name),
+      suchtext: [entity.name, entity.kind, ...(entity.rooms ?? [entity.room])]
+        .filter(Boolean)
+        .join(' '),
       symbol: SYMBOLE[entity.kind] ?? 'square.grid.2x2.fill',
       url: `homepilot://entity/${encodeURIComponent(id)}`,
     };
@@ -433,5 +441,37 @@ export function mitDirekt(
       actionPath: `/api/entities/${encodeURIComponent(id)}/command`,
       actionBody: JSON.stringify({ command }),
     };
+  });
+}
+
+/** Kleinbuchstaben ohne Akzente: «Küche» soll auf «kuche» passen. */
+function schlicht(text: string): string {
+  return text
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/ß/g, 'ss');
+}
+
+/**
+ * Welche Knöpfe zum Suchtext passen (rein, testbar).
+ *
+ * Gesucht wird im vollen Namen samt Zimmer und Art, nicht im gekürzten
+ * Knopftitel: Der gemeldete Fall war «arbeiten» gegen eine Szene, deren
+ * Titel im Widget nach 14 Zeichen abgeschnitten ist - das Suchwort lag
+ * hinter dem «…» und die Szene war nicht zu finden. Jedes eingetippte
+ * Wort muss irgendwo vorkommen (Reihenfolge egal); eine deutsche
+ * Endung «-en» ist verzichtbar, damit «arbeiten» auch «arbeite» findet.
+ */
+export function knopfSuche(angebot: WidgetButton[], suche: string): WidgetButton[] {
+  const woerter = schlicht(suche).split(/\s+/).filter(Boolean);
+  if (woerter.length === 0) return angebot;
+  return angebot.filter((knopf) => {
+    const heuhaufen = schlicht(`${knopf.suchtext ?? ''} ${knopf.title}`);
+    return woerter.every(
+      (wort) =>
+        heuhaufen.includes(wort) ||
+        (wort.length >= 6 && wort.endsWith('en') && heuhaufen.includes(wort.slice(0, -2)))
+    );
   });
 }

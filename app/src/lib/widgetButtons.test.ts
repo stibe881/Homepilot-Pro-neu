@@ -3,6 +3,7 @@ import {
   addableButtons,
   darfDirekt,
   direktMoeglich,
+  knopfSuche,
   mitDirekt,
   resolveButtons,
   standardDirekt,
@@ -91,5 +92,41 @@ describe('Scharf schalten geht direkt, unscharf nie', () => {
     const angebot = addableButtons([], [], []).map((knopf) => knopf.key);
     expect(angebot).toContain('alarm_arm');
     expect(angebot).toContain('alarm');
+  });
+});
+
+describe('Die Suche in der Knopf-Auswahl', () => {
+  const szene = {
+    id: 's1',
+    name: 'Ich arbeite im Homeoffice',
+    icon: 'sparkles',
+    entity_ids: [],
+  };
+  const lampe: Entity = {
+    id: 'hue.buero',
+    kind: 'light',
+    name: 'Deckenlicht Büro',
+    integration: 'hue',
+    state: { state: 'off' },
+    commands: ['toggle'],
+    room: 'Büro',
+  } as Entity;
+  const angebot = addableButtons([], [szene], [lampe]);
+
+  it('finds_a_scene_by_a_word_that_lies_behind_the_shortened_title', () => {
+    // Im Widget steht «Ich arbeite i…»; gesucht wird im vollen Namen.
+    expect(knopfSuche(angebot, 'homeoffice').map((k) => k.key)).toEqual(['scene:s1']);
+  });
+
+  it('finds_arbeiten_although_the_scene_says_arbeite', () => {
+    expect(knopfSuche(angebot, 'arbeiten').map((k) => k.key)).toEqual(['scene:s1']);
+  });
+
+  it('finds_a_device_by_room_without_umlaut_and_in_any_order', () => {
+    expect(knopfSuche(angebot, 'buro licht').map((k) => k.key)).toEqual(['entity:hue.buero']);
+  });
+
+  it('shows_everything_for_an_empty_search', () => {
+    expect(knopfSuche(angebot, '  ')).toEqual(angebot);
   });
 });

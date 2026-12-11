@@ -22,6 +22,7 @@ import {
   MAX_BUTTONS,
   STANDARD,
   addableButtons,
+  knopfSuche,
   darfDirekt,
   mitDirekt,
   moveButton,
@@ -124,11 +125,7 @@ export function Widgets({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [drin.join(' '), scenes, entities]
   );
-  const gefiltert = query.trim()
-    ? angebot.filter((knopf) =>
-        knopf.title.toLowerCase().includes(query.trim().toLowerCase())
-      )
-    : angebot;
+  const gefiltert = knopfSuche(angebot, query);
 
   // Von welcher Hülle der Befund stammt, gehört in den Befund hinein:
   // Ein Bildschirmfoto der Warnung allein liess bisher offen, ob sie auf
