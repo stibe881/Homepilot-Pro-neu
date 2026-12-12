@@ -10834,6 +10834,26 @@ gesperrter Menüpunkt (der Wächter sperrt jetzt auch «Kino»).
   Testlücken, die Mutationen grün liessen (Körpergrenze, Name gestrippt,
   `allow_nan=False`, 401/429, Fehler in Folge, Wandleerlauf, Dienst-Stopp,
   `FEHLER_PAUSE_S`, Leiste mit offenem Zimmer, «+ n weitere»).
+- **Nachbesserung nach der zweiten Prüfung** (wieder zwei Prüfer; je Befund ein
+  Test, am alten Stand rot belegt): die angetippte, aufgeklappte Karte fiel
+  hinter «+ n weitere», wenn sie aufgeklappt keinen Platz fand (`offeneKarte`
+  blieb gesetzt, keine Rückmeldung) - sie hat jetzt Vorrang in `kartenSetzen`
+  (`vorrang`), und findet sie auch so keinen, öffnet sich das Blatt mit ihrer
+  Box; der Hinweis im Blatt für «im ganzen Haus kein Radio, kein Spotify» sagt
+  das (`SATZ_KEIN_ZUSPIELER_IM_HAUS`) statt einem Besitzer, der alles sieht, ihm
+  fehle ein Recht; Hub und Seite trennen Wörter an derselben, ausdrücklich
+  aufgezählten Menge Leerraum (`LEERRAUM`; vorher trennten `split()` und `\s`
+  bei U+001F, U+0085 und U+FEFF verschieden und die Kachelfarbe wich ab).
+  Testlücken, die neun Mutationen grün liessen: Gruppe ohne Tonbefehle ist kein
+  Ziel; derselbe Doppeltipp-Schlüssel **mit** Namen ist ein Entscheid (zwei
+  verschiedene Sender binnen zwei Sekunden auf dieselbe Box gehen beide durch);
+  die Fläche des Knopfs «+ n weitere» als Hindernis der zweiten Zeichnung;
+  das Mehr-Info im Modus «aus» (der Test hatte gar keine Daten, verneinte also
+  aus anderem Grund); der Beobachter schliesst das offene Blatt im verborgenen
+  Rahmen; Nachlesen (2,5 s) und Gruppennachfrage (4 s) fragen nach dem
+  Verbergen nichts mehr; die Meldung bei einem scheiternden Befehl. Die neunte
+  (Tastenreihe der Karte ohne `darfSteuern`) ist gleichwertig: Dieselbe Prüfung
+  steht schon in `wiedergabeKnoepfe`, die Reihe bliebe leer - kein Test nötig.
 - **Nicht gebaut, mit Absicht:** «Musik folgt dir» (Punkt 790, Stufe 7): kein
   Schalter, keine Route, kein Auftragsdienst. `traeger_waehlen` (welcher
   Zuspieler eine Box trägt: nur spielende, keiner oder mehrere = keiner) ist

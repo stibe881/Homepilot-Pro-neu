@@ -76,6 +76,19 @@ def test_die_laut_befehle_sind_dieselben_wie_die_des_tondienstes():
     assert frozenset(ton.LAUT_BEFEHLE) == k.LAUTSPRECHER_BEFEHLE
 
 
+def test_ein_geraet_das_sich_gruppe_nennt_aber_keinen_ton_ausgeben_kann_ist_weder_gruppe_noch_ziel():
+    """``is_group`` allein macht keine Multiroom-Gruppe: Ein Gerät mit nur Wiedergabetasten (Plex, Switch) stünde sonst
+    unter «Wo soll es spielen?», und ein Start dorthin fiele beim Zuspieler still auf eine andere Box zurück."""
+    stumm = box("m.p", "Plex-Gruppe", raum=None, is_group=True)
+    stumm["commands"] = ["play", "pause", "next"]
+    assert not k.kann_ton(stumm)
+    assert not k.ist_gruppe(stumm) and not k.ist_lautsprecher(stumm) and not k.ist_ziel(stumm)
+    assert k.boxen_liste([stumm], {"m.p": "media_player.p"}) == []
+    # Mit Lautstärke dagegen ist es eine.
+    stumm["commands"].append("set_volume")
+    assert k.ist_gruppe(stumm) and k.ist_ziel(stumm)
+
+
 def test_eine_gruppe_ist_keine_einzelbox_aber_ein_ziel():
     g = box("m.g", "Ganze Wohnung", raum=None, is_group=True)
     assert k.ist_gruppe(g) and not k.ist_lautsprecher(g) and k.ist_ziel(g)
@@ -451,6 +464,18 @@ def test_wer_den_zuspieler_nicht_sieht_bekommt_einen_eigenen_satz():
     assert not ja and satz == k.SATZ_KEIN_ZUSPIELER and satz != k.SATZ_KEIN_RECHT
 
 
+def test_fehlt_der_zuspieler_im_ganzen_haus_sagt_der_satz_das_und_nicht_es_fehle_ein_recht():
+    """Für einen Besitzer, der alles sieht, war «Dieses Konto sieht das Radio und Spotify nicht» falsch."""
+    ja, satz = k.darf_quellen(False, True, False, False, False)
+    assert not ja and satz == k.SATZ_KEIN_ZUSPIELER_IM_HAUS
+    assert k.SATZ_KEIN_ZUSPIELER_IM_HAUS != k.SATZ_KEIN_ZUSPIELER
+    # Gibt es einen im Haus, sieht ihn das Konto aber nicht, bleibt der Satz von der Sicht des Kontos.
+    assert k.darf_quellen(False, True, False, False, True) == (False, k.SATZ_KEIN_ZUSPIELER)
+    # Die Rechte gehen vor: Ein Kind erfährt nie etwas über das Haus.
+    assert k.darf_quellen(True, True, False, False, False) == (False, k.SATZ_KEIN_RECHT)
+    assert k.darf_quellen(False, True, False, True, False) == (False, k.SATZ_RAUMSCHRANKE)
+
+
 def test_wer_nicht_steuern_darf_startet_nichts():
     assert k.darf_quellen(False, False, True) == (False, k.SATZ_KEIN_RECHT)
 
@@ -482,7 +507,7 @@ def test_die_befehlsroute_antwortet_je_statuscode_mit_einem_festen_satz_der_nich
 
 
 def test_die_saetze_nennen_keine_kennung_und_kein_zimmer():
-    for satz in (k.SATZ_KEIN_RECHT, k.SATZ_RAUMSCHRANKE, k.SATZ_KEIN_ZUSPIELER, k.SATZ_KEINE_BOX, k.SATZ_UNBEKANNT, k.SATZ_FORM):
+    for satz in (k.SATZ_KEIN_RECHT, k.SATZ_RAUMSCHRANKE, k.SATZ_KEIN_ZUSPIELER, k.SATZ_KEIN_ZUSPIELER_IM_HAUS, k.SATZ_KEINE_BOX, k.SATZ_UNBEKANNT, k.SATZ_FORM):
         assert "media_player" not in satz and "_" not in satz
 
 

@@ -30,6 +30,7 @@ Fünf Dinge, die man der Datei nicht ansieht:
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping
 from typing import Any
 
@@ -74,6 +75,9 @@ SATZ_ZU_OFT = "Zu viele Starts hintereinander - einen Moment."
 SATZ_KEIN_RECHT = "Sender und Playlists starten die Erwachsenen im Haus."
 SATZ_RAUMSCHRANKE = "Sender und Playlists starten die Erwachsenen, die das ganze Haus sehen - dieses Konto sieht nur einzelne Zimmer."
 SATZ_KEIN_ZUSPIELER = "Dieses Konto sieht das Radio und Spotify nicht - Sender und Playlists starten die Erwachsenen im ganzen Haus."
+#: Anderer Fall, anderer Satz: Es gibt im Haus gar keinen Zuspieler. Der Satz oben wäre für einen Besitzer, der alles
+#: sieht, falsch - er sagte ihm, ihm fehle ein Recht, das er hat.
+SATZ_KEIN_ZUSPIELER_IM_HAUS = "Im Haus ist kein Radio und kein Spotify eingerichtet."
 SATZ_KEINE_BOX = "Diese Box gibt es nicht."
 SATZ_NICHT_ERREICHBAR = "Die Box ist gerade nicht erreichbar."
 SATZ_UNBEKANNT = "Das kennt der Hub nicht - vielleicht wurde die Liste geändert."
@@ -165,6 +169,14 @@ def anfangsbuchstabe(*texte: Any) -> str:
     return "♪"
 
 
+#: Was beim Zählen der Wörter als Leerraum gilt - **ausdrücklich** aufgezählt und mit derselben Menge auf der Seite
+#: (``LEERRAUM`` in ``klang.js``). ``str.split()`` und JavaScripts ``\s`` trennen je andere Zeichen (Python U+001C bis
+#: U+001F und U+0085, JavaScript U+FEFF); verliesse man sich auf beide, wichen Farbe und Kachel bei einem solchen Zeichen
+#: im Titel voneinander ab. Die Menge ist der Schnitt: Leerzeichen, Tabulator, Zeilenumbrüche, geschütztes Leerzeichen,
+#: die Breitenleerzeichen U+2000 bis U+200A, U+1680, U+2028, U+2029, U+202F, U+205F, U+3000.
+LEERRAUM = re.compile("[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+")
+
+
 def farbindex(*texte: Any) -> int:
     """Eine Zahl von 0 bis ``PALETTE_GROESSE`` - 1, stabil für denselben Text (rein, testbar).
 
@@ -175,7 +187,7 @@ def farbindex(*texte: Any) -> int:
     Titelwechsel nicht bis zur nächsten Abfrage den alten Buchstaben trägt. Ein Test hält beide
     Rechnungen gegeneinander. Kleingeschrieben statt ``casefold``: Das kann JavaScript auch."""
     for text in texte:
-        wort = " ".join(str(text or "").split()).lower()
+        wort = " ".join(t for t in LEERRAUM.split(str(text or "")) if t).lower()
         if wort:
             stand = 0x811C9DC5
             for byte in wort.encode("utf-8"):
@@ -450,7 +462,11 @@ def quelle_finden(
 
 
 def darf_quellen(
-    ist_kind: bool, darf_steuern: bool, zuspieler_sichtbar: bool, hat_raumschranke: bool = False
+    ist_kind: bool,
+    darf_steuern: bool,
+    zuspieler_sichtbar: bool,
+    hat_raumschranke: bool = False,
+    zuspieler_im_haus: bool = True,
 ) -> tuple[bool, str]:
     """Darf diese Person Sender, Playlists und Favoriten starten? (rein, testbar)
 
@@ -459,13 +475,17 @@ def darf_quellen(
     ebenso nicht - und zwar aus eigenem Grund, nicht erst, weil die Zuspieler in keinem Zimmer stehen:
     Stünde einer in einem ihrer Zimmer, sähe sie ihn, und die Antwort wäre sonst ein Ja. Das Probierkonto
     sieht alles und darf alles - dass dabei nichts startet, entscheidet die Befehlsroute (Testmodus),
-    nicht diese Frage."""
+    nicht diese Frage.
+
+    Fehlt der Zuspieler, unterscheidet der Satz zwei Gründe: ``zuspieler_im_haus`` (gibt es im Haus überhaupt
+    einen, auch einen, den diese Person nicht sieht?) verneint, ist niemandem ein Recht abgegangen - es gibt
+    schlicht nichts zu starten; bejaht, aber ``zuspieler_sichtbar`` verneint, liegt es an der Sicht des Kontos."""
     if ist_kind or not darf_steuern:
         return False, SATZ_KEIN_RECHT
     if hat_raumschranke:
         return False, SATZ_RAUMSCHRANKE
     if not zuspieler_sichtbar:
-        return False, SATZ_KEIN_ZUSPIELER
+        return False, (SATZ_KEIN_ZUSPIELER if zuspieler_im_haus else SATZ_KEIN_ZUSPIELER_IM_HAUS)
     return True, ""
 
 

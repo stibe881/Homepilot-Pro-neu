@@ -46,7 +46,7 @@ async function mitAttrappe(wahl = {}) {
     export const spur = {
       anfragen: [], takte: {}, knopfTipp: null, knopfAktiv: [], speicher: ${JSON.stringify(wahl.speicher ?? null)}, ebenen: {}, wurzeln: {}, knopfName: null, knopfTitel: null,
       antwort: null, sichtbar: true, gespeichert: [], gruppen: {}, gruppeGeoeffnet: [], gruppeAbgemeldet: 0, ebeneAbgemeldet: 0,
-      knopfEntfernt: 0, neu: 0, meldungen: [], fenster: [], ereignisse: [], tags: [], tippfolge: [],
+      knopfEntfernt: 0, neu: 0, meldungen: [], fenster: [], ereignisse: [], tags: [], tippfolge: [], beobachter: [],
     };
     class K {
       constructor(tag) {
@@ -82,7 +82,7 @@ async function mitAttrappe(wahl = {}) {
       dispatchEvent: (e) => { spur.ereignisse.push(e); return true; },
       matchMedia: () => ({ matches: ${wahl.reduziert === true} }),
     };
-    globalThis.MutationObserver = class { constructor(fn) { this.fn = fn; } observe() {} disconnect() {} };
+    globalThis.MutationObserver = class { constructor(fn) { this.fn = fn; spur.beobachter.push(this); } observe() {} disconnect() {} };
     export const anmelden = (name, ebene) => {
       const wurzel = new K('div'); wurzel.wurzel = true; spur.ebenen[name] = ebene; spur.wurzeln[name] = wurzel;
       return { wurzel, neu() { spur.neu += 1; }, abmelden() { spur.ebeneAbgemeldet += 1; } };
@@ -217,7 +217,12 @@ function zustand(a, wahl = {}) {
   ];
   // Pins: je 100 pt Abstand, 24 pt gross, auf der Höhe 300.
   for (let i = 0; i < (wahl.viele ?? 0); i += 1) geraete.push({ id: `media_player.v${i}`, x: 1 + i * 0.5, y: 0.5, z: 2, floorId: 'eg', roomId: `r_v${i}` });
-  geraete.forEach((d, i) => pins.set(d.id, { el: { getBoundingClientRect: () => ({ left: 100 + i * (wahl.pinAbstand ?? 200), top: 300, width: 24, height: 24, right: 124, bottom: 324 }) } }));
+  // ``pinX``: die linke Kante je Pin (Reihenfolge der Geräte), ``pinOben``: ihre Höhe - für Szenen, in denen die Karten oben anstossen.
+  geraete.forEach((d, i) => {
+    const links = wahl.pinX ? wahl.pinX[i] ?? 100 + i * 30 : 100 + i * (wahl.pinAbstand ?? 200);
+    const oben = wahl.pinOben ?? 300;
+    pins.set(d.id, { el: { getBoundingClientRect: () => ({ left: links, top: oben, width: 24, height: 24, right: links + 24, bottom: oben + 24 }) } });
+  });
   return {
     buehne: {
       getBoundingClientRect: () => ({ width: breite, height: wahl.hoehe ?? 700, left: 0, top: 0, right: breite, bottom: wahl.hoehe ?? 700 }),
@@ -692,9 +697,16 @@ const SZENEN = {
     r.schmal = b.haken[0]('media_player.kueche');
     r.schmalBlatt = b.m.diagnose().blattOffen;
     // Bei «aus» nimmt es keiner an.
+    // Die Daten müssen da sein, sonst verneint der Haken schon deshalb: Das Blatt holt sie auch im Modus «aus».
     const c = await starten({ speicher: 'aus' });
-    await abfragen(c);
+    c.spur.knopfTipp();
+    await c.leer();
+    c.spur.knopfTipp();
+    await c.leer();
+    r.ausHatDaten = c.m.diagnose().hatDaten;
+    r.ausBlattZuVorher = !c.m.diagnose().blattOffen;
     r.aus = c.haken[0]('media_player.kueche');
+    r.ausBlatt = c.m.diagnose().blattOffen;
     for (const x of [a, b, c]) x.aufraeumen();
     void breit;
     return r;
@@ -839,7 +851,9 @@ const SZENEN = {
 
   async farbindex_wie_der_hub() {
     const m = await lade();
-    const texte = ['Sonntagmorgen', 'SRF 3 Live', 'Küche Box', '  Gute   Nacht ', 'ÄÖÜ', 'Straße', 'Radio Pilatus', 'Ünderstand', '', '   ', 'x', 'Ωmega ΣΑΣ'];
+    // Zeichen, die Python (\x1f, \x85) und JavaScript (\ufeff) je allein als Leerraum sehen, und die, die beide so sehen.
+    const TRENNER = ['a\x1fb', 'a\x85b', 'a\ufeffb', 'a\u00a0b', 'a\u3000b', 'a\u2028b', 'a\u200bb', 'a\x0bb', 'a\x1cb'];
+    const texte = ['Sonntagmorgen', 'SRF 3 Live', 'Küche Box', '  Gute   Nacht ', 'ÄÖÜ', 'Straße', 'Radio Pilatus', 'Ünderstand', '', '   ', 'x', 'Ωmega ΣΑΣ', ...TRENNER];
     return {
       farben: texte.map((t) => m.farbindexFuer(t)),
       ersterBrauchbarer: [m.farbindexFuer(null, 'Küche Box'), m.farbindexFuer('', '  ', 'x'), m.farbindexFuer(null, undefined), m.farbindexFuer(12, 'x')],
@@ -946,6 +960,148 @@ const SZENEN = {
     await a.leer();
     r.blattOffen = Boolean(a.blatt());
     a.aufraeumen();
+    return r;
+  },
+
+  async offene_karte_hat_vorrang_und_ohne_platz_oeffnet_das_blatt() {
+    const m = await lade();
+    // Rein: Sieben Karten, aber nur sechs haben Platz; die siebte (ganz rechts) ist die aufgeklappte und bleibt.
+    const e = (id, x, vorrang = false) => ({ id, x, y: 300, spielt: true, vorrang });
+    const liste = [...Array.from({ length: 6 }, (_, i) => e(`k${i}`, 60 + i * 150)), e('offen', 990, true)];
+    const rein = m.kartenSetzen(liste, 1100, 700);
+    const ohneVorrang = m.kartenSetzen(liste.map((x) => ({ ...x, vorrang: false })), 1100, 700);
+    const r = {
+      rein: { ids: rein.platziert.map((p) => p.id).sort(), weitere: rein.weitere, hatOffene: rein.platziert.some((p) => p.id === 'offen') },
+      ohneVorrangHatOffene: ohneVorrang.platziert.some((p) => p.id === 'offen'),
+    };
+    // Gezeichnet: neun Boxen, sechs Karten, drei hinter «+ 3 weitere». Das Mehr-Info der Oberfläche auf dem Pin der
+    // neunten klappt deren Karte auf - sie steht dann da, und es bleiben sechs.
+    const karten = Array.from({ length: 9 }, (_, i) => KARTE(`media_player.v${i}`, { name: `Box v${i}`, raum: `Raum ${i}`, titel: `Titel ${i}` }));
+    const a = await starten({}, LAGE({ karten, gruppen: [] }));
+    await abfragen(a);
+    const wahl = { breite: 1180, viele: 9, pinAbstand: 100 };
+    let { wurzel } = await oeffneEbene(a, wahl);
+    const ids = () => wurzel.kinder[1].kinder.filter((k) => k.attr['data-hp-karte']).map((k) => k.attr['data-hp-karte']);
+    r.vorher = { karten: ids().length, hatV8: ids().includes('media_player.v8') };
+    r.haken = a.haken[0]('media_player.v8');
+    ({ wurzel } = await oeffneEbene(a, wahl));
+    const karte = wurzel.kinder[1].kinder.find((k) => k.attr['data-hp-karte'] === 'media_player.v8');
+    r.nachher = { karten: ids().length, hatV8: Boolean(karte), aufgeklappt: Boolean(karte && finde(karte, (k) => k.tag === 'button' && k.textContent === 'Zu')), offen: a.m.diagnose().offeneKarte, blatt: Boolean(a.blatt()) };
+    a.aufraeumen();
+    // Gezeichnet, ohne Platz: Die Bühne ist so niedrig, dass die Karte zugeklappt, aufgeklappt aber nirgends hinpasst.
+    // Dann bleibt sie nicht «offen» und unsichtbar - das Blatt öffnet sich mit dieser Box zuoberst.
+    const eng = { breite: 1180, hoehe: 280 };
+    const b = await starten({}, LAGE({ karten: [KARTE('media_player.kueche')], gruppen: [] }));
+    await abfragen(b);
+    let z = await oeffneEbene(b, eng);
+    const zu = z.wurzel.kinder[1].kinder.filter((k) => k.attr['data-hp-karte']);
+    r.eng = { zugeklappt: zu.length };
+    klick(zu[0]);
+    await b.leer();
+    z = await oeffneEbene(b, eng);
+    r.eng.nachTipp = { offen: b.m.diagnose().offeneKarte, blatt: Boolean(b.blatt()), blattBox: b.m.diagnose().gewaehlteBox ?? null };
+    // Eine zweite Zeichnung legt nichts neu an (offeneKarte ist leer, das Blatt steht).
+    const blaetter = globalThis.document.body.kinder.length;
+    z = await oeffneEbene(b, eng);
+    r.eng.blaetterNachNochmal = globalThis.document.body.kinder.length - blaetter;
+    a.aufraeumen();
+    b.aufraeumen();
+    return r;
+  },
+
+  async keine_karte_liegt_unter_der_flaeche_des_weitere_knopfs_auch_ohne_sperre_der_ersten_zeichnung() {
+    // Neun Boxen, die Pins dicht an der rechten Kante und hoch oben: Die erste Karte stünde auf der Höhe des Knopfs
+    // «+ n weitere», genau unter ihm. Er wird erst reserviert, wenn etwas übrig bleibt (zweiter Durchlauf).
+    const karten = Array.from({ length: 9 }, (_, i) => KARTE(`media_player.v${i}`, { name: `Box v${i}`, raum: `Raum ${i}`, titel: `Titel ${i}` }));
+    const a = await starten({}, LAGE({ karten, gruppen: [] }));
+    await abfragen(a);
+    const pinX = [20, 20, 20, 20, 800, 830, 860, 890, 920, 950, 980, 1010, 1040];
+    const { wurzel } = await oeffneEbene(a, { breite: 1180, viele: 9, pinX, pinOben: 80 });
+    const kn = wurzel.kinder[1].kinder.filter((k) => k.attr['data-hp-karte']).map((k) => ({ id: k.attr['data-hp-karte'], links: parseFloat(k.style.left), oben: parseFloat(k.style.top), hoehe: parseFloat(k.style.height) }));
+    // Die Fläche, die ``weitereFlaeche`` reserviert: 150 breit, links von der Leiste rechts, ab 4 mit 42 Höhe.
+    const flaeche = { links: 1180 - a.m.LEISTE_RECHTS - 150, oben: 4, breite: 150, hoehe: 42 };
+    const trifft = (k) => k.links < flaeche.links + flaeche.breite && k.links + 256 > flaeche.links && k.oben < flaeche.oben + flaeche.hoehe && k.oben + k.hoehe > flaeche.oben;
+    const knopf = alle(wurzel.kinder[1], (k) => k.attr['data-hp-klang-weitere'])[0];
+    const r = { karten: kn.length, weitere: knopf ? knopf.attr['data-hp-klang-weitere'] : null, darunter: kn.filter(trifft).map((k) => k.id), oben: kn.map((k) => k.oben) };
+    a.aufraeumen();
+    return r;
+  },
+
+  async ein_verborgener_rahmen_fragt_nichts_und_schliesst_das_blatt_und_ein_fehler_hat_einen_satz() {
+    const nochUhren = (a, ms) => a.uhren.filter((u) => !u.aus && !u.gefeuert && u.ms === ms);
+    const feuern = (u) => {
+      u.gefeuert = true;
+      u.fn();
+    };
+    // 1. Der Beobachter schliesst das offene Blatt, wenn die Seite verborgen ist (Editor, display:none) - und lässt es
+    // stehen, solange sie zu sehen ist.
+    const a = await starten();
+    await abfragen(a);
+    a.spur.knopfTipp();
+    await a.leer();
+    const r = { blattOffen: Boolean(a.blatt()), beobachter: a.spur.beobachter.length };
+    a.spur.beobachter[0].fn();
+    feuern(nochUhren(a, 120)[0]);
+    r.sichtbarBleibtOffen = Boolean(a.blatt());
+    a.spur.sichtbar = false;
+    a.spur.beobachter[0].fn();
+    feuern(nochUhren(a, 120)[0]);
+    r.verborgenGeschlossen = !a.blatt();
+    a.spur.sichtbar = true;
+    // 2. Das Nachlesen nach einem Befehl (2,5 s) fragt nichts mehr, wenn die Seite inzwischen verborgen ist.
+    const b = await starten();
+    await abfragen(b);
+    await oeffneEbene(b);
+    const tippe = async () => {
+      const karte = b.spur.wurzeln.klang.kinder[1].kinder.find((k) => k.attr['data-hp-karte'] === 'media_player.kueche');
+      klick(finde(karte, (k) => k.attr['aria-label'] === 'Pause'));
+      await b.leer();
+    };
+    await tippe();
+    const nachlesen = nochUhren(b, 2500);
+    r.nachlesenGeplant = nachlesen.length;
+    const vorher = pfade(b.spur).filter((p) => p === 'klang').length;
+    b.spur.sichtbar = false;
+    feuern(nachlesen[nachlesen.length - 1]);
+    await b.leer();
+    r.verborgenFragtNichts = pfade(b.spur).filter((p) => p === 'klang').length - vorher;
+    b.spur.sichtbar = true;
+    await tippe();
+    const nochmal = nochUhren(b, 2500);
+    feuern(nochmal[nochmal.length - 1]);
+    await b.leer();
+    r.sichtbarFragt = pfade(b.spur).filter((p) => p === 'klang').length - vorher;
+    // 3. Die Nachfrage nach den Mitgliedern einer Gruppe fragt nichts, wenn die Seite verborgen ist.
+    const lageMit = (stand) => LAGE({ gruppen: [{ id: 'media_player.alle', name: 'Ganze Wohnung', spielt: true, mitglieder: [], stand }] });
+    const c = await starten({}, lageMit('unbekannt'));
+    await abfragen(c);
+    const grUhr = nochUhren(c, c.m.GRUPPE_NACHFRAGE_MS);
+    r.gruppeGeplant = grUhr.length;
+    const vorC = pfade(c.spur).length;
+    c.spur.sichtbar = false;
+    feuern(grUhr[0]);
+    await c.leer();
+    r.gruppeVerborgenFragtNichts = pfade(c.spur).length - vorC;
+    // 4. Scheitert ein Befehl (Dienstfehler, Fehlerliste, Absage), steht ein Satz in der Meldezeile - eine tote Taste ohne Wort
+    // sähe nach einem Fehler der Seite aus.
+    const satz = async (dienstAntwort) => {
+      const d = await starten({}, undefined, undefined, () => dienstAntwort);
+      await abfragen(d);
+      await oeffneEbene(d);
+      const karte = d.spur.wurzeln.klang.kinder[1].kinder.find((k) => k.attr['data-hp-karte'] === 'media_player.kueche');
+      klick(finde(karte, (k) => k.attr['aria-label'] === 'Pause'));
+      await d.leer();
+      const m = d.spur.meldungen.slice();
+      d.aufraeumen();
+      return m;
+    };
+    r.fehler = {
+      absage: await satz(ANTWORT(500, {})),
+      fehlerliste: await satz(ANTWORT(200, { ok: true, ausgefuehrt: 0, fehler: ['x'] })),
+      nichtOk: await satz(ANTWORT(200, { ok: false })),
+      gut: await satz(ANTWORT(200, { ok: true, ausgefuehrt: 1, fehler: [] })),
+    };
+    for (const x of [a, b, c]) x.aufraeumen();
     return r;
   },
 

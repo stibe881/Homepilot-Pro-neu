@@ -354,6 +354,27 @@ def test_der_bereich_ist_im_blatt_gar_nicht_angeboten_wenn_darf_quellen_verneint
         assert daten["hinweis"]
 
 
+def test_ohne_radio_und_spotify_im_haus_sagt_das_blatt_das_und_nicht_dem_besitzer_ihm_fehle_ein_recht(haus):
+    """Der Besitzer sah «Dieses Konto sieht das Radio und Spotify nicht», obwohl er alles sieht: Es gab schlicht keinen
+    Zuspieler im Haus. Ein Konto, dem die Zuspieler fehlen, weil es sie nicht sieht, bekommt weiter den alten Satz
+    (dieser Fall steht rein im Kern, ``test_fehlt_der_zuspieler_im_ganzen_haus...``: Hier sieht jedes Konto, das Zuspieler sehen
+    darf, alle)."""
+    hub, client, _a = haus
+    assert "hinweis" not in lesen(client).json()
+    client.portal.call(hub.registry.remove, RADIO)
+    client.portal.call(hub.registry.remove, SPOTIFY)
+    for konto in (BESITZER, BEWOHNER, WAND):
+        daten = lesen(client, konto).json()
+        assert daten["darf"]["quellen"] is False
+        assert daten["hinweis"] == haus3dklang.SATZ_KEIN_ZUSPIELER_IM_HAUS
+    # Der Start sagt es ebenso (als Anwendungsfehler, nicht als 401/429), und die Box bleibt stumm.
+    antwort = spielen(client, BESITZER, HA[KUECHE], "station", "Radio SRF 3")
+    assert antwort.status_code == 403 and antwort.json()["detail"] == haus3dklang.SATZ_KEIN_ZUSPIELER_IM_HAUS
+    # Kinder und Teilzeit behalten ihre eigenen Sätze: Dort fehlt ein Recht, nicht der Zuspieler.
+    assert lesen(client, KIND).json()["hinweis"] == haus3dklang.SATZ_KEIN_RECHT
+    assert lesen(client, TEILZEIT).json()["hinweis"] == haus3dklang.SATZ_RAUMSCHRANKE
+
+
 def test_das_probierkonto_sieht_alles_aber_nichts_startet_antwort_sandbox_und_protokoll_testmodus(haus):
     hub, client, attrappe = haus
     daten = lesen(client, PROBE).json()
@@ -481,6 +502,19 @@ def test_ein_doppeltipp_ist_ein_409_und_der_befehl_geht_genau_einmal_hinaus(haus
     assert erste.status_code == 200 and zweite.status_code == 409
     assert zweite.json()["grund"] == "zu_schnell" and zweite.json()["detail"] == haus3dklang.SATZ_DOPPELT
     assert len(attrappe.starts()) == 1
+
+
+def test_zwei_verschiedene_sender_kurz_nacheinander_auf_dieselbe_box_sind_kein_doppeltipp(haus):
+    """Entscheid: Der Doppeltipp-Schlüssel trägt den Namen. Wer sich binnen zwei Sekunden für einen anderen Sender
+    entscheidet, will den anderen - ein 409 «Eben schon gestartet» wäre falsch, und der Wunsch ginge verloren. Gleicher
+    Sender, gleiche Box bleibt der Doppeltipp (der Test darüber)."""
+    _h, client, attrappe = haus
+    erste = spielen(client, BESITZER, HA[KUECHE], "station", "Radio SRF 3")
+    zweite = spielen(client, BESITZER, HA[KUECHE], "station", "Radio Pilatus")
+    dritte = spielen(client, BESITZER, HA[KUECHE], "playlist", "Kochen")
+    assert (erste.status_code, zweite.status_code, dritte.status_code) == (200, 200, 200)
+    assert [b[2].get("station") or b[2].get("name") for b in attrappe.starts()] == ["Radio SRF 3", "Radio Pilatus", "Kochen"]
+    assert spielen(client, BESITZER, HA[KUECHE], "playlist", "Kochen").status_code == 409
 
 
 def test_zu_viele_starts_in_der_minute_sind_ein_409_nie_ein_429(haus):

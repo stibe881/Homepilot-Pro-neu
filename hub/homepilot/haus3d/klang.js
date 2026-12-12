@@ -104,6 +104,13 @@ export function buchstabeFuer(...texte) {
 }
 
 /**
+ * Was beim Zählen der Wörter als Leerraum gilt - **ausdrücklich** aufgezählt, dieselbe Menge wie ``LEERRAUM``
+ * im Hub (core/haus3dklang.py). Python trennt mit ``split()`` auch U+001C bis U+001F und U+0085, JavaScripts ``\s``
+ * dafür U+FEFF; wer sich auf beide verliesse, rechnete bei einem solchen Zeichen im Titel eine andere Farbe.
+ */
+export const LEERRAUM = /[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/;
+
+/**
  * Der Farbindex zu den Texten (rein, testbar): FNV-1a über die UTF-8-Bytes des ersten Textes, der etwas
  * sagt (Titel vor Box), kleingeschrieben und mit einfachen Leerzeichen - **dieselbe Rechnung** wie
  * ``farbindex`` im Hub (core/haus3dklang.py; ein Test hält beide gegeneinander). Die Seite rechnet
@@ -112,7 +119,7 @@ export function buchstabeFuer(...texte) {
  */
 export function farbindexFuer(...texte) {
   for (const text of texte) {
-    const wort = typeof text === 'string' ? text.split(/\s+/).filter(Boolean).join(' ').toLowerCase() : '';
+    const wort = typeof text === 'string' ? text.split(LEERRAUM).filter(Boolean).join(' ').toLowerCase() : '';
     if (!wort) continue;
     let stand = 0x811c9dc5;
     for (const byte of new TextEncoder().encode(wort)) stand = Math.imul(stand ^ byte, 0x01000193) >>> 0;
@@ -303,6 +310,10 @@ export function kartenHoehe(offen, mitBalken) {
  * alles über ``MAX_KARTEN`` zählt als «weitere». Eine Karte, die nicht über ihrem Pin steht, bekommt
  * eine Führungslinie (``fuehrung``: von der Karte zum Pin).
  *
+ * ``eintrag.vorrang`` (die gerade aufgeklappte Karte) setzt sich vor alles andere: Wer eine Karte antippt, hat
+ * sie gewählt, und aufgeklappt ist sie die grösste und findet am schwersten Platz. Ohne Vorrang fiel sie hinter
+ * die zugeklappten nach «+ n weitere» (gemessen: Karte angetippt, Karte weg, keine Rückmeldung).
+ *
  * ``mass.hindernisse``: die Pins der Oberfläche (``{ id, links, oben, breite, hoehe }``). NeonPlans Pins
  * liegen über der Ebene; ein Pin, der auf einer Taste der Karte sässe, machte sie unbedienbar. Darum
  * meidet jede Karte die Pins der **anderen** Geräte (``eintrag.eigene``: die eigenen Kennungen).
@@ -311,7 +322,7 @@ export function kartenSetzen(eintraege, breite, hoehe, mass = {}) {
   const b = mass.breite ?? KARTE_BREITE;
   const liste = [...eintraege]
     .filter((e) => e && Number.isFinite(e.x) && Number.isFinite(e.y))
-    .sort((p, q) => Number(Boolean(q.spielt)) - Number(Boolean(p.spielt)) || p.x - q.x || String(p.id).localeCompare(String(q.id)));
+    .sort((p, q) => Number(Boolean(q.vorrang)) - Number(Boolean(p.vorrang)) || Number(Boolean(q.spielt)) - Number(Boolean(p.spielt)) || p.x - q.x || String(p.id).localeCompare(String(q.id)));
   const wahl = liste.slice(0, MAX_KARTEN);
   let weitere = liste.length - wahl.length;
   const gelegt = [];
@@ -992,7 +1003,7 @@ function kartenZeichnen(g, z, rechteck, liste, hier) {
     if (!ort) continue;
     const offen = offeneKarte === m.id;
     const mitBalken = offen && stelleJetzt(m, geholt, Date.now()) !== null;
-    orte.push({ id: m.id, x: ort.x, y: ort.y, spielt: m.spielt, hoehe: kartenHoehe(offen, mitBalken), eigene: [m.id, ...m.mit] });
+    orte.push({ id: m.id, x: ort.x, y: ort.y, spielt: m.spielt, hoehe: kartenHoehe(offen, mitBalken), eigene: [m.id, ...m.mit], vorrang: offen });
     hat.set(m.id, m);
   }
   // Hindernisse: die Pins der anderen Geräte und NeonPlans eigene Flächen über dem Haus - die Etagenleiste links
@@ -1008,6 +1019,9 @@ function kartenZeichnen(g, z, rechteck, liste, hier) {
     }));
   }
   const stehen = new Set(platziert.map((p) => p.id));
+  // Findet selbst die aufgeklappte Karte keinen Platz (enge Bühne, viele Pins, offenes Raumblatt), bleibt sie nicht
+  // «offen» und unsichtbar: Das Blatt zeigt dieselbe Box, mit denselben Tasten und mehr Platz.
+  const verdraengt = offeneKarte && hat.has(offeneKarte) && !stehen.has(offeneKarte) ? offeneKarte : null;
   for (const [id, knoten] of [...kartenKnoten]) {
     if (!stehen.has(id) || knoten.parentNode !== g.karten) {
       knoten.remove();
@@ -1036,6 +1050,10 @@ function kartenZeichnen(g, z, rechteck, liste, hier) {
     }
   }
   weitereKnopfSetzen(g, weitere);
+  if (verdraengt) {
+    offeneKarte = null;
+    blattAuf(verdraengt);
+  }
 }
 
 /**

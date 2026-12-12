@@ -82,11 +82,14 @@ def registrieren(
 
     def quellen_recht(user: User, traeger: list[tuple[str, dict[str, Any]]]) -> tuple[bool, str]:
         """Darf diese Person Sender und Playlists starten? Die eine Frage für Lesen und Starten."""
+        alle = [e.as_dict() for e in hub.registry.all()]
         return haus3dklang.darf_quellen(
             user.role == Role.KID,
             user.can(Capability.CONTROL),
             bool(traeger),
             bool(kid_rooms(user.role, user.rooms, user.simple_rooms)),
+            # Gibt es im Haus überhaupt einen Zuspieler? Nur dann lautet der Satz «dieses Konto sieht ihn nicht».
+            bool(traeger_von(alle, kennungen(alle))),
         )
 
     def rechte(user: User, traeger: list[tuple[str, dict[str, Any]]]) -> tuple[dict[str, Any], str]:

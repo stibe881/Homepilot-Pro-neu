@@ -320,6 +320,8 @@ def test_ein_tipp_auf_den_pin_einer_spielenden_box_klappt_die_karte_auf_oder_oef
     assert r["schmal"] is True and r["schmalBlatt"] is True
     # Bei «aus» gibt es keine Karte, also nimmt der Haken nichts an (die Meldezeile bleibt).
     assert r["aus"] is False
+    # Und zwar wegen des Modus, nicht weil noch keine Daten da wären (sonst prüfte das nichts): Das Blatt hat sie geholt.
+    assert r["ausHatDaten"] is True and r["ausBlattZuVorher"] is True and r["ausBlatt"] is False
 
 
 @braucht_node
@@ -482,7 +484,10 @@ def test_die_seite_rechnet_die_farbe_wie_der_hub_und_der_buchstabe_ist_immer_ein
 
     r = szene("farbindex_wie_der_hub")
     texte = ["Sonntagmorgen", "SRF 3 Live", "Küche Box", "  Gute   Nacht ", "ÄÖÜ", "Straße", "Radio Pilatus",
-             "Ünderstand", "", "   ", "x", "Ωmega ΣΑΣ"]
+             "Ünderstand", "", "   ", "x", "Ωmega ΣΑΣ",
+             # Zeichen, die Python und JavaScript verschieden für Leerraum halten (U+001F, U+0085, U+FEFF) und solche,
+             # die beide so sehen: Die Kachel wechselte sonst bei einem solchen Zeichen im Titel die Farbe.
+             "a\x1fb", "a\x85b", "a\ufeffb", "a\u00a0b", "a\u3000b", "a\u2028b", "a\u200bb", "a\x0bb", "a\x1cb"]
     assert r["farben"] == [haus3dklang.farbindex(t) for t in texte]
     # Nur Texte zählen: Eine Zahl überspringt die Seite (kommt nie vor), der Hub ist hier nicht massgeblich.
     assert r["ersterBrauchbarer"] == [
@@ -490,6 +495,10 @@ def test_die_seite_rechnet_die_farbe_wie_der_hub_und_der_buchstabe_ist_immer_ein
     ]
     # Nicht jede Farbe ist dieselbe: eine Rechnung, die immer 0 gäbe, bestünde den Vergleich oben sonst auch.
     assert len(set(r["farben"])) >= 4
+    # Was beide als Leerraum sehen, trennt Wörter (wie ein Leerzeichen); was nur eine Seite so sieht, ist keiner.
+    leer = haus3dklang.farbindex("a b")
+    assert all(haus3dklang.farbindex(f"a{z}b") == leer for z in ("\u00a0", "\u3000", "\u2028", "\x0b"))
+    assert all(haus3dklang.farbindex(f"a{z}b") != leer for z in ("\x1f", "\x85", "\ufeff", "\u200b"))
     assert r["buchstaben"] == [haus3dklang.anfangsbuchstabe("ßtrasse"), "Ǆ", "É"]
     assert r["laenge"] == [1, 1]
 
@@ -523,6 +532,25 @@ def test_die_karten_weichen_der_etagenleiste_und_dem_raumblatt_von_neonplan_aus(
 
 
 @braucht_node
+def test_die_aufgeklappte_karte_hat_vorrang_und_findet_sie_keinen_platz_oeffnet_sich_das_blatt():
+    """Gemessen: Karte angetippt, aufgeklappt (grösser) - und weg, hinter «+ n weitere», ohne Rückmeldung; ``offeneKarte``
+    blieb gesetzt. Jetzt sortiert die Anordnung die aufgeklappte Karte vor alles, und passt sie nirgends hin, öffnet sich das
+    Blatt mit ihrer Box, statt dass sie still verschwindet."""
+    r = szene("offene_karte_hat_vorrang_und_ohne_platz_oeffnet_das_blatt")
+    # Rein: Die siebte Karte, ganz rechts, bleibt; ohne Vorrang fiele sie heraus (so war es).
+    assert r["rein"]["hatOffene"] is True and r["rein"]["weitere"] == 1 and len(r["rein"]["ids"]) == 6
+    assert r["ohneVorrangHatOffene"] is False
+    # Gezeichnet: Eine Box hinter «+ 3 weitere» klappt auf dem Mehr-Info der Oberfläche auf und steht da.
+    assert r["vorher"] == {"karten": 6, "hatV8": False} and r["haken"] is True
+    assert r["nachher"]["hatV8"] is True and r["nachher"]["aufgeklappt"] is True and r["nachher"]["karten"] == 6
+    assert r["nachher"]["blatt"] is False
+    # Ohne Platz selbst für die aufgeklappte Karte: nicht «offen und unsichtbar», sondern das Blatt mit dieser Box.
+    assert r["eng"]["zugeklappt"] == 1
+    assert r["eng"]["nachTipp"] == {"offen": None, "blatt": True, "blattBox": "media_player.kueche"}
+    assert r["eng"]["blaetterNachNochmal"] == 0, "eine weitere Zeichnung öffnet nicht noch ein Blatt"
+
+
+@braucht_node
 def test_der_weitere_knopf_steht_links_vom_rundgang_nie_darunter_und_keine_karte_liegt_unter_ihm():
     """Er lag auf der breiten Bühne ganz unter NeonPlans «Rundgang» (``right: 8px``); ein Tipp öffnete den Rundgang."""
     r = szene("weitere_steht_neben_dem_rundgang_und_oeffnet_das_blatt")
@@ -531,6 +559,32 @@ def test_der_weitere_knopf_steht_links_vom_rundgang_nie_darunter_und_keine_karte
     assert r["kartenUnterKnopf"] == 0
     assert r["knoepfeNachDreiZeichnungen"] == 1 and r["derselbeKnopf"] is True, "ein Knopf, an Ort und Stelle fortgeschrieben"
     assert r["blattOffen"] is True
+
+
+@braucht_node
+def test_keine_karte_liegt_unter_der_flaeche_des_weitere_knopfs_auch_wenn_die_erste_zeichnung_ihn_nicht_kannte():
+    """Der Knopf wird erst im zweiten Durchlauf reserviert, weil es ihn nur gibt, wenn etwas übrig bleibt. Fiele die
+    Reservierung weg, bliebe der Test davor grün (er misst nur die Lage des Knopfs), und ein Tipp träfe die Karte statt
+    des Knopfs: Hier stünde die erste Karte ohne sie genau darunter (Mutation belegt)."""
+    r = szene("keine_karte_liegt_unter_der_flaeche_des_weitere_knopfs_auch_ohne_sperre_der_ersten_zeichnung")
+    assert r["karten"] == 6 and r["weitere"] == "3"
+    assert r["darunter"] == []
+    assert min(r["oben"]) < 46, "der Fall ist wirklich da: Karten stehen in der Höhe des Knopfs"
+
+
+@braucht_node
+def test_ein_verborgener_rahmen_fragt_nichts_mehr_und_schliesst_das_blatt_und_ein_scheiternder_befehl_hat_einen_satz():
+    """Die Seite im ``display:none`` darf keine Anfrage verursachen - auch nicht die letzte, die ein Zeitgeber von vorhin noch
+    auslöste (Nachlesen 2,5 s nach einem Befehl, Nachfrage nach den Mitgliedern einer Gruppe nach 4 s). Der Beobachter
+    schliesst ein offenes Blatt, sobald die Seite verborgen ist. Und eine Taste, deren Befehl scheitert, sagt es."""
+    r = szene("ein_verborgener_rahmen_fragt_nichts_und_schliesst_das_blatt_und_ein_fehler_hat_einen_satz")
+    assert r["blattOffen"] is True and r["beobachter"] == 1
+    assert r["sichtbarBleibtOffen"] is True and r["verborgenGeschlossen"] is True
+    # Das Nachlesen gibt es wirklich (sonst bewiese «keine Anfrage» nichts) und fragt nur, solange die Seite zu sehen ist.
+    assert r["nachlesenGeplant"] == 1 and r["verborgenFragtNichts"] == 0 and r["sichtbarFragt"] == 1
+    assert r["gruppeGeplant"] == 1 and r["gruppeVerborgenFragtNichts"] == 0
+    satz = [["Das hat nicht geklappt.", "fehler"]]
+    assert r["fehler"] == {"absage": satz, "fehlerliste": satz, "nichtOk": satz, "gut": []}
 
 
 @braucht_node

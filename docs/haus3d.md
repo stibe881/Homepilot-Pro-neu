@@ -1918,7 +1918,11 @@ des Covers zeigt die Karte eine **Kachel mit dem Anfangsbuchstaben** des Titels
 einem Titelwechsel nicht bis zur nächsten Abfrage (bis 30 s) den Buchstaben des
 alten Titels trägt. Der Hub rechnet dieselbe Zahl (`farbindex`), und ein Test
 hält beide Rechnungen gegeneinander, samt Umlauten, «ß», geschütztem
-Leerzeichen und griechischen Buchstaben; ein Buchstabe ist immer **ein**
+Leerzeichen und griechischen Buchstaben. Was als Leerraum zwischen Wörtern gilt,
+steht **ausdrücklich** in beiden (`LEERRAUM` im Hub und in `klang.js`, dieselbe
+Menge): `str.split()` trennt auch U+001C bis U+001F und U+0085, JavaScripts `\s`
+dafür U+FEFF, und bei einem solchen Zeichen im Titel hätte die Kachel eine
+andere Farbe gerechnet als der Hub; ein Buchstabe ist immer **ein**
 Zeichen (aus «ß» wird «S», nicht «SS»). Die Palette steht in `klang.js`, ein
 Test hält die Grösse gleich. Die Content-Security-Policy der Seite bleibt, wie
 sie war.
@@ -1933,7 +1937,13 @@ oder langem Druck auf den Pin): dann steht der ganze Titel (zwei Zeilen), eine
 Tastenreihe, Stumm und der Regler (gesendet wird beim Loslassen, nie bei jedem
 Pixel) und «Durchsage hierher». Zwei Boxen im selben Zimmer mit derselben Musik
 teilen **eine** Karte («+ 1»); höchstens **sechs** Karten stehen im Bild, der
-Rest hinter «+ n weitere». Eine Karte steht mittig über dem Pin (8 pt Luft);
+Rest hinter «+ n weitere». Die **aufgeklappte** Karte hat Vorrang vor allen
+anderen (`vorrang` in `kartenSetzen`): Aufgeklappt ist sie die grösste und fand
+sonst am schwersten Platz - gemessen fiel die angetippte Karte hinter «+ n
+weitere», `offeneKarte` blieb gesetzt, und es gab keine Rückmeldung. Findet sie
+auch so nirgends Platz (sehr niedrige Bühne, offenes Raumblatt, viele Pins), bleibt
+sie nicht «offen und unsichtbar»: Das Klang-Blatt öffnet sich mit dieser Box
+zuoberst. Eine Karte steht mittig über dem Pin (8 pt Luft);
 stösst sie an eine andere Karte **oder an den Pin eines anderen Geräts** (NeonPlans
 Pins liegen über der Ebene und machten eine Taste unbedienbar **oder an
 NeonPlans eigene Flächen** - die Etagenleiste links und das offene Raumblatt
@@ -1988,6 +1998,17 @@ der Klang **nicht** (ein Test sucht sie im Quelltext, ebenso `ton.verschieben`).
 | Probierkonto | sieht alles | Befehl wird nicht ausgeführt (Testmodus) | Antwort `sandbox: true`, kein Befehl |
 | Gast | **403** am ganzen 3D-Haus | - | - |
 | ohne Token / `?token=` | 401 | - | - |
+
+**Warum das Blatt keine Sender anbietet**, sagt es mit je eigenem Satz: Wer nicht
+darf (Kind, kein Steuerrecht), liest «Sender und Playlists starten die Erwachsenen
+im Haus.»; mit Raumschranke «… die das ganze Haus sehen»; sieht ein Konto das Radio
+und Spotify nicht, «Dieses Konto sieht das Radio und Spotify nicht …»; und gibt es im
+ganzen Haus keinen Zuspieler, «Im Haus ist kein Radio und kein Spotify eingerichtet.»
+(`SATZ_KEIN_ZUSPIELER_IM_HAUS`). Der alte Satz stand auch dort und sagte einem
+Besitzer, der alles sieht, ihm fehle etwas. Der **Doppeltipp-Schlüssel trägt den
+Namen** (Konto, Box, Art, Sender): Wer sich binnen zwei Sekunden für einen anderen
+Sender auf derselben Box entscheidet, will den anderen und bekommt keinen 409 -
+nur derselbe Sender auf derselben Box ist ein Doppeltipp.
 
 **«Durchsage hierher»** erscheint nur, wo das Durchsage-Blatt gleich darauf
 senden liesse: `darf.durchsage` ist dieselbe Rechnung wie `darf.senden` der
