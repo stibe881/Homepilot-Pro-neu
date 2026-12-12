@@ -135,7 +135,10 @@ Person:
   beim Hub liegt: die **Ruhezeit je Zimmer** und der **Schalter «Kinder dürfen
   Durchsagen machen»** (beides in `homepilot-data.json`, gelten für alle
   Geräte), der **Verlauf** (nur wohin und wann, nie der Text, sieben Tage,
-  höchstens zehn Zeilen je Person) und die **eigenen Sätze je Zimmer**.
+  höchstens zehn Zeilen je Person) und die **eigenen Sätze je Zimmer**. Die
+  eigenen Sätze gelten als Freitext: Ohne lokale Stimme (Piper) sagt der Hub sie
+  nicht (nur die sechs festen Sätze gehen ohne), und ein Satz mit einem
+  Zeichen, das sich nicht schreiben lässt, wird abgewiesen.
 - **Ortung.** Die Erlaubnis dafür gibt das Betriebssystem je
   Installation; nach einer Neuinstallation muss man sie ohnehin neu
   erteilen.

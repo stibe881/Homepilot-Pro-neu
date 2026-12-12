@@ -375,6 +375,15 @@ class DataStore:
             return
         self._dirty = False
         self._last_write = time.monotonic()
+        # Erst der ganze Text, dann die Datei: Scheitert das Umwandeln, liegt keine halbe
+        # temporäre Datei herum.
+        try:
+            inhalt = self._als_text()
+        except (TypeError, ValueError) as err:
+            # Ein Wert, der sich nicht schreiben lässt, darf nicht jeden späteren Schreibvorgang
+            # (und den Takt des Hubs, der ihn ruft) mitnehmen - vermerken, nicht werfen.
+            log.error("Konnte %s nicht speichern: %s", self.path, err)
+            return
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             with tempfile.NamedTemporaryFile(
@@ -385,7 +394,7 @@ class DataStore:
                 suffix=".tmp",
                 delete=False,
             ) as handle:
-                json.dump(self._data, handle, ensure_ascii=False, indent=2)
+                handle.write(inhalt)
                 handle.flush()
                 os.fsync(handle.fileno())
                 temporary = handle.name
@@ -394,6 +403,22 @@ class DataStore:
             os.chmod(self.path, 0o600)
         except OSError as err:
             log.error("Konnte %s nicht speichern: %s", self.path, err)
+
+    def _als_text(self) -> str:
+        """Der Datenbestand als JSON-Text, der sich als UTF-8 schreiben lässt.
+
+        Gültiges JSON darf ein einzelnes Surrogat tragen (``"\\ud83d"``), und Python nimmt es
+        beim Lesen einer Anfrage an - als UTF-8 schreiben lässt es sich nicht. Gleich dort
+        abzuweisen ist Sache der Routen; hier die letzte Sicherung: Dann wird mit
+        ``\\uXXXX``-Ersatz geschrieben (gültiges JSON, kommt beim Laden unverändert zurück),
+        statt dass ab da nichts mehr gespeichert würde."""
+        text = json.dumps(self._data, ensure_ascii=False, indent=2)
+        try:
+            text.encode("utf-8")
+        except UnicodeEncodeError:
+            log.error("Ein Wert im Datenbestand lässt sich nicht als UTF-8 schreiben - Ersatzschreibweise")
+            return json.dumps(self._data, ensure_ascii=True, indent=2)
+        return text
 
     def _backup_dir(self) -> Path | None:
         return self.path.parent / "backups" if self.path else None
@@ -548,7 +573,8 @@ class DataStore:
         Beilagen von der Platte. Über eine temporäre Datei, damit eine
         halb geschriebene Sicherung nie wie eine ganze aussieht."""
         assert self.path is not None
-        rohdaten = json.dumps(self._data, ensure_ascii=False, indent=2).encode("utf-8")
+        # Derselbe Text wie in der Datendatei, mit derselben Sicherung gegen Surrogate.
+        rohdaten = self._als_text().encode("utf-8")
         temporary = target.with_name(target.name + ".tmp")
         with tarfile.open(temporary, mode="w:gz") as archiv:
             info = tarfile.TarInfo(ARCHIV_DATENDATEI)

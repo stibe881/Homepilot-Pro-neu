@@ -120,7 +120,9 @@ def registrieren(
     def darf_einrichten(user: User) -> bool:
         # Dieselbe Frage wie beim Speichern des Plans: Geräte einrichten, kein Probierkonto -
         # eine gespeicherte Ruhezeit gilt im ganzen Haus und ist nichts «nur zum Schein».
-        return haus3ddienst.darf_zeichnen(user)
+        # Und kein geteiltes Wandtablet: Es darf die Ruhezeit nicht übergehen, und wer sie
+        # einfach ausschalten könnte, bevor er sendet, hätte sie nur umständlicher übergangen.
+        return haus3ddienst.darf_zeichnen(user) and not user.shared
 
     def darf(user: User) -> dict[str, bool]:
         return {
@@ -286,8 +288,8 @@ def registrieren(
         **gleichzeitig**, nicht nacheinander: Bei zehn Boxen wäre sonst die letzte eine halbe
         Minute nach der ersten dran.
 
-        Freitext (ein Satz, der in keiner Liste dieser Person steht) nur mit lokaler Stimme -
-        ohne sie ginge der Text an Google. Niemand zu erreichen (kein Lautsprecher, überall
+        Freitext (alles ausser den sechs festen Sätzen, auch die eigenen Listen der Person)
+        nur mit lokaler Stimme - ohne sie ginge der Text an Google. Niemand zu erreichen (kein Lautsprecher, überall
         Ruhezeit, nirgends Bewegung) ist ein 409 mit dem Grund; es geht nie still an andere.
         Das Probierkonto macht keinen Ton und ruft keine Box an: Die Befehlsroute nimmt
         den Befehl im Testmodus an und protokolliert ihn so."""
@@ -322,8 +324,10 @@ def registrieren(
         if uebergehen and not haus3ddurchsage.darf_ruhe_uebergehen(user):
             raise durchsage_recht_fehlt(SATZ_KEIN_RECHT_UEBERGEHEN)
 
-        saetze = haus3ddurchsage.saetze_fuer(eigene_prefs(user), ist_kind(user))
-        freitext = not haus3ddurchsage.ist_listensatz(text, saetze)
+        # «Freitext» ist alles, was nicht einer der festen Sätze ist - auch ein Satz aus «Eigene
+        # Sätze je Zimmer»: Den schreibt jeder Erwachsene frei, und er ginge sonst am Verbot
+        # vorbei, Freitext an Google zu schicken.
+        freitext = not haus3ddurchsage.ist_fester_satz(text)
         if freitext and not say.spricht_piper(hub) and not im_vorrat(text):
             # Ein Satz, der schon einmal gesprochen wurde, liegt im Vorrat und braucht
             # weder Stimme noch Netz - alles andere ginge ohne lokale Stimme an Google.
@@ -353,6 +357,10 @@ def registrieren(
         if gebremst is not None:
             return absage(gebremst, grund="zu_schnell")
 
+        # Ging nichts hinaus, gibt der Weg seinen Platz im Doppeltipp-Schutz wieder frei.
+        def zurueck() -> None:
+            schutz.freigeben(user.name, schluessel)
+
         testmodus = urteil.art == zugriff.TESTMODUS
         url = ""
         if not testmodus:
@@ -362,10 +370,12 @@ def registrieren(
             # gemerkte Adresse des Hauses nicht verschieben.
             adresse = say.adresse_der_anfrage(hub, str(request.base_url))
             if not adresse:
+                zurueck()
                 return absage(SATZ_ADRESSE, grund="adresse")
             try:
                 audio = await say.audio_fuer(hub, text, nur_lokal=freitext)
             except HomePilotError as stimmfehler:
+                zurueck()
                 return absage(str(stimmfehler), grund="keine_stimme" if freitext else "ton")
             url = f"{adresse}/api/broadcast/{hub.snapshots.put(audio)}.mp3"
 
@@ -383,6 +393,8 @@ def registrieren(
             if grund is not None
         ]
         gelungen = len(boxen) - len(fehler)
+        if not gelungen:
+            zurueck()
         # Kein Text, kein Zimmer, keine Kamera im Log - nur wer, wie weit und wie viele.
         log.info(
             "haus3d_durchsage user=%s ziel=%s boxen=%d ok=%d",
@@ -451,6 +463,8 @@ def registrieren(
             return invalide(SATZ_SAETZE_FORM)
         if raum not in sichtbare_zimmer(user):
             raise HTTPException(status_code=404, detail=SATZ_KEIN_RAUM)
+        if any(isinstance(satz, str) and not haus3ddurchsage.kodierbar(satz) for satz in roh["saetze"]):
+            return invalide(haus3ddurchsage.SATZ_UNLESBAR)
         neu = haus3ddurchsage.saetze_bereinigen(roh["saetze"], haus3ddurchsage.MAX_SAETZE_JE_RAUM)
         bestand = eigene_prefs(user)
         je_raum = {

@@ -1635,7 +1635,12 @@ gesperrten Menüpunkt von NeonPlan.
 **Was das Blatt kann.** Ziele: «Dieser Raum» (der in NeonPlan gewählte; die
 Zuordnung Plan-Raum → Zimmer kommt vom Hub, `etagen[].plan` mit der
 `area_id`, **nie** über den Namen im Plan), «Alle Zimmer», je Etage, und «Wo
-sich etwas bewegt». Eine Zeile «Geht an: …» nennt vor dem Senden, welche Boxen
+sich etwas bewegt». **Gewählt ist nie von selbst «Alle Zimmer»:** Ohne
+eindeutiges Zimmer (Zimmer ohne Lautsprecher, Plan-Raum ohne Zuordnung, Blatt
+vor der Raumwahl) ist **kein Ziel** gewählt, die Sätze sind gesperrt, und die
+Zeile sagt, was fehlt - sonst ginge «Zimmer antippen, Satz antippen» ins ganze
+Haus. Auch ein früher gewähltes «Alle Zimmer» gilt beim nächsten Öffnen nicht
+mehr. Eine Zeile «Geht an: …» nennt vor dem Senden, welche Boxen
 sprechen und welche Zimmer ausfallen, mit Grund (kein Lautsprecher, Ruhezeit,
 niemand). Darunter die Sätze (Zimmersätze, **meine Sätze** je Zimmer, die sechs
 Standardsätze), bei lokaler Stimme ein Feld für einen eigenen Satz, vier
@@ -1656,10 +1661,10 @@ nichts hängt daran.
 | Besitzer, Bewohner | ja | ja, alle Zimmer | mit Piper | ja | ja |
 | Bewohner mit Raumschranke | ja | nur die eigenen Zimmer | mit Piper | ja | ja |
 | Kind, Schalter **aus** (Standard) | Hinweis «Durchsagen machen die Erwachsenen im Haus.» | 403 | 403 | 403 | 403 |
-| Kind, Schalter an | ja | nur eigene Zimmer, **nur feste Sätze**, höchstens 70 | **nie** | 403 | **nie** |
+| Kind, Schalter an | ja | nur eigene Zimmer, **nur feste Sätze** (genau gleich, nie mit Anhang), höchstens 70 - im 3D-Weg **und** auf dem alten `/api/broadcast` | **nie** | 403 | **nie** |
 | Gast | 403 (kein 3D-Haus) | 403 | 403 | 403 | 403 |
 | Probierkonto | ja | angenommen, **kein Ton, keine Box** («(Testmodus)») | mit Piper, ebenso ohne Ton | 403 | nein |
-| Geteiltes Wandtablet | ja | wie ein Bewohner, mit Ruhezeit | mit Piper | ja | **nein** |
+| Geteiltes Wandtablet | ja | wie ein Bewohner, mit Ruhezeit | mit Piper | **nein** (403: Wer sie einfach ausschalten könnte, hätte sie nur umständlicher übergangen) | **nein** |
 | ohne Token / `?token=` | 401 | 401 | 401 | 401 | 401 |
 
 Der Kinderschalter steht in `hub.data` (Haushaltsschalter, Standard **aus**),
@@ -1679,23 +1684,47 @@ Sie gilt auf **jedem** Weg, der Boxen anspricht, ausser bei Brand und Alarm.
 - *Durchsage-Kachel der App* (`/api/broadcast`, `/api/broadcast/voice`): Ruhende
   Boxen werden ausgelassen (Antwort `geruht`); sind es alle, 409 `SATZ_RUHE`. Wer
   übergehen darf, schickt `ruhe_uebergehen: true` - **es gibt dafür keinen Knopf
-  in der App**, nur das Feld der Schnittstelle. Eine Box mit Zimmer ohne Eintrag
-  ruht nie.
+  in der App**, nur das Feld der Schnittstelle.
 - *Abläufe* (Aktion `broadcast`, `core/automation.py`): dieselbe Regel, ausser der
-  Auslöser ist **dringend** (`ist_dringend`: Rauch- oder Gasmelder, oder eine
-  Alarm-Entität). Das Wort gab es vorher nicht; Brand und Alarm selbst rufen die
-  Sprachausgabe weiter direkt und kennen die Ruhezeit nicht.
+  Auslöser ist **dringend** (`ist_dringend`): ein Rauch- oder Gasmelder, der **an**
+  ist, oder die Alarmanlage **im Alarm** (`ausgeloest`, `brand`). Es zählt der
+  Zustand, nicht die Art: Ein Ablauf auf «Anlage wird scharf» um 22:30 oder auf
+  «Rauchmelder wieder aus» ist kein Notfall, eine Kamera mit Bewegung auch nicht.
+  Das Wort gab es vorher nicht; Brand und Alarm selbst rufen die Sprachausgabe
+  weiter direkt und kennen die Ruhezeit nicht.
+- **Gruppen und Boxen ohne Zimmer:** Sobald **irgendwo** eine Ruhezeit gilt, sind
+  auch sie still (`irgendwo_ruhe`, `ruhende_boxen`) - eine Cast-Gruppe spielt auf
+  ihren Mitgliedern mit, und eine Box ohne Zimmer kann im Kinderzimmer stehen;
+  sonst wäre «an alle» der Weg um die Nachtruhe herum. Im 3D-Weg nimmt «Alle
+  Zimmer» zimmerlose Boxen dann nicht mit (der Eintrag «Ruhezeit» in
+  `uebersprungen` nennt **kein** Zimmer: wo Ruhezeit gilt, geht die Person nichts
+  an, die es nicht sehen darf). «Trotzdem senden» nimmt sie mit. Gilt gerade
+  nirgends eine Ruhezeit (Fenster zu, ausgeschaltet, keine eingerichtet), ändert
+  sich nichts.
+- **Nicht erfasst** (Grenze, kein Versehen): die übrigen Stellen, die selbst
+  sprechen - die Durchsage-Schritte von **Szenen** (`scenes._announce`), Timer-
+  Ansagen, Heimgruss, die Klingelton-Ansage, Jarvis, Konsolenwache, Watchdog. Bei
+  Szenen ist das Absicht: Eine Szene kann aus einem Alarm-Ablauf kommen, und die
+  Ausnahme für Brand und Alarm ginge auf dem Weg dorthin verloren. Die Ruhezeit
+  gilt also auf **drei** Wegen: 3D-Blatt, Durchsage-Kachel, Abläufe.
 - Die Ruhezeit richtet nur ein, wer Geräte bearbeiten darf (`edit_devices`), nie
-  das Probierkonto (403).
+  das Probierkonto und **nie ein geteiltes Wandtablet** (403).
 
-**Freitext und die Stimme.** Ein selbst getippter Satz geht **nur** über die
-lokale Stimme (Piper). Ist sie nicht eingerichtet, lehnt der Hub ihn mit einem
-Satz ab («Für eigene Sätze braucht der Hub eine lokale Stimme - sonst ginge der
-Text an Google.»), und **nichts** geht nach aussen; das Blatt blendet das Feld
-dann mit diesem Hinweis aus (`freitext_moeglich` in der Antwort). Die Sätze der
-Liste laufen wie in der App heute (Vorrat, dann Piper, dann gTTS - nichts daran
-geändert); trifft ein getippter Satz zufällig einen Satz im Vorrat, geht er
-ohne Piper durch. `say.audio_fuer(hub, text, nur_lokal)` ist die herausgelöste
+**Freitext und die Stimme.** Alles, was nicht einer der **sechs festen Sätze**
+ist (`ist_fester_satz`), geht **nur** über die lokale Stimme (Piper) - ein
+getippter Satz, aber auch ein Satz aus «Eigene Sätze je Zimmer» oder aus der
+persönlichen Liste: Die schreibt jeder Erwachsene frei, und sie wären sonst ein
+Umweg, denselben Text doch an Google zu schicken (so war es in der ersten
+Fassung; die Prüfung hat es gefunden). Ist Piper nicht eingerichtet, lehnt der
+Hub mit einem Satz ab («Für eigene Sätze braucht der Hub eine lokale Stimme -
+sonst ginge der Text an Google. Die fertigen Sätze gehen auch ohne.»), und
+**nichts** geht nach aussen; das Blatt blendet das Feld dann mit diesem Hinweis
+aus (`freitext_moeglich` in der Antwort). Die festen Sätze laufen wie in der App
+heute (Vorrat, dann Piper, dann gTTS - nichts daran geändert); liegt ein Satz
+schon im Vorrat (einmal gesprochen), geht er ohne Piper durch. **Grenze:** Auf
+dem alten Weg (`/api/broadcast`, die Durchsage-Kachel) gilt diese Regel nicht -
+dort geht jeder Text über gTTS, wie schon vor Punkt 788; die Kachel gehört
+nicht zu diesem Blatt. `say.audio_fuer(hub, text, nur_lokal)` ist die herausgelöste
 Stimme, `speak()` benutzt sie unverändert.
 
 **Der Verlauf hat keinen Text.** Je Person «gesendet an <Ziel> um <Zeit>»,
@@ -1703,6 +1732,18 @@ höchstens 10 Zeilen, 7 Tage, löschbar, nur die eigenen - es gibt deshalb kein
 «erneut senden» für einen getippten Satz (die Sätze der Liste tippt man neu an).
 Das Log schreibt eine Zeile `haus3d_durchsage user=… ziel=… boxen=n ok=n`, **nie**
 den Text, nie Zimmer- oder Kameranamen; im Testmodus kommt kein Verlauf dazu.
+
+**Zeichen, die sich nicht schreiben lassen.** Gültiges JSON darf ein einzelnes
+Surrogat tragen (`"a\ud83d"`); Python liest es, schreiben lässt es sich nicht.
+In der ersten Fassung kam so ein Satz in die Ablage, und danach scheiterte jeder
+Schreibvorgang des Hubs und der Takt, der ihn ruft, bis zum Neustart (jede
+Antwort mit dem Satz war eine 500). Jetzt: ein Satz oder Text mit einem solchen
+Zeichen ist ein **422** mit deutschem Satz (`kodierbar` in
+`core/haus3ddurchsage.py`; auch an `/api/broadcast`), `PUT /api/prefs` und
+`/api/houseprefs` weisen ihn ab (`schreibbar` in `core/einstellungen.py`), das
+Blatt liest solche Zeilen nie, und `DataStore._write` schreibt notfalls mit
+`\uXXXX`-Ersatz (gültiges JSON, kommt unverändert zurück) statt zu scheitern -
+die letzte Sicherung, nicht der Weg.
 
 **Wohin es geht.** Nur Boxen, die `media_player` sind, `play_url` können,
 erreichbar sind, **keine Gruppe** und **kein Bildschirm** (`has_screen`: ein
@@ -1723,7 +1764,13 @@ Zustand der Box (`ton.zustand_merken`), danach stellt er ihn als eigene Aufgabe
 wieder her (`ton.durchsage_zurueck`); je Box hält eine **Sperre** die zweite
 Durchsage zurück (höchstens 15 s, dann «Es läuft gerade eine Durchsage.»). Ein
 Doppeltipp innerhalb von 3 s ist ein 409 («Eben schon gesendet.»), mehr als 8
-Durchsagen je Minute auch (409). Anwendungsfehler sind nie 401, 403 oder 429:
+Durchsagen je Minute auch (409). Der Platz wird vor der Tonerzeugung belegt (sonst
+liefen zwei schnelle Tipps beide in die Stimme), aber **freigegeben**, wenn nichts
+hinausging (Ton oder Adresse scheitern, keine Box erreicht): Derselbe Satz darf
+dann gleich noch einmal. Der Verlauf nennt, wer wirklich dran war: «Alle Zimmer»
+nur, wenn alle dran waren, sonst die Zimmer («Wohnzimmer, Küche»), bei «Wo sich
+etwas bewegt» mit den Zimmern in Klammern. Für eine Person mit Raumschranke
+heisst «Alle Zimmer» alle **ihre** Zimmer. Anwendungsfehler sind nie 401, 403 oder 429:
 Die Brücke deutet diese hausweit als «Zutritt verloren» und «gebremst». Die
 einzige 403 ist die der fehlenden Rechte (`durchsage_recht_fehlt`).
 
@@ -1747,10 +1794,22 @@ Lautstärke, Ziel-Vorwahl); eigene Sätze je Zimmer sind **persönlich**
 - **Musik wird unterbrochen und danach wiederhergestellt**, nicht leiser
   gestellt («leiser statt unterbrochen» ist nicht gebaut: Cast gibt es nicht her,
   ohne Zustand zu verlieren).
+- **Fenstergrössen** (Chromium, gemessen): Auf Fenstern ab 700 pt Breite liegt das
+  Blatt neben dem Dock und überdeckt es nicht - auch **844 × 390** (Telefon quer)
+  und **700 × 350** nicht: Bleibt zwischen Raumblatt und Dock weniger als 200 pt,
+  rückt das Blatt nach oben (es überdeckte dort «Anzeige», «Zeitreise» und
+  «Wetterlage»). Unter 700 pt Breite ist es ein **Bodenblatt** und deckt den Dock
+  samt Gruppe (390 × 844, 320 × 568, 600 × 400) - das × schliesst. Die
+  Zeitfelder der Ruhezeit stehen in einer eigenen Zeile (Haken, Name und
+  «Speichern» oben, von und bis darunter) und sind auch mit **AM/PM**-Anzeige
+  (`10:00 PM`) nicht abgeschnitten; die 24-Stunden-Anzeige ist ungemessen.
 - **Telefon:** NeonPlan blendet sein Dock (`.fp3d-overlay`) aus, sobald ein Raum
   offen ist; der Knopf «Durchsage» ist dort nur **vor** der Raumwahl
   erreichbar, danach folgt das offene Blatt der Raumwahl. Die Lautsprecher-Karte
   (Stufe 6, Ereignis `homepilot:durchsage-oeffnen`) löst das.
+- **Kinder auf dem alten Weg:** Der Kinderschalter gilt auch dort; ein Kind
+  bekommt auch auf `/api/broadcast` höchstens Lautstärke 70 (ohne Angabe bleibt
+  die Voreinstellung der Box), sagt dort aber wie im 3D-Weg nur feste Sätze.
 - **Kein Mikrofon**, kein «Sprechen ins Haus» aus dem 3D-Bild.
 - **Im leeren Haus** (noch kein Plan) gibt es keinen Einstieg (siehe oben).
 - **Aus Punkt 783 noch offen** und hier nur benannt: Die Jarvis-Durchsage
@@ -1766,7 +1825,9 @@ Cast-Lautsprechern, Plan mit zwei Etagen, Chromium mit Software-GL):
 iPad quer 1180 × 820 (Blatt 340 × 508 bei 174/175, im Fenster, nichts
 überdeckt: Dock, Etagenkarten, Raumblatt), Telefon 390 × 844 (Bodenblatt),
 1024 × 600 (die Höhe des Blatts endet 10 pt über dem Dock; vorher überdeckte es
-«Anzeige», «Zeitreise» und «Zurück», dafür `dockOben`). Senden: genau **ein**
+«Anzeige», «Zeitreise» und «Zurück», dafür `dockOben`), 844 × 390 (Unterkante
+328 gegen Dock 338; vorher 387, das deckte drei Dock-Knöpfe) und 700 × 350
+(Unterkante 244): kein Dock-Knopf überdeckt. Senden: genau **ein**
 `play_url` je Box (Küche eine, «Alle Zimmer» fünf Boxen je einmal), Lautstärke
 70; mit eingeschalteter Nachtruhe (Deckel 40) kommt aus einem Wunsch von 90 ein
 `40`. Das Blatt blieb nach 4,2 s offen und war nach 6 s zu. Ziehen und Zoomen im
@@ -1995,7 +2056,9 @@ und Wiederaufnehmen.
   lehnt der Hub eigene Sätze ab, mit Piper geht der Text nie nach aussen) und
   gTTS für die Sätze der Liste. Dazu: ob die Zuordnung Plan-Raum → Zimmer im
   echten Grundriss stimmt (gemessen nur an einem kleinen erfundenen Plan), ob
-  «Wo sich etwas bewegt» mit den echten Meldern sinnvolle Zimmer findet, ob das
+  «Wo sich etwas bewegt» mit den echten Meldern sinnvolle Zimmer findet, ob die
+  Ruhezeit für **Gruppen und Boxen ohne Zimmer** im Haus nicht zu streng ist
+  (sie schweigen, sobald irgendwo Ruhezeit gilt), ob das
   Blatt auf **iPhone** neben der Tastatur lesbar bleibt (Eingabe eines eigenen
   Satzes) und ob **Safari/WebKit** den verborgenen Rahmen wirklich still hält.
 - Safari/WebKit: Alles Obige ist nur in Chromium (und im Hub-Test)

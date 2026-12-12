@@ -18,7 +18,7 @@ from fastapi import (
 )
 
 from ...core import aenderungen
-from ...core.einstellungen import verschmelzen
+from ...core.einstellungen import schreibbar, verschmelzen
 from ...core.users import Capability
 from ..context import ApiContext
 from ..models import HOUSE_PREFS_BYTES, PREFS_BYTES, PrefsRequest
@@ -67,6 +67,11 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
             else:
                 entries.append(entry)
         zusammen = verschmelzen(bestand, body.prefs)
+        if not schreibbar(body.prefs):
+            raise HTTPException(
+                status_code=422,
+                detail="Die Einstellungen enthalten Zeichen, die der Hub nicht lesen kann.",
+            )
         # Gemessen wird, was liegen bleibt, nicht was ankommt: Ein kleiner
         # Zug auf einen schon zu grossen Bestand soll nicht durchrutschen.
         if len(json.dumps(zusammen, ensure_ascii=False)) > PREFS_BYTES:
@@ -117,6 +122,11 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         # bei den persönlichen: Die Widget-Knöpfe werden woanders gesetzt
         # als die Kachel-Reihenfolge.
         zusammen = verschmelzen(bestand, body.prefs)
+        if not schreibbar(body.prefs):
+            raise HTTPException(
+                status_code=422,
+                detail="Die Einstellungen enthalten Zeichen, die der Hub nicht lesen kann.",
+            )
         if len(json.dumps(zusammen, ensure_ascii=False)) > HOUSE_PREFS_BYTES:
             raise HTTPException(
                 status_code=413,

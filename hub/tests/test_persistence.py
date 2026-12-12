@@ -402,3 +402,35 @@ def test_export_laesst_fremde_private_gutscheine_zuhause(tmp_path):
         assert [row["id"] for row in daten["family_vouchers"]] == ["2", "3"]
         # Die Sicherung dagegen behält alles - sie bleibt im Haus.
         assert len(hub.data.get("family_vouchers")) == 3
+
+
+def test_ein_einzelnes_surrogat_im_bestand_legt_das_schreiben_nicht_lahm(tmp_path, caplog):
+    """Gültiges JSON darf ``"a\\ud83d"`` tragen, Python liest es - als UTF-8 schreiben lässt es sich nicht.
+    Früher scheiterte ``_write`` dort mit einem ``UnicodeEncodeError`` (kein ``OSError``), liess eine halbe
+    temporäre Datei liegen, und jeder weitere Schreibvorgang und der Takt des Hubs scheiterten mit."""
+    path = tmp_path / "daten.json"
+    store = DataStore(path)
+    store.set("gift", [{"text": "a\ud83d"}])
+    store.flush()
+    # Die Datei steht, ist gültiges JSON und gibt den Wert unverändert zurück (Ersatzschreibweise).
+    assert json.loads(path.read_text(encoding="utf-8"))["gift"][0]["text"] == "a\ud83d"
+    assert list(tmp_path.glob("*.tmp")) == []
+    # Alles Weitere schreibt wie gewohnt.
+    store.set("nachher", [{"x": "Grüsse"}])
+    store.flush()
+    gelesen = json.loads(path.read_text(encoding="utf-8"))
+    assert gelesen["nachher"] == [{"x": "Grüsse"}] and "gift" in gelesen
+    # Und eine Sicherung bricht daran nicht ab.
+    assert store.backup() is not None
+    assert DataStore(path).load()["gift"][0]["text"] == "a\ud83d"
+
+
+def test_ein_wert_der_sich_nicht_als_json_schreiben_laesst_wirft_nicht_und_laesst_nichts_liegen(tmp_path):
+    path = tmp_path / "daten.json"
+    store = DataStore(path)
+    store.set("gut", [{"x": 1}])
+    store.flush()
+    store.set("kaputt", [{"x": object()}])  # darf nicht werfen
+    store.flush()
+    assert list(tmp_path.glob("*.tmp")) == []
+    assert json.loads(path.read_text(encoding="utf-8"))["gut"] == [{"x": 1}]

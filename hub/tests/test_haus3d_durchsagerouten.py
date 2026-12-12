@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import shutil
 import sys
 import threading
 import time
@@ -269,7 +268,8 @@ def test_die_antwort_sagt_wer_was_darf_je_konto(haus):
     erwartet = {
         BESITZER: (True, True, True, True),
         BEWOHNER: (True, True, True, False),
-        WAND: (True, True, False, False),  # ein geteiltes Wandtablet übergeht keine Ruhezeit
+        # Ein geteiltes Wandtablet übergeht keine Ruhezeit - und stellt sie auch nicht ein.
+        WAND: (True, False, False, False),
         KIND_ZIMMER: (False, False, False, False),  # solange der Besitzer es nicht erlaubt hat
         PROBE: (True, False, False, False),
     }
@@ -645,9 +645,9 @@ def test_eine_ausgeschaltete_ruhezeit_gilt_nicht(haus):
 
 @pytest.mark.parametrize(
     ("token", "erlaubt"),
-    [(BESITZER, True), (BEWOHNER, True), (WAND, True), (KIND_ZIMMER, False), (PROBE, False), (GAST, False)],
+    [(BESITZER, True), (BEWOHNER, True), (WAND, False), (KIND_ZIMMER, False), (PROBE, False), (GAST, False)],
 )
-def test_ruhezeit_einrichten_darf_nur_wer_geraete_bearbeiten_darf_nie_das_probierkonto(haus, token, erlaubt):
+def test_ruhezeit_einrichten_darf_nur_wer_geraete_bearbeiten_darf_nie_das_probierkonto_und_kein_wandtablet(haus, token, erlaubt):
     _hub, client, _a = haus
     antwort = ruhe_setzen(client, "Küche", token=token)
     assert antwort.status_code == (200 if erlaubt else 403), (token, antwort.text)
@@ -712,6 +712,54 @@ def test_die_durchsage_kachel_ohne_nennung_meint_alle_und_die_ruhe_gilt_auch_dor
     client.post("/api/broadcast", json={"text": LISTENSATZ}, headers=auth())
     assert KINDER not in {b for b, _d in box.play_urls()}
     assert {WOHNEN, KUECHE, BUERO} <= {b for b, _d in box.play_urls()}
+
+
+def zimmerlose_box(hub, client, kennung: str = "probecast.flur") -> str:
+    client.portal.call(
+        hub.registry.add,
+        Entity(id=kennung, kind=EntityKind.MEDIA_PLAYER, name="Box ohne Raum", integration="probecast",
+               state={"state": "idle"}, commands=["play_url"]),
+    )
+    return kennung
+
+
+def test_auf_dem_alten_weg_schweigen_gruppen_und_boxen_ohne_zimmer_solange_irgendwo_ruhe_gilt(haus):
+    """Eine Cast-Gruppe spielt auf ihren Mitgliedern mit, eine Box ohne Zimmer kann im Kinderzimmer
+    stehen: «An alle» war sonst der Weg um die Nachtruhe herum."""
+    hub, client, box = haus
+    flur = zimmerlose_box(hub, client)
+    ruhe_setzen(client, "Küche")
+    antwort = client.post("/api/broadcast", json={"text": LISTENSATZ}, headers=auth())
+    assert antwort.status_code == 200, antwort.text
+    gespielt = {b for b, _d in box.play_urls()}
+    assert "probecast.gruppe" not in gespielt and flur not in gespielt and KUECHE not in gespielt
+    assert {WOHNEN, KINDER, BUERO} <= gespielt
+    assert "Box ohne Raum" in antwort.json()["geruht"] and "Alle Boxen" in antwort.json()["geruht"]
+    # Wer die Gruppe ausdrücklich nennt, bekommt die Absage - und «Trotzdem senden» hilft den Erwachsenen.
+    box.befehle.clear()
+    nur = {"text": LISTENSATZ, "speakers": ["probecast.gruppe", flur]}
+    assert client.post("/api/broadcast", json=nur, headers=auth()).status_code == 409
+    assert client.post("/api/broadcast", json={**nur, "ruhe_uebergehen": True}, headers=auth()).status_code == 200
+
+
+def test_ohne_irgendeine_ruhezeit_die_gerade_gilt_sprechen_auch_gruppen_und_boxen_ohne_zimmer(haus):
+    hub, client, box = haus
+    flur = zimmerlose_box(hub, client)
+    ruhe_setzen(client, "Küche", {"an": True, "von": "02:00", "bis": "03:00"})  # mittags nicht
+    client.post("/api/broadcast", json={"text": LISTENSATZ}, headers=auth())
+    assert {"probecast.gruppe", flur, KUECHE} <= {b for b, _d in box.play_urls()}
+
+
+def test_im_3d_weg_bleibt_die_box_ohne_zimmer_bei_an_alle_still_solange_irgendwo_ruhe_gilt(haus):
+    hub, client, box = haus
+    flur = zimmerlose_box(hub, client)
+    ruhe_setzen(client, "Küche")
+    antwort = senden(client, BESITZER, LISTENSATZ, alle()).json()
+    assert flur not in {b for b, _d in box.play_urls()} and antwort["gesendet"] == 3
+    assert {"raum": "", "grund": "ruhe"} in antwort["uebersprungen"]
+    box.befehle.clear()
+    ohne = senden(client, BESITZER, "Wir gehen los.", alle(), ruhe_uebergehen=True).json()
+    assert flur in {b for b, _d in box.play_urls()} and ohne["gesendet"] == 5
 
 
 def test_ohne_ruhezeit_aendert_sich_an_der_durchsage_kachel_nichts(haus):
@@ -807,6 +855,42 @@ async def test_ein_ablauf_haelt_die_ruhezeit_ein(tmp_path, monkeypatch):
             ablauf, {**aktion, "speakers": [KUECHE]}, ausloeser="probe.bewegung"
         )
         assert gesagt == [] and "Ruhezeit" in (notiz or "")
+        # Die Anlage übergeht sie nur im Alarm - nicht beim Scharfschalten um halb elf.
+        await hub.registry.add(
+            Entity(id="probe.alarm", kind=EntityKind.ALARM, name="Alarmanlage", integration="probe",
+                   state={"state": "scharf"})
+        )
+        gesagt.clear()
+        notiz = await hub.automations._execute_action(
+            ablauf, {**aktion, "speakers": [KUECHE]}, ausloeser="probe.alarm"
+        )
+        assert gesagt == [] and "Ruhezeit" in (notiz or "")
+        await hub.registry.update_state("probe.alarm", {"state": "ausgeloest"})
+        await hub.automations._execute_action(
+            ablauf, {**aktion, "speakers": [KUECHE]}, ausloeser="probe.alarm"
+        )
+        assert gesagt == [[KUECHE]]
+        # Ein Rauchmelder, der wieder auf «aus» fiel, ist keiner mehr.
+        await hub.registry.update_state("probe.rauch", {"state": "off"})
+        gesagt.clear()
+        notiz = await hub.automations._execute_action(
+            ablauf, {**aktion, "speakers": [KUECHE]}, ausloeser="probe.rauch"
+        )
+        assert gesagt == [] and "Ruhezeit" in (notiz or "")
+        # Eine Kamera mit Bewegung zählt nicht als Notfall.
+        await hub.registry.add(
+            Entity(id="probe.kamera", kind=EntityKind.CAMERA, name="Kamera", integration="probe",
+                   room="Küche", rooms=["Küche"], state={"state": "on", "motion": "on"})
+        )
+        gesagt.clear()
+        notiz = await hub.automations._execute_action(
+            ablauf, {**aktion, "speakers": [KUECHE]}, ausloeser="probe.kamera"
+        )
+        assert gesagt == [] and "Ruhezeit" in (notiz or "")
+        # Ohne Auslöser (zeitgesteuert) gilt die Ruhezeit.
+        gesagt.clear()
+        notiz = await hub.automations._execute_action(ablauf, {**aktion, "speakers": [KUECHE]})
+        assert gesagt == [] and "Ruhezeit" in (notiz or "")
     finally:
         await hub.stop()
 
@@ -818,7 +902,8 @@ def test_ein_freier_satz_ohne_lokale_stimme_wird_abgelehnt_und_nichts_geht_an_go
     _hub, client, box = haus
     antwort = senden(client, BESITZER, FREITEXT, raum("Küche"))
     assert antwort.status_code == 409
-    assert antwort.json()["detail"] == (
+    assert antwort.json()["detail"] == haus3ddurchsage.SATZ_KEINE_STIMME
+    assert antwort.json()["detail"].startswith(
         "Für eigene Sätze braucht der Hub eine lokale Stimme - sonst ginge der Text an Google."
     )
     assert stimme == {"gtts": [], "piper": []} and box.befehle == []
@@ -858,20 +943,41 @@ def test_ein_satz_aus_der_liste_laeuft_wie_in_der_app_auch_ohne_piper(haus, stim
     assert stimme["gtts"] == [LISTENSATZ]
 
 
-def test_ein_eigener_satz_je_zimmer_zaehlt_als_liste_und_braucht_keine_lokale_stimme(haus, stimme):
-    hub, client, _a = haus
+def test_ein_eigener_satz_je_zimmer_ist_freitext_und_geht_ohne_lokale_stimme_nie_an_google(haus, stimme):
+    """Wer ohne Piper keinen Freitext sagen kann, soll ihn nicht als «eigenen Satz» ablegen und dann
+    doch an Google schicken: Derselbe Text, nur ein Umweg."""
+    _hub, client, box = haus
     antwort = client.post(
+        "/api/haus3d/durchsage/saetze",
+        json={"raum": "Küche", "saetze": ["Anna, ruf Dr. Meier an"]},
+        headers=auth(BEWOHNER),
+    )
+    assert antwort.status_code == 200
+    gesendet = senden(client, BEWOHNER, "Anna, ruf Dr. Meier an", raum("Küche"))
+    assert gesendet.status_code == 409 and gesendet.json()["grund"] == "keine_stimme"
+    assert stimme == {"gtts": [], "piper": []} and box.befehle == []
+
+
+def test_ein_persoenlicher_satz_aus_den_einstellungen_ist_freitext_und_geht_ohne_stimme_nie_an_google(haus, stimme):
+    _hub, client, box = haus
+    client.put(
+        "/api/prefs", json={"prefs": {"durchsage": {"texte": ["Der Hund muss raus"]}}}, headers=auth(BEWOHNER)
+    )
+    assert senden(client, BEWOHNER, "Der Hund muss raus", raum("Küche")).json()["grund"] == "keine_stimme"
+    assert stimme == {"gtts": [], "piper": []} and box.befehle == []
+
+
+def test_ein_eigener_satz_je_zimmer_geht_mit_piper_lokal_und_ist_persoenlich(haus, stimme):
+    hub, client, box = haus
+    hub.config.speech = {"engine": "piper", "voice": "de-x"}
+    client.post(
         "/api/haus3d/durchsage/saetze",
         json={"raum": "Küche", "saetze": ["Die Pizza ist da"]},
         headers=auth(BEWOHNER),
     )
-    assert antwort.status_code == 200
     assert senden(client, BEWOHNER, "Die Pizza ist da", raum("Küche")).json()["gesendet"] == 1
-    assert stimme["gtts"] == ["Die Pizza ist da"]
-    # Die Liste ist persönlich: Der Besitzer hat diesen Satz nicht in seiner und sagt Freitext
-    # (der Vorrat mit dem eben gesprochenen Ton ist dafür leer geräumt).
-    shutil.rmtree(say.cache_dir(hub))
-    assert senden(client, BESITZER, "Die Pizza ist da", raum("Küche")).status_code == 409
+    assert stimme == {"gtts": [], "piper": ["Die Pizza ist da"]}
+    assert lesen(client).json()["saetze"]["raeume"] == {}, "Die Liste ist persönlich"
 
 
 def test_ein_satz_aus_dem_vorrat_braucht_keine_stimme_auch_wenn_er_nicht_in_der_liste_steht(haus, stimme, tmp_path):
@@ -1177,3 +1283,198 @@ def test_der_ton_der_durchsage_verlaesst_das_haus_nie_der_text_geht_nur_in_die_s
     _hub, client, _a = haus
     senden(client, BESITZER, FREITEXT, raum("Küche"))
     assert FREITEXT not in stimme["gtts"]
+
+
+# ── Nachbesserung: Surrogate, Wandtablet, Kind, Lücken der ersten Fassung ───
+
+
+def roh(client, pfad: str, koerper: str, token: str = BESITZER, methode: str = "post"):
+    """Ein Körper als Rohtext: ``\\ud83d`` ist gültiges JSON, aber kein Zeichen, das sich schreiben lässt."""
+    return getattr(client, methode)(
+        pfad, content=koerper.encode("utf-8"), headers={**auth(token), "Content-Type": "application/json"}
+    )
+
+
+def hub_schreibt_noch(hub, client) -> None:
+    """Nach einem Giftkörper: Der Hub schreibt, antwortet und liest noch - für jedes Konto."""
+    hub.data.flush()
+    hub.data.set("probe_nachher", [{"x": 1}])
+    hub.data.flush()
+    assert "probe_nachher" in hub.data.path.read_text(encoding="utf-8")
+    for token in (BESITZER, BEWOHNER, WAND):
+        assert lesen(client, token).status_code == 200
+        assert client.get("/api/prefs", headers=auth(token)).status_code == 200
+
+
+@pytest.mark.parametrize("token", [BESITZER, BEWOHNER, WAND, PROBE])
+def test_ein_satz_mit_einzelnem_surrogat_ist_ein_422_und_legt_den_hub_nicht_lahm(haus, token):
+    """Gültiges JSON (``"a\\ud83d"``): In der Ablage liess es jeden späteren Schreibvorgang und jede Antwort
+    mit diesem Satz zur 500 werden, bis zum Neustart - für jedes Konto, das Sätze schreiben darf."""
+    hub, client, _a = haus
+    antwort = roh(client, "/api/haus3d/durchsage/saetze", '{"raum": "Küche", "saetze": ["a\\ud83d", "Gut"]}', token)
+    assert antwort.status_code == 422 and antwort.json()["detail"] == haus3ddurchsage.SATZ_UNLESBAR
+    assert lesen(client, token).json()["saetze"]["raeume"] == {}
+    gut = client.post(
+        "/api/haus3d/durchsage/saetze", json={"raum": "Küche", "saetze": ["Gut"]}, headers=auth(token)
+    )
+    assert gut.status_code == 200
+    hub_schreibt_noch(hub, client)
+
+
+def test_ein_text_mit_surrogat_ist_ein_422_mit_satz_nie_eine_500(haus, stimme):
+    hub, client, box = haus
+    for piper in (False, True):
+        if piper:
+            hub.config.speech = {"engine": "piper", "voice": "de-x"}
+        antwort = roh(client, "/api/haus3d/durchsage", '{"text": "Hallo \\ud800 Welt", "ziel": {"art": "alle"}}')
+        assert antwort.status_code == 422, (piper, antwort.text)
+        assert antwort.json()["detail"] == haus3ddurchsage.SATZ_UNLESBAR
+    assert box.befehle == [] and stimme == {"gtts": [], "piper": []}
+
+
+def test_ein_text_mit_surrogat_ist_auch_auf_dem_alten_weg_ein_422(haus):
+    _hub, client, box = haus
+    antwort = roh(client, "/api/broadcast", '{"text": "Hallo \\ud800 Welt"}')
+    assert antwort.status_code == 422 and box.befehle == []
+
+
+@pytest.mark.parametrize("pfad", ["/api/prefs", "/api/houseprefs"])
+def test_ein_einzelnes_surrogat_in_den_einstellungen_wird_abgewiesen_der_hub_bleibt_heil(haus, pfad):
+    """Dieselbe Fehlerklasse an der Nachbartür: PUT /api/prefs und /api/houseprefs."""
+    hub, client, _a = haus
+    antwort = roh(client, pfad, '{"prefs": {"x": "a\\ud83d"}}', methode="put")
+    assert antwort.status_code == 422
+    assert "x" not in client.get(pfad, headers=auth()).json()["prefs"]
+    hub_schreibt_noch(hub, client)
+
+
+def test_eine_schon_gespeicherte_surrogat_zeile_legt_das_blatt_nicht_lahm(haus):
+    """Auch was vor der Prüfung in die Ablage kam (oder von Hand), kommt nie ins Blatt."""
+    hub, client, _a = haus
+    hub.data.set("user_prefs", [{"user": "Livia", "prefs": {"durchsageRaeume": {"Küche": ["x\ud83d", "Fein"]}}}])
+    antwort = lesen(client, BEWOHNER)
+    assert antwort.status_code == 200 and antwort.json()["saetze"]["raeume"] == {"Küche": ["Fein"]}
+
+
+def test_ein_geteiltes_wandtablet_stellt_die_ruhezeit_nicht_ein_und_umgeht_sie_so_nicht(haus):
+    """Es darf die Ruhezeit nicht übergehen - und wer sie einfach ausschalten könnte, bevor er sendet,
+    hätte sie nur umständlicher übergangen."""
+    _hub, client, box = haus
+    ruhe_setzen(client, "Küche")
+    aus = ruhe_setzen(client, "Küche", {**RUHE, "an": False}, token=WAND)
+    assert aus.status_code == 403
+    entfernt = client.post("/api/haus3d/durchsage/ruhe", json={"raum": "Küche", "entfernen": True}, headers=auth(WAND))
+    assert entfernt.status_code == 403
+    assert senden(client, WAND, LISTENSATZ, raum("Küche")).status_code == 409 and box.befehle == []
+
+
+@pytest.mark.parametrize("zusatz", ["Gute Nacht! Und mehr.", "Bitte. Gute Nacht!", "Gute Nacht!!", "Wir gehen los. Und der Hund auch"])
+def test_ein_kind_sagt_einen_festen_satz_mit_anhang_nie_auf_keinem_weg(haus, stimme, zusatz):
+    """Die Prüfung ist Gleichheit, nicht «kommt darin vor»: Sonst sagte ein Kind Freitext, den es hinter
+    einen festen Satz hängt."""
+    hub, client, box = haus
+    hub.config.speech = {"engine": "piper", "voice": "de-x"}
+    einschalten(client)
+    assert senden(client, KIND_ZIMMER, zusatz, raum("Kinderzimmer")).status_code == 403
+    alt = client.post("/api/broadcast", json={"text": zusatz, "speakers": [KINDER]}, headers=auth(KIND_ZIMMER))
+    assert alt.status_code == 403
+    assert box.befehle == [] and stimme == {"gtts": [], "piper": []}
+
+
+def test_ein_kind_spricht_auch_auf_dem_alten_weg_nie_lauter_als_siebzig(haus):
+    _hub, client, box = haus
+    einschalten(client)
+    for laut, soll in ((100, 70), (90, 70), (50, 50), (None, 70)):
+        box.befehle.clear()
+        koerper = {"text": "Gute Nacht!", "speakers": [KINDER]}
+        if laut is not None:
+            koerper["volume"] = laut
+        assert client.post("/api/broadcast", json=koerper, headers=auth(KIND_ZIMMER)).status_code == 200
+        assert box.play_urls()[0][1]["volume"] == soll, laut
+        # Zwischen zwei gleichen Durchsagen liegt nichts, was sie aufhielte (der alte Weg kennt keinen Doppeltipp).
+    # Die Erwachsenen bleiben bei ihrer Zahl.
+    box.befehle.clear()
+    client.post("/api/broadcast", json={"text": LISTENSATZ, "speakers": [KUECHE], "volume": 100}, headers=auth())
+    assert box.play_urls()[0][1]["volume"] == 100
+
+
+def test_die_groessenpruefung_der_eigenen_saetze_gilt_die_einstellungen_der_person_wachsen_nicht_ueber_32_kb(haus):
+    hub, client, _a = haus
+    # Der Bestand ist fast voll: Ein kleiner Zug darf ihn nicht darüber hinausschieben.
+    gross = "x" * 300
+    client.put(
+        "/api/prefs", json={"prefs": {"fuellung": [gross] * 105}}, headers=auth(BEWOHNER)
+    )
+    zeilen = [z for z in hub.data.get("user_prefs") if z["user"] == "Livia"]
+    assert zeilen, "Der Bestand liegt in der Ablage"
+    antwort = client.post(
+        "/api/haus3d/durchsage/saetze", json={"raum": "Küche", "saetze": [f"{n}" + "y" * 199 for n in range(8)]}, headers=auth(BEWOHNER)
+    )
+    assert antwort.status_code == 422 and "zu gross" in antwort.json()["detail"]
+    assert lesen(client, BEWOHNER).json()["saetze"]["raeume"] == {}
+
+
+def test_ohne_zimmer_zaehlt_nur_was_die_person_sieht_nie_die_boxen_fremder_zimmer(haus):
+    """Sonst verriete die Zahl «Dazu n Lautsprecher ohne Zimmer», wie viele Boxen es gibt, die man nicht
+    sehen darf - und eine Box, die eine Raumschranke ausblendet, zählte als zimmerlos."""
+    hub, client, _a = haus
+    assert lesen(client).json()["ohne_zimmer"] == 0
+    zimmerlose_box(hub, client)
+    assert lesen(client).json()["ohne_zimmer"] == 1
+    # Noah sieht nur das Kinderzimmer: Die zimmerlose Box sieht er so wenig wie die der anderen Zimmer.
+    einschalten(client)
+    assert lesen(client, KIND_ZIMMER).json()["ohne_zimmer"] == 0
+    assert lesen(client, BEWOHNER_KUECHE).json()["ohne_zimmer"] == 0
+
+
+def test_die_antwort_auf_das_senden_wird_nie_zwischengespeichert(haus):
+    """Sie nennt Zimmer und Verlauf: no-store, wie das Lesen - auch bei einer Absage und im Testmodus."""
+    _hub, client, _a = haus
+    for token, ziel in ((BESITZER, raum("Küche")), (BESITZER, {"art": "belegt"}), (PROBE, raum("Küche"))):
+        antwort = senden(client, token, LISTENSATZ, ziel)
+        assert antwort.headers["cache-control"] == "no-store", (token, ziel)
+    assert senden(client, BESITZER, "", alle()).headers["cache-control"] == "no-store"
+
+
+def test_scheitert_der_ton_gibt_die_durchsage_ihren_platz_im_doppeltippschutz_frei(haus, stimme, monkeypatch):
+    """Sonst bliebe derselbe Satz drei Sekunden als «Eben schon gesendet» gesperrt, obwohl nichts ging."""
+    _hub, client, box = haus
+
+    def kaputt(_text):
+        raise RuntimeError("kein Netz")
+
+    monkeypatch.setattr(say, "synthesize", kaputt)
+    erste = senden(client, BESITZER, LISTENSATZ, raum("Küche"))
+    assert erste.status_code == 409 and erste.json()["grund"] == "ton"
+    monkeypatch.setattr(say, "synthesize", lambda text: b"MP3")
+    zweite = senden(client, BESITZER, LISTENSATZ, raum("Küche"))
+    assert zweite.status_code == 200 and zweite.json()["gesendet"] == 1
+
+
+def test_erreicht_keine_box_den_befehl_darf_derselbe_satz_gleich_noch_einmal(haus):
+    _hub, client, box = haus
+    box.fehler[KUECHE] = RuntimeError("weg")
+    erste = senden(client, BESITZER, LISTENSATZ, raum("Küche"))
+    assert erste.json()["gesendet"] == 0 and erste.json()["ok"] is False
+    del box.fehler[KUECHE]
+    zweite = senden(client, BESITZER, LISTENSATZ, raum("Küche"))
+    assert zweite.status_code == 200 and zweite.json()["gesendet"] == 1
+
+
+def test_die_freigabe_gilt_nur_fuer_eine_durchsage_die_nirgends_ankam(haus):
+    """Wer erreicht wurde, bleibt unter dem Doppeltippschutz."""
+    _hub, client, box = haus
+    assert senden(client, BESITZER, LISTENSATZ, raum("Küche")).status_code == 200
+    assert senden(client, BESITZER, LISTENSATZ, raum("Küche")).status_code == 409
+
+
+def test_der_verlauf_nennt_die_erreichten_zimmer_nicht_alle_zimmer_wenn_eines_ruhte(haus):
+    hub, client, _a = haus
+    ruhe_setzen(client, "Kinderzimmer")
+    antwort = senden(client, BESITZER, LISTENSATZ, alle()).json()
+    assert antwort["ziel_text"] == "Wohnzimmer, Küche, Büro"
+    assert lesen(client).json()["verlauf"][0]["ziel_text"] == "Wohnzimmer, Küche, Büro"
+    # Wo sich etwas bewegt: mit den Zimmern, die es waren.
+    melder(hub, client, an=True)
+    belegt = senden(client, BESITZER, "Wir gehen los.", {"art": "belegt"}).json()
+    assert belegt["ziel_text"] == "Wo sich etwas bewegt (Küche)"

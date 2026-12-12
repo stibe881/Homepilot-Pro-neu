@@ -98,17 +98,36 @@ SATZ_ZIEL_UNKLAR = "Wohin die Durchsage gehen soll, ist unklar."
 SATZ_KEIN_ZIMMER = "Es fehlt mindestens ein Zimmer."
 SATZ_KEINE_ETAGE = "Es fehlt die Etage."
 SATZ_KEIN_TEXT = "Ohne Text keine Durchsage."
+SATZ_UNLESBAR = "Der Satz enthält Zeichen, die der Hub nicht lesen kann."
 SATZ_ZU_LANG = f"Bitte kurz halten - höchstens {MAX_TEXT} Zeichen."
 SATZ_LAUTSTAERKE = "Die Lautstärke ist 30, 50, 70 oder 90."
 SATZ_NIEMAND = "Gerade hat sich nirgends etwas bewegt."
 SATZ_KEINE_BOX = "Dort steht kein Lautsprecher, der Durchsagen kann."
 SATZ_KEINE_STIMME = (
-    "Für eigene Sätze braucht der Hub eine lokale Stimme - sonst ginge der Text an Google."
+    "Für eigene Sätze braucht der Hub eine lokale Stimme - sonst ginge der Text an Google. "
+    "Die fertigen Sätze gehen auch ohne."
 )
 SATZ_NUR_LISTE = "Kinder sagen nur die fertigen Sätze aus der Liste."
 SATZ_RUHE = "In den Zimmern ist gerade Ruhezeit."
 SATZ_DOPPELT = "Eben schon gesendet."
 SATZ_ZU_OFT = "Zu viele Durchsagen kurz hintereinander - gleich wieder."
+
+
+# ── Zeichen ─────────────────────────────────────────────────────────────────
+
+
+def kodierbar(text: str) -> bool:
+    """Lässt sich dieser Text als UTF-8 schreiben? (rein, testbar)
+
+    Gültiges JSON darf ein einzelnes Surrogat tragen (``"a\\ud83d"``), Python liest es
+    anstandslos - nur schreiben lässt es sich nicht. Ein solcher Satz in der Ablage
+    liess jeden späteren Schreibvorgang des Hubs scheitern und jede Antwort, die ihn
+    enthielt, zur 500 werden. Darum kommt er gar nicht erst hinein."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 # ── Geräte ──────────────────────────────────────────────────────────────────
@@ -327,19 +346,40 @@ def ruhe_pruefen(roh: Any) -> dict[str, Any]:
     return {"an": roh["an"], "von": f"{von // 60:02d}:{von % 60:02d}", "bis": f"{bis // 60:02d}:{bis % 60:02d}"}
 
 
+def irgendwo_ruhe(ruhen: Mapping[str, Mapping[str, Any]], minute: int) -> bool:
+    """Ruht gerade irgendein Zimmer? (rein, testbar)
+
+    Die Frage hinter den Lautsprechern, die zu keinem Zimmer gehören: Eine Gruppe
+    spielt auf ihren Mitgliedern mit, eine Box ohne Zimmer kann überall stehen - der
+    Hub weiss nicht wo, und wo er es nicht weiss, kann er nicht ausschliessen, dass es
+    das ruhende Zimmer ist."""
+    return any(ruhe_gilt(eintrag, minute) for eintrag in ruhen.values())
+
+
+def ist_gruppe(geraet: Mapping[str, Any]) -> bool:
+    """Ist dieses Gerät eine Lautsprechergruppe? (rein, testbar)"""
+    return bool((geraet.get("state") or {}).get("is_group"))
+
+
 def ruhende_boxen(
     geraete: Iterable[Mapping[str, Any]], ruhen: Mapping[str, Mapping[str, Any]], minute: int
 ) -> set[str]:
-    """Die Kennungen der Lautsprecher, in deren Zimmern gerade Ruhezeit gilt (rein, testbar).
+    """Die Kennungen der Lautsprecher, die gerade nicht sprechen sollen (rein, testbar).
 
     Für die alten Wege (Durchsage-Kachel der App, Aktion «Durchsage» der Abläufe), die
-    keine Zimmer kennen, nur Boxen. Eine Box ohne Zimmer ruht nie: Ohne Zimmer gibt es
-    keine Ruhezeit, die für sie gelten könnte."""
-    return {
-        str(geraet["id"])
-        for geraet in geraete
-        if any(ruhe_gilt(ruhen.get(raum), minute) for raum in raeume_von(geraet))
-    }
+    keine Zimmer kennen, nur Boxen. Es ruht, wessen Zimmer ruht - und **sobald irgendwo
+    Ruhezeit gilt**, auch jede Gruppe und jede Box ohne Zimmer (siehe ``irgendwo_ruhe``):
+    Sonst wäre «alle Boxen» der Weg um die Nachtruhe des Kinderzimmers herum. Ohne eine
+    Ruhezeit, die gerade gilt, ruht niemand."""
+    ruht_irgendwo = irgendwo_ruhe(ruhen, minute)
+    ergebnis: set[str] = set()
+    for geraet in geraete:
+        zimmer = raeume_von(geraet)
+        if any(ruhe_gilt(ruhen.get(raum), minute) for raum in zimmer) or (
+            ruht_irgendwo and (ist_gruppe(geraet) or not zimmer)
+        ):
+            ergebnis.add(str(geraet["id"]))
+    return ergebnis
 
 
 def darf_ruhe_uebergehen(user: Any) -> bool:
@@ -354,22 +394,29 @@ def darf_ruhe_uebergehen(user: Any) -> bool:
     return getattr(user, "role", "") in (Role.OWNER, Role.RESIDENT)
 
 
-def ist_dringend(ausloeser: Any) -> bool:
-    """Löst dieses Gerät etwas aus, das die Ruhezeit übergeht? (rein, testbar)
+#: Zustände der Alarmanlage, in denen sie wirklich Alarm schlägt (``alarm_rules.TRIGGERED``
+#: und ``BRAND``; ein Test hält beide gleich) - nicht «scharf», «unscharf» oder «eintritt».
+ALARM_ZUSTAENDE = ("ausgeloest", "brand")
 
-    Brand (Rauch- und Gasmelder) und die Alarmanlage: Wer nachts bei Rauch
-    schweigt, weil im Kinderzimmer Ruhezeit ist, hat die Ruhezeit mit dem Brand
-    verwechselt. Ein Wort «dringend» für Durchsagen gab es bisher nicht -
-    Brand und Alarm rufen ``say.speak`` selbst und kennen die Ruhezeit nicht;
-    Abläufe dagegen laufen auf *irgendein* Gerät und brauchen die Unterscheidung.
-    Kameras mit Melderfeld zählen bewusst nicht: Sie melden auch Bewegung."""
-    kind = getattr(ausloeser, "kind", "")
+
+def ist_dringend(ausloeser: Any) -> bool:
+    """Löst dieses Gerät gerade etwas aus, das die Ruhezeit übergeht? (rein, testbar)
+
+    Brand (ein Rauch- oder Gasmelder, der **an** ist) und die Alarmanlage **im Alarm**:
+    Wer nachts bei Rauch schweigt, weil im Kinderzimmer Ruhezeit ist, hat die Ruhezeit
+    mit dem Brand verwechselt. Es zählt der Zustand, nicht die Art: Ein Ablauf, der um
+    22:30 auf «Anlage wird scharf» eine Durchsage macht, ist kein Notfall - und einer, der
+    auf «Rauchmelder wieder aus» antwortet, auch nicht. Ein Wort «dringend» für Durchsagen
+    gab es bisher nicht - Brand und Alarm rufen ``say.speak`` selbst und kennen die
+    Ruhezeit nicht; Abläufe dagegen laufen auf *irgendein* Gerät und brauchen die
+    Unterscheidung. Kameras mit Melderfeld zählen bewusst nicht: Sie melden auch Bewegung."""
+    kind = str(getattr(getattr(ausloeser, "kind", ""), "value", getattr(ausloeser, "kind", "")))
+    zustand = getattr(ausloeser, "state", None) or {}
     if kind == "alarm":
-        return True
+        return str(zustand.get("state") or "") in ALARM_ZUSTAENDE
     if kind != "binary_sensor":
         return False
-    zustand = getattr(ausloeser, "state", None) or {}
-    return str(zustand.get("device_class") or "") in ("smoke", "gas")
+    return str(zustand.get("device_class") or "") in ("smoke", "gas") and str(zustand.get("state")) == "on"
 
 
 # ── Ziel ────────────────────────────────────────────────────────────────────
@@ -451,12 +498,24 @@ def aufloesen(
             if geraet["id"] not in boxen:
                 boxen.append(str(geraet["id"]))
     if art == "alle" and "" in je_raum:
-        # Lautsprecher ohne Zimmer gehören zu «Alle», aber zu keinem Zimmer.
-        for geraet in je_raum[""]:
-            if geraet["id"] not in boxen:
-                boxen.append(str(geraet["id"]))
+        # Lautsprecher ohne Zimmer gehören zu «Alle», aber zu keinem Zimmer - und ruht irgendwo
+        # ein Zimmer, bleiben sie still: Der Hub weiss nicht, wo sie stehen (siehe ``irgendwo_ruhe``).
+        # Der Eintrag nennt kein Zimmer: Wo Ruhezeit gilt, geht diese Person nichts an.
+        if not ruhe_uebergehen and irgendwo_ruhe(ruhen, minute):
+            uebersprungen.append({"raum": "", "grund": "ruhe"})
+        else:
+            for geraet in je_raum[""]:
+                if geraet["id"] not in boxen:
+                    boxen.append(str(geraet["id"]))
     if art == "belegt" and not gewuenscht:
         uebersprungen.append({"raum": "", "grund": "niemand"})
+    # Der Verlauf nennt, wer wirklich dran war: «Alle Zimmer», wenn alle dran waren - sonst
+    # die Zimmer, die es waren. «Wo sich etwas bewegt» sagt für sich nichts, wenn man es
+    # später liest.
+    if art == "belegt" and raeume:
+        text = f"{text} ({', '.join(raeume)})"
+    elif art in ("alle", "etage") and any(e["grund"] == "ruhe" for e in uebersprungen) and raeume:
+        text = ", ".join(raeume)
     return {"boxen": boxen, "raeume": raeume, "uebersprungen": uebersprungen, "ziel_text": text}
 
 
@@ -467,6 +526,8 @@ def text_pruefen(roh: Any) -> str:
     """Den Satz aus der Anfrage prüfen (rein, testbar). Wirft ``ValueError`` mit einem Satz."""
     if not isinstance(roh, str):
         raise ValueError(SATZ_KEIN_TEXT)
+    if not kodierbar(roh):
+        raise ValueError(SATZ_UNLESBAR)
     text = " ".join(roh.split())
     if not text:
         raise ValueError(SATZ_KEIN_TEXT)
@@ -489,6 +550,17 @@ def lautstaerke_pruefen(roh: Any, kind: bool = False) -> int:
     return min(wert, KIND_LAUTSTAERKE_MAX) if kind else wert
 
 
+def kind_lautstaerke(wert: int | None) -> int | None:
+    """Die Lautstärke, die ein Kind höchstens bekommt (rein, testbar).
+
+    Ohne Angabe bleibt es ohne Angabe (die Box nimmt ihre eigene Stufe, nicht lauter als
+    ``STANDARD_LAUTSTAERKE``); sonst gilt der kleinere Wert. Für die alten Wege, die eine freie
+    Zahl nehmen - im 3D-Weg deckelt ``lautstaerke_pruefen`` ohnehin."""
+    if wert is None:
+        return None
+    return min(wert, KIND_LAUTSTAERKE_MAX)
+
+
 def _schluessel(text: str) -> str:
     return " ".join(text.split()).casefold()
 
@@ -500,7 +572,9 @@ def saetze_bereinigen(roh: Any, hoechstens: int) -> list[str]:
     aus: list[str] = []
     gesehen: set[str] = set()
     for eintrag in roh:
-        if not isinstance(eintrag, str):
+        # Ein Satz, der sich nicht schreiben lässt, fällt weg - auch aus dem, was schon
+        # in der Ablage steht (siehe ``kodierbar``).
+        if not isinstance(eintrag, str) or not kodierbar(eintrag):
             continue
         satz = " ".join(eintrag.split())[:MAX_TEXT]
         if satz and _schluessel(satz) not in gesehen:
@@ -539,13 +613,16 @@ def saetze_fuer(prefs: Mapping[str, Any] | None, kind: bool) -> dict[str, Any]:
     return {"standard": list(STANDARDSAETZE), "meine": meine, "raeume": raeume}
 
 
-def ist_listensatz(text: str, saetze: Mapping[str, Any]) -> bool:
-    """Steht dieser Satz in der Liste dieser Person? (rein, testbar) Sonst ist er Freitext."""
+def ist_fester_satz(text: str) -> bool:
+    """Ist das einer der festen Sätze? (rein, testbar) Alles andere braucht die lokale Stimme.
+
+    Nur der Startbestand zählt (``STANDARDSAETZE``), **nicht** die Sätze, die jemand selbst
+    in die Liste schrieb: Wer ohne lokale Stimme keinen Freitext sagen kann, soll ihn nicht
+    über «Eigene Sätze je Zimmer» doch an Google schicken können - der Text wäre derselbe,
+    nur der Weg ein Umweg. Ein Satz, der schon einmal gesprochen wurde, liegt im Vorrat und
+    braucht auch ohne Stimme nichts (das prüft die Route)."""
     gesucht = _schluessel(text)
-    alle = [*saetze.get("standard", []), *saetze.get("meine", [])]
-    for liste in (saetze.get("raeume") or {}).values():
-        alle.extend(liste)
-    return any(_schluessel(satz) == gesucht for satz in alle)
+    return any(_schluessel(satz) == gesucht for satz in STANDARDSAETZE)
 
 
 # ── Verlauf ─────────────────────────────────────────────────────────────────
@@ -635,3 +712,16 @@ class Tippschutz:
         zeiten.append(jetzt)
         self._zeiten[user] = zeiten
         return None
+
+    def freigeben(self, user: str, schluessel: str) -> None:
+        """Eine Durchsage zurücknehmen, die doch nicht hinausging (Ton oder Adresse scheiterten,
+        keine Box erreicht).
+
+        ``pruefen`` belegt den Platz, bevor der Ton entsteht - sonst liefen zwei Tipps kurz
+        hintereinander beide in die Tonerzeugung. Ging danach nichts hinaus, darf derselbe Satz
+        gleich noch einmal: Weder die drei Sekunden «Eben schon gesendet» noch einer der acht
+        Plätze je Minute gehören einer Durchsage, die es nie gab."""
+        if self._zuletzt.pop((user, schluessel), None) is not None:
+            zeiten = self._zeiten.get(user)
+            if zeiten:
+                zeiten.pop()

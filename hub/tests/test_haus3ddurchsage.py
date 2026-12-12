@@ -219,11 +219,30 @@ def test_die_gespeicherten_ruhezeiten_gehen_hin_und_zurueck_und_unlesbares_faell
     assert d.ruhe_aus_zeilen(d.ruhe_zu_zeilen(ruhen)) == ruhen
 
 
-def test_eine_box_ruht_sobald_eines_ihrer_zimmer_ruht_und_eine_ohne_zimmer_nie():
+def test_eine_box_ruht_sobald_eines_ihrer_zimmer_ruht():
     ruhen = {"Kinder": {"an": True, "von": "22:00", "bis": "07:00"}}
-    geraete = [box("a", "Kinder"), box("b", "Kinder", "Flur"), box("c", "Flur"), box("d")]
+    geraete = [box("a", "Kinder"), box("b", "Kinder", "Flur"), box("c", "Flur")]
     assert d.ruhende_boxen(geraete, ruhen, 23 * 60) == {"a", "b"}
     assert d.ruhende_boxen(geraete, ruhen, 12 * 60) == set()
+
+
+def test_sobald_irgendwo_ruhe_gilt_ruhen_auch_gruppen_und_boxen_ohne_zimmer():
+    """Eine Cast-Gruppe spielt auf ihren Mitgliedern mit, eine Box ohne Zimmer kann im Kinderzimmer
+    stehen: Auf den alten Wegen war «alle Boxen» sonst der Weg um die Nachtruhe herum."""
+    ruhen = {"Kinder": {"an": True, "von": "22:00", "bis": "07:00"}}
+    geraete = [box("a", "Kinder"), box("c", "Flur"), box("g", "Flur", is_group=True), box("gg", is_group=True), box("z")]
+    assert d.ruhende_boxen(geraete, ruhen, 23 * 60) == {"a", "g", "gg", "z"}
+    # Gilt gerade nirgends Ruhezeit (Fenster zu, aus, keine eingerichtet), ruht auch keine Gruppe und keine zimmerlose Box.
+    assert d.ruhende_boxen(geraete, ruhen, 12 * 60) == set()
+    assert d.ruhende_boxen(geraete, {"Kinder": {"an": False, "von": "22:00", "bis": "07:00"}}, 23 * 60) == set()
+    assert d.ruhende_boxen(geraete, {}, 23 * 60) == set()
+
+
+def test_irgendwo_ruhe_fragt_nach_dem_fenster_nicht_nach_dem_eintrag():
+    ein = {"an": True, "von": "22:00", "bis": "07:00"}
+    assert d.irgendwo_ruhe({"A": ein, "B": {**ein, "an": False}}, 23 * 60)
+    assert not d.irgendwo_ruhe({"A": ein}, 12 * 60)
+    assert not d.irgendwo_ruhe({}, 23 * 60)
 
 
 def test_die_minute_kommt_aus_der_ortszeit_des_hubs(monkeypatch):
@@ -254,13 +273,36 @@ def test_trotzdem_senden_duerfen_besitzer_und_bewohner_nicht_kind_wandtablet_ode
 
 
 def test_brand_und_alarm_sind_dringend_alles_andere_nicht():
-    assert d.ist_dringend(SimpleNamespace(kind="alarm", state={}))
-    assert d.ist_dringend(SimpleNamespace(kind="binary_sensor", state={"device_class": "smoke"}))
-    assert d.ist_dringend(SimpleNamespace(kind="binary_sensor", state={"device_class": "gas"}))
-    assert not d.ist_dringend(SimpleNamespace(kind="binary_sensor", state={"device_class": "motion"}))
-    assert not d.ist_dringend(SimpleNamespace(kind="camera", state={"motion": "on"}))
+    assert d.ist_dringend(SimpleNamespace(kind="alarm", state={"state": "ausgeloest"}))
+    assert d.ist_dringend(SimpleNamespace(kind="alarm", state={"state": "brand"}))
+    assert d.ist_dringend(SimpleNamespace(kind="binary_sensor", state={"device_class": "smoke", "state": "on"}))
+    assert d.ist_dringend(SimpleNamespace(kind="binary_sensor", state={"device_class": "gas", "state": "on"}))
+    assert not d.ist_dringend(SimpleNamespace(kind="binary_sensor", state={"device_class": "motion", "state": "on"}))
     assert not d.ist_dringend(SimpleNamespace(kind="switch", state={}))
     assert not d.ist_dringend(None)
+
+
+def test_eine_kamera_mit_bewegung_ist_nie_dringend_auch_nicht_mit_erkanntem_rauch_melderfeld():
+    """Der Docstring sagt «Kameras zählen bewusst nicht»; ohne diesen Test hielte das nichts fest."""
+    assert not d.ist_dringend(SimpleNamespace(kind="camera", state={"motion": "on", "state": "on"}))
+    assert not d.ist_dringend(SimpleNamespace(kind="camera", state={"detected_smoke_alarm": "on"}))
+
+
+def test_nur_der_zustand_im_alarm_ist_dringend_nicht_die_art_des_geraets():
+    """Ein Ablauf auf «Anlage wird scharf» um 22:30 oder «Rauchmelder wieder aus» ist kein Notfall."""
+    for zustand in ("unscharf", "scharf", "scharfschaltend", "eintritt", "verdacht", "", None):
+        assert not d.ist_dringend(SimpleNamespace(kind="alarm", state={"state": zustand}))
+    assert not d.ist_dringend(SimpleNamespace(kind="alarm", state={}))
+    for zustand in ("off", "", None):
+        assert not d.ist_dringend(SimpleNamespace(kind="binary_sensor", state={"device_class": "smoke", "state": zustand}))
+        assert not d.ist_dringend(SimpleNamespace(kind="binary_sensor", state={"device_class": "gas", "state": zustand}))
+
+
+def test_die_alarmzustaende_sind_die_der_alarmanlage():
+    """Ein Zustand, den die Anlage umbenennt, darf die Ausnahme nicht still verlieren."""
+    from homepilot.integrations import alarm_rules
+
+    assert set(d.ALARM_ZUSTAENDE) == {alarm_rules.TRIGGERED, alarm_rules.BRAND}
 
 
 # ── Ziel prüfen und auflösen ─────────────────────────────────────────────
@@ -360,11 +402,38 @@ def test_eine_box_in_zwei_zimmern_ruht_sobald_eines_ruht_und_kommt_nur_einmal_vo
     assert ohne_ruhe["boxen"] == ["o", "w"]
 
 
-def test_eine_box_ohne_zimmer_gehoert_nur_zu_alle_und_ruht_nie():
+def test_eine_box_ohne_zimmer_gehoert_nur_zu_alle():
+    mit = GERAETE + [box("z")]
+    assert aufloesen({"art": "alle"}, mit)["boxen"] == ["w", "k", "kd", "z"]
+    assert "z" not in aufloesen({"art": "raeume", "raeume": ["Wohnen"]}, mit)["boxen"]
+
+
+def test_eine_box_ohne_zimmer_bleibt_bei_alle_still_solange_irgendwo_ruhe_gilt():
+    """Der Hub weiss nicht, wo sie steht - vielleicht im ruhenden Kinderzimmer. Der Eintrag nennt
+    kein Zimmer (wo Ruhezeit gilt, geht die Person nichts an, die es nicht sehen darf)."""
     mit = GERAETE + [box("z")]
     ruhen = {"Küche": {"an": True, "von": "22:00", "bis": "07:00"}}
-    assert aufloesen({"art": "alle"}, mit, ruhen=ruhen, minute=23 * 60)["boxen"] == ["w", "kd", "z"]
-    assert "z" not in aufloesen({"art": "raeume", "raeume": ["Wohnen"]}, mit)["boxen"]
+    r = aufloesen({"art": "alle"}, mit, ruhen=ruhen, minute=23 * 60)
+    assert r["boxen"] == ["w", "kd"]
+    assert {"raum": "", "grund": "ruhe"} in r["uebersprungen"]
+    # «Trotzdem senden» nimmt sie mit; tagsüber ohnehin.
+    assert aufloesen({"art": "alle"}, mit, ruhen=ruhen, minute=23 * 60, uebergehen=True)["boxen"] == ["w", "k", "kd", "z"]
+    assert aufloesen({"art": "alle"}, mit, ruhen=ruhen, minute=12 * 60)["boxen"] == ["w", "k", "kd", "z"]
+
+
+def test_wenn_nur_eine_box_ohne_zimmer_da_ist_und_irgendwo_ruhe_gilt_geht_nichts_hinaus():
+    ruhen = {"Küche": {"an": True, "von": "22:00", "bis": "07:00"}}
+    r = aufloesen({"art": "alle"}, [box("z")], ruhen=ruhen, minute=23 * 60)
+    assert r["boxen"] == [] and r["uebersprungen"] == [{"raum": "", "grund": "ruhe"}]
+
+
+def test_der_verlauf_nennt_die_erreichten_zimmer_wenn_nicht_alle_dran_waren():
+    ruhen = {"Küche": {"an": True, "von": "22:00", "bis": "07:00"}}
+    # Alle dran: «Alle Zimmer». Eines ruhte: die Zimmer, die es waren.
+    assert aufloesen({"art": "alle"}, GERAETE)["ziel_text"] == "Alle Zimmer"
+    assert aufloesen({"art": "alle"}, GERAETE, ruhen=ruhen, minute=23 * 60)["ziel_text"] == "Wohnen, Kinder"
+    # «Wo sich etwas bewegt» sagt später gelesen nichts - die Zimmer stehen dabei.
+    assert aufloesen({"art": "belegt"}, GERAETE + [melder("mw", "Wohnen", an=True)])["ziel_text"] == "Wo sich etwas bewegt (Wohnen)"
 
 
 def test_ein_fernseher_mit_bild_und_eine_gruppe_kommen_auch_bei_alle_nicht_vor():
@@ -437,13 +506,39 @@ def test_die_saetze_je_zimmer_sind_auf_acht_gekuerzt_und_leere_zimmer_fehlen():
     assert list(r) == ["Küche"] and len(r["Küche"]) == 8
 
 
-def test_ein_listensatz_wird_ohne_gross_und_leerraum_erkannt_alles_andere_ist_freitext():
-    saetze = {"standard": ["Gute Nacht!"], "meine": ["Kommt bitte."], "raeume": {"Küche": ["Der Film beginnt."]}}
-    assert d.ist_listensatz("gute   nacht!", saetze)
-    assert d.ist_listensatz("KOMMT BITTE.", saetze)
-    assert d.ist_listensatz("der film beginnt.", saetze)
-    assert not d.ist_listensatz("Pizza ist da", saetze)
-    assert not d.ist_listensatz("Gute Nacht", saetze)
+def test_ein_fester_satz_wird_ohne_gross_und_leerraum_erkannt_alles_andere_ist_freitext():
+    assert d.ist_fester_satz("gute   nacht!")
+    assert d.ist_fester_satz("ESSEN IST FERTIG!")
+    assert not d.ist_fester_satz("Pizza ist da")
+    assert not d.ist_fester_satz("Gute Nacht")
+    # Auch ein Satz mit Anhang ist Freitext.
+    assert not d.ist_fester_satz("Gute Nacht! Und mehr.")
+
+
+def test_ein_satz_aus_den_eigenen_listen_ist_kein_fester_satz():
+    """Die eigenen Sätze (persönlich und je Zimmer) schreibt jeder Erwachsene frei; als «Liste»
+    zählten sie sonst als Weg, Freitext ohne lokale Stimme an Google zu schicken."""
+    assert not d.ist_fester_satz("Kommt bitte.")
+    assert not d.ist_fester_satz("Der Film beginnt.")
+
+
+def test_ein_satz_mit_einzelnem_surrogat_ist_nicht_kodierbar_und_fliegt_aus_den_listen():
+    """Gültiges JSON (``"a\\ud83d"``), nicht als UTF-8 zu schreiben: In der Ablage legte er den Hub lahm."""
+    assert d.kodierbar("Grüsse 😀 aus Zell") and d.kodierbar("")
+    assert not d.kodierbar("a\ud83d") and not d.kodierbar("\udc00")
+    assert d.saetze_bereinigen(["a\ud83d", "Gut", "\ud800 x"], 8) == ["Gut"]
+    with pytest.raises(ValueError, match="Zeichen"):
+        d.text_pruefen("Hallo \ud800 Welt")
+    # Auch was schon in den Einstellungen steht, kommt nie ins Blatt.
+    prefs = {"durchsage": {"texte": ["x\ud83d", "Ok"]}, "durchsageRaeume": {"Küche": ["\ud83d", "Fein"]}}
+    gelesen = d.saetze_fuer(prefs, False)
+    assert gelesen["meine"] == ["Ok"] and gelesen["raeume"] == {"Küche": ["Fein"]}
+
+
+def test_ein_kind_spricht_nie_lauter_als_siebzig_ohne_angabe_bleibt_ohne_angabe():
+    assert d.kind_lautstaerke(None) is None
+    assert d.kind_lautstaerke(100) == 70 and d.kind_lautstaerke(90) == 70 and d.kind_lautstaerke(70) == 70
+    assert d.kind_lautstaerke(30) == 30
 
 
 # ── Verlauf ──────────────────────────────────────────────────────────────
@@ -508,6 +603,20 @@ def test_ein_abgewiesener_versuch_zaehlt_nicht_gegen_die_rate():
     for i in range(30):
         assert schutz.pruefen("anna", "x", 10.5 + i * 0.01) == d.SATZ_DOPPELT
     assert schutz.pruefen("anna", "y", 14.0) is None
+
+
+def test_eine_freigegebene_durchsage_belegt_weder_den_doppeltipp_noch_einen_platz_je_minute():
+    schutz = d.Tippschutz()
+    for i in range(7):
+        assert schutz.pruefen("anna", f"s{i}", 100.0 + i * 3.1) is None
+    assert schutz.pruefen("anna", "kaputt", 125.0) is None
+    schutz.freigeben("anna", "kaputt")
+    # Gleich noch einmal: kein «Eben schon gesendet», und der achte Platz ist wieder frei.
+    assert schutz.pruefen("anna", "kaputt", 125.5) is None
+    assert schutz.pruefen("anna", "neu", 126.0) == d.SATZ_ZU_OFT
+    # Etwas, das nie belegt war, freizugeben tut nichts - auch den Zähler nicht.
+    schutz.freigeben("anna", "nie-da")
+    assert schutz.pruefen("anna", "neu", 126.0) == d.SATZ_ZU_OFT
 
 
 def test_die_absagen_sind_saetze_und_keine_statuszahlen():

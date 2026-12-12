@@ -119,7 +119,9 @@ def test_die_ziele_sind_nur_die_die_es_gibt():
     assert r["imFlurOhneBox"] == r["ohneRaum"] == ["alle", "etage:eg", "etage:ug", "belegt"]
     assert r["ohneMelder"] == ["raum", "alle", "etage:eg", "etage:ug"]
     assert r["ohneDaten"] == []
-    assert r["gueltig"] == ["raum", "alle", "raum", "belegt", "alle"]
+    # Fällt «Dieser Raum» weg (Zimmer ohne Lautsprecher, Zimmer ohne Zuordnung), gilt **kein** Ziel -
+    # nie von selbst «Alle Zimmer»; ein ausdrücklich gewähltes «alle» bleibt.
+    assert r["gueltig"] == ["raum", "", "raum", "belegt", "alle", "raum", "", "alle", ""]
     assert r["koerper"] == [
         {"art": "raeume", "raeume": ["Wohnzimmer"]}, None, {"art": "alle"}, {"art": "belegt"},
         {"art": "etage", "etage": "eg"}, None, None,
@@ -143,6 +145,14 @@ def test_die_zeile_geht_an_sagt_vor_dem_senden_wer_drankommt_und_wer_ausfaellt()
     assert r["niemand"] == {"boxen": [], "uebersprungen": [{"raum": "", "grund": "niemand"}], "niemand": True}
     assert r["nurOhneBox"] == r["niemand"]
     assert r["ohneDaten"] == {"boxen": [], "uebersprungen": [], "niemand": False}
+    assert r["keineWahl"] == {"boxen": [], "uebersprungen": [], "niemand": False, "keineWahl": True, "raum": "Flur"}
+    assert r["keineWahlOhneRaum"]["keineWahl"] is True
+    assert r["texte"]["keineWahl"] == "In Flur steht kein Lautsprecher - wähle ein Ziel."
+    assert r["texte"]["keineWahlOhneRaum"] == "Tippe ein Zimmer im Haus an oder wähle ein Ziel."
+    # Zimmerlose Lautsprecher: still, solange irgendwo Ruhezeit gilt; mit «Trotzdem senden» oder ohne Ruhezeit nicht.
+    assert {"raum": "", "grund": "ruhe"} in r["alleMitZimmerlosen"]["uebersprungen"]
+    assert {"raum": "", "grund": "ruhe"} not in r["alleMitZimmerlosenUebergehen"]["uebersprungen"]
+    assert r["alleMitZimmerlosenOhneRuhe"]["uebersprungen"] == []
     assert r["texte"]["raum"] == "Geht an: Box Wohnzimmer."
     assert r["texte"]["ruhe"] == "Geht an: niemanden. Fällt aus: Küche (Ruhezeit)."
     assert r["texte"]["alle"] == "Geht an: Box Wohnzimmer, Box Keller. Fällt aus: Küche (Ruhezeit)."
@@ -252,9 +262,10 @@ def test_das_blatt_zeigt_zimmer_ziele_saetze_lautstaerke_und_die_zeile_geht_an()
 
 
 @braucht_node
-def test_ein_zimmer_ohne_lautsprecher_bietet_dieser_raum_nicht_an_und_faellt_auf_alle():
+def test_ein_zimmer_ohne_lautsprecher_bietet_dieser_raum_nicht_an_und_waehlt_nicht_alle_zimmer_vor():
     r = szene("ein_zimmer_ohne_box_bietet_dieser_raum_nicht_an")
-    assert r == {"wahl": "alle", "hatDieserRaum": False, "hatAlle": True}
+    # Kein Ziel vorgewählt, die Sätze gesperrt: «Zimmer antippen, Satz antippen» darf nie ins ganze Haus gehen.
+    assert r == {"wahl": "", "hatDieserRaum": False, "hatAlle": True, "gesperrt": True}
 
 
 @braucht_node
@@ -352,9 +363,17 @@ def test_waehrend_eine_durchsage_laeuft_geht_kein_zweiter_tipp_hinaus():
 
 
 @braucht_node
-def test_ohne_gewaehltes_zimmer_geht_ein_satz_an_alle_zimmer_nie_an_niemanden():
+def test_ohne_gewaehltes_zimmer_sendet_ein_satz_nirgends_hin_erst_alle_zimmer_gewaehlt_sendet_ins_haus():
     r = szene("ohne_zimmer_im_haus_geht_nichts_an_ein_leeres_ziel")
-    assert r == {"wahl": "alle", "ziel": [{"art": "alle"}]}
+    assert r == {
+        "wahl": "", "gesperrt": True, "zielOhneWahl": [], "gesperrtNachWahl": False, "ziel": [{"art": "alle"}],
+    }
+
+
+@braucht_node
+def test_jedes_oeffnen_beginnt_beim_zimmer_und_nicht_bei_einem_frueher_gewaehlten_alle_zimmer():
+    r = szene("geoeffnet_beginnt_beim_zimmer_nie_bei_einer_alten_wahl")
+    assert r == {"gewaehlt": "alle", "neu": ""}
 
 
 @braucht_node

@@ -267,7 +267,7 @@ const SZENEN = {
       ohneRaum: m.zieleAnbieten(d, null).map((z) => z.schluessel),
       ohneMelder: m.zieleAnbieten(ohneMelder, 'Wohnzimmer').map((z) => z.schluessel),
       ohneDaten: m.zieleAnbieten(null, 'Wohnzimmer'),
-      gueltig: [m.zielGueltig('raum', d, 'Wohnzimmer'), m.zielGueltig('raum', d, 'Flur'), m.zielGueltig('etage:xx', d, 'Wohnzimmer'), m.zielGueltig('belegt', d, null), m.zielGueltig('alle', null, null)],
+      gueltig: [m.zielGueltig('raum', d, 'Wohnzimmer'), m.zielGueltig('raum', d, 'Flur'), m.zielGueltig('etage:xx', d, 'Wohnzimmer'), m.zielGueltig('belegt', d, null), m.zielGueltig('alle', null, null), m.zielGueltig('', d, 'Wohnzimmer'), m.zielGueltig('raum', d, null), m.zielGueltig('alle', d, 'Flur'), m.zielGueltig('etage:xx', d, null)],
       koerper: [m.zielKoerper('raum', 'Wohnzimmer'), m.zielKoerper('raum', null), m.zielKoerper('alle', null), m.zielKoerper('belegt', null), m.zielKoerper('etage:eg', null), m.zielKoerper('etage:', null), m.zielKoerper('quatsch', null)],
     };
   },
@@ -290,7 +290,16 @@ const SZENEN = {
       // Bewegung nur dort, wo kein Lautsprecher steht: für den Hub ist das «niemand».
       nurOhneBox: m.vorschau(LAGE({ raeume: LAGE().raeume.map((r) => ({ ...r, belegt: r.name === 'Flur' ? 'jetzt' : null })) }), 'belegt', null),
       ohneDaten: m.vorschau(null, 'alle', null),
+      // Ohne Ziel (Zimmer ohne Lautsprecher, Zimmer ohne Zuordnung): nichts gewählt, nie stillschweigend «alle».
+      keineWahl: m.vorschau(d, '', 'Flur'),
+      keineWahlOhneRaum: m.vorschau(d, '', null),
+      // Lautsprecher ohne Zimmer bleiben still, solange irgendwo Ruhezeit gilt - ausser bei «Trotzdem senden».
+      alleMitZimmerlosen: m.vorschau(LAGE({ ohne_zimmer: 2 }), 'alle', null),
+      alleMitZimmerlosenUebergehen: m.vorschau(LAGE({ ohne_zimmer: 2 }), 'alle', null, true),
+      alleMitZimmerlosenOhneRuhe: m.vorschau(LAGE({ ohne_zimmer: 2, raeume: LAGE().raeume.map((r) => ({ ...r, ruht: false })) }), 'alle', null),
       texte: {
+        keineWahl: m.gehtAnText(m.vorschau(d, '', 'Flur')),
+        keineWahlOhneRaum: m.gehtAnText(m.vorschau(d, '', null)),
         raum: m.gehtAnText(v('raum', 'Wohnzimmer')),
         ruhe: m.gehtAnText(v('raum', 'Küche')),
         alle: m.gehtAnText(v('alle', null)),
@@ -413,7 +422,7 @@ const SZENEN = {
   async ein_zimmer_ohne_box_bietet_dieser_raum_nicht_an() {
     const a = await starten();
     await oeffnen(a, 'p-fl');
-    const r = { wahl: a.m.diagnose().wahl, hatDieserRaum: a.knopf('Dieser Raum') !== null, hatAlle: a.knopf('Alle Zimmer') !== null };
+    const r = { wahl: a.m.diagnose().wahl, hatDieserRaum: a.knopf('Dieser Raum') !== null, hatAlle: a.knopf('Alle Zimmer') !== null, gesperrt: a.knopf('Gute Nacht!').disabled === true };
     a.aufraeumen();
     return r;
   },
@@ -612,11 +621,33 @@ const SZENEN = {
   async ohne_zimmer_im_haus_geht_nichts_an_ein_leeres_ziel() {
     const a = await starten();
     await oeffnen(a, null);
-    // Ohne gewähltes Zimmer fällt die Wahl auf «Alle Zimmer»: Ein Tipp sendet nie an «niemanden».
-    const r = { wahl: a.m.diagnose().wahl };
+    // Ohne gewähltes Zimmer gilt kein Ziel: Ein Tipp auf einen Satz sendet nirgends hin - schon gar nicht ins ganze Haus.
+    const r = { wahl: a.m.diagnose().wahl, gesperrt: a.knopf('Gute Nacht!').disabled === true };
+    klick(a.knopf('Gute Nacht!'));
+    await a.leer();
+    r.zielOhneWahl = POSTS(a.spur).map((p) => p.wahl.inhalt.ziel);
+    // Erst wer «Alle Zimmer» ausdrücklich wählt, sendet ins ganze Haus.
+    klick(a.knopf('Alle Zimmer'));
+    await a.leer();
+    r.gesperrtNachWahl = a.knopf('Gute Nacht!').disabled === true;
     klick(a.knopf('Gute Nacht!'));
     await a.leer();
     r.ziel = POSTS(a.spur).map((p) => p.wahl.inhalt.ziel);
+    a.aufraeumen();
+    return r;
+  },
+
+  async geoeffnet_beginnt_beim_zimmer_nie_bei_einer_alten_wahl() {
+    const a = await starten();
+    await oeffnen(a, null);
+    klick(a.knopf('Alle Zimmer'));
+    await a.leer();
+    const gewaehlt = a.m.diagnose().wahl;
+    // Schliessen und wieder öffnen (ohne Zimmer): «Alle Zimmer» ist nicht mehr vorgewählt.
+    a.spur.knopfTipp();
+    await a.leer();
+    await oeffnen(a, null);
+    const r = { gewaehlt, neu: a.m.diagnose().wahl };
     a.aufraeumen();
     return r;
   },

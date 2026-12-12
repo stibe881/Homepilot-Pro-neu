@@ -42,7 +42,7 @@ from ...core import timers as timers_module
 from ...core.config_edit import add_cast_device
 from ...core.errors import HomePilotError
 from ...core.source import as_source, user_source
-from ...core.users import Capability
+from ...core.users import Capability, Role
 from ...integrations import geofence as geofence_module
 from .. import configio
 from ..context import ApiContext
@@ -399,11 +399,20 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         Ton.
         """
         user = require(request, Capability.CONTROL)
+        if not haus3ddurchsage.kodierbar(body.text):
+            # Gültiges JSON mit einem einzelnen Surrogat: Sonst scheiterte erst die Tonerzeugung
+            # oder das Protokoll, als 500.
+            raise HTTPException(status_code=422, detail=haus3ddurchsage.SATZ_UNLESBAR)
         urteil = durchsage_urteil(request, user, body.speakers, text=body.text)
         if urteil.art == zugriff.TESTMODUS:
             durchsage_protokoll(request, user, urteil, "durchsage")
             return probe_antwort(urteil)
         ziele, geruht = ruhe_filtern(user, urteil, body.ruhe_uebergehen)
+        # Ein Kind (nur mit dem Schalter beim Besitzer) spricht auch hier nie lauter als im
+        # 3D-Weg - die Tabelle in docs/haus3d.md gilt für beide Wege.
+        lautstaerke = (
+            haus3ddurchsage.kind_lautstaerke(body.volume) if user.role == Role.KID else body.volume
+        )
         # Die Adresse merken - Abläufe brauchen sie für ihre Durchsagen.
         say.adresse_lernen(hub, user, str(request.base_url))
         try:
@@ -411,7 +420,7 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
                 hub,
                 body.text,
                 speakers=ziele,
-                volume=body.volume,
+                volume=lautstaerke,
                 base=say.adresse_der_anfrage(hub, str(request.base_url)),
                 source=user_source(user.name),
             )

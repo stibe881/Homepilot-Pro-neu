@@ -10629,16 +10629,39 @@ Satz («Durchsagen machen die Erwachsenen im Haus.»), nie als Knopf.
   dann nur eigene Zimmer, nur feste Sätze, nie Freitext, nie Ruhezeit übergehen.
   Gäste 403 überall. Das Probierkonto sieht das Blatt, macht aber keinen Ton und
   ruft keine Box (Testmodus), richtet keine Ruhezeit ein (403). Geteilte
-  Wandtablets wie ein Bewohner, mit Ruhezeit und ohne Übergehen. Cast-Fernseher
+  Wandtablets wie ein Bewohner, mit Ruhezeit, ohne Übergehen **und ohne die
+  Ruhezeit einzurichten** (nach der Prüfung: sonst schaltete man sie vor dem Senden
+  aus). Cast-Fernseher
   (`has_screen`) und Gruppen nie Ziel. Eigene Sätze je Zimmer persönlich
   (`durchsageRaeume`, 8 je Zimmer, 200 Zeichen). Verlauf **ohne Text**: «gesendet
   an <Ziel> um <Zeit>», 10 Zeilen, 7 Tage, löschbar, nur die eigenen.
 - **Ruhezeit je Zimmer** gilt auf allen Wegen, ausser bei Brand und Alarm:
   Blatt, Durchsage-Kachel der App (`geruht` in der Antwort, 409 wenn alle Boxen
   ruhen, `ruhe_uebergehen` nur als Feld, **kein Knopf in der App**) und Abläufe
-  (Aktion `broadcast`, ausgenommen Auslöser Rauch- oder Gasmelder und
-  Alarm-Entitäten - «dringend» gab es als Wort nicht, es heisst jetzt
-  `ist_dringend`). Einrichten nur mit `edit_devices`, nie das Probierkonto.
+  (Aktion `broadcast`, ausgenommen Auslöser Rauch- oder Gasmelder **an** und
+  Alarmanlage **im Alarm** - «dringend» gab es als Wort nicht, es heisst jetzt
+  `ist_dringend` und prüft den Zustand, nicht die Art). Einrichten nur mit
+  `edit_devices`, nie das Probierkonto, nie ein Wandtablet. Gilt auf **drei** Wegen;
+  Szenen, Timer-Ansagen, Heimgruss, Klingelton-Ansage, Jarvis, Konsolenwache und
+  Watchdog sprechen weiter direkt (bei Szenen Absicht: eine Szene kann aus einem
+  Alarm-Ablauf kommen). Sobald **irgendwo** Ruhezeit gilt, schweigen auf den alten
+  Wegen auch Gruppen und Boxen ohne Zimmer, und «Alle Zimmer» nimmt zimmerlose
+  Boxen nicht mit (`irgendwo_ruhe`).
+- **Nachbesserung nach der Prüfung** (zwei unabhängige Prüfer, Recht und Bild):
+  ein einzelnes Surrogat in einem Satz (`"a\ud83d"`) legte den Hub lahm (jeder
+  weitere Schreibvorgang scheiterte) - jetzt 422 (`kodierbar`, `schreibbar` auch an
+  `PUT /api/prefs` und `/api/houseprefs`, `/api/broadcast`), und `DataStore._write`
+  fällt notfalls auf `\uXXXX`-Schreibweise zurück; eigene Sätze (Zimmer, persönlich)
+  sind **Freitext** und brauchen ohne Piper den Vorrat (nur die sechs festen Sätze
+  gehen ohne); kein vorgewähltes «Alle Zimmer» mehr (kein Ziel, Sätze gesperrt);
+  Doppeltipp-Platz wird freigegeben, wenn nichts hinausging; ein Kind spricht auch auf
+  dem alten Weg höchstens mit 70; der Verlauf nennt die erreichten Zimmer; das Blatt
+  rückt auf niedrigen Fenstern (844 × 390) nach oben statt den Dock zu überdecken; die
+  Zeitfelder der Ruhezeit stehen in einer eigenen Zeile (AM/PM nicht abgeschnitten).
+  Ausserdem Tests für Lücken: «fester Satz plus Anhang» (Kind), die Grössenprüfung der
+  Sätze, `ohne_zimmer` nur der sichtbaren Boxen, `no-store` an der Sende-Antwort,
+  Kameras sind nie dringend. Die Tests sind am alten Stand rot und die Lückentests
+  gegen je eine Mutation (22 Mutationen, alle rot).
 - **Tests.** `test_haus3ddurchsage.py` (reines Modul), `test_haus3d_durchsagerouten.py`
   (alle Konten als Rollenmatrix, Piper-Regel mit und ohne Stimme, Verlauf ohne
   Text, Ruhezeit je Weg, parallel statt nacheinander, Zustand vor der

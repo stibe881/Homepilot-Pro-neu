@@ -148,11 +148,17 @@ export function zieleAnbieten(daten, raumName) {
   return ziele;
 }
 
-/** Welches Ziel gilt, wenn die Wahl nicht (mehr) angeboten wird (rein, testbar). */
+/**
+ * Welches Ziel gilt, wenn die Wahl nicht (mehr) angeboten wird (rein, testbar): «Dieser Raum», wenn
+ * es einen gibt - sonst **keines** (leerer Text). Nie von selbst «Alle Zimmer»: Wer ein Zimmer
+ * antippt, das keinen Lautsprecher hat (oder das der Hub nicht zuordnen kann), und dann einen Satz
+ * antippt, will nicht das ganze Haus ansprechen. «Alle Zimmer» gilt nur, wenn es jemand gewählt hat.
+ */
 export function zielGueltig(wahl, daten, raumName) {
+  if (!daten) return wahl;
   const angebot = zieleAnbieten(daten, raumName);
   if (angebot.some((z) => z.schluessel === wahl)) return wahl;
-  return angebot.length ? angebot[0].schluessel : 'alle';
+  return angebot.some((z) => z.schluessel === 'raum') ? 'raum' : '';
 }
 
 /** Der Körper ``ziel`` der Anfrage zu einer Wahl (rein, testbar). */
@@ -174,6 +180,7 @@ export function zielKoerper(wahl, raumName) {
 export function vorschau(daten, wahl, raumName, uebergehen = false) {
   const leer = { boxen: [], uebersprungen: [], niemand: false };
   if (!daten) return leer;
+  if (!wahl) return { ...leer, keineWahl: true, raum: raumName || '' };
   let namen = [];
   if (wahl === 'raum') {
     namen = raumName ? [raumName] : [];
@@ -204,6 +211,10 @@ export function vorschau(daten, wahl, raumName, uebergehen = false) {
   }
   const niemand = wahl === 'belegt' && namen.length === 0;
   if (niemand) uebersprungen.push({ raum: '', grund: 'niemand' });
+  // Wie der Hub: Lautsprecher ohne Zimmer bleiben bei «Alle Zimmer» still, solange irgendwo Ruhezeit gilt.
+  if (wahl === 'alle' && daten.ohne_zimmer && !uebergehen && (daten.raeume || []).some((r) => r && r.ruht)) {
+    uebersprungen.push({ raum: '', grund: 'ruhe' });
+  }
   return { boxen, uebersprungen, niemand };
 }
 
@@ -220,6 +231,11 @@ export function uebersprungenText(liste) {
 /** Die Zeile «Geht an: …» (rein, testbar). */
 export function gehtAnText(v) {
   if (!v) return '';
+  if (v.keineWahl) {
+    return v.raum
+      ? `In ${v.raum} steht kein Lautsprecher - wähle ein Ziel.`
+      : 'Tippe ein Zimmer im Haus an oder wähle ein Ziel.';
+  }
   const teile = [];
   if (v.niemand) return 'Gerade hat sich nirgends etwas bewegt.';
   teile.push(v.boxen.length ? `Geht an: ${v.boxen.join(', ')}` : 'Geht an: niemanden');
@@ -605,12 +621,15 @@ function lageLegen() {
   if (breite >= 700) {
     s.left = '174px';
     s.right = 'auto';
-    s.top = `${Math.max(8, oben)}px`;
     s.bottom = 'auto';
     s.width = '340px';
     const dock = dockOben(hoehe);
     const grenze = dock > oben ? dock - 10 : hoehe - 70;
-    s.maxHeight = `${Math.max(200, grenze - oben)}px`;
+    // Bleibt zwischen Raumblatt und Dock weniger als 200 Pixel (Telefon quer, 844 × 390: 141), rückt das
+    // Blatt nach oben statt über das Dock zu ragen - es deckte dort «Anzeige», «Zeitreise» und «Wetterlage» zu.
+    const von = Math.max(8, grenze - oben < 200 ? Math.min(oben, grenze - 200) : oben);
+    s.top = `${von}px`;
+    s.maxHeight = `${Math.max(120, grenze - von)}px`;
   } else {
     s.left = '8px';
     s.right = '8px';
@@ -701,14 +720,24 @@ function blattInhalt(wurzel) {
   geht.setAttribute('data-hp-durchsage-geht-an', '1');
   wurzel.append(geht);
   if (daten.ohne_zimmer && wahl === 'alle') {
-    wurzel.append(el('div', `${KLEIN};margin:0 0 4px`, `Dazu ${daten.ohne_zimmer} Lautsprecher ohne Zimmer.`));
+    const still = !uebergehen && (daten.raeume || []).some((r) => r && r.ruht);
+    wurzel.append(
+      el(
+        'div',
+        `${KLEIN};margin:0 0 4px`,
+        still
+          ? `${daten.ohne_zimmer} Lautsprecher ohne Zimmer bleiben still, solange irgendwo Ruhezeit gilt.`
+          : `Dazu ${daten.ohne_zimmer} Lautsprecher ohne Zimmer.`,
+      ),
+    );
   }
   // Die Sätze.
   for (const g of saetzeGruppen(daten, raum, wahl)) {
     wurzel.append(el('div', UEBERSCHRIFT, g.titel));
     const liste = el('div', 'display:flex;flex-wrap:wrap');
     for (const satz of g.saetze) {
-      const b = chip(satz, () => senden(satz), false, sendet);
+      // Ohne Ziel bleibt der Satz gesperrt: Er ginge sonst nirgends hin (oder, früher, ins ganze Haus).
+      const b = chip(satz, () => senden(satz), false, sendet || !wahl);
       b.setAttribute('data-hp-durchsage-satz', '1');
       liste.append(b);
     }
@@ -735,7 +764,7 @@ function blattInhalt(wurzel) {
           if (feld.value.trim()) senden(feld.value);
         }
       });
-      const sagen = chip('Sagen', () => feld.value.trim() && senden(feld.value), false, sendet);
+      const sagen = chip('Sagen', () => feld.value.trim() && senden(feld.value), false, sendet || !wahl);
       sagen.style.margin = '0';
       zeile.append(feld, sagen);
       wurzel.append(zeile);
@@ -769,17 +798,22 @@ function einrichtenInhalt(wurzel) {
     for (const raum of daten.raeume || []) {
       if (!hatBox(raum)) continue;
       const alt = raum.ruhe || { an: false, von: '22:00', bis: '07:00' };
-      const zeile = el('div', 'display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:4px 0');
-      const an = el('input', 'width:20px;height:20px');
+      // Zwei Zeilen je Zimmer: oben Haken, Name und «Speichern», darunter von und bis. Mit AM/PM
+      // (Geräte, die so anzeigen) brauchen die Zeitfelder je 120 Pixel; in einer Reihe wäre das Blatt
+      // zu schmal, und «bis» stünde allein am Zeilenende (gemessen).
+      const zeile = el('div', 'margin:6px 0');
+      const kopfzeile = el('div', 'display:flex;align-items:center;gap:8px');
+      const zeitzeile = el('div', 'display:flex;align-items:center;gap:6px;margin:4px 0 0 28px;flex-wrap:wrap');
+      const an = el('input', 'width:20px;height:20px;flex:none');
       an.type = 'checkbox';
       an.checked = alt.an === true;
       an.setAttribute('aria-label', `Ruhezeit für ${raum.name}`);
       an.title = 'Ruhezeit an';
-      const name = el('span', 'min-width:96px;flex:1', raum.name);
-      const von = el('input', `${FELD};width:92px`);
+      const name = el('span', 'min-width:0;flex:1', raum.name);
+      const von = el('input', `${FELD};width:122px`);
       von.type = 'time';
       von.value = alt.von;
-      const bis = el('input', `${FELD};width:92px`);
+      const bis = el('input', `${FELD};width:122px`);
       bis.type = 'time';
       bis.value = alt.bis;
       const ok = chip('Speichern', () => {
@@ -791,13 +825,15 @@ function einrichtenInhalt(wurzel) {
         speichernRuhe(raum.name, { an: an.checked, von: von.value, bis: bis.value });
       });
       ok.style.margin = '0';
-      zeile.append(an, name, von, el('span', KLEIN, 'bis'), bis, ok);
+      kopfzeile.append(an, name, ok);
+      zeitzeile.append(von, el('span', KLEIN, 'bis'), bis);
+      zeile.append(kopfzeile, zeitzeile);
       wurzel.append(zeile);
     }
   }
   if (darf.saetze_bearbeiten) {
     wurzel.append(el('div', UEBERSCHRIFT, 'Eigene Sätze je Zimmer'));
-    wurzel.append(el('div', `${KLEIN};margin-bottom:4px`, 'Nur für dich. Eine Zeile ein Satz, höchstens acht je Zimmer. Ein Satz, der hier steht, geht auch ohne lokale Stimme.'));
+    wurzel.append(el('div', `${KLEIN};margin-bottom:4px`, 'Nur für dich. Eine Zeile ein Satz, höchstens acht je Zimmer. Ohne lokale Stimme am Hub sagt er nur die fertigen Sätze - eigene Sätze brauchen sie.'));
     const zimmer = (daten.raeume || []).filter(hatBox).map((r) => r.name);
     if (zimmer.length) {
       let gewaehlt = aktuellerRaum() && zimmer.includes(aktuellerRaum()) ? aktuellerRaum() : zimmer[0];
@@ -940,6 +976,9 @@ function auf(wunschRaum) {
   meldung = null;
   sendet = false;
   uebergehen = false;
+  // Jedes Öffnen beginnt beim Zimmer: Ein früher gewähltes «Alle Zimmer» bliebe sonst stehen,
+  // und der nächste Tipp auf einen Satz ginge ins ganze Haus.
+  wahl = 'raum';
   blatt = blattBauen();
   document.body.append(blatt);
   if (gruppe) gruppe.geoeffnet();
@@ -1015,7 +1054,7 @@ function einrichten() {
       planRaum = neu;
       // Wer ein Zimmer gewählt hat, will dazu durchsagen: Das Blatt folgt der Wahl, solange es offen ist.
       if (offen && !raumFest) {
-        wahl = zielGueltig(wahl === 'alle' || wahl === 'raum' ? (aktuellerRaum() ? 'raum' : wahl) : wahl, daten, aktuellerRaum());
+        wahl = zielGueltig(wahl === 'alle' || wahl === 'raum' || !wahl ? (aktuellerRaum() ? 'raum' : wahl) : wahl, daten, aktuellerRaum());
         zeichnen();
       }
     },
