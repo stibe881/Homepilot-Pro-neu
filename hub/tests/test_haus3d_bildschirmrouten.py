@@ -531,6 +531,31 @@ def test_ein_einzelnes_surrogat_ist_eine_422_in_deutsch_und_nicht_pythons_meldun
     assert "codec" not in antwort.json()["detail"] and "ungültiges Zeichen" in antwort.json()["detail"]
 
 
+@pytest.mark.parametrize(
+    "koerper",
+    [
+        '{"\\ud800":1}',
+        '{"bildschirme":{"m_pult":{"\\ud800":1}}}',
+        '{"bildschirme":{"m_pult":{"quelle":{"art":"auto","\\ud800":1}}}}',
+        '{"bildschirme":{"m_pult":{"regeln":[{"\\ud800":1}]}}}',
+        '{"bildschirme":{"m_pult":{"regeln":[{"fuehler":"@FUEHLER@","wert":"on","tafel":{"farbe":"rot","text":"a","\\ud800":1}}]}}}',
+    ],
+    ids=["einstellung", "bildschirm", "quelle", "regel", "tafel"],
+)
+def test_ein_surrogat_im_namen_eines_unbekannten_feldes_ist_eine_422_und_keine_500(bild, koerper):
+    _hub, client, _a = bild
+    koerper = koerper.replace("@FUEHLER@", KONTAKT_HA)  # ein Fühler, den es gibt: die Regel kommt bis zur Tafel
+    antwort = client.put("/api/haus3d/bildschirme", content=koerper.encode(), headers={**auth(), "content-type": "application/json"})
+    assert antwort.status_code == 422, antwort.text
+    assert "unbekanntes Feld" in antwort.json()["detail"] and "codec" not in antwort.json()["detail"]
+
+
+def test_ein_sehr_langer_feldname_steht_nicht_im_satz(bild):
+    _hub, client, _a = bild
+    antwort = setzen(client, {"m_pult": {"K" * 15000: 1}})
+    assert antwort.status_code == 422 and len(antwort.json()["detail"]) < 100
+
+
 def test_die_auswahl_kappt_bei_200_und_sagt_wie_viele_fehlen(bild):
     hub, client, _a = bild
     vorher = len(lage(client)["auswahl"]["fuehler"])
@@ -543,6 +568,25 @@ def test_die_auswahl_kappt_bei_200_und_sagt_wie_viele_fehlen(bild):
     auswahl = lage(client)["auswahl"]
     assert len(auswahl["fuehler"]) == 200
     assert auswahl["ausgelassen"] == {"kameras": 0, "fuehler": vorher + 210 - 200}
+
+
+def test_die_auswahl_kappt_auch_die_kameras_bei_200_und_sagt_wie_viele_fehlen(bild):
+    """Bisher war nur die Fühler-Hälfte der Kappung gehalten: Ohne Kappung bekäme das Blatt jede Kamera
+    des Hauses, ohne den Zähler sagte es nie, dass welche fehlen."""
+    hub, client, _a = bild
+    vorher = len(lage(client)["auswahl"]["kameras"])
+    for n in range(250):
+        client.portal.call(
+            hub.registry.add,
+            Entity(id=f"probecam.masse_{n:03d}", kind=EntityKind.CAMERA, name=f"Kamera {n}", integration="probecam",
+                   room="Wohnzimmer", state={"state": "online", "motion": "off", "privacy": "off"}, commands=[]),
+        )
+    auswahl = lage(client)["auswahl"]
+    assert len(auswahl["kameras"]) == 200
+    assert auswahl["ausgelassen"]["kameras"] == vorher + 250 - 200
+    # Die Kappung lässt die Fühler unberührt, und wer nicht einrichtet, bekommt gar keine Auswahl.
+    assert auswahl["ausgelassen"]["fuehler"] == 0
+    assert "auswahl" not in lage(client, KIND_ZIMMER)
 
 
 def test_die_liste_kappt_bei_40_bildschirmen_und_sagt_wie_viele_fehlen(bild):

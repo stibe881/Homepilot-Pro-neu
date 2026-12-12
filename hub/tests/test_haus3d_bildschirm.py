@@ -744,6 +744,8 @@ def test_die_seite_liest_die_zahl_der_ausgelassenen_und_kappt_selbst_bei_200_und
     assert a["auswahlGekappt"] == 200
     # Ein Hub, der (aus Versehen) 9999 Zeichen auf eine Tafel schickt: Die Seite zeichnet 24.
     assert a["tafelTextLaenge"] == 24
+    # ... und auch in der Regel, die das Blatt dem Einrichtenden zeigt (Wert und Tafeltext).
+    assert a["regelTextLaengen"] == [24, 24]
 
 
 @braucht_node

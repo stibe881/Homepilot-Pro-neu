@@ -291,6 +291,28 @@ def test_ein_unbekannter_vergleich_oder_ein_fremdes_feld_wird_abgelehnt():
         bs.regel_pruefen(roh)
 
 
+@pytest.mark.parametrize(
+    "name", ["\ud800", "x\udfffy", "K" * 15000], ids=["surrogat", "surrogat_mitten", "15_kb_lang"]
+)
+def test_der_name_eines_unbekannten_feldes_steht_nicht_im_satz_und_bricht_keine_antwort(name):
+    """Ein Surrogat im Schluessel liess die Antwort der Route nicht als UTF-8 schreiben (500); ein
+    15 KB langer Name stand ganz im Satz. Der Satz wiederholt nie, was der Aufrufer schickte."""
+    stellen = [
+        lambda: bs.regel_pruefen({**regel(), name: 1}),
+        lambda: bs.quelle_pruefen({"art": "auto", name: 1}),
+        lambda: bs.bildschirm_pruefen({name: 1}),
+        lambda: bs.einstellung_pruefen({name: 1}, MOEBEL),
+        lambda: bs.einstellung_pruefen({"bildschirme": {"tv1": {name: 1}}}, MOEBEL),
+        lambda: bs.regel_pruefen({**regel(), "tafel": {"farbe": "rot", "symbol": "ausruf", name: 1}}),
+    ]
+    for stelle in stellen:
+        with pytest.raises(ValueError, match="unbekanntes Feld") as fehler:
+            stelle()
+        satz = str(fehler.value)
+        assert name not in satz and len(satz) < 80
+        satz.encode("utf-8")  # sonst wäre die Antwort der Route eine 500
+
+
 def test_die_quelle_kennt_vier_arten_und_nur_die_kamera_hat_eine_kennung():
     assert bs.quelle_pruefen({"art": "auto"}) == {"art": "auto"}
     assert bs.quelle_pruefen({"art": "kamera", "id": "camera.flur"}) == {"art": "kamera", "id": "camera.flur"}

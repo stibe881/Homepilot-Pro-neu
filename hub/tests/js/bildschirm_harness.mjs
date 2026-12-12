@@ -828,6 +828,15 @@ const SZENEN = {
         ausgelassenUnsinn: [m.antwortAuswerten({ bildschirme: [], ausgelassen: 'viele' }).ausgelassen, m.antwortAuswerten({ bildschirme: [], ausgelassen: -2 }).ausgelassen, m.antwortAuswerten({ bildschirme: [] }).ausgelassen],
         // Ein Text auf der Tafel wird auf der Seite gekürzt, auch wenn der Hub mehr schickte.
         tafelTextLaenge: m.antwortAuswerten(roh).bildschirme[0].tafel.text.length,
+        // Dasselbe in der Regel, die das Blatt dem Einrichtenden zeigt (``regelLesen``): Wert und Tafeltext
+        // werden dort ebenso gekürzt - eine zweite Stelle, die die Anzeige nicht mitschützt.
+        regelTextLaengen: (() => {
+          const regel = m.antwortAuswerten({
+            bildschirme: [{ moebel: 'x', art: 'desk', regeln: [{ fuehler: 'sensor.a', vergleich: 'gleich', wert: 'W'.repeat(9999), tafel: { farbe: 'rot', symbol: 'ausruf', text: 'T'.repeat(9999) } }] }],
+            darf_einrichten: true,
+          }).bildschirme[0].regeln[0];
+          return [regel.wert.length, regel.tafel.text.length];
+        })(),
         auswahlAusgelassen: m.antwortAuswerten({ bildschirme: [], darf_einrichten: true, auswahl: { kameras: [], fuehler: [], ausgelassen: { kameras: 2, fuehler: 40, boese: 1 }, palette: [] } }).auswahl.ausgelassen,
         auswahlAusgelassenUnsinn: m.antwortAuswerten({ bildschirme: [], darf_einrichten: true, auswahl: { kameras: [], fuehler: [], ausgelassen: { kameras: 'x', fuehler: -1 }, palette: [] } }).auswahl.ausgelassen,
         auswahlGekappt: m.antwortAuswerten({ bildschirme: [], darf_einrichten: true, auswahl: { kameras: [], fuehler: Array.from({ length: 300 }, (_x, i) => ({ id: `sensor.s${i}`, name: `S${i}` })), palette: [] } }).auswahl.fuehler.length,

@@ -1503,7 +1503,13 @@ stehen nirgends als Aufschrift (ein Test hält es fest).
   höchstens **16 KB**) und `bildschirm_moebel` (liest aus dem Plan nur `id`, `type`
   und `entity`; was NeonPlans Erweiterung im selben Möbel ablegt, liest und
   schreibt es nie; ein Möbel, das an ein Schloss, die Alarmanlage oder eine Kamera
-  gebunden ist, gilt als nicht gebunden).
+  gebunden ist, gilt als nicht gebunden). **Kein Fehlersatz wiederholt Eingabe**:
+  Der Name eines unbekannten Feldes steht nicht im Satz («Regel: unbekanntes
+  Feld.»), denn ein einzelnes Surrogat darin (`"\ud800"`, gültiges JSON) liesse die
+  Antwort nicht als UTF-8 schreiben - eine 500 statt der 422 -, und ein 15 KB langer
+  Name stünde ganz im Satz. Texte, Werte und Zahlen prüft `_text`/`zahl_aus` auf
+  Surrogate und nicht endliche Zahlen mit einem deutschen Satz; ein Test je
+  Verschachtelungsstufe (Einstellung, Bildschirm, Quelle, Regel, Tafel) hält es fest.
 - **Ablage:** `bildschirme.json` im Ordner `haus3d` neben der Datendatei
   (`core/haus3dablage.py`; Schlüssel ist die Möbelkennung, nicht die des Geräts;
   0600, reist mit der Sicherung, `reste_wegraeumen` lässt sie stehen). Plan und

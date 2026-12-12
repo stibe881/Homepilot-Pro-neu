@@ -10510,16 +10510,20 @@ im Dock der Knopf «Bildschirmbild» in der Gruppe «HomePilot», im Fenster
   Blatt nach drei Minuten ohne Berührung; im verborgenen Rahmen null Anfragen und
   null Zeichnungen. Einstellung je Gerät unter `homepilot.haus3d.bildschirme`
   (`SPEICHER_SCHLUESSEL`, `docs/einstellungen.md`).
-- **Tests.** 61 Hub-Tests des reinen Moduls (`test_haus3dbildschirm.py`), 52
-  Routentests (`test_haus3d_bildschirmrouten.py`: alle Konten, Gleichheit von
+- **Tests.** Tests des reinen Moduls (`test_haus3dbildschirm.py`), Routentests (`test_haus3d_bildschirmrouten.py`: alle Konten, Gleichheit von
   `stand` und `bildschirme` je Konto, `?token=` 401, Gast 403, Probierkonto kein
-  Bild, PUT nur mit Recht, ein Blatt - eine Logzeile), 64 Seiten- und Paket-Tests
+  Bild, PUT nur mit Recht, ein Blatt - eine Logzeile; die Auswahl kappt Kameras und Fühler je bei 200 und sagt, wie
+  viele fehlen), Seiten- und Paket-Tests
   (`test_haus3d_bildschirm.py` mit `tests/js/bildschirm_harness.mjs`: die echte
   Datei in node, Fläche je Art mit festen Zahlen, Homographie, Vorderseite,
   Urteile, Zeichnen, Blatt, Rechte, verborgenes Haus; Paket: keine gesperrten
   Namen und Beschriftungen, keine Adresse nach aussen, kein Markup, kein `<img>`,
   kein Token in einer Adresse, CSP unverändert, Prüfung des NeonPlan-Bündels
-  und der gelesenen `viewer`-Felder), dazu 5 Tests der Ablage und 6 des Dienstes.
+  und der gelesenen `viewer`-Felder), dazu Tests der Ablage und des Dienstes (die Zahlen
+  stehen hier nicht: Sie veralten mit jeder Nachbesserung, `pytest --collect-only` zählt
+  sie). Kein Satz einer Fehlermeldung wiederholt, was der Aufrufer schickte: Der Name
+  eines unbekannten Feldes mit einem Surrogat machte aus der 422 eine 500 (Nachbesserung
+  3), darum steht er nicht im Satz - ein Test je Stufe der Verschachtelung.
   **55 Mutationen** im Wegwerf-Worktree (15-Prozent-Grenze, Vorzeichen der
   Vorderseite, drei Flächenformeln, Sprung, Ruhe, Leerlauf, Bildtakt, Haken
   beansprucht alles, Probierkonto bekommt Bild, PUT ohne Recht, Quelle ohne

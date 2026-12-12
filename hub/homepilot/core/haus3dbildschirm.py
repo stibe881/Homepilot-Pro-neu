@@ -371,9 +371,12 @@ def _text(roh: Any, was: str, *, leer_ok: bool = False) -> str:
 def _nur_schluessel(roh: Any, erlaubt: set[str], was: str) -> dict[str, Any]:
     if not isinstance(roh, dict):
         raise ValueError(f"{was}: {SATZ_FORM}")
-    fremd = set(roh) - erlaubt
-    if fremd:
-        raise ValueError(f"{was}: unbekanntes Feld «{sorted(fremd)[0]}».")
+    # Der Name des fremden Feldes steht bewusst **nicht** im Satz: Er kommt vom Aufrufer, kann ein
+    # einzelnes Surrogat tragen (dann liesse sich die Antwort nicht als UTF-8 schreiben - eine 500)
+    # oder 15 KB lang sein. Wo ein Satz Eingabe wiederholte, steckte dieselbe Fehlerklasse
+    # (Befund recht1-B6 und recht2-N1); darum wiederholt kein Satz dieses Moduls mehr, was kam.
+    if set(roh) - erlaubt:
+        raise ValueError(f"{was}: unbekanntes Feld.")
     return roh
 
 
