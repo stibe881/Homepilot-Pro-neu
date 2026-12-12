@@ -16,7 +16,9 @@ und je ein Test hält sie fest:
   ``/api/media/favorites/{id}/play`` benutzt diese Datei nicht (ein Test sucht sie im Quelltext).
 * **Eine Route, ein Satz.** Ein Anwendungsfehler ist 404, 409 oder 422, nie 401 oder 429 - die Brücke
   liest die hausweit als «Zutritt verloren» und «gebremst». Die einzige 403 hier ist ``klang_recht_fehlt``
-  (ein Recht, das fehlt), und die Seite bietet nie an, was ihr ``darf`` verneint.
+  (ein Recht, das fehlt: Kind, Raumschranke, ein Zuspieler, den dieses Konto nicht sieht), und die Seite
+  bietet nie an, was ihr ``darf`` verneint. Gibt es im ganzen Haus keinen Zuspieler, fehlt niemandem ein
+  Recht: Das ist ein 409 mit dem Grund ``kein_zuspieler``.
 """
 
 from __future__ import annotations
@@ -200,6 +202,10 @@ def registrieren(
         traeger = traeger_von(geraete, ha_ids)
         ja, satz = quellen_recht(user, traeger)
         if not ja:
+            if satz == haus3dklang.SATZ_KEIN_ZUSPIELER_IM_HAUS:
+                # Niemandem fehlt ein Recht: Im Haus gibt es schlicht nichts zu starten. Das ist ein
+                # Anwendungsfehler (409) wie jeder andere, kein 403 - die einzige 403 ist ein fehlendes Recht.
+                return absage(satz, "kein_zuspieler")
             raise klang_recht_fehlt(satz)
 
         roh = objekt(await koerper(request, MAX_KOERPER))

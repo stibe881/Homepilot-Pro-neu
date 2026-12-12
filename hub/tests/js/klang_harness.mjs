@@ -1027,14 +1027,15 @@ const SZENEN = {
     return r;
   },
 
-  async ein_verborgener_rahmen_fragt_nichts_und_schliesst_das_blatt_und_ein_fehler_hat_einen_satz() {
+  async der_editor_schliesst_das_blatt_ein_verborgener_rahmen_fragt_nichts_und_ein_fehler_hat_einen_satz() {
     const nochUhren = (a, ms) => a.uhren.filter((u) => !u.aus && !u.gefeuert && u.ms === ms);
     const feuern = (u) => {
       u.gefeuert = true;
       u.fn();
     };
-    // 1. Der Beobachter schliesst das offene Blatt, wenn die Seite verborgen ist (Editor, display:none) - und lässt es
-    // stehen, solange sie zu sehen ist.
+    // 1. Der Beobachter schliesst das offene Blatt, wenn die Seite nicht mehr zu sehen ist (Wechsel in den Editor: das Panel
+    // ändert sich) - und lässt es stehen, solange sie zu sehen ist. Ein ``display:none`` am Rahmen sieht er nicht; dort
+    // gilt nur, dass nichts mehr gefragt wird (Punkt 2).
     const a = await starten();
     await abfragen(a);
     a.spur.knopfTipp();

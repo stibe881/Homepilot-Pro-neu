@@ -573,11 +573,13 @@ def test_keine_karte_liegt_unter_der_flaeche_des_weitere_knopfs_auch_wenn_die_er
 
 
 @braucht_node
-def test_ein_verborgener_rahmen_fragt_nichts_mehr_und_schliesst_das_blatt_und_ein_scheiternder_befehl_hat_einen_satz():
+def test_der_editor_schliesst_das_blatt_ein_verborgener_rahmen_fragt_nichts_mehr_und_ein_scheiternder_befehl_hat_einen_satz():
     """Die Seite im ``display:none`` darf keine Anfrage verursachen - auch nicht die letzte, die ein Zeitgeber von vorhin noch
     auslöste (Nachlesen 2,5 s nach einem Befehl, Nachfrage nach den Mitgliedern einer Gruppe nach 4 s). Der Beobachter
-    schliesst ein offenes Blatt, sobald die Seite verborgen ist. Und eine Taste, deren Befehl scheitert, sagt es."""
-    r = szene("ein_verborgener_rahmen_fragt_nichts_und_schliesst_das_blatt_und_ein_fehler_hat_einen_satz")
+    schliesst ein offenes Blatt, sobald die Seite nicht mehr zu sehen ist - beim Wechsel in den Editor, denn er sieht nur
+    das Panel; in einem ``display:none``-Rahmen bleibt das Blatt offen, aber stumm. Und eine Taste, deren Befehl scheitert,
+    sagt es."""
+    r = szene("der_editor_schliesst_das_blatt_ein_verborgener_rahmen_fragt_nichts_und_ein_fehler_hat_einen_satz")
     assert r["blattOffen"] is True and r["beobachter"] == 1
     assert r["sichtbarBleibtOffen"] is True and r["verborgenGeschlossen"] is True
     # Das Nachlesen gibt es wirklich (sonst bewiese «keine Anfrage» nichts) und fragt nur, solange die Seite zu sehen ist.

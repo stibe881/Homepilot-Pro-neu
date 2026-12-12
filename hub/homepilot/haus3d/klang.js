@@ -1524,7 +1524,12 @@ function blattUmschalten() {
   else blattAuf();
 }
 
-/** Das Blatt schliesst, wenn das Haus nicht mehr vor jemandem steht (Editor, verborgener Rahmen). */
+/**
+ * Das Blatt schliesst, wenn das Haus nicht mehr vor jemandem steht - beim Wechsel in den Editor.
+ * Der Beobachter sieht nur den Schatten-DOM des Panels: Ein ``display:none`` am umgebenden Rahmen ändert dort
+ * nichts, das Blatt bleibt in einem verborgenen Rahmen also offen. Das schadet nicht - es macht keine Anfrage
+ * und keine Zeichnung (``sichtbar()`` ist falsch, Takt und Nachlesen schweigen), und niemand sieht es.
+ */
 function beobachten() {
   if (beobachter || typeof MutationObserver !== 'function') return;
   const panel = werkzeug && typeof werkzeug.panel === 'function' ? werkzeug.panel() : null;

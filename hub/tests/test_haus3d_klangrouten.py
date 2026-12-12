@@ -369,7 +369,9 @@ def test_ohne_radio_und_spotify_im_haus_sagt_das_blatt_das_und_nicht_dem_besitze
         assert daten["hinweis"] == haus3dklang.SATZ_KEIN_ZUSPIELER_IM_HAUS
     # Der Start sagt es ebenso (als Anwendungsfehler, nicht als 401/429), und die Box bleibt stumm.
     antwort = spielen(client, BESITZER, HA[KUECHE], "station", "Radio SRF 3")
-    assert antwort.status_code == 403 and antwort.json()["detail"] == haus3dklang.SATZ_KEIN_ZUSPIELER_IM_HAUS
+    # 409, nicht 403: Niemandem fehlt ein Recht, es gibt schlicht nichts zu starten (Anwendungsfehler, wie die Regel der Datei).
+    assert antwort.status_code == 409 and antwort.json()["detail"] == haus3dklang.SATZ_KEIN_ZUSPIELER_IM_HAUS
+    assert antwort.json()["grund"] == "kein_zuspieler"
     # Kinder und Teilzeit behalten ihre eigenen Sätze: Dort fehlt ein Recht, nicht der Zuspieler.
     assert lesen(client, KIND).json()["hinweis"] == haus3dklang.SATZ_KEIN_RECHT
     assert lesen(client, TEILZEIT).json()["hinweis"] == haus3dklang.SATZ_RAUMSCHRANKE

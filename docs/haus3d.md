@@ -2023,9 +2023,12 @@ schalten («Testmodus: Es wurde nichts geschaltet.») - sonst sähen sie tot aus
 Die Tasten gehen **nur** über `POST /api/haus3d/dienst` - die Befehlsroute der
 Kachel mit Kindersperre, Raumschranke, Probierkonto und Protokoll; kein eigener
 Weg zu `dispatch_command`, und der Quelltext-Wächter für `haus3d*` hält das fest.
-Der einzige 403 der neuen Routen ist der mit dem Satz «Sender und Playlists
-starten die Erwachsenen im Haus.» (`klang_recht_fehlt`, im Status-Wächter
-namentlich erlaubt); jeder Anwendungsfehler ist ein 404, 409 oder 422, nie ein
+Ein 403 gibt es hier nur, wo einem Konto ein Recht fehlt (`klang_recht_fehlt`, im
+Status-Wächter namentlich erlaubt): Kind und fehlendes Steuerrecht («Sender und
+Playlists starten die Erwachsenen im Haus.»), Raumschranke, oder ein Radio und
+Spotify, die dieses Konto nicht sieht. Gibt es im ganzen Haus keinen Zuspieler,
+fehlt niemandem etwas: Der Start ist dann ein 409 mit dem Grund `kein_zuspieler`.
+Jeder Anwendungsfehler ist ein 404, 409 oder 422, nie ein
 401 oder 429, weil die Brücke diese hausweit deutet (kommt 401 oder 429 aus der
 Befehlsroute, geht der Code unverändert durch - er gilt für die Anmeldung, nicht
 für diese Box). Eine Absage der Befehlsroute erreicht das Blatt als **fester
@@ -2096,6 +2099,13 @@ Rahmen** macht null Anfragen und null Zeichnungen.
   Schwelle, nicht unsere.
 - **Eine Gruppe als Ziel** eines Senders steht im Blatt (der Hub nimmt Boxen und
   Gruppen an), ist aber nicht an einer echten Gruppe gemessen.
+- **Sehr niedrige Bühne** (gemessen bei 760 × 400): Zugeklappte Karten können
+  NeonPlans untere Leiste («Anzeige», «Zeitreise») teilweise überdecken - ihr
+  weichen die Karten nicht aus, nur der Etagenleiste und dem Raumblatt. Bei
+  1180 × 820, 1024 × 600, 1024 × 768 und 900 × 450 trat es nicht auf.
+- **Ein offenes Blatt in einem verborgenen Rahmen** bleibt offen: Der Beobachter
+  sieht nur das Panel von NeonPlan (Wechsel in den Editor), nicht den Rahmen. Es
+  macht dabei keine Anfrage und keine Zeichnung, und niemand sieht es.
 
 **Am laufenden Bild gemessen** (Wegwerf-Hub mit nachgebauten Cast-Lautsprechern,
 einem Radio- und einem Spotify-Zuspieler, einer Gruppe und einem Plan mit zwei
