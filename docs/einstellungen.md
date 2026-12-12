@@ -125,6 +125,13 @@ Person:
   dagegen **keine** Einstellung des Geräts: Es liegt je Möbel im Haus beim Hub
   (`haus3d/bildschirme.json` neben der Datendatei, reist mit der Sicherung)
   und gilt für alle Geräte; ändern darf es nur, wer den Plan ändern darf.
+- **Klang im 3D-Haus** (Punkt 789): ob Karten und Ringe im 3D-Bild erscheinen
+  und wie die Ringe laufen (`aus`, `ruhig`, `bewegt`; ab Werk `ruhig`) steht im
+  Browser-Speicher der 3D-Seite unter `homepilot.haus3d.klang` - je Gerät, aus
+  demselben Grund wie bei den Nachbarn, und mit derselben Ausnahme in
+  `SPEICHER_SCHLUESSEL`. «Bewegt» läuft nur, solange die Bühne in den letzten
+  zehn Sekunden berührt wurde, und nie bei «Bewegung reduzieren». **Nie** im
+  Speicher: ein Titel, ein Boxname. Der Hub speichert dazu nichts.
 - **Durchsage im 3D-Haus** (Punkt 788): die Lautstärke (30, 50, 70 oder 90, ab
   Werk 70) und «Das Blatt bleibt nach dem Senden offen» stehen im
   Browser-Speicher der 3D-Seite unter `homepilot.haus3d.durchsage` - je Gerät,

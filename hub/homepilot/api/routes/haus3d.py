@@ -91,6 +91,7 @@ from ...core.users import Role, User
 from ..context import ApiContext
 from ..models import CommandRequest
 from . import haus3ddurchsage as routen_durchsage
+from . import haus3dklang as routen_klang
 
 log = logging.getLogger(__name__)
 
@@ -106,7 +107,7 @@ ORDNER = Path(__file__).resolve().parents[2] / "haus3d"
 # herausholen. Dieselbe Liste steht in bruecke.js (``ERWEITERUNGEN``); ein Test
 # hält beide und die Dateien im Ordner gegeneinander. Offen, ohne Anmeldung, wie
 # die Brücke selbst: Im Skript steht kein Geheimnis und nichts Persönliches.
-EIGENE_SKRIPTE = ("buehne.js", "wetter.js", "kamera.js", "bildschirm.js", "durchsage.js")
+EIGENE_SKRIPTE = ("buehne.js", "wetter.js", "kamera.js", "bildschirm.js", "durchsage.js", "klang.js")
 
 # So viel nimmt ``ruf`` höchstens an. Ein Bild kommt als Data-URL und darf
 # acht Megabyte haben (haus3dplan.MAX_BILD_ZEICHEN), eine Sicherung trägt
@@ -1220,6 +1221,17 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
     # Die Durchsage (Punkt 788) hat eine eigene Datei; sie bekommt dieselbe Anmeldung, dieselbe
     # Sicht und denselben Weg zur Befehlsroute wie alles hier - und baut keinen eigenen.
     routen_durchsage.registrieren(
+        app,
+        ctx,
+        bewohner=bewohner,
+        sichtbar=sichtbar,
+        endpunkt=endpunkt,
+        koerper=_koerper,
+        objekt=_objekt,
+    )
+
+    # Der Klang (Punkt 789) ebenso: eigene Datei, dieselben Hilfen, kein eigener Weg zu den Geräten.
+    routen_klang.registrieren(
         app,
         ctx,
         bewohner=bewohner,

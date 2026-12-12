@@ -1,0 +1,469 @@
+"""Der Klang im 3D-Haus (Punkt 789): ``klang.js`` ohne Browser, und was an ihr hängt.
+
+``tests/js/klang_harness.mjs`` lädt die echte Datei in node, gegen eine Attrappe der Bühnenhilfe
+(``buehne.js``) und des Browsers, und prüft die reinen Rechnungen (Palette, Stufen der Ringe, Stelle im
+Titel, Zusammenlegen, Ausweichen, Baum der Gruppe, Vorwahl der Box) und das Verhalten (was gezeichnet,
+angefragt und gesendet wird, wann, und was nicht). Was das **nicht** misst: Layout, Stapelfolge, Berührung
+im echten Browser, das Zusammenspiel mit der Oberfläche von NeonPlan und Safari - das steht im Bericht der
+Stufe (Messung im Chromium) und unter «Am Gerät zu prüfen» in ``docs/haus3d.md``. Die Hub-Seite (Rechte,
+Starten, Gruppen) prüfen ``test_haus3dklang.py``, ``test_haus3dklangdienst.py`` und
+``test_haus3d_klangrouten.py``.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+PAKET = Path(__file__).resolve().parents[1] / "homepilot" / "haus3d"
+DOKU = Path(__file__).resolve().parents[2] / "docs"
+HARNESS = Path(__file__).resolve().parent / "js" / "klang_harness.mjs"
+KLANG = (PAKET / "klang.js").read_text(encoding="utf-8")
+BRUECKE = (PAKET / "bruecke.js").read_text(encoding="utf-8")
+BUEHNE = (PAKET / "buehne.js").read_text(encoding="utf-8")
+SEITE = (PAKET / "seite.html").read_text(encoding="utf-8")
+
+NODE = shutil.which("node")
+braucht_node = pytest.mark.skipif(NODE is None, reason="node ist nicht installiert")
+
+
+def szene(name: str) -> dict:
+    lauf = subprocess.run(
+        [NODE, str(HARNESS), str(PAKET / "klang.js"), name],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert lauf.returncode == 0, lauf.stdout + lauf.stderr
+    return json.loads(lauf.stdout.strip().splitlines()[-1])
+
+
+# ── Die Datei selbst ─────────────────────────────────────────────────────
+
+
+@braucht_node
+def test_klang_js_ist_gueltiges_javascript_und_ein_modul():
+    lauf = subprocess.run([NODE, "--check", str(PAKET / "klang.js")], capture_output=True, text=True, check=False)
+    assert lauf.returncode == 0, lauf.stderr
+
+
+@braucht_node
+def test_das_laden_der_datei_setzt_nichts_in_gang():
+    """Die Brücke lädt jede Datei der Liste für jeden: Ohne ``start`` gibt es keinen Zeitgeber,
+    keinen Hörer und keine Anfrage."""
+    r = szene("laden_ohne_nebenwirkung")
+    assert r["vorher"] == r["nachher"] == {"timeout": 0, "interval": 0, "frame": 0, "hoerer": 0}
+    assert {"start", "ruhen", "weiter", "ende", "diagnose"} <= set(r["exporte"])
+
+
+@braucht_node
+def test_die_festen_zahlen_sind_die_zugesagten():
+    r = szene("konstanten")
+    assert r["key"] == "homepilot.haus3d.klang"
+    assert r["modi"] == ["aus", "ruhig", "bewegt"] and r["standard"] == "ruhig"
+    assert r["breitAb"] == 700 and r["maxKarten"] == 6
+    assert r["beruehrt"] == 10_000 and r["offen"] == 5_000 and r["ruhe"] == 30_000
+    assert r["luft"] == 8
+
+
+@braucht_node
+def test_die_palette_der_seite_hat_so_viele_farben_wie_der_hub_indizes_vergibt():
+    """Der Hub schickt einen Index (``farbindex``); hätte die Seite weniger Farben, fielen zwei Boxen
+    zusammen, hätte sie mehr, blieben Farben ungenutzt."""
+    from homepilot.core import haus3dklang
+
+    assert szene("konstanten")["palette"] == haus3dklang.PALETTE_GROESSE
+
+
+# ── Reine Rechnungen ─────────────────────────────────────────────────────
+
+
+@braucht_node
+def test_jeder_index_des_hubs_ergibt_eine_farbe_der_palette_und_der_buchstabe_nie_ein_leeres_feld():
+    r = szene("farbe_und_buchstabe")
+    assert r["alleInPalette"] is True
+    assert r["farben"][0] == r["farben"][3] and r["farben"][1] == r["farben"][4]
+    assert len(set(r["farben"][:3])) == 3
+    assert r["kaputt"] == [r["farben"][0]] * 3
+    # Umlaute bleiben, Satzzeichen zählen nicht, ohne Text steht eine Note.
+    assert r["buchstaben"] == ["S", "Ä", "K", "♪", "7", "♪", "X"]
+
+
+@braucht_node
+def test_die_ringe_laufen_nur_auf_wunsch_nur_nach_beruehrung_und_nie_bei_reduzierter_bewegung():
+    r = szene("modus_und_ringart")
+    assert r["lesen"] == ["aus", "ruhig", "bewegt", "bewegt", "ruhig", "ruhig", "ruhig"]
+    a = r["art"]
+    assert a["aus"] == "aus" and a["ruhig"] == "still"
+    assert a["bewegtBeruehrt"] == "bewegt" and a["bewegtKnappDrunter"] == "bewegt"
+    assert a["bewegtLangeNicht"] == "still" and a["bewegtNieBeruehrt"] == "still" and a["bewegtOhneZeit"] == "still"
+    assert a["bewegtReduziert"] == "still" and a["ruhigReduziert"] == "still"
+    assert r["breit"] == [False, True, False, False, False]
+
+
+@braucht_node
+def test_die_stelle_rechnet_weiter_nie_ueber_die_dauer_und_steht_bei_pause_still():
+    r = szene("stelle")
+    assert r["weiter"] == 15 and r["nieUeberDieDauer"] == 100 and r["pauseSteht"] == 10
+    # Ohne Dauer oder Stelle gibt es keinen Balken.
+    assert r["ohneDauer"] is None and r["ohneStelle"] is None and r["dauerNull"] is None and r["ohneKarte"] is None
+    assert r["uhrRueckwaerts"] == 10
+    assert r["text"] == ["0:00", "1:05", "59:59", "0:00", "0:00", "1:00"]
+
+
+@braucht_node
+def test_titel_interpret_und_pegel_kommen_live_aus_dem_zustand_und_eine_stille_box_faellt_weg():
+    r = szene("karten_modell")
+    assert r["ids"] == ["media_player.a", "media_player.b", "media_player.d"]
+    assert r["a"] == {"titel": "Neuer Titel", "interpret": "Neue Band", "pegel": 50, "stumm": True, "app": "TuneIn", "spielt": True}
+    assert r["b"]["pausiert"] is True and r["b"]["spielt"] is False
+    assert r["b"]["titel"] is None and r["b"]["buchstabe"] == "S"
+    # Ohne Live-Zustand gilt, was der Hub sagte.
+    assert r["d"] == {"spielt": False, "pausiert": True}
+    assert r["ohneLive"] == ["media_player.a", "media_player.b", "media_player.c", "media_player.d"]
+    assert r["kaputt"] == [[], [], 1]
+    assert r["mitBleibt"] == ["media_player.r"]
+    assert r["texte"]["titel"] == ["T", "A", "N"]
+    assert r["texte"]["unter"] == ["I", "N + 1", "I + 2"]
+    assert r["texte"]["chip"] == "Küche · Sonntagmorgen" and len(r["texte"]["chipLang"]) <= 28
+    assert r["texte"]["hoehe"][0] < r["texte"]["hoehe"][1] < r["texte"]["hoehe"][2]
+
+
+@braucht_node
+def test_eine_karte_sitzt_mittig_acht_punkt_ueber_dem_pin_und_weicht_erst_seitwaerts_dann_nach_oben_aus():
+    r = szene("karten_setzen")
+    eine = r["eine"]
+    assert eine["mitte"] == 500 and eine["oben"] == 300 - 8 - r["H"] and eine["fuehrung"] is None
+    # An den Rändern in die Bühne geschoben, ohne Führungslinie (die Karte steht noch über dem Pin).
+    assert r["links"]["links"] == 4 and r["rechts"]["rechtsRand"] <= 996
+    # Zwei Pins 60 pt auseinander: die zweite Karte rückt neben die erste, auf derselben Höhe, mit Führungslinie.
+    zwei = r["zwei"]
+    assert zwei["a"][1] == zwei["b"][1] and zwei["ueberlappt"] is False and zwei["fuehrungB"] is True
+    assert zwei["abstandSeitwaerts"] == r["B"] + 6
+    # Auf einer engen Bühne ist seitwärts bald kein Platz mehr: dann nach oben, immer im Bild.
+    eng = r["eng"]
+    assert eng["ueberlappt"] is False and eng["alleImBild"] is True and eng["oben"][2] < eng["oben"][0]
+    # Höchstens sechs Karten; der Rest zählt als «weitere»; spielende gehen vor.
+    assert r["viele"] == {"platziert": 6, "weitere": 3, "ueberlappt": False}
+    assert r["vorrang"]["hatSpielende"] is True and r["vorrang"]["weitere"] == 1
+    # Ganz oben im Bild bleibt nur der Platz unter dem Pin - sonst fehlte die Karte still.
+    assert r["oben"] == {"platziert": 1, "weitere": 0}
+    assert all(k == {"platziert": [], "weitere": 0} for k in r["kaputt"])
+    # Eine aufgeklappte Karte wächst nach oben, nicht über den Pin.
+    assert r["aufgeklappt"] < eine["oben"]
+    # NeonPlans Pins liegen über der Ebene: Ein Pin auf der Taste machte sie unbedienbar (an der Messung gesehen).
+    # Die Karte meidet fremde Pins; ihr eigener und ein ferner stören sie nicht.
+    assert r["pins"] == {"trifftFremden": False, "verschoben": True, "fuehrung": True, "eigenerStoertNicht": True}
+
+
+@braucht_node
+def test_der_baum_der_gruppe_verbindet_jede_box_mit_der_naechsten_und_nicht_jede_mit_jeder():
+    r = szene("baum")
+    assert r["fuenf"] == ["a-b", "b-c", "c-d", "d-e"]
+    assert r["anzahl"] == [1, 0, 0, 0] and r["kaputt"] == 0
+    assert r["zusammenhaengend"] == {"kanten": 11, "erreicht": 12}
+
+
+@braucht_node
+def test_linien_gibt_es_nur_fuer_eine_spielende_gelesene_gruppe_und_nur_zwischen_sichtbaren_mitgliedern():
+    g = szene("baum")["gruppe"]
+    assert g["spielt"] == ["a-b", "b-c"]
+    assert g["still"] == [] and g["ungelesen"] == [] and g["nurEiner"] == [] and g["ohneListe"] == [] and g["ohneGruppe"] == []
+    assert g["fehlendesMitgliedFehltAuch"] == ["a-b"]
+
+
+@braucht_node
+def test_die_box_im_gewaehlten_zimmer_ist_vorgewaehlt_und_eine_unerreichbare_nie():
+    r = szene("blatt_rechnungen")
+    v = r["vorwahl"]
+    assert v["bisher"] == "b" and v["bisherWeg"] == "a" and v["imRaum"] == "b"
+    assert v["keinRaumSpielend"] == "b" and v["nurErste"] == "a"
+    assert v["unerreichbarNie"] is None and v["keine"] is None and v["kaputt"] is None
+    # Der Bereich für Sender erscheint nur, wo der Hub ihn erlaubt und Boxen kennt.
+    assert r["anbieten"] == [True, False, False, False, False]
+    assert r["lage"]["auf"]["bis"] <= 700 - 10 and r["lage"]["ohneDock"]["bis"] == 820 - 70
+    assert r["lage"]["dockUeberChips"]["von"] >= 8
+
+
+@braucht_node
+def test_die_antwort_auf_einen_start_ist_ein_satz_des_hubs_nie_eine_rohe_kennung():
+    m = szene("blatt_rechnungen")["meldung"]
+    assert m["ok"] == {"text": "«Radio SRF 3» wird gestartet.", "art": "ok"}
+    assert m["test"]["text"] == "Testmodus: Es wurde nichts gestartet."
+    assert m["kind"] == {"text": "Sender und Playlists starten die Erwachsenen im Haus.", "art": "fehler"}
+    for schlecht in ("ohneSatz", "keinKoerper", "keinText"):
+        assert m[schlecht] == {"text": "Das hat nicht geklappt.", "art": "fehler"}
+
+
+# ── Verhalten ────────────────────────────────────────────────────────────
+
+
+@braucht_node
+def test_beim_start_entsteht_nur_die_ebene_der_knopf_die_takte_und_der_haken_aber_keine_anfrage():
+    r = szene("start_ohne_anfrage")
+    assert r["anfragen"] == 0 and r["ebenen"] == ["klang"] and r["takte"] == ["klang", "klang-live"]
+    assert r["knopf"][0] == "Klang" and r["knopf"][1] == "klang"
+    assert r["fenster"] == ["klang"] and r["haken"] == 1 and r["gelesen"] == "homepilot.haus3d.klang"
+    assert r["schicht"] == "vor"
+    # Ohne Karte alle 30 s, mit offener Karte alle 5 s; der Live-Blick fragt den Hub nie.
+    assert r["taktMs"] == [30_000, 2_000] and r["taktOffen"] == 5_000
+
+
+@braucht_node
+def test_auf_der_breiten_buehne_stehen_karten_ringe_und_linien_ohne_bild_nur_mit_kachel():
+    r = szene("karten_breit")
+    assert r["karten"] == ["media_player.kueche", "media_player.wohnen"] and r["leiste"] == 0
+    # Die zwei Boxen im Wohnzimmer teilen eine Karte («+ 1»), und beide haben Ringe.
+    assert any("+ 1" in t for t in r["texte"])
+    assert r["ringe"] == ["media_player.kueche", "media_player.wohnen", "media_player.wohnen2"]
+    # Drei Mitglieder auf der Etage: zwei Linien, nicht drei.
+    assert r["linien"] == 2
+    # Die Kachel mit dem Anfangsbuchstaben statt eines Covers: Es entsteht nie ein Bildelement.
+    assert "img" not in r["tags"] and "canvas" not in r["tags"]
+    assert r["kachelFarbe"] == 2 and r["texte"][0] == "S"
+    assert r["knopfAnzahl"] == 6
+
+
+@braucht_node
+def test_auf_der_schmalen_buehne_stehen_keine_karten_sondern_chips_und_ein_tipp_oeffnet_das_blatt():
+    r = szene("karten_schmal")
+    # Neben NeonPlans «Rundgang» (oben rechts) hat auf dem Telefon nur ein Chip Platz, der Rest steht hinter «+ n».
+    assert r["karten"] == 0 and r["chips"] == ["media_player.kueche", "mehr"]
+    assert r["chips600"] == ["media_player.kueche", "media_player.wohnen"]
+    assert r["leistenChips"] == [1, 1, 2, 2, 1, 124]
+    # Im offenen Zimmer stehen dessen Boxen vorn (auch wenn nur das zweite Gerät einer geteilten Karte dort steht).
+    assert r["imRaumZuerst"] == [["b", "a", "d"], ["d", "a", "b"], ["a", "b", "d"], ["a", "b", "d"], []]
+    assert "Küche · Sonntagmorgen" in r["chipTexte"]
+    assert r["ringe"] == 3 and r["blattOffen"] is True
+
+
+@braucht_node
+def test_aus_alle_etagen_und_eine_andere_etage_zeichnen_nichts():
+    r = szene("nichts_zu_zeigen")
+    assert r["aus"] == {"karten": 0, "ringe": 0}
+    assert r["alleEtagen"] == {"karten": 0, "ringe": 0}
+    assert r["ohneDaten"] == {"karten": 0}
+    assert r["andereEtage"] == {"karten": 0}
+
+
+@braucht_node
+def test_die_knoepfe_der_karte_gehen_nur_als_dienst_an_die_befehlsroute_und_nie_woanders_hin():
+    r = szene("knoepfe_nur_ueber_die_dienstroute")
+    assert r["gefunden"] == [True, True, True]
+    assert [d["service"] for d in r["dienste"]] == ["media_previous_track", "media_pause", "media_next_track"]
+    assert all(d["domain"] == "media_player" and d["data"] == {"entity_id": "media_player.kueche"} for d in r["dienste"])
+    assert r["pfade"] == ["dienst", "klang"] and r["fehlerMeldungen"] == 0
+
+
+@braucht_node
+def test_aufgeklappt_hat_die_karte_regler_stumm_balken_und_durchsage_und_der_regler_sendet_beim_loslassen():
+    r = szene("regler_und_stumm")
+    assert r["zuKinder"] == 1 and r["offenReglerDa"] is True and r["balken"] is True
+    # Ein Regler, der gerade gezogen wird, wird nicht unter dem Finger neu gebaut.
+    assert r["reglerBleibt"] is True
+    # Das Loslassen auf dem Regler ist ein Klick und darf die Karte nicht zuklappen (an der Messung gesehen).
+    assert r["reglerKlickGestoppt"] is True
+    assert r["dienste"][0] == {"domain": "media_player", "service": "volume_set", "data": {"entity_id": "media_player.kueche", "volume_level": 0.42}}
+    assert r["dienste"][1]["service"] == "volume_mute" and r["dienste"][1]["data"]["is_volume_muted"] is True
+    # «Durchsage hierher» löst nur das Ereignis der Durchsage aus - gesendet wird dort, mit deren Rechten.
+    assert r["durchsageKnopf"] is True and r["ereignis"] == [["homepilot:durchsage-oeffnen", {"raum": "Küche"}]]
+
+
+@braucht_node
+def test_das_blatt_bietet_durchsage_hierher_und_schliesst_sich_dafuer_nur_wer_steuern_darf():
+    r = szene("blatt_hat_durchsage_hierher_fuer_das_telefon")
+    # Eine Zeile je spielende Box mit Zimmer; der Tipp löst nur das Ereignis der Durchsage aus und
+    # schliesst das Klang-Blatt (zwei Blätter übereinander wären auf dem Telefon Durcheinander).
+    assert r["anzahl"] == 2 and r["offenVorher"] is True and r["blattDanach"] is False
+    assert [e[0] for e in r["ereignis"]] == ["homepilot:durchsage-oeffnen"]
+    assert r["ohneRecht"] == 0
+
+
+@braucht_node
+def test_wer_nicht_steuern_darf_sieht_keine_knoepfe_und_wer_nicht_starten_darf_keinen_bereich_dafuer():
+    r = szene("ohne_steuerrecht_keine_knoepfe")
+    assert r["knoepfe"] == 0 and r["hinweis"] is True
+    assert r["sender"] is False and r["wo"] is False
+    assert r["blattKnoepfe"] == ["×", "Aus", "Ruhig", "Bewegt"]
+
+
+@braucht_node
+def test_ein_tipp_startet_genau_einmal_auf_der_gewaehlten_box_und_ein_doppeltipp_sendet_nicht_zweimal():
+    r = szene("blatt_startet_genau_einmal_auf_der_gewaehlten_box")
+    # Vorgewählt ist die Box im Zimmer, das in NeonPlan gewählt ist; eine unerreichbare lässt sich nicht wählen.
+    assert r["gewaehltVorher"] == "media_player.wohnen" and r["flurGewaehlt"] == "media_player.wohnen" and r["unerreichbarAus"] is True
+    assert r["spielen"] == 1 and r["posts"] == [{"box": "media_player.kueche", "art": "station", "name": "Radio Pilatus"}]
+    assert r["sektionen"] == ["Jetzt läuft", "Wo soll es spielen?", "Favoriten", "Sender", "Playlists", "Gruppen", "Karten und Ringe im Haus"]
+    assert r["meldung"] == ["«Radio Pilatus» wird gestartet."]
+    assert r["gruppeZeile"] == ["Ganze Wohnung · 3 Boxen · spielt"]
+
+
+@braucht_node
+def test_testmodus_absage_und_doppeltipp_stehen_als_satz_im_blatt():
+    r = szene("testmodus_und_absage_im_blatt")
+    assert r["test"] == ["Testmodus: Es wurde nichts gestartet."]
+    assert r["absage"] == ["Sender und Playlists starten die Erwachsenen im Haus."]
+    assert r["doppelt"] == ["Eben schon gestartet."]
+
+
+@braucht_node
+def test_ein_tipp_auf_den_pin_einer_spielenden_box_klappt_die_karte_auf_oder_oeffnet_das_blatt():
+    r = szene("mehr_info_haken")
+    assert r["fremd"] is False and r["keineKarte"] is False and r["keinText"] is False
+    assert r["karte"] is True and r["mitBox"] is True and r["offen"] == "media_player.wohnen" and r["blattNochZu"] is False
+    assert r["schmal"] is True and r["schmalBlatt"] is True
+    # Bei «aus» gibt es keine Karte, also nimmt der Haken nichts an (die Meldezeile bleibt).
+    assert r["aus"] is False
+
+
+@braucht_node
+def test_titel_und_pegel_ohne_nachfrage_live_und_eine_neu_spielende_box_loest_hoechstens_eine_nachfrage_aus():
+    r = szene("live_aus_dem_zustand")
+    assert r["neuGezeichnet"] is True and r["karten"] == ["media_player.kueche"]
+    assert "Live-Titel" in r["titel"] and "Live-Band" in r["titel"]
+    assert r["ohneAnfrage"] == 0
+    assert r["nachfragen"] == 1
+
+
+@braucht_node
+def test_ringe_stehen_still_ausser_auf_wunsch_nach_beruehrung_und_nie_bei_reduzierter_bewegung():
+    r = szene("ringe_still_und_bewegt")
+    assert r["ruhig"] == {"ringe": 3, "anim": 0, "art": "still"}
+    assert r["nieBeruehrt"] == {"anim": 0, "art": "still"}
+    # Drei Ringe mit je zwei Kreisen: sechs Bewegungen, nach zehn Sekunden Ruhe wieder keine.
+    assert r["beruehrt"] == {"anim": 6, "art": "bewegt"}
+    assert r["spaeter"] == {"anim": 0, "art": "still"}
+    assert r["reduziert"] == {"anim": 0, "art": "still"}
+
+
+@braucht_node
+def test_die_stufe_wird_je_geraet_gelesen_und_gespeichert_und_ein_unsinn_heisst_ruhig():
+    r = szene("einstellung_wird_je_geraet_gemerkt")
+    assert r["gelesenKey"] == "homepilot.haus3d.klang" and r["gelesen"] == "ruhig"
+    assert r["gespeichert"] == [["homepilot.haus3d.klang", "bewegt"], ["homepilot.haus3d.klang", "aus"]]
+
+
+@braucht_node
+def test_ruhen_weiter_und_ende_raeumen_blatt_hoerer_knopf_ebene_takte_und_haken_ab():
+    r = szene("ruhen_weiter_ende")
+    assert r["offen"] is True
+    assert r["nachRuhen"]["blatt"] is False and r["nachRuhen"]["daten"] is False
+    assert r["nachRuhen"]["neueAnfragen"] == 0 and r["nachRuhen"]["blattNeu"] is False and r["nachRuhen"]["hoererAn"] == 0
+    assert r["weiter"] == 4
+    assert r["ende"] == {"ebene": 1, "knopf": 1, "takte": [], "gruppen": [], "haken": 0}
+
+
+@braucht_node
+def test_nach_dem_wechsel_editor_zu_3d_zeichnet_die_ebene_neu_ohne_knoten_doppelt_anzulegen():
+    r = szene("nach_dem_aufraeumen_baut_die_ebene_sich_neu")
+    assert r["vorher"] == r["nachher"] == r["doppelt"] == r["wieder"] == 2 and r["svgs"] == 1
+
+
+@braucht_node
+def test_die_seite_baut_nie_ein_bild_und_fragt_nur_klang_und_dienst():
+    """Selbst wenn der Hub je ein Bildfeld schickte (er tut es nicht), hat die Seite keine Stelle dafür."""
+    r = szene("nie_ein_bild_nie_eine_adresse")
+    assert "img" not in r["tags"] and "canvas" not in r["tags"] and "video" not in r["tags"]
+    assert r["pfade"] == ["klang"]
+
+
+@braucht_node
+def test_ohne_aufruf_der_buehnenhilfe_verursacht_die_datei_keine_anfrage_keinen_zeitgeber_und_keine_zeichnung():
+    r = szene("verborgen_macht_nichts")
+    assert r == {"anfragen": 0, "uhren": 0, "neu": 0, "zeichnungen": 0}
+
+
+# ── Die Datei im Paket ───────────────────────────────────────────────────
+
+
+def test_die_bruecke_laedt_den_klang_ueber_ihre_feste_liste_und_der_hub_liefert_ihn_aus():
+    assert "['klang.js', () => import('./klang.js')]" in BRUECKE
+    from homepilot.api.routes import haus3d
+
+    assert "klang.js" in haus3d.EIGENE_SKRIPTE
+    # Der gemeinsame Lader bleibt einer: kein zweiter ``import(`` für diese Datei.
+    assert BRUECKE.count("import('./klang.js')") == 1
+
+
+def test_der_speicherschluessel_steht_in_der_festen_liste_und_in_der_doku():
+    assert "'homepilot.haus3d.klang'" in BUEHNE
+    assert "homepilot.haus3d.klang" in (DOKU / "einstellungen.md").read_text(encoding="utf-8")
+
+
+def test_die_seite_laedt_den_klang_nicht_selbst_und_die_csp_bleibt_wie_sie_war():
+    """Kein Cover aus dem Netz heisst auch: Die Content-Security-Policy hat dafür nichts bekommen."""
+    assert "klang" not in SEITE.lower()
+    from homepilot.api.routes import haus3d
+
+    csp = haus3d.csp("192.168.1.5:8000")
+    assert "media-src" not in csp and "klang" not in csp.lower()
+    assert "img-src 'self' data: blob:" in csp and "default-src 'self'" in csp
+    assert not re.search(r"https?://(?!192\.168\.1\.5)", csp)
+
+
+def test_der_klang_benutzt_nur_den_weg_der_bruecke_und_nichts_von_den_gesperrten_namen():
+    for verboten in ("fetch(", "XMLHttpRequest", "WebSocket", "EventSource", "sendBeacon", "innerHTML", "outerHTML", "insertAdjacentHTML", "eval(", "new Function", "document.write", "localStorage", "?token", "token=", "Image(", "createObjectURL", "blob:"):
+        assert verboten not in KLANG, verboten
+    for gesperrt in ("setWeather", "setScreens", "setSound", "lookThrough", "setAnchors", "camera-look", "camera-wall", "frame_source", "pictures", "packs/", "license/"):
+        assert gesperrt not in KLANG, gesperrt
+    # Anfragen nur über ``frage`` (``anfrage`` der Bühnenhilfe), nur an diese drei Pfade.
+    pfade = set(re.findall(r"frage\('([^']+)'", KLANG))
+    assert pfade == {"klang", "dienst", "klang/spielen"}
+    assert "import { anmelden, anfrage, dockKnopf, fensterGruppe, lesen, melden, speichern, sichtbar, takt } from './buehne.js';" in KLANG
+
+
+def test_der_klang_kennt_keine_adresse_ausser_dem_namensraum_von_svg_und_holt_nie_ein_bild():
+    adressen = set(re.findall(r"""['"`]([a-z][a-z0-9+.-]*://[^'"`\s]*)""", KLANG))
+    assert adressen <= {"http://www.w3.org/2000/svg"}, adressen
+    # Kein Cover: weder ein Bildelement noch ein Feld für ein Bild, noch eine Cover-Route.
+    sauber = re.sub(r"//.*|/\*[\s\S]*?\*/", "", KLANG)
+    for wort in ("'img'", "new Image", "cover", "Cover", ".src", "image"):
+        assert wort not in sauber, wort
+
+
+def test_der_klang_hat_keine_eigene_schleife_und_nur_zeitgeber_fuer_beruehrung_und_blatt():
+    """Die Schleife und der Taktgeber gehören der Bühnenhilfe. Hier laufen ``setTimeout`` nur für das
+    Schliessen eines Wandblatts, das Entprellen des Beobachters, das Nachlesen nach einem Befehl und das
+    Ende der zehn Sekunden Bewegung - nie ein ``setInterval`` und nie ein Bildtakt."""
+    assert "setInterval" not in KLANG and "requestAnimationFrame" not in KLANG
+    assert len(re.findall(r"setTimeout\(", KLANG)) == 4
+
+
+def test_der_klang_liest_nur_felder_die_in_der_probe_der_buehnenhilfe_stehen():
+    """NeonPlan 4.1.2: Die Datei liest vom Engine-Objekt nur ``devicePins`` (aus der Probe) und von den
+    Geräten ``id``, ``x``, ``z``, ``floorId`` (und ``roomId`` fehlertolerant)."""
+    gelesen = set(re.findall(r"z\.viewer\.(\w+)", KLANG)) | set(re.findall(r"\bviewer\.(\w+)", KLANG))
+    probe = re.search(r"PROBE_FELDER = Object\.freeze\(\[([^\]]*)\]", BUEHNE).group(1)
+    assert gelesen <= set(re.findall(r"'(\w+)'", probe)), gelesen
+    assert gelesen == {"devicePins"}
+    gerate = set(re.findall(r"\bd\.(\w+)", KLANG))
+    assert gerate <= {"id", "x", "y", "z", "floorId", "roomId"}, gerate
+
+
+def test_die_beschriftungen_tragen_eigene_namen_und_nie_einen_der_bezahl_erweiterung_oder_gesperrten_menuepunkte():
+    for name in ("Kamera-Cockpit", "Bildschirme live", "Wetter draussen", "Durchsagen-Modul", "Klang & Kino", "Kino"):
+        assert name not in KLANG, name
+    gesperrt = {"Kameras", "Spur", "Wetter", "Zeitreise", "Durch die Kamera schauen", "Kino"}
+    beschriftungen = re.findall(r"""(?:name|titel|textContent|aria-label)\s*[:=]\s*['"`]([^'"`]+)['"`]""", KLANG)
+    beschriftungen += re.findall(r"""\bchip\(\s*'([^']+)'""", KLANG) + re.findall(r"""\bel\(\s*'[a-z]+'\s*,\s*(?:'[^']*'|`[^`]*`)\s*,\s*'([^']+)'""", KLANG)
+    for b in beschriftungen:
+        assert b.strip() not in gesperrt, b
+    assert "name: 'Klang'" in KLANG
+
+
+def test_der_klang_fragt_nie_die_bestandswege_der_musik_und_baut_kein_folgen():
+    """``/api/media/…`` gibt es nur in der App; ``folgen`` ist Stufe 7 (Werkbank 790)."""
+    sauber = re.sub(r"//.*|/\*[\s\S]*?\*/", "", KLANG)
+    assert "api/media" not in sauber and "/move" not in sauber and "/members" not in sauber and "favorites" not in sauber
+    assert "folgen" not in sauber and "Folgt" not in sauber
+
+
+def test_der_klang_hat_einen_eintrag_in_der_doku_der_3d_seite():
+    text = (DOKU / "haus3d.md").read_text(encoding="utf-8")
+    assert "Klang im 3D-Haus" in text and "klang.js" in text

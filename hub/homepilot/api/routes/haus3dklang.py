@@ -1,0 +1,230 @@
+"""Die Routen des Klangs im 3D-Haus (Punkt 789).
+
+Karten über den spielenden Lautsprechern, Ringe, Linien der Gruppen und ein Blatt, in dem man einen
+Sender oder eine Playlist auf einer Box startet. Alles Entscheidbare steht rein in
+``core/haus3dklang.py``; hier nur das, was Anfragen, Rechte und Boxen verbindet. Vier Dinge gelten,
+und je ein Test hält sie fest:
+
+* **Nur die sichtbare Liste.** Karten, Gruppen, Boxen und Quellen kommen aus dem, was dieses Konto im
+  3D-Haus sieht - was es nicht sieht, steht nirgends, auch nicht als Zahl.
+* **Kein Cover, keine Adresse.** Der Hub holt keine Bilder und gibt keine Adresse eines Zuspielers
+  an die Seite. Es gibt darum keine Route für Bilder.
+* **Geschaltet wird nur über die Befehlsroute der Kacheln.** Zurück, Pause, Weiter und Lautstärke
+  gehen über ``POST /api/haus3d/dienst`` (die Seite ruft sie dort, hier gibt es keinen eigenen Weg);
+  ``spielen`` schickt je Start **einen** Befehl durch dieselbe Befehlsroute (Kindersperre, Raumschranke,
+  Probierkonto, Zugriffsprotokoll). Die Bestandswege ``/api/media/{id}/move``, ``…/members`` und
+  ``/api/media/favorites/{id}/play`` benutzt diese Datei nicht (ein Test sucht sie im Quelltext).
+* **Eine Route, ein Satz.** Ein Anwendungsfehler ist 404, 409 oder 422, nie 401 oder 429 - die Brücke
+  liest die hausweit als «Zutritt verloren» und «gebremst». Die einzige 403 hier ist ``klang_recht_fehlt``
+  (ein Recht, das fehlt), und die Seite bietet nie an, was ihr ``darf`` verneint.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
+
+from ...core import haus3d, haus3dklang
+from ...core.users import Capability, Role, User
+from ..context import ApiContext
+from ..models import CommandRequest
+
+log = logging.getLogger(__name__)
+
+#: Ein Start trägt eine Box, eine Art und einen Namen - mehr nicht.
+MAX_KOERPER = 2 * 1024
+
+SATZ_VERSCHLUCKT = "Der Hub hat sich dabei verschluckt - Näheres steht in seinem Log."
+
+
+def klang_recht_fehlt(satz: str) -> HTTPException:
+    """Die eine 403 dieser Datei: Dieses Konto darf das nicht.
+
+    An genau einer Stelle, damit der Wächter der Statuszahlen (test_haus3d_erweiterungen) sie als Recht
+    erkennt und jede weitere als Fehler meldet. Die Seite fragt nie nach etwas, das ihr ``darf`` verneint."""
+    return HTTPException(status_code=403, detail=satz)
+
+
+def registrieren(
+    app: FastAPI,
+    ctx: ApiContext,
+    *,
+    bewohner: Callable[[Request], User],
+    sichtbar: Callable[[User, Any], list[dict[str, Any]]],
+    endpunkt: Callable[[str, str], Any],
+    koerper: Callable[[Request, int], Awaitable[bytes]],
+    objekt: Callable[[bytes | str], dict[str, Any] | None],
+) -> None:
+    """Die Routen unter ``/api/haus3d/klang`` einhängen.
+
+    Die Hilfen kommen von ``haus3d.register`` herein: Dieselbe Anmeldung (Token nur im Kopf, Gast draussen),
+    dieselbe Sicht, derselbe Weg zur Befehlsroute - und kein eigener."""
+    hub = ctx.hub
+    schutz = haus3dklang.Tippschutz()
+
+    def kennungen(geraete: list[dict[str, Any]]) -> dict[str, str | None]:
+        """Hub-Kennung → Kennung der Oberfläche, nur für Abspieler."""
+        return {
+            str(g["id"]): haus3d.kennung(g) for g in geraete if haus3dklang.ist_abspieler(g)
+        }
+
+    def traeger_von(geraete: list[dict[str, Any]], ha_ids: dict[str, str | None]) -> list[tuple[str, dict[str, Any]]]:
+        return [
+            (str(ha_ids[str(g["id"])]), g)
+            for g in geraete
+            if haus3dklang.ist_traeger(g) and ha_ids.get(str(g["id"]))
+        ]
+
+    def rechte(user: User, traeger: list[tuple[str, dict[str, Any]]]) -> tuple[dict[str, Any], str]:
+        """Was diese Person im Blatt darf - und, wenn nicht, der Satz dazu."""
+        darf_steuern = user.can(Capability.CONTROL)
+        ja, satz = haus3dklang.darf_quellen(user.role == Role.KID, darf_steuern, bool(traeger))
+        return {"steuern": darf_steuern, "quellen": ja}, satz
+
+    # ── Lesen ──────────────────────────────────────────────────────────
+
+    @app.get("/api/haus3d/klang")
+    async def haus3d_klang_lesen(request: Request) -> JSONResponse:
+        """Was die Karten, die Linien und das Blatt wissen müssen (Punkt 789).
+
+        Titel, Interpret und Lautstärke liest die Seite live aus ihrem ``hass.states``, wo es geht; diese
+        Route liefert, was NeonPlan nicht bekommt: die Stelle im Titel samt Dauer, die Mitglieder der Gruppen,
+        die Quellen und die Boxen zur Wahl. Nie eine Adresse, nie ein Bild. Die Mitglieder einer Gruppe
+        kommen aus dem Zwischenspeicher: Fehlen sie noch, sagt ``stand`` «unbekannt», und im Hintergrund
+        läuft die Abfrage an (nie in dieser Anfrage)."""
+        user = bewohner(request)
+        geraete = sichtbar(user, hub.registry.all())
+        ha_ids = kennungen(geraete)
+        jetzt = time.time()
+        traeger = traeger_von(geraete, ha_ids)
+        darf, satz = rechte(user, traeger)
+
+        karten = haus3dklang.zusammenfassen(haus3dklang.sichtbare_karten(geraete, ha_ids, jetzt))
+        boxen = haus3dklang.boxen_liste(geraete, ha_ids)
+
+        gruppenstand = hub.haus3d.klang
+        for g in geraete:
+            if haus3dklang.ist_gruppe(g) and ha_ids.get(str(g["id"])):
+                gruppenstand.anfordern(str(g["id"]), haus3dklang.spielt(g))
+        gruppen = haus3dklang.gruppen_zeilen(geraete, ha_ids, gruppenstand.alle())
+
+        antwort: dict[str, Any] = {
+            "ok": True,
+            "jetzt": jetzt,
+            "darf": darf,
+            "karten": karten,
+            "gruppen": gruppen,
+            "boxen": boxen if darf["quellen"] else [],
+            "sender": [],
+            "playlists": [],
+            "favoriten": [],
+        }
+        if darf["quellen"]:
+            favoriten = getattr(getattr(hub, "musik", None), "favoriten", None)
+            gefunden = haus3dklang.quellen(
+                traeger,
+                favoriten() if callable(favoriten) else [],
+                [ha for ha, _g in traeger],
+            )
+            antwort.update(sender=gefunden["sender"], playlists=gefunden["playlists"], favoriten=gefunden["favoriten"])
+        else:
+            # Der Satz dazu, wenn das Blatt den Bereich zeigt und erklären muss, warum er leer ist.
+            antwort["hinweis"] = satz
+        return JSONResponse(antwort, headers={"Cache-Control": "no-store"})
+
+    # ── Starten ────────────────────────────────────────────────────────
+
+    def absage(satz: str, grund: str) -> JSONResponse:
+        """Ein Anwendungsfehler als Satz - 409, nie 401/403/429 (die liest die Brücke hausweit)."""
+        return JSONResponse(
+            {"ok": False, "detail": satz, "grund": grund}, status_code=409, headers={"Cache-Control": "no-store"}
+        )
+
+    def nicht_gefunden(satz: str, grund: str) -> JSONResponse:
+        return JSONResponse(
+            {"ok": False, "detail": satz, "grund": grund}, status_code=404, headers={"Cache-Control": "no-store"}
+        )
+
+    def ungueltig(satz: str) -> JSONResponse:
+        return JSONResponse(
+            {"ok": False, "detail": satz, "grund": "form"}, status_code=422, headers={"Cache-Control": "no-store"}
+        )
+
+    @app.post("/api/haus3d/klang/spielen")
+    async def haus3d_klang_spielen(request: Request) -> JSONResponse:
+        """Einen Sender oder eine Playlist auf einer Box starten (Punkt 789).
+
+        Körper ``{"box", "art": "station"|"playlist", "name"}``. Der Hub sucht den Zuspieler selbst - nur
+        unter denen, die diese Person sieht, und nur einen, der den Namen in seiner Liste führt - und
+        schickt **einen** Befehl (``play_radio`` oder ``play_playlist``) durch die Befehlsroute der Kachel.
+        Kindersperre, Raumschranke, Probierkonto (Antwort ``sandbox``, Protokoll «Testmodus») und
+        Zugriffsprotokoll kommen von dort. Erst die Rechte, dann die Form: Wer das nie darf, erfährt nichts
+        darüber, was an seiner Anfrage sonst noch nicht stimmt."""
+        user = bewohner(request)
+        geraete = sichtbar(user, hub.registry.all())
+        ha_ids = kennungen(geraete)
+        traeger = traeger_von(geraete, ha_ids)
+        ja, satz = haus3dklang.darf_quellen(
+            user.role == Role.KID, user.can(Capability.CONTROL), bool(traeger)
+        )
+        if not ja:
+            raise klang_recht_fehlt(satz)
+
+        roh = objekt(await koerper(request, MAX_KOERPER))
+        box, art, name = (roh or {}).get("box"), (roh or {}).get("art"), (roh or {}).get("name")
+        if (
+            roh is None
+            or not isinstance(box, str) or not box or len(box) > haus3dklang.MAX_NAME
+            or art not in haus3dklang.ARTEN
+            or not isinstance(name, str) or not name.strip() or len(name) > haus3dklang.MAX_NAME
+        ):
+            return ungueltig(haus3dklang.SATZ_FORM)
+        name = name.strip()
+
+        ziel = next(
+            (g for g in geraete if ha_ids.get(str(g["id"])) == box and haus3dklang.ist_ziel(g)), None
+        )
+        if ziel is None:
+            return nicht_gefunden(haus3dklang.SATZ_KEINE_BOX, "keine_box")
+        if ziel.get("available") is False:
+            return absage(haus3dklang.SATZ_NICHT_ERREICHBAR, "nicht_erreichbar")
+        gefunden = haus3dklang.quelle_finden(str(art), name, traeger, [ha for ha, _g in traeger])
+        if gefunden is None:
+            return nicht_gefunden(haus3dklang.SATZ_UNBEKANNT, "unbekannt")
+        zuspieler, befehl, feld = gefunden
+
+        schluessel = f"{box}|{art}|{name.casefold()}"
+        gebremst = schutz.pruefen(user.name, schluessel, time.monotonic())
+        if gebremst is not None:
+            return absage(gebremst, "zu_schnell")
+
+        try:
+            antwort = await endpunkt("/api/entities/{entity_id}/command", "POST")(
+                zuspieler,
+                CommandRequest(command=befehl, data={feld: name, "device": str(ziel.get("name") or "")}),
+                request,
+            )
+        except HTTPException as fehler:
+            schutz.freigeben(user.name, schluessel)
+            # Die Anmeldung selbst ist weg (abgemeldet, Zeitfenster zu, gebremst): Das gilt für die ganze
+            # Anfrage, nicht für diese Box. Alles andere ist ein Satz für das Blatt.
+            if fehler.status_code in (401, 429) or isinstance(fehler.detail, dict):
+                raise
+            return absage(str(fehler.detail), "box")
+        except Exception:
+            schutz.freigeben(user.name, schluessel)
+            log.exception("haus3d_klang start_gescheitert user=%s", user.name)
+            return absage(SATZ_VERSCHLUCKT, "verschluckt")
+
+        testmodus = bool(isinstance(antwort, dict) and antwort.get("sandbox"))
+        # Nur Zahlen: weder Titel noch Zimmer noch Box stehen im Log.
+        log.info("haus3d_klang user=%s art=%s ok=1 testmodus=%d", user.name, art, int(testmodus))
+        return JSONResponse(
+            {"ok": True, "sandbox": testmodus, "testmodus": testmodus},
+            headers={"Cache-Control": "no-store"},
+        )

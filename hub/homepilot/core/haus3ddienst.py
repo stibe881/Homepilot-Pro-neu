@@ -66,6 +66,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 
 from . import haus3d, haus3dablage, haus3dbildschirm, haus3ddurchsage, haus3dplan
 from .haus3dablage import Ablage, Punkt
+from .haus3dklangdienst import Gruppenstand
 from .haus3dplan import HAUPTPLAN, PlanFehler
 from .users import Capability, User
 
@@ -177,6 +178,9 @@ class Haus3dDienst:
         # jede Zustandsmeldung im Haus eine Kennung ausrechnet.
         self._arten: dict[str, Any] = {}
         self._abmelden: list[Callable[[], None]] = []
+        # Die Mitglieder der Cast-Gruppen für die Linien des Klangs (Punkt 789): im
+        # Hintergrund gelesen, nie in einer Anfrage (core/haus3dklangdienst.py).
+        self.klang = Gruppenstand(hub)
         # Was gerade schreibt oder darauf wartet - ``stop()`` und
         # ``abwarten()`` warten darauf.
         self._laufend: set[asyncio.Future[Any]] = set()
@@ -256,6 +260,7 @@ class Haus3dDienst:
         for abmelden in self._abmelden:
             abmelden()
         self._abmelden = []
+        await self.klang.stop()
         # Was gerade schreibt, schreibt zu Ende; Neues kommt keines dazu.
         if self._laufend:
             await asyncio.wait(set(self._laufend), timeout=5)

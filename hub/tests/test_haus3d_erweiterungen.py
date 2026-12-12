@@ -356,6 +356,10 @@ ERLAUBTE_STELLEN = [
     # was ``darf`` der Antwort verneint. Doppeltipp und zu viele Sendungen sind 409, nie 429: Die
     # Brücke liest 429 hausweit als «gebremst» und pausierte das ganze Haus.
     ("durchsage_recht_fehlt", 403),
+    # Der Klang (Punkt 789): Sender und Playlists starten nur Erwachsene, die das Radio und
+    # Spotify sehen. Ein Recht, kein Anwendungsfehler - die Seite bietet es nie an, wo ``darf``
+    # der Antwort es verneint (der Bereich fehlt dann im Blatt).
+    ("klang_recht_fehlt", 403),
 ]
 
 

@@ -433,7 +433,7 @@ PACKNAMEN = re.compile(
     re.I,
 )
 MENUEPUNKTE = re.compile(
-    r"""(['"`])\s*(?:\S{1,3}\s+)?(?:Kameras|Spur|Wetter|Zeitreise|Durch die Kamera schauen|Durchsagen)\s*\1"""
+    r"""(['"`])\s*(?:\S{1,3}\s+)?(?:Kameras|Spur|Wetter|Zeitreise|Durch die Kamera schauen|Durchsagen|Kino)\s*\1"""
 )
 
 #: Wo eine Datei eine Regel brechen darf, mit der erlaubten Zahl (und warum).
@@ -649,6 +649,9 @@ def test_die_namen_der_gesperrten_vertraege_kommen_in_keiner_eigenen_datei_vor(z
         # Die Durchsage (Punkt 788) heisst im Singular; der Plural ist der Menüpunkt der Bezahl-Erweiterung.
         "const t = 'Durchsagen';",
         "const t = '📢 Durchsagen';",
+        # Der Klang (Punkt 789) heisst «Klang»; «Kino» allein war der halbe Name der Bezahl-Erweiterung.
+        "const t = 'Kino';",
+        "const t = '🎬 Kino';",
     ],
 )
 def test_keine_beschriftung_traegt_den_namen_einer_bezahl_erweiterung(zeile):
@@ -668,6 +671,8 @@ def test_keine_beschriftung_traegt_den_namen_einer_bezahl_erweiterung(zeile):
         "const t = 'Wetterlage';",
         "const t = 'Durchsage';",
         "const t = 'Klang';",
+        "const t = 'Kinderzimmer';",
+        "const t = 'Wohnzimmer Kino Ecke';",
         "const t = 'Spur der Ereignisse';",
         "const t = 'HomePilot';",
         "// Kamera-Cockpit nennt NeonPlan seine Erweiterung - bei uns «Kamerablick».",

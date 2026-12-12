@@ -590,14 +590,13 @@ Verlauf, Sitzungen, Nutzungsstatistik).
 - **Das Gerüst zeigt selbst nichts.** Es lädt, hängt, hält an und räumt auf;
   von den fünf Funktionen (Kamerablick, Bildschirme, Wetterlage, Durchsage,
   Klang) sind seit Punkt 785 die **Wetterlage**, seit Punkt 786 der
-  **Kamerablick**, seit Punkt 787 das **Bildschirmbild** und seit Punkt 788 die
-  **Durchsage** gebaut (siehe dort); der Klang ist eine eigene, spätere Stufe.
+  **Kamerablick**, seit Punkt 787 das **Bildschirmbild**, seit Punkt 788 die
+  **Durchsage** und seit Punkt 789 der **Klang** gebaut (siehe dort).
 - **Noch nicht gebaut:** Livevideo im Haus (Kamerablick und Bildschirmbild zeigen
   Standbilder, das Livebild bleibt in der App), ein Bild in der Kamerakachel von
   NeonPlan, Personen, Etagen aus dem Hub, der Grill, ein Cover aus dem Netz auf
-  den Bildschirmen (entschieden: nein). Von den fünf Funktionen fehlt der Klang;
-  er baut auf dem gemeinsamen Gerüst (siehe «Die gemeinsame
-  Grundlage der eigenen Erweiterungen»). Personen und Etagen aus dem Hub
+  den Bildschirmen und auf den Klang-Karten (entschieden: nein), «Musik folgt
+  dir» (Punkt 790, eigene Stufe). Alle fünf Funktionen sind gebaut. Personen und Etagen aus dem Hub
   gehören nicht zu den fünf Funktionen und haben kein Gerüst. Das Wetter
   ist seit Punkt 785 als **eigene Wetterlage** da, nicht als NeonPlans
   gesperrtes Wetter (siehe «Wetterlage»).
@@ -616,6 +615,7 @@ Verlauf, Sitzungen, Nutzungsstatistik).
 | Wetterlage (Punkt 785) | Hub: `hub/homepilot/core/haus3dwetter.py` (rein), `integrations/weather.py` (die Quelle), Route `GET /api/haus3d/wetter` in `api/routes/haus3d.py`; Seite: `hub/homepilot/haus3d/wetter.js`; Tests `hub/tests/test_haus3dwetter.py`, `hub/tests/test_haus3d_wetter.py` (mit `tests/js/wetter_harness.mjs`) |
 | Kamerablick (Punkt 786) | Hub: `hub/homepilot/core/haus3dkamera.py` (rein: Ansicht, Spur, Fächer, Rechte), `core/haus3dbild.py` (Bildablage), Routen `GET /api/haus3d/kameras`, `GET /api/haus3d/kamerabild/{kennung}`, `POST /api/haus3d/kamerazugriff` und `sichtbar()` in `api/routes/haus3d.py`, `plan_lesen` in `core/haus3ddienst.py`; Seite: `hub/homepilot/haus3d/kamera.js`, der Haken `WERKZEUG.beiMehrInfo` in `bruecke.js`; Tests `hub/tests/test_haus3dkamera.py`, `test_haus3d_kamerarouten.py`, `test_haus3d_kamera.py` (mit `tests/js/kamera_harness.mjs`) |
 | Bildschirmbild (Punkt 787) | Hub: `hub/homepilot/core/haus3dbildschirm.py` (rein: Inhalt je Bildschirm, Fühler-Regeln, Prüfung der Einstellung), Ablage `bildschirme.json` in `core/haus3dablage.py`, Dienst `bildschirme_lesen`/`bildschirme_setzen` in `core/haus3ddienst.py`, Routen `GET`/`PUT`/`POST /api/haus3d/bildschirme` und `POST /api/haus3d/bildschirmblatt` in `api/routes/haus3d.py`; Seite: `hub/homepilot/haus3d/bildschirm.js`; Tests `hub/tests/test_haus3dbildschirm.py`, `test_haus3d_bildschirmrouten.py`, `test_haus3d_bildschirm.py` (mit `tests/js/bildschirm_harness.mjs`) |
+| Klang (Punkt 789) | Hub: `hub/homepilot/core/haus3dklang.py` (rein: Karten, Fähigkeiten, Quellen, Gruppen, Träger), `core/haus3dklangdienst.py` (Mitglieder der Gruppen im Hintergrund, `hub.haus3d.klang`), Routen `GET /api/haus3d/klang` und `POST /api/haus3d/klang/spielen` in `api/routes/haus3dklang.py`; Seite: `hub/homepilot/haus3d/klang.js`; Tests `hub/tests/test_haus3dklang.py`, `test_haus3dklangdienst.py`, `test_haus3d_klangrouten.py`, `test_haus3d_klang.py` (mit `tests/js/klang_harness.mjs`) |
 | NeonPlan 3D (fremd, unverändert) | `hub/homepilot/haus3d/neonplan/` - Herkunft und Auffrischen in `HERKUNFT.md` daneben |
 | App | `app/src/screens/Haus3dScreen.tsx` / `.web.tsx`, `app/src/screens/dashboard/Haus3dBleibt.tsx` (der Rahmen, der nach dem ersten Besuch bleibt), `app/src/lib/haus3d.ts`, `app/src/lib/reiterordnung.ts` |
 
@@ -1655,8 +1655,8 @@ Gerät als Wandpanel führt; ein geteiltes Konto im gewöhnlichen Browser (gemes
 nach 70 s noch offen) schliesst deshalb nicht von selbst. Die **Rechte** des
 geteilten Kontos (`user.shared`) dagegen entscheidet der Hub, siehe die Tabelle. Das Ereignis
 `homepilot:durchsage-oeffnen` mit `{ raum }` öffnet das Blatt von aussen - der
-Vertrag für die Lautsprecher-Karte (Stufe 6); gebaut ist nur das Ereignis,
-nichts hängt daran.
+Vertrag für die Lautsprecher-Karte; seit Punkt 789 löst es der Knopf «Durchsage
+hierher» an der Klang-Karte und im Klang-Blatt aus (siehe «Klang im 3D-Haus»).
 
 **Wer was darf** (am laufenden Hub je Konto gemessen, siehe unten):
 
@@ -1855,8 +1855,11 @@ Lautstärke, Ziel-Vorwahl); eigene Sätze je Zimmer sind **persönlich**
   320 × 568 nicht abgeschnitten.
 - **Telefon:** NeonPlan blendet sein Dock (`.fp3d-overlay`) aus, sobald ein Raum
   offen ist; der Knopf «Durchsage» ist dort nur **vor** der Raumwahl
-  erreichbar, danach folgt das offene Blatt der Raumwahl. Die Lautsprecher-Karte
-  (Stufe 6, Ereignis `homepilot:durchsage-oeffnen`) löst das.
+  erreichbar, danach folgt das offene Blatt der Raumwahl. Gelöst durch den Klang
+  (Punkt 789): Dessen Leiste bleibt auf dem Telefon bei offenem Zimmer sichtbar,
+  und das Klang-Blatt hat je spielender Box den Knopf «Durchsage hierher»
+  (gemessen, siehe «Klang im 3D-Haus»). Ein Zimmer **ohne spielende Box** hat
+  diesen Weg nicht - dort bleibt es bei der Grenze.
 - **Kinder auf dem alten Weg:** Der Kinderschalter gilt auch dort; ein Kind
   bekommt auch auf `/api/broadcast` höchstens Lautstärke 70 (ohne Angabe bleibt
   die Voreinstellung der Box), sagt dort aber wie im 3D-Weg nur feste Sätze.
@@ -1889,6 +1892,180 @@ allen acht Konten wie in der Tabelle. Dabei **0** Verstösse gegen die
 Content-Security-Policy, **0** Seitenfehler, **0** Anfragen nach aussen, **0**
 Anfragen mit `token=` in der Adresse; die einzigen Anfragen sind
 `GET /haus3d/durchsage.js`, `GET/POST /api/haus3d/durchsage`.
+
+## Klang im 3D-Haus
+
+Punkt 789. Wer im 3D-Bild eine Box spielen sieht, will sie dort auch anhalten:
+Eine **Karte** über jedem Lautsprecher, der spielt, mit Titel, Zurück, Pause,
+Weiter und der Lautstärke; ein **Ring** am Boden; **Linien** zwischen den Boxen
+einer Gruppe; ein **Blatt**, in dem man Sender und Playlists auf eine Box
+startet. Der Knopf heisst **«Klang»** und steht in der Dock-Gruppe «HomePilot»
+(`klang.js`, neben `bruecke.js`, über `ERWEITERUNGEN` und `EIGENE_SKRIPTE`
+geladen). Es ist die **eigene Fassung**: nichts daran stammt aus einem
+Bezahl-Pack, und die Beschriftungen nennen weder dessen Namen noch einen
+gesperrten Menüpunkt von NeonPlan (der Wächter sperrt auch «Kino»).
+
+**Kein Cover aus dem Netz - und warum.** Der Hub holt **kein Bild** einer Quelle,
+es gibt keine Route `klang/cover` und keinen Zwischenspeicher dafür, und keine
+Adresse einer Quelle erreicht die Seite (ein Test sucht «http» in der Antwort
+und in `klang.js`). Ein Cover ist eine Adresse bei Spotify, TuneIn oder einem
+Cast-Gerät im Haus: Sie zu laden hiesse, dass der Hub fremde Server für das Bild
+anfragt oder die Seite es täte - beides bräche «nichts verlässt das Haus». Statt
+des Covers zeigt die Karte eine **Kachel mit dem Anfangsbuchstaben** des Titels
+(sonst der Box) in einer von acht Farben, die der Hub aus dem Namen rechnet
+(`farbindex`; die Palette steht in `klang.js`, ein Test hält beide Grössen
+gleich). Die Content-Security-Policy der Seite bleibt, wie sie war.
+
+**Was die Karte zeigt und kann.** Titel, Interpret und Lautstärke liest die Seite
+**live aus `hass.states`**; die Route liefert nur, was NeonPlan nicht bekommt:
+Dauer und Stelle, die Gruppen, die Quellen. Die **Stelle** rechnet die Seite
+weiter (`stelle` + Zeit seit dem Abruf), nie über die Dauer hinaus, und sie steht
+bei Pause still; einen **Balken** gibt es nur, wenn die Box Stelle und Dauer
+meldet. Ein Tipp klappt die Karte auf (so auch der Haken `beiMehrInfo` bei Tipp
+oder langem Druck auf den Pin): dann steht der ganze Titel (zwei Zeilen), eine
+Tastenreihe, Stumm und der Regler (gesendet wird beim Loslassen, nie bei jedem
+Pixel) und «Durchsage hierher». Zwei Boxen im selben Zimmer mit derselben Musik
+teilen **eine** Karte («+ 1»); höchstens **sechs** Karten stehen im Bild, der
+Rest hinter «+ n weitere». Eine Karte steht mittig über dem Pin (8 pt Luft);
+stösst sie an eine andere Karte **oder an den Pin eines anderen Geräts** (NeonPlans
+Pins liegen über der Ebene und machten eine Taste unbedienbar), rückt sie
+**zuerst seitwärts**, dann nach oben, zuletzt unter den Pin - immer mit einer
+Führungslinie. Fernseher und Beamer (Geräte mit Bild) bekommen **keine**
+Klang-Karte; sie gehören dem Bildschirmbild. Eine Gruppe (Cast-Multiroom) hat
+keine Karte, sondern Linien und einen Eintrag im Blatt.
+
+**Schmale Bühne (unter 700 pt).** Keine Karten im Bild, sondern eine **Leiste**
+oben links (ein Chip «Küche · Titel», ab 472 pt Breite zwei, dahinter «+ n»;
+rechts bleibt Platz für NeonPlans «Rundgang»; ist ein Zimmer offen, stehen
+dessen Boxen vorn). Ein Tipp öffnet das Klang-Blatt. Das Blatt ist die ganze
+Bedienung: Jetzt läuft (je Box Tasten, Regler, Balken, «Durchsage hierher»),
+Wo soll es spielen? (vorgewählt die Box des Zimmers in NeonPlan), Favoriten,
+Sender, Playlists, Gruppen, und die Einstellung «Karten und Ringe im Haus».
+
+**Sender, Playlists, Favoriten starten** (`POST /api/haus3d/klang/spielen`
+`{box, art: station|playlist, name}`): Der Hub sucht den Zuspieler **selbst** (nur
+unter den Zuspielern, die diese Person sieht, und nur einen, der den Namen
+wirklich in seiner Liste hat) und schickt `play_radio` oder `play_playlist` durch
+die **Befehlsroute der Kachel** an die gewählte, **sichtbare** Box. Die Zuspieler
+selbst (Radio, Spotify) bekommen keine Karte. Ein Doppeltipp (2 s) und mehr als
+zehn Starts je Minute sind ein 409. `media_player.play_media` bleibt für NeonPlan
+abgelehnt; `/api/media/{id}/move`, `/members` und `/favorites/{id}/play` benutzt
+der Klang **nicht** (ein Test sucht sie im Quelltext, ebenso `ton.verschieben`).
+
+**Wer was darf.**
+
+| Konto | Karten und Leiste | Zurück, Pause, Weiter, Lautstärke, Stumm | Sender, Playlists, Favoriten |
+| --- | --- | --- | --- |
+| Besitzer, Bewohner | alle spielenden sichtbaren Boxen | ja, sichtbare Boxen | ja |
+| Bewohner mit Raumschranke («Teilzeit») | nur Boxen der eigenen Zimmer | ja, nur dort | **403** mit Satz, im Blatt nicht angeboten |
+| Geteiltes Wandtablet | wie ein Bewohner | ja | ja (wie ein Bewohner) |
+| Kind | nur die eigenen Zimmer | ja, nur dort | **403** mit Satz, im Blatt nicht angeboten |
+| Kind ohne Raumliste | wie die Kacheln: alles Sichtbare | ja | **403** |
+| Probierkonto | sieht alles | Befehl wird nicht ausgeführt (Testmodus) | Antwort `sandbox: true`, kein Befehl |
+| Gast | **403** am ganzen 3D-Haus | - | - |
+| ohne Token / `?token=` | 401 | - | - |
+
+Die Tasten gehen **nur** über `POST /api/haus3d/dienst` - die Befehlsroute der
+Kachel mit Kindersperre, Raumschranke, Probierkonto und Protokoll; kein eigener
+Weg zu `dispatch_command`, und der Quelltext-Wächter für `haus3d*` hält das fest.
+Der einzige 403 der neuen Routen ist der mit dem Satz «Sender und Playlists
+starten die Erwachsenen im Haus.» (`klang_recht_fehlt`, im Status-Wächter
+namentlich erlaubt); jeder Anwendungsfehler ist ein 404, 409 oder 422, nie ein
+401 oder 429, weil die Brücke diese hausweit deutet. Das **Log** nennt nur Zahlen,
+nie einen Titel, ein Zimmer oder einen Boxnamen.
+
+**Ringe.** Ein Ring am Boden um jede spielende Box. Die Einstellung «Klang im
+3D-Haus» (**aus / ruhig / bewegt**, ab Werk **ruhig**) liegt je Gerät im
+Browser-Speicher unter `homepilot.haus3d.klang`. «Ruhig» sind zwei **stehende**
+Kreise. «Bewegt» wachsen sie (Web Animations, keine eigene Schleife) - **nur**
+solange in den letzten zehn Sekunden die Bühne berührt wurde, nie bei «Bewegung
+reduzieren» des Systems. Ein Wandgerät bekommt dieselbe Voreinstellung (ruhig);
+wer dort «bewegt» wählt, bekommt es mit derselben Berührungsregel.
+
+**Gruppen: gezeigt, nicht gebaut.** Eine Multiroom-Gruppe zeichnet **Linien**
+(ein aufspannender Baum, nicht jede mit jeder) zwischen ihren **sichtbaren**
+Mitgliedern, aber nur wenn sie spielt und die Mitglieder bekannt sind. Die
+Mitglieder holt ein **Hintergrunddienst** (`haus3dklangdienst.py`), nie die
+Anfrage: höchstens eine Abfrage je Gruppe zugleich, erneuert nach 10 Minuten
+(gemessen: Abfragen bei 5, 634 und 1243 s), nur solange die Gruppe spielt; eine
+leere Antwort gilt als ungelesen und wird nach zwei Minuten wiederholt. Die
+Route meldet `stand: unbekannt | gelesen`. Gibt es keine Gruppe im Haus,
+entfallen Linien und Gruppeneintrag ohne Meldung. Gruppen bauen, ändern oder
+Mitglieder verschieben kann der Klang **nicht**.
+
+**Takt und Verborgenes.** Der Hub wird alle 30 s gefragt, bei offener Karte oder
+offenem Blatt alle 5 s; ein Vergleich im Speicher alle 2 s (ohne Anfrage) bemerkt
+eine Box, die neu spielt, und holt dann höchstens alle 5 s nach. Ein **verborgener
+Rahmen** macht null Anfragen und null Zeichnungen.
+
+**Grenzen.**
+
+- **Wege:** Google Cast, Spotify und TuneIn (so, wie der Hub sie kennt). **Keine
+  Sonos, keine Alexa.**
+- **Multiroom nur gezeigt**, nicht gebaut (siehe oben).
+- **Kein Cover**, keine Albumbilder (entschieden).
+- **«Musik folgt dir»** kommt mit Punkt 790 (Stufe 7); hier gibt es weder
+  Schalter noch Route dafür. `traeger_waehlen` (welcher Zuspieler eine Box trägt)
+  ist gebaut und getestet, aber noch an keine Route gehängt.
+- **Kein Mikrofon**, kein Suchen: Sender und Playlists sind die, die der
+  Zuspieler in seiner Liste führt.
+- Die Karte folgt nur **NeonPlan 4.1.2**: Sie liest `viewer.devicePins` (nur
+  lesend, fehlertolerant; ein Test je Auffrischung hält die benutzten Felder
+  fest). Fehlt das Feld, steht die Karte nach der Projektion aus der Lage des
+  Geräts, nicht am Pin.
+- **Ziehen, das auf einer Karte beginnt,** dreht die Ansicht wie eines, das auf
+  einem Pin beginnt (gemessen: -28,2 Grad bei 120 pt, mit NeonPlans eigenem Pin
+  derselbe Wert); ein Zug ausserhalb: ±82 Grad bei 150 pt. Das ist NeonPlans
+  Schwelle, nicht unsere.
+- **Eine Gruppe als Ziel** eines Senders steht im Blatt (der Hub nimmt Boxen und
+  Gruppen an), ist aber nicht an einer echten Gruppe gemessen.
+
+**Am laufenden Bild gemessen** (Wegwerf-Hub mit nachgebauten Cast-Lautsprechern,
+einem Radio- und einem Spotify-Zuspieler, einer Gruppe und einem Plan mit zwei
+Etagen; Chromium, Software-GL; 1180 × 820, 390 × 844, 1024 × 600):
+
+- **Karte über dem Pin:** 8 pt Luft, Mitte 0 pt Abstand, wo nichts im Weg ist; wo
+  Pins anderer Geräte stehen, weicht sie aus (bis 160 pt seitwärts, mit
+  Führungslinie), keine Karte überdeckt eine andere oder einen fremden Pin.
+- **Ziehen/Zoomen/Rad gehen durch:** ±82,1° bei ±150 pt auf freier Stelle mit
+  Ebene, Rad über der Karte 16,8 → 9,5 (Abstand), auf freier Stelle 9,5 → 6,3.
+  Der Regler dreht die Ansicht **nicht** (0,00°), auch nicht beim Ziehen über den
+  Rand der Karte hinaus.
+- **Tasten:** je ein `pause`, `play`, `next`, `previous` an der Box, alle über
+  `POST /api/haus3d/dienst`; Regler: ein `set_volume`.
+- **Sender und Playlist:** genau **ein** `play_radio`/`play_playlist` an der
+  gewählten Box je Tipp (auch beim Doppeltipp), je ein `POST …/klang/spielen`.
+- **Rollen** am Hub und am Bild mit allen Konten (Besitzer, Bewohner, Teilzeit, zwei Kinder, Gast, Probierkonto, Wandtablet, ohne Token) wie in der Tabelle;
+  Gast 403, ohne Token 401, `?token=` 401; als Probierkonto kein Befehl bei der Box.
+- **Editor → 3D** dreimal: Karte, Ring, Linien und der Dock-Knopf hängen sich
+  jedes Mal wieder an, nichts doppelt. **Etagenwechsel:** Obergeschoss zeigt
+  deren Boxen, «Alle Etagen» nichts, Erdgeschoss wieder die eigenen.
+- **Verborgener Rahmen** (`display:none`, 60 s, mit offener Karte **und** offenem
+  Blatt): **null Anfragen, null Zeichnungen**. Leerlauf sichtbar: 2 Abfragen und
+  2 Zeichnungen in 60 s.
+- **Ringe**, Zeichnungen je 5 s: ruhig 0; bewegt ohne Berührung 0 (die
+  Animation läuft im Browser, nicht in unserem Code); bewegt mit Berührung 29-31
+  (die der Ansicht, nicht die der Ringe), 11 s später wieder still; mit
+  «Bewegung reduzieren» immer still; «aus»: keine Ringe. **Die Animation kostet
+  keine unserer Zeichnungen** - was sie kostet, kostet der Browser, und das ist
+  am Wandtablet nicht gemessen.
+- **Lange Titel** (110 Zeichen, ein Wort von 67 Buchstaben): Karte, Blatt, Leiste
+  ragen nirgends hinaus; die offene Karte schnitt zuerst 15 pt ab (drei Zeilen im
+  Kopf), jetzt ist der Untertitel einzeilig.
+- **Telefon:** NeonPlans Dock ist bei offenem Zimmer ausgeblendet (die drei
+  HomePilot-Knöpfe messen 0 × 0); die Klang-Leiste bleibt sichtbar, ein Tipp
+  öffnet das Blatt, «Durchsage hierher» schliesst es und öffnet das Blatt der
+  Durchsage (das Dock-Problem der Durchsage ist damit für Zimmer mit spielender
+  Box gelöst). Zuerst lag die zweite Leistenhälfte unter NeonPlans «Rundgang» -
+  seither bleibt rechts Platz.
+- **0** Verstösse gegen die Content-Security-Policy, **0** Seitenfehler, **0**
+  Anfragen nach aussen (kein Cover!), **0** Anfragen mit `token=` in der Adresse.
+
+**Nicht gemessen:** Safari/WebKit (nur Chromium), **echte Cast-Boxen und -Gruppen**
+(`gruppen_mitglieder` an einer echten Gruppe, die Zeiten), **echtes Spotify und
+TuneIn**, ein **Wandtablet** im Leerlauf mit bewegten Ringen, die Leiste neben
+NeonPlans Hinweisfenster «Neu fürs Handy» (es überdeckt sie, bis man es weggetippt
+hat), und ob der Leistenplatz oben links auf einem iPhone Pro Max dasselbe sagt.
 
 ## Im Browser geprüft
 
@@ -2144,6 +2321,13 @@ und Wiederaufnehmen.
   Raumblatt in Safari so stehen wie in Chromium; ob das **Stundenbudget** von
   120 Protokollzeilen im Alltag reicht (Wandtablet mit Kamerawand: 16 Kameras je
   Öffnen).
+- Punkt 789 (Klang): **Echte Cast-Boxen und Gruppen** (`gruppen_mitglieder`, die
+  Linien an einer echten Gruppe, ein Sender auf eine Gruppe), **echtes Spotify und
+  TuneIn** (ob der Hub den Zuspieler mit dem Namen findet, ob `play_radio` auf der
+  gewählten Box ankommt), **Safari/WebKit** (Web Animations an SVG-Flächen,
+  `transform-box: fill-box`, die Leiste oben links gegen «Rundgang» und das
+  Hinweisfenster), ob die Karten auf dem **iPad** neben vielen Pins brauchbar
+  stehen, ein **Wandtablet** mit bewegten Ringen im Leerlauf.
 - Punkt 787 (Bildschirmbild): **Echte Fernseher und Konsolen**: ob die Farbe und
   die Titelzeile zu dem passen, was läuft (gemessen nur an der Demo und an
   erfundenen Zuständen), ob die Zwillinge aus Cast und Android TV am echten Gerät

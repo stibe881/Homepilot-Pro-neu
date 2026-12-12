@@ -204,6 +204,16 @@ Ein Favorit, den es nicht mehr gibt, hält den Ablauf nicht an – er
 hinterlässt eine Zeile im Protokoll. Ein umbenannter Sender soll nicht
 dazu führen, dass danach das Licht nicht mehr ausgeht.
 
+## Im 3D-Haus
+
+Wer das 3D-Haus im Browser offen hat, sieht über jeder spielenden Box eine Karte
+mit Zurück, Pause, Weiter und Lautstärke und kann im Blatt «Klang» Sender und
+Playlists starten (Besitzer und Bewohner; Kinder und Konten mit Raumschranke
+nur die Tasten). Ohne Cover - statt dessen der Anfangsbuchstabe; die Tasten gehen
+über dieselbe Befehlsroute wie die Kachel, Sender und Playlists über die
+Zuspieler Radio und Spotify. Übersicht und Grenzen: `docs/haus3d.md`, Abschnitt
+«Klang im 3D-Haus».
+
 ## Wo es im Code steht
 
 | Was | Wo |

@@ -3405,6 +3405,7 @@ const ERWEITERUNGEN = Object.freeze([
   ['kamera.js', () => import('./kamera.js')],
   ['bildschirm.js', () => import('./bildschirm.js')],
   ['durchsage.js', () => import('./durchsage.js')],
+  ['klang.js', () => import('./klang.js')],
 ]);
 
 const erweiterungen = new Map();
