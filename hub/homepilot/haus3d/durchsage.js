@@ -570,6 +570,23 @@ function schliessenPlanen() {
   schliessenUhr = setTimeout(zu, SCHLIESST_NACH_MS);
 }
 
+/**
+ * Die Oberkante des Docks in Pixeln, 0 wenn es nicht zu sehen ist (verborgen, nicht gebaut). Das
+ * Blatt hört darüber auf: Auf einem niedrigen Fenster (1024 × 600) steht das Dock in zwei Zeilen
+ * bis 90 Pixel hoch, und ein Blatt bis ``Fensterhöhe - 70`` deckte dort «Anzeige», «Zeitreise»
+ * und «Zurück» zu (gemessen). Gelesen wird die Kette der Eltern unseres Knopfes, soweit sie
+ * niedrig ist - nicht ein Name aus NeonPlan.
+ */
+function dockOben(hoehe) {
+  let k = knopf && knopf.element;
+  let oben = 0;
+  for (let i = 0; k && i < 4; i += 1, k = k.parentElement) {
+    const r = typeof k.getBoundingClientRect === 'function' ? k.getBoundingClientRect() : null;
+    if (r && r.width > 0 && r.height > 0 && r.height <= hoehe * 0.4) oben = oben ? Math.min(oben, r.top) : r.top;
+  }
+  return oben;
+}
+
 /** Wo das Blatt liegt: links neben dem Dock-Bereich auf grossen Fenstern, unten auf dem Telefon. */
 function lageLegen() {
   if (!blatt || !blatt.isConnected) return;
@@ -591,7 +608,9 @@ function lageLegen() {
     s.top = `${Math.max(8, oben)}px`;
     s.bottom = 'auto';
     s.width = '340px';
-    s.maxHeight = `${Math.max(200, hoehe - oben - 70)}px`;
+    const dock = dockOben(hoehe);
+    const grenze = dock > oben ? dock - 10 : hoehe - 70;
+    s.maxHeight = `${Math.max(200, grenze - oben)}px`;
   } else {
     s.left = '8px';
     s.right = '8px';

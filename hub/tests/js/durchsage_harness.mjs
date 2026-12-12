@@ -252,6 +252,8 @@ const SZENEN = {
       ohneEtagen: m.raumVonPlan({}, 'p-wz'),
       // Der Name im Plan zählt nie: Eine Kennung, die nur als Etagenname vorkommt, ist keine Zuordnung.
       nurName: m.raumVonPlan({ etagen: [{ id: 'eg', name: 'p-wz', raeume: [], plan: [] }] }, 'p-wz'),
+      // Der Name des Hub-Zimmers ist keine Plan-Kennung: «p-wz» als `raum` eines anderen Eintrags trifft nie.
+      raumAlsKennung: m.raumVonPlan({ etagen: [{ id: 'eg', name: 'EG', raeume: [], plan: [{ id: 'p-a', raum: 'p-wz' }] }] }, 'p-wz'),
     };
   },
 

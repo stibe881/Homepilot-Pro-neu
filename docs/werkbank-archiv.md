@@ -10585,3 +10585,106 @@ im Dock der Knopf «Bildschirmbild» in der Gruppe «HomePilot», im Fenster
   Pixelprobe bei jeder Auffrischung von NeonPlan, Safari/WebKit, echte Geräte.
 
 Stellen: `hub/homepilot/core/haus3dbildschirm.py`, `hub/homepilot/core/haus3dablage.py` (`bildschirme_lesen`, `bildschirme_schreiben`), `hub/homepilot/core/haus3ddienst.py` (`bildschirme_lesen`, `bildschirme_setzen`), `hub/homepilot/api/routes/haus3d.py` (`bildschirm_lage`, `haus3d_bildschirme`, `haus3d_bildschirme_setzen`, `haus3d_bildschirmblatt`, `EIGENE_SKRIPTE`), `hub/homepilot/haus3d/bildschirm.js`, `hub/homepilot/haus3d/buehne.js` (`SPEICHER_SCHLUESSEL`), `hub/homepilot/haus3d/bruecke.js` (`ERWEITERUNGEN`), `hub/tests/test_haus3dbildschirm.py`, `hub/tests/test_haus3d_bildschirmrouten.py`, `hub/tests/test_haus3d_bildschirm.py`, `hub/tests/js/bildschirm_harness.mjs`; Übersicht in `docs/haus3d.md` («Bildschirmbild im 3D-Haus»)
+
+### 788. Durchsage im 3D-Haus (eigene Fassung) ✓ erledigt
+
+Die fünfte Funktion der eigenen Erweiterungen des 3D-Hauses, die dritte mit
+Blatt (nach Kamerablick, Punkt 786, und Bildschirmbild, Punkt 787): Zimmer
+antippen, Satz antippen, der Lautsprecher im Zimmer spricht. HomePilots eigene
+Fassung dessen, was NeonPlan als bezahltes Durchsagen-Modul verkauft; deren
+Felder und Befehle fasst die Datei nicht an. Beschriftet ist mit dem eigenen
+Namen **«Durchsage»** (Dock-Gruppe «HomePilot», Blatt-Kopf); kein Name einer
+Bezahl-Erweiterung, kein gesperrter Menüpunkt, «Durchsagen» im Plural nur als
+Satz («Durchsagen machen die Erwachsenen im Haus.»), nie als Knopf.
+
+- **Blatt** (`haus3d/durchsage.js`, neben `bruecke.js`, über `ERWEITERUNGEN` und
+  `EIGENE_SKRIPTE` geladen; `anmelden()`, der gemeinsame Taktgeber, `sichtbar()`
+  und die Dock-Gruppe aus Punkt 784): Ziele «Dieser Raum», «Alle Zimmer», je
+  Etage, «Wo sich etwas bewegt»; die Zeile «Geht an: …» mit den Boxen und den
+  ausfallenden Zimmern samt Grund; Sätze (Zimmer, meine, Standard), Freitext nur
+  wenn der Hub `freitext_moeglich` sagt, Lautstärke 30/50/70/90 (70 vorgewählt,
+  Kinder höchstens 70); ⚙ nur für Berechtigte (Ruhezeit je Zimmer, Sätze je Zimmer,
+  nur Besitzer der Kinderschalter). Position fest an `body`, z-index 800,
+  deckend, unter Meldungen (900) und Rückfrage (1100); auf dem iPad links neben
+  dem Dock, auf dem Telefon als Bodenblatt; die Höhe endet über dem Dock
+  (`dockOben`). Das Zimmer kommt aus `viewer.roomId` über die Zuordnung des Hubs
+  (`etagen[].plan` mit der `area_id`), nie über den Namen im Plan. Schliesst 5 s
+  nach gelungenem Senden, wenn nicht getippt wird; auf einem geteilten Wandtablet
+  nie von selbst offen (60 s). Ereignis `homepilot:durchsage-oeffnen { raum }` als
+  Vertrag für die Lautsprecher-Karte (Stufe 6); es hängt noch nichts daran.
+- **Hub** (`core/haus3ddurchsage.py`, rein, in `mypy-sauber.txt`; Ablage in
+  `core/haus3ddienst.py`; Routen `api/routes/haus3ddurchsage.py`): `GET`, `POST`
+  `/api/haus3d/durchsage` und `…/ruhe`, `…/saetze`, `…/verlauf`, `…/einstellung`.
+  Gesendet wird **je Box gleichzeitig** (höchstens 8, 15 s Frist) über die
+  **Befehlsroute der Kachel**; `ton.zustand_merken` **vor** jeder Lautstärke,
+  `ton.durchsage_zurueck` danach als eigene Aufgabe (nicht im Testmodus), eine
+  Sperre je Box, Doppeltipp 3 s, 8 je Minute. Anwendungsfehler sind 409/422/404, nie
+  401/403/429 (Ausnahme: die Rechte-403 `durchsage_recht_fehlt`, im Wächter-Test
+  namentlich erlaubt). Log: eine Zeile je Durchsage, nie Text, nie Namen.
+  `say.audio_fuer(hub, text, nur_lokal)` ist aus `speak()` herausgelöst; die
+  Regel «Freitext nur mit Piper» steht in der Route, nicht in `speak()`.
+- **Rechte** (Entscheide des Nutzers): Kinder dürfen **nicht**, ausser der
+  Besitzer schaltet «Kinder dürfen Durchsagen machen» ein (Haushaltsschalter,
+  Standard aus, nur `manage_users`, gilt für 3D-Weg **und** `/api/broadcast`);
+  dann nur eigene Zimmer, nur feste Sätze, nie Freitext, nie Ruhezeit übergehen.
+  Gäste 403 überall. Das Probierkonto sieht das Blatt, macht aber keinen Ton und
+  ruft keine Box (Testmodus), richtet keine Ruhezeit ein (403). Geteilte
+  Wandtablets wie ein Bewohner, mit Ruhezeit und ohne Übergehen. Cast-Fernseher
+  (`has_screen`) und Gruppen nie Ziel. Eigene Sätze je Zimmer persönlich
+  (`durchsageRaeume`, 8 je Zimmer, 200 Zeichen). Verlauf **ohne Text**: «gesendet
+  an <Ziel> um <Zeit>», 10 Zeilen, 7 Tage, löschbar, nur die eigenen.
+- **Ruhezeit je Zimmer** gilt auf allen Wegen, ausser bei Brand und Alarm:
+  Blatt, Durchsage-Kachel der App (`geruht` in der Antwort, 409 wenn alle Boxen
+  ruhen, `ruhe_uebergehen` nur als Feld, **kein Knopf in der App**) und Abläufe
+  (Aktion `broadcast`, ausgenommen Auslöser Rauch- oder Gasmelder und
+  Alarm-Entitäten - «dringend» gab es als Wort nicht, es heisst jetzt
+  `ist_dringend`). Einrichten nur mit `edit_devices`, nie das Probierkonto.
+- **Tests.** `test_haus3ddurchsage.py` (reines Modul), `test_haus3d_durchsagerouten.py`
+  (alle Konten als Rollenmatrix, Piper-Regel mit und ohne Stimme, Verlauf ohne
+  Text, Ruhezeit je Weg, parallel statt nacheinander, Zustand vor der
+  Lautstärke, Sperre je Box, Doppeltipp, die Sperre nach einer gescheiterten
+  Durchsage wieder frei, kein `dispatch_command` ausserhalb der Befehlsroute),
+  `test_haus3d_durchsage.py` mit `tests/js/durchsage_harness.mjs` (die echte
+  Datei in node: Ziele, Zimmer aus der Zuordnung, Lautstärken, Blatt, Verlauf,
+  Rechte, verborgenes Haus, Ereignis, Wandtablet), dazu Tests im Paket und im
+  Wächter (gesperrte Namen und Beschriftungen, keine Adresse nach aussen, kein
+  Markup, kein Token in einer Adresse, CSP unverändert, gemeinsamer Lader nicht
+  doppelt), im Dienst, in `say` und in `zugriff`. Die Zahlen stehen hier nicht
+  (`pytest --collect-only` zählt sie). **60 Mutationen** im Wegwerf-Worktree
+  (Ziel-Eigenschaften, Nachlauf, Kamerafenster, Ruhezeit, Übergehen je Rolle,
+  Piper-Regel, Zustand, Parallelität, Testmodus, Kinderschalter, Sperre, Doppeltipp,
+  Text im Log, Ruhezeit auf den alten Wegen, Zuordnung nach Namen, Verlauf mit
+  Text, Wandtablet, Ereignis im verborgenen Haus, Token in der Adresse): 57 sofort
+  rot, drei grün und danach mit je einem Test rot: «Freitext ohne Piper» (die
+  Stimme wird **vor** dem Ziel geprüft), «Sperre nie gegeben» (nach einer
+  gescheiterten Durchsage ist die Box wieder frei) und «Zimmer über den Namen im
+  Plan» (ein Hub-Zimmername ist keine Plan-Kennung). Der erste Lauf war ungültig
+  (die Doku fehlte im Worktree, alles rot) und wurde wiederholt.
+- **Gemessen** (Chromium, Software-GL, Wegwerf-Hub mit Demo und sechs nachgebauten
+  Cast-Lautsprechern, Plan mit zwei Etagen, 1180 × 820, 390 × 844, 1024 × 600): Blatt
+  340 × 508 im Fenster und ohne Überdeckung von Dock, Etagenkarten und Raumblatt;
+  bei 1024 × 600 überdeckte es zuerst «Anzeige», «Zeitreise» und «Zurück» - behoben
+  mit `dockOben`, danach keine Überlappung. Senden: genau ein `play_url` je Box,
+  «Alle Zimmer» fünf Boxen je einmal, Lautstärke 70; mit Nachtruhe-Deckel 40 wird
+  aus 90 ein 40. Blatt nach 4,2 s offen, nach 6 s zu. Ziehen und Zoomen gehen bei
+  offenem Blatt durch. Editor → 3D dreimal. Verborgener Rahmen 60 s: null
+  Anfragen, null Zeichnungen. Rollenmatrix am Hub und im Browser mit allen acht
+  Konten. CSP 0 Verstösse, 0 Seitenfehler, 0 Anfragen nach aussen, 0 mit `token=`.
+  **Nicht gemessen:** Safari/WebKit, echte Cast-Boxen, echte Stimmen, die Tastatur
+  auf dem Telefon; die Zeiten der Cast-Boxen sind eine Annahme.
+- **Entscheide, die vom Entwurf abweichen.** Doppeltipp und Mengenbremse sind ein
+  409 statt eines 429 (die Brücke deutet 429 hausweit als «gebremst»). Kinder
+  bekommen nur die festen Standardsätze, nicht Zimmer- und persönliche Listen
+  (eine Liste, die das Kind selbst schreiben könnte, wäre ein Weg für Freitext).
+  Der Kinderschalter sitzt nur im Blatt, nicht in den Einstellungen der App (die
+  bleibt unberührt). Ein getippter Satz, der zufällig im Vorrat liegt, geht auch
+  ohne Piper. Auf den alten Wegen sind alle Boxen ruhend ein 409. Auf dem Telefon
+  ist der Dock-Knopf nur vor der Raumwahl erreichbar (NeonPlan blendet sein Dock
+  bei offenem Raum aus); das löst Stufe 6.
+- **Offen** (siehe `docs/haus3d.md`, «Durchsage im 3D-Haus» und «Am Gerät zu
+  prüfen»): Jarvis-Durchsage ohne Raumschranke und Küchen-Timer von Gast oder Kind
+  mit freiem Text (beides aus Punkt 783 benannt, nicht angefasst), der Schalter «Kinder
+  dürfen Durchsagen machen» an Timer und Jarvis, Safari/WebKit, echte Boxen und
+  Stimmen.
+
+Stellen: `hub/homepilot/core/haus3ddurchsage.py`, `hub/homepilot/core/haus3ddienst.py` (Durchsage-Ablage), `hub/homepilot/core/say.py` (`audio_fuer`), `hub/homepilot/core/zugriff.py` (`urteil_durchsage`), `hub/homepilot/core/automation.py` (Aktion `broadcast`), `hub/homepilot/api/routes/haus3ddurchsage.py`, `hub/homepilot/api/routes/haus.py` (`durchsage_urteil`, `ruhe_filtern`), `hub/homepilot/api/routes/haus3d.py` (`EIGENE_SKRIPTE`), `hub/homepilot/haus3d/durchsage.js`, `hub/homepilot/haus3d/buehne.js` (`SPEICHER_SCHLUESSEL`), `hub/homepilot/haus3d/bruecke.js` (`ERWEITERUNGEN`), `hub/tests/test_haus3ddurchsage.py`, `hub/tests/test_haus3d_durchsagerouten.py`, `hub/tests/test_haus3d_durchsage.py`, `hub/tests/js/durchsage_harness.mjs`; Übersicht in `docs/haus3d.md` («Durchsage im 3D-Haus»)

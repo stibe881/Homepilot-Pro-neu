@@ -280,12 +280,12 @@ benutzt sie auch, ein Test hält die Gleichheit fest):
   (`sprechfehler`), nicht aus der Box. Brand und Alarm rufen die
   Sprachausgabe weiter selbst und laufen an alledem vorbei: Eine
   Rauchmeldung hängt an keiner Rolle. Der Schalter «Kinder dürfen
-  Durchsagen machen» (Entscheid: Standard aus, dann nur eigene Zimmer) steht
-  in der Funktion bereit (`kinder_erlaubt`), wird aber erst mit dem
-  Durchsagen-Blatt angeboten; bis dahin gilt: Kinder nicht. Wer ihn
-  einführt, muss ihn an **drei** Stellen mitnehmen: `durchsage_urteil` in
-  `routes/haus.py`, den Timer-Start dort und die zwei Aufrufe in
-  `routes/jarvis.py`.
+  Durchsagen machen» (Standard aus, dann nur eigene Zimmer und nur feste
+  Sätze) gibt es seit Punkt 788 im Blatt des 3D-Hauses (siehe «Durchsage im
+  3D-Haus»); er gilt in `durchsage_urteil` (`routes/haus.py`) für den
+  3D-Weg und die Durchsage-Kachel gleich. **Noch offen** an den anderen zwei
+  Stellen: der Timer-Start dort und die zwei Aufrufe in `routes/jarvis.py`
+  fragen weiter «Kinder nicht» und kennen den Schalter nicht.
 - **Die Adresse der Boxen** (`hub_base`) stammte aus dem Host-Kopf jeder
   Anfrage - den schreibt der Absender. Jetzt merkt sich der Hub eine
   Adresse nur noch **vom Besitzer** (kein Probierkonto) und nur, wenn sie
@@ -590,13 +590,13 @@ Verlauf, Sitzungen, Nutzungsstatistik).
 - **Das Gerüst zeigt selbst nichts.** Es lädt, hängt, hält an und räumt auf;
   von den fünf Funktionen (Kamerablick, Bildschirme, Wetterlage, Durchsage,
   Klang) sind seit Punkt 785 die **Wetterlage**, seit Punkt 786 der
-  **Kamerablick** und seit Punkt 787 das **Bildschirmbild** gebaut (siehe dort),
-  die übrigen zwei (Durchsage, Klang) sind eigene, spätere Stufen.
+  **Kamerablick**, seit Punkt 787 das **Bildschirmbild** und seit Punkt 788 die
+  **Durchsage** gebaut (siehe dort); der Klang ist eine eigene, spätere Stufe.
 - **Noch nicht gebaut:** Livevideo im Haus (Kamerablick und Bildschirmbild zeigen
   Standbilder, das Livebild bleibt in der App), ein Bild in der Kamerakachel von
   NeonPlan, Personen, Etagen aus dem Hub, der Grill, ein Cover aus dem Netz auf
-  den Bildschirmen (entschieden: nein). Von den fünf Funktionen fehlen Durchsage
-  und Klang; sie bauen auf dem gemeinsamen Gerüst (siehe «Die gemeinsame
+  den Bildschirmen (entschieden: nein). Von den fünf Funktionen fehlt der Klang;
+  er baut auf dem gemeinsamen Gerüst (siehe «Die gemeinsame
   Grundlage der eigenen Erweiterungen»). Personen und Etagen aus dem Hub
   gehören nicht zu den fünf Funktionen und haben kein Gerüst. Das Wetter
   ist seit Punkt 785 als **eigene Wetterlage** da, nicht als NeonPlans
@@ -721,8 +721,9 @@ können soll - Kamerablick, Durchsagen, Klang, Wetter, Bildschirme -,
 schreibt HomePilot selbst, **neben** NeonPlan: als eigene Dateien neben
 `bruecke.js`, als eigene Ebenen in der Bühne, mit eigenen Routen unter
 `/api/haus3d/`. Diese Stufe ist das tragende Gerüst dafür; **keine der
-Funktionen selbst ist gebaut**, und solange keine Stufe darauf baut,
-ändert das Gerüst am Haus nichts (ein Test hält das fest: Laden der Datei
+Funktionen selbst war damals gebaut** (seither sind es Wetterlage,
+Kamerablick, Bildschirmbild und Durchsage), und solange keine Stufe darauf
+baut, ändert das Gerüst am Haus nichts (ein Test hält das fest: Laden der Datei
 setzt keinen Zeitgeber, keinen Bildabruf und keinen Hörer in Gang).
 
 ### Wie eine eigene Datei zum Browser kommt
@@ -841,7 +842,8 @@ Ebene nie selbst nachbilden soll:
    Im leeren Haus (noch kein Plan) gibt es weder Overlay noch Bühne -
    `dockOrt` ist dort `keiner`, `buehneDa` falsch, und der Dock-Knopf
    erscheint nie.** Eine Funktion, die nur dort erreichbar sein soll
-   (Durchsage, Klang), hat im leeren Haus keinen Einstieg; eine Stufe, die
+   (Durchsage, Klang), hat im leeren Haus keinen Einstieg (die Durchsage
+   ist seit Punkt 788 so gebaut: ohne Plan kein Knopf); eine Stufe, die
    das braucht, legt einen eigenen an. Die Gruppe **bricht um** (`flex-wrap`,
    `max-width:100%`): Mit vier Knöpfen ist sie rund 430 px breit, mit
    fünf rund 550 px, und beides ragte sonst auf dem Telefon aus dem Fenster.
@@ -1619,6 +1621,164 @@ Inhalt je Bildschirm (Quelle, Regeln) liegt beim Hub, nicht im Gerät.
   echte Kameras**, **grosse Pläne** und die **Last im Leerlauf eines Wandtablets**
   sind **nicht gemessen** (nur Chromium mit Software-GL).
 
+## Durchsage im 3D-Haus
+
+Punkt 788. Ein Tipp aufs Zimmer, ein Tipp auf einen Satz: Der Lautsprecher im
+Zimmer spricht. Der Knopf heisst **«Durchsage»** und steht in der Dock-Gruppe
+«HomePilot» (kein eigener Knopf in der Bühne). Er öffnet ein **Blatt**
+(`durchsage.js`; auf dem iPad links neben dem Dock, 340 pt breit, auf dem
+Telefon als Bodenblatt, immer deckend und unter den Meldungen und der Rückfrage
+der Brücke). Es ist die **eigene Fassung** - nichts daran stammt aus einem
+Bezahl-Pack, und die Beschriftungen nennen weder deren Namen noch einen
+gesperrten Menüpunkt von NeonPlan.
+
+**Was das Blatt kann.** Ziele: «Dieser Raum» (der in NeonPlan gewählte; die
+Zuordnung Plan-Raum → Zimmer kommt vom Hub, `etagen[].plan` mit der
+`area_id`, **nie** über den Namen im Plan), «Alle Zimmer», je Etage, und «Wo
+sich etwas bewegt». Eine Zeile «Geht an: …» nennt vor dem Senden, welche Boxen
+sprechen und welche Zimmer ausfallen, mit Grund (kein Lautsprecher, Ruhezeit,
+niemand). Darunter die Sätze (Zimmersätze, **meine Sätze** je Zimmer, die sechs
+Standardsätze), bei lokaler Stimme ein Feld für einen eigenen Satz, vier
+Lautstärken (30, 50, 70, 90; 70 vorgewählt), unten die Rückmeldung («Gesendet
+an Küche.», mit der Uhrzeit im Verlauf). Das Zahnrad ⚙ gibt es nur für
+Berechtigte: Ruhezeit je Zimmer, Sätze je Zimmer, und nur beim Besitzer der
+Schalter «Kinder dürfen Durchsagen machen». Das Blatt schliesst 5 s nach einem
+gelungenen Senden, solange nicht getippt wird; auf einem **geteilten Wandtablet**
+hält es sich nie von selbst offen (60 s Leerlauf). Das Ereignis
+`homepilot:durchsage-oeffnen` mit `{ raum }` öffnet das Blatt von aussen - der
+Vertrag für die Lautsprecher-Karte (Stufe 6); gebaut ist nur das Ereignis,
+nichts hängt daran.
+
+**Wer was darf** (am laufenden Hub je Konto gemessen, siehe unten):
+
+| Konto | Blatt | Senden | Freitext | Ruhezeit einrichten | Ruhezeit übergehen |
+| --- | --- | --- | --- | --- | --- |
+| Besitzer, Bewohner | ja | ja, alle Zimmer | mit Piper | ja | ja |
+| Bewohner mit Raumschranke | ja | nur die eigenen Zimmer | mit Piper | ja | ja |
+| Kind, Schalter **aus** (Standard) | Hinweis «Durchsagen machen die Erwachsenen im Haus.» | 403 | 403 | 403 | 403 |
+| Kind, Schalter an | ja | nur eigene Zimmer, **nur feste Sätze**, höchstens 70 | **nie** | 403 | **nie** |
+| Gast | 403 (kein 3D-Haus) | 403 | 403 | 403 | 403 |
+| Probierkonto | ja | angenommen, **kein Ton, keine Box** («(Testmodus)») | mit Piper, ebenso ohne Ton | 403 | nein |
+| Geteiltes Wandtablet | ja | wie ein Bewohner, mit Ruhezeit | mit Piper | ja | **nein** |
+| ohne Token / `?token=` | 401 | 401 | 401 | 401 | 401 |
+
+Der Kinderschalter steht in `hub.data` (Haushaltsschalter, Standard **aus**),
+den stellt nur der Besitzer (`manage_users`), und er gilt für den 3D-Weg **und**
+den alten `/api/broadcast` gleich (`durchsage_urteil` in `routes/haus.py`).
+Kinder bekommen nur die **festen Standardsätze**, nicht die Zimmer- und
+persönlichen Listen: Eine Liste, die das Kind selbst schreiben könnte, wäre
+sonst ein Weg für Freitext. Der Schalter sitzt **nur im Blatt** (⚙, Besitzer),
+nicht in den Einstellungen der App: Das hält die App unberührt, und eine Zeile
+dort wäre keine Notwendigkeit, nur Bequemlichkeit.
+
+**Ruhezeit je Zimmer** (von-bis, über Mitternacht möglich, je Zimmer an/aus):
+Sie gilt auf **jedem** Weg, der Boxen anspricht, ausser bei Brand und Alarm.
+- *3D-Blatt:* Ruhende Zimmer fallen aus der Zeile «Geht an» aus und werden mit
+  Grund genannt; sind alle ruhend, ist es ein 409 mit dem Satz, nichts geht.
+  «Trotzdem senden» gibt es nur für Besitzer und Bewohner.
+- *Durchsage-Kachel der App* (`/api/broadcast`, `/api/broadcast/voice`): Ruhende
+  Boxen werden ausgelassen (Antwort `geruht`); sind es alle, 409 `SATZ_RUHE`. Wer
+  übergehen darf, schickt `ruhe_uebergehen: true` - **es gibt dafür keinen Knopf
+  in der App**, nur das Feld der Schnittstelle. Eine Box mit Zimmer ohne Eintrag
+  ruht nie.
+- *Abläufe* (Aktion `broadcast`, `core/automation.py`): dieselbe Regel, ausser der
+  Auslöser ist **dringend** (`ist_dringend`: Rauch- oder Gasmelder, oder eine
+  Alarm-Entität). Das Wort gab es vorher nicht; Brand und Alarm selbst rufen die
+  Sprachausgabe weiter direkt und kennen die Ruhezeit nicht.
+- Die Ruhezeit richtet nur ein, wer Geräte bearbeiten darf (`edit_devices`), nie
+  das Probierkonto (403).
+
+**Freitext und die Stimme.** Ein selbst getippter Satz geht **nur** über die
+lokale Stimme (Piper). Ist sie nicht eingerichtet, lehnt der Hub ihn mit einem
+Satz ab («Für eigene Sätze braucht der Hub eine lokale Stimme - sonst ginge der
+Text an Google.»), und **nichts** geht nach aussen; das Blatt blendet das Feld
+dann mit diesem Hinweis aus (`freitext_moeglich` in der Antwort). Die Sätze der
+Liste laufen wie in der App heute (Vorrat, dann Piper, dann gTTS - nichts daran
+geändert); trifft ein getippter Satz zufällig einen Satz im Vorrat, geht er
+ohne Piper durch. `say.audio_fuer(hub, text, nur_lokal)` ist die herausgelöste
+Stimme, `speak()` benutzt sie unverändert.
+
+**Der Verlauf hat keinen Text.** Je Person «gesendet an <Ziel> um <Zeit>»,
+höchstens 10 Zeilen, 7 Tage, löschbar, nur die eigenen - es gibt deshalb kein
+«erneut senden» für einen getippten Satz (die Sätze der Liste tippt man neu an).
+Das Log schreibt eine Zeile `haus3d_durchsage user=… ziel=… boxen=n ok=n`, **nie**
+den Text, nie Zimmer- oder Kameranamen; im Testmodus kommt kein Verlauf dazu.
+
+**Wohin es geht.** Nur Boxen, die `media_player` sind, `play_url` können,
+erreichbar sind, **keine Gruppe** und **kein Bildschirm** (`has_screen`: ein
+Cast-Fernseher ist nie Ziel, auch nicht von Hand wählbar). «Wo sich etwas
+bewegt» zählt ein Zimmer mit Melder, der jetzt anzeigt oder höchstens 600 s her
+ist (Kamera mit Bewegung: 180 s); ein Zimmer **ohne Melder** ist nie «belegt».
+Wird niemand gefunden, geht **nichts** hinaus: «Gerade hat sich nirgends etwas
+bewegt.» und ein ausdrücklicher Knopf «An alle senden?» - kein stiller Rückfall.
+Der Hub bekommt nur die Liste, die die Person sehen darf; was sie nicht sieht,
+kommt weder als Ziel noch als «übersprungen» noch in einer Etage vor.
+
+**Wie gesendet wird.** Je Box **gleichzeitig** (höchstens 8, Frist 15 s je Box)
+über die **Befehlsroute der Kachel** (`play_url`, Lautstärke): Kindersperre,
+Raumschranke, Probierkonto, Zugriffsprotokoll und der Nachtruhe-Deckel des
+Tonmeisters greifen dort - ein eigener Weg zu `dispatch_command` ist nicht da
+(ein Wächter-Test sucht ihn). Vor jeder Lautstärkeänderung merkt der Hub den
+Zustand der Box (`ton.zustand_merken`), danach stellt er ihn als eigene Aufgabe
+wieder her (`ton.durchsage_zurueck`); je Box hält eine **Sperre** die zweite
+Durchsage zurück (höchstens 15 s, dann «Es läuft gerade eine Durchsage.»). Ein
+Doppeltipp innerhalb von 3 s ist ein 409 («Eben schon gesendet.»), mehr als 8
+Durchsagen je Minute auch (409). Anwendungsfehler sind nie 401, 403 oder 429:
+Die Brücke deutet diese hausweit als «Zutritt verloren» und «gebremst». Die
+einzige 403 ist die der fehlenden Rechte (`durchsage_recht_fehlt`).
+
+**Routen** (alle nur mit Token im Kopf; Gast 403, `?token=` 401):
+`GET /api/haus3d/durchsage` (Zimmer, Boxen, Etagen, Belegung, Ruhezeiten, Sätze,
+Verlauf, `darf`, `freitext_moeglich`), `POST /api/haus3d/durchsage` (senden),
+`POST …/ruhe`, `POST …/saetze`, `POST …/verlauf` (löschen), `POST …/einstellung`
+(Kinderschalter). Hub: `core/haus3ddurchsage.py` (rein), `core/haus3ddienst.py`
+(Ablage in `hub.data`), `api/routes/haus3ddurchsage.py`.
+
+**Einstellungen** je Gerät liegen in der Seite (`homepilot.haus3d.durchsage`:
+Lautstärke, Ziel-Vorwahl); eigene Sätze je Zimmer sind **persönlich**
+(`durchsageRaeume`, höchstens 8 je Zimmer, 200 Zeichen). Übersicht in
+`docs/einstellungen.md`.
+
+**Grenzen.**
+- **Nur Google Cast** (`play_url`) ist ein Weg. Boxen ohne `play_url`
+  (andere Hersteller, AirPlay) erscheinen nicht als Ziel.
+- **Keine Personenortung.** «Wo sich etwas bewegt» sagt, wo ein Melder
+  anschlug - nicht, wer dort ist.
+- **Musik wird unterbrochen und danach wiederhergestellt**, nicht leiser
+  gestellt («leiser statt unterbrochen» ist nicht gebaut: Cast gibt es nicht her,
+  ohne Zustand zu verlieren).
+- **Telefon:** NeonPlan blendet sein Dock (`.fp3d-overlay`) aus, sobald ein Raum
+  offen ist; der Knopf «Durchsage» ist dort nur **vor** der Raumwahl
+  erreichbar, danach folgt das offene Blatt der Raumwahl. Die Lautsprecher-Karte
+  (Stufe 6, Ereignis `homepilot:durchsage-oeffnen`) löst das.
+- **Kein Mikrofon**, kein «Sprechen ins Haus» aus dem 3D-Bild.
+- **Im leeren Haus** (noch kein Plan) gibt es keinen Einstieg (siehe oben).
+- **Aus Punkt 783 noch offen** und hier nur benannt: Die Jarvis-Durchsage
+  kennt keine Raumschranke, und der Küchen-Timer von Gast oder Kind sendet eine
+  Push mit freiem Text.
+- Nicht gemessen: **Safari/WebKit**, **echte Cast-Boxen**, **echte Stimmen**
+  (Piper, gTTS), die **Tastatur** auf dem Telefon (`visualViewport` beim
+  Tippen eines eigenen Satzes). Die Zeiten der Cast-Boxen (Haltezeit von
+  `play_url`, Rückstellen) sind eine **Annahme**, keine Messung.
+
+**Am laufenden Bild gemessen** (Wegwerf-Hub mit Demo und sechs nachgebauten
+Cast-Lautsprechern, Plan mit zwei Etagen, Chromium mit Software-GL):
+iPad quer 1180 × 820 (Blatt 340 × 508 bei 174/175, im Fenster, nichts
+überdeckt: Dock, Etagenkarten, Raumblatt), Telefon 390 × 844 (Bodenblatt),
+1024 × 600 (die Höhe des Blatts endet 10 pt über dem Dock; vorher überdeckte es
+«Anzeige», «Zeitreise» und «Zurück», dafür `dockOben`). Senden: genau **ein**
+`play_url` je Box (Küche eine, «Alle Zimmer» fünf Boxen je einmal), Lautstärke
+70; mit eingeschalteter Nachtruhe (Deckel 40) kommt aus einem Wunsch von 90 ein
+`40`. Das Blatt blieb nach 4,2 s offen und war nach 6 s zu. Ziehen und Zoomen im
+freien Bereich gehen bei offenem Blatt durch (die Kamera der Ansicht ändert
+sich, das Blatt bleibt). Editor → 3D dreimal: Dock-Knopf und Blatt hängen sich
+jedes Mal wieder an. Verborgener Rahmen (`display:none`, 60 s): **null Anfragen,
+null Zeichnungen**, auch mit offenem Blatt. Rollenmatrix am Hub und im Browser mit
+allen acht Konten wie in der Tabelle. Dabei **0** Verstösse gegen die
+Content-Security-Policy, **0** Seitenfehler, **0** Anfragen nach aussen, **0**
+Anfragen mit `token=` in der Adresse; die einzigen Anfragen sind
+`GET /haus3d/durchsage.js`, `GET/POST /api/haus3d/durchsage`.
+
 ## Im Browser geprüft
 
 Mit einem Demo-Hub und Chromium, gemessen statt angesehen: zeichnen im
@@ -1828,6 +1988,16 @@ und Wiederaufnehmen.
   drei Schritte in der Sekunde) verträgt. Ungemessen auch: der verdeckte
   Reiter (`visibilityState = 'hidden'`) am echten Browser - dort sorgt der
   Test mit gefälschtem Dokument dafür, nicht eine Messung.
+- Punkt 788 (Durchsage): **Echte Cast-Boxen**: ob `play_url` mit der Lautstärke
+  in der Zeit ankommt, die der Hub annimmt, ob die Musik danach wirklich an
+  derselben Stelle weiterläuft (`durchsage_zurueck`), ob eine zweite Durchsage auf
+  derselben Box die Sperre zu lange hält. **Echte Stimmen**: Piper (ohne Piper
+  lehnt der Hub eigene Sätze ab, mit Piper geht der Text nie nach aussen) und
+  gTTS für die Sätze der Liste. Dazu: ob die Zuordnung Plan-Raum → Zimmer im
+  echten Grundriss stimmt (gemessen nur an einem kleinen erfundenen Plan), ob
+  «Wo sich etwas bewegt» mit den echten Meldern sinnvolle Zimmer findet, ob das
+  Blatt auf **iPhone** neben der Tastatur lesbar bleibt (Eingabe eines eigenen
+  Satzes) und ob **Safari/WebKit** den verborgenen Rahmen wirklich still hält.
 - Safari/WebKit: Alles Obige ist nur in Chromium (und im Hub-Test)
   gemessen. Ob Safari die Navigation der obersten Ebene anders behandelt,
   ist ungeprüft.

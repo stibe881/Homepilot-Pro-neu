@@ -105,7 +105,7 @@ def test_ein_kind_bekommt_nie_eine_lautere_stufe_als_der_hub_erlaubt():
 def test_das_zimmer_kommt_aus_der_zuordnung_des_hubs_nie_aus_einem_namen():
     r = szene("raum_von_plan")
     assert (r["wohn"], r["keller"]) == ("Wohnzimmer", "Keller")
-    for schluessel in ("unbekannt", "leer", "keinString", "ohneDaten", "ohneEtagen", "nurName"):
+    for schluessel in ("unbekannt", "leer", "keinString", "ohneDaten", "ohneEtagen", "nurName", "raumAlsKennung"):
         assert r[schluessel] is None, schluessel
 
 

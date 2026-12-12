@@ -40,7 +40,9 @@ nach Betrieb sortieren ·
 Ansichten nach Tageszeit und meistbenutzte Räume zuerst (beide Schalter
 stehen unter Einstellungen → Konto → «Kacheln»; sie standen bis Punkt 507
 auf der Räume-Seite selbst) · Live-Karten auf dem Sperrbildschirm und welche
-Arten davon · Durchsage-Box und die eigenen Sätze · **der gewählte
+Arten davon · Durchsage-Box und die eigenen Sätze (`durchsage`) · **die eigenen
+Sätze je Zimmer für die Durchsage im 3D-Haus** (`durchsageRaeume`, Punkt 788: höchstens
+acht je Zimmer, je 200 Zeichen, persönlich - ein Kind hat keine) · **der gewählte
 Anblick** (hell, dunkel, Pink, Mitternacht, Sand, Graphit, Neon …) · **Reihenfolge und
 Ausgeblendetes der Playlists je Musikkarte** · **welche Box ein Rezept
 vorliest** · **für wie viele Portionen ein Rezept gekocht wird** ·
@@ -123,6 +125,17 @@ Person:
   dagegen **keine** Einstellung des Geräts: Es liegt je Möbel im Haus beim Hub
   (`haus3d/bildschirme.json` neben der Datendatei, reist mit der Sicherung)
   und gilt für alle Geräte; ändern darf es nur, wer den Plan ändern darf.
+- **Durchsage im 3D-Haus** (Punkt 788): die Lautstärke (30, 50, 70 oder 90, ab
+  Werk 70) und «Das Blatt bleibt nach dem Senden offen» stehen im
+  Browser-Speicher der 3D-Seite unter `homepilot.haus3d.durchsage` - je Gerät,
+  aus demselben Grund wie bei den Nachbarn, und mit derselben Ausnahme in
+  `SPEICHER_SCHLUESSEL`. Auf einem Wandgerät gilt «bleibt offen» nicht: Das
+  Blatt schliesst fünf Sekunden nach dem Senden. **Nie** im Speicher: ein Text
+  (nicht einmal der, den man gerade tippt, wenn das Blatt zugeht). Was dagegen
+  beim Hub liegt: die **Ruhezeit je Zimmer** und der **Schalter «Kinder dürfen
+  Durchsagen machen»** (beides in `homepilot-data.json`, gelten für alle
+  Geräte), der **Verlauf** (nur wohin und wann, nie der Text, sieben Tage,
+  höchstens zehn Zeilen je Person) und die **eigenen Sätze je Zimmer**.
 - **Ortung.** Die Erlaubnis dafür gibt das Betriebssystem je
   Installation; nach einer Neuinstallation muss man sie ohnehin neu
   erteilen.

@@ -509,6 +509,19 @@ def test_eine_box_die_fehlt_bringt_die_anderen_nicht_um(haus):
     assert {b for b, _d in box.play_urls()} == {WOHNEN}
 
 
+def test_die_sperre_der_box_ist_nach_einer_gescheiterten_durchsage_wieder_frei(haus, monkeypatch):
+    # Eine Box, die den Befehl ablehnt, darf die nächste Durchsage nicht bis zur Frist
+    # blockieren: Sonst bliebe sie nach einem einzigen Fehler stumm, bis der Hub neu startet.
+    _hub, client, box = haus
+    monkeypatch.setattr(routen, "BOXFRIST", 0.3)
+    box.fehler[KUECHE] = RuntimeError("Box antwortet nicht")
+    erste = senden(client, BESITZER, LISTENSATZ, raum("Küche")).json()
+    assert erste["gesendet"] == 0
+    del box.fehler[KUECHE]
+    zweite = senden(client, BESITZER, "Wir gehen los.", raum("Küche")).json()
+    assert zweite["gesendet"] == 1 and zweite["fehler"] == []
+
+
 def test_doppeltipp_innerhalb_von_drei_sekunden_ist_ein_409_nie_ein_429(haus):
     _hub, client, box = haus
     assert senden(client, BESITZER, LISTENSATZ, raum("Küche")).status_code == 200
@@ -809,6 +822,15 @@ def test_ein_freier_satz_ohne_lokale_stimme_wird_abgelehnt_und_nichts_geht_an_go
         "Für eigene Sätze braucht der Hub eine lokale Stimme - sonst ginge der Text an Google."
     )
     assert stimme == {"gtts": [], "piper": []} and box.befehle == []
+
+
+def test_die_stimme_wird_vor_dem_ziel_geprueft_ein_freier_satz_ohne_stimme_sagt_nie_niemand(haus, stimme):
+    """Reihenfolge der Absagen: Ohne lokale Stimme ist der Satz der Grund - nicht, dass sich
+    nirgends etwas bewegt hat. Sonst probierte man es ohne Not an anderen Zielen aus."""
+    _hub, client, box = haus
+    antwort = senden(client, BESITZER, FREITEXT, {"art": "belegt"})
+    assert antwort.status_code == 409 and antwort.json()["grund"] == "keine_stimme"
+    assert box.befehle == [] and stimme == {"gtts": [], "piper": []}
 
 
 def test_ein_freier_satz_mit_piper_wird_lokal_gesprochen_und_nie_an_gtts_gegeben(haus, stimme):
