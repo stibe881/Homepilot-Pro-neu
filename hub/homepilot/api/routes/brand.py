@@ -67,7 +67,20 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
 
     @app.post("/api/brand/probealarm")
     async def brand_probealarm(request: Request) -> dict[str, Any]:
-        user = require(request, Capability.CONTROL)
+        """Den Probealarm auslösen: Push an alle Telefone, Durchsage auf allen
+        Boxen und die eingestellten Schaltbefehle.
+
+        Nur die Hausbewohner (`edit_devices`, Punkt 783): Der Probealarm ist
+        keine Rauchmeldung, die an keiner Rolle hängen darf, sondern eine
+        Taste - und die weckt das ganze Haus. Gast und Kind drückten sie bis
+        dahin gleichermassen, und das Probierkonto löste sie wirklich aus
+        (Push, Ton auf allen Boxen, Schaltbefehle ohne Kindersperre). Das
+        Probierkonto wird angenommen und löst nichts aus. Quittieren und
+        Stummschalten bleiben bei jedem, der es hört: Wer nachts vom Melder
+        geweckt wird, muss sie bedienen können."""
+        user = require(request, Capability.EDIT_DEVICES)
+        if user.sandbox:
+            return {"ok": True, "sandbox": True}
         return await anlage().probealarm(by=user.name)
 
     @app.post("/api/brand/melder/{entity_id}/getestet")

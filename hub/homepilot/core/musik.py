@@ -270,6 +270,22 @@ class Musikbuch:
         await self.abspielen(eintrag, device or str(eintrag.get("device") or ""))
         return eintrag
 
+    def favorit_ziel(self, favorit_id: str, device: str = "") -> tuple[Any, str]:
+        """Wer einen Favoriten spielen würde und wohin: (Spieler, Zielname).
+
+        Damit die Route vor dem Start prüfen kann, ob diese Person den
+        Spieler und das Ziel bedienen darf (Punkt 783) - dieselbe Wahl, die
+        `abspielen` danach trifft."""
+        eintrag = next((z for z in self.favoriten() if z.get("id") == favorit_id), None)
+        if eintrag is None:
+            raise HomePilotError("Diesen Favoriten gibt es nicht mehr.")
+        art = str(eintrag.get("kind") or "")
+        if art not in FAVORIT_ARTEN:
+            raise HomePilotError(f"Mit «{art}» kann der Hub nichts anfangen.")
+        befehl, _feld = FAVORIT_ARTEN[art]
+        spieler = self._spieler(str(eintrag.get("player") or ""), befehl)
+        return spieler, device or str(eintrag.get("device") or "")
+
     async def abspielen(self, eintrag: dict[str, Any], device: str = "") -> None:
         """Eine Playlist oder einen Sender starten.
 

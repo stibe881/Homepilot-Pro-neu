@@ -40,7 +40,9 @@ nach Betrieb sortieren ·
 Ansichten nach Tageszeit und meistbenutzte Räume zuerst (beide Schalter
 stehen unter Einstellungen → Konto → «Kacheln»; sie standen bis Punkt 507
 auf der Räume-Seite selbst) · Live-Karten auf dem Sperrbildschirm und welche
-Arten davon · Durchsage-Box und die eigenen Sätze · **der gewählte
+Arten davon · Durchsage-Box und die eigenen Sätze (`durchsage`) · **die eigenen
+Sätze je Zimmer für die Durchsage im 3D-Haus** (`durchsageRaeume`, Punkt 788: höchstens
+acht je Zimmer, je 200 Zeichen, persönlich - ein Kind hat keine) · **der gewählte
 Anblick** (hell, dunkel, Pink, Mitternacht, Sand, Graphit, Neon …) · **Reihenfolge und
 Ausgeblendetes der Playlists je Musikkarte** · **welche Box ein Rezept
 vorliest** · **für wie viele Portionen ein Rezept gekocht wird** ·
@@ -94,6 +96,56 @@ Person:
   selbst steht (Browser-Fassung, vom Hub ausgeliefert); hat die Person das
   Haus ausgeblendet, bleibt das Panel auf der Startseite. Der Wandpanel-
   Modus speichert wie dieser Schalter sofort.
+- **Wetterlage im 3D-Haus** (Punkt 785): Stufe (aus / sparsam / voll)
+  und der Schalter «Blitze» stehen im Browser-Speicher der 3D-Seite unter
+  `homepilot.haus3d.wetter` - je Gerät und **nicht** in `usePrefs`: Die
+  Seite des Hauses ist NeonPlan plus unsere Brücke, nicht die App, und
+  ein Wandtablet im Flur soll anderes zeigen als das Telefon (auf einem
+  Wandgerät und auf einem geteilten Tablet ist der Regen von sich aus
+  aus). Der Schlüssel steht in `SPEICHER_SCHLUESSEL` in
+  `hub/homepilot/haus3d/buehne.js` - die Ausnahme von der Regel «nie in
+  den Speicher der App», und die einzige Stelle, an der diese Dateien
+  überhaupt in den Speicher schreiben dürfen.
+- **Kamerablick im 3D-Haus** (Punkt 786): vier Schalter (Marker, Sichtfeld,
+  «Zuletzt bewegt», Bilder) stehen im Browser-Speicher der 3D-Seite unter
+  `homepilot.haus3d.kamera` - aus demselben Grund je Gerät wie bei der
+  Wetterlage, und mit derselben Ausnahme in `SPEICHER_SCHLUESSEL`. Was nicht
+  gewählt ist, bestimmt der Standard: überall an, auf einem **geteilten**
+  Tablet (`user.shared`) alles aus, und die Wand ist dort **gesperrt**, bis
+  jemand an diesem Gerät «Auf diesem Gerät einschalten» drückt (das setzt alle
+  vier Schalter und bleibt gespeichert). Welche Kameras ein Konto sieht und ob
+  es Bilder bekommt, entscheidet der Hub, nie dieser Schlüssel.
+- **Bildschirmbild im 3D-Haus** (Punkt 787): ein einziger Schalter («Im Haus
+  zeigen», `an: true/false`) steht im Browser-Speicher der 3D-Seite unter
+  `homepilot.haus3d.bildschirme` - je Gerät, aus demselben Grund wie bei
+  Wetterlage und Kamerablick, und mit derselben Ausnahme in
+  `SPEICHER_SCHLUESSEL`. Ohne Wahl gilt der Standard: überall an, auf einem
+  **geteilten** Tablet (`user.shared`) aus, bis jemand dort den Schalter
+  drückt. Was ein Bildschirm zeigt (App, Kamera, Fühler-Regeln, aus), ist
+  dagegen **keine** Einstellung des Geräts: Es liegt je Möbel im Haus beim Hub
+  (`haus3d/bildschirme.json` neben der Datendatei, reist mit der Sicherung)
+  und gilt für alle Geräte; ändern darf es nur, wer den Plan ändern darf.
+- **Klang im 3D-Haus** (Punkt 789): ob Karten und Ringe im 3D-Bild erscheinen
+  und wie die Ringe laufen (`aus`, `ruhig`, `bewegt`; ab Werk `ruhig`) steht im
+  Browser-Speicher der 3D-Seite unter `homepilot.haus3d.klang` - je Gerät, aus
+  demselben Grund wie bei den Nachbarn, und mit derselben Ausnahme in
+  `SPEICHER_SCHLUESSEL`. «Bewegt» läuft nur, solange die Bühne in den letzten
+  zehn Sekunden berührt wurde, und nie bei «Bewegung reduzieren». **Nie** im
+  Speicher: ein Titel, ein Boxname. Der Hub speichert dazu nichts.
+- **Durchsage im 3D-Haus** (Punkt 788): die Lautstärke (30, 50, 70 oder 90, ab
+  Werk 70) und «Das Blatt bleibt nach dem Senden offen» stehen im
+  Browser-Speicher der 3D-Seite unter `homepilot.haus3d.durchsage` - je Gerät,
+  aus demselben Grund wie bei den Nachbarn, und mit derselben Ausnahme in
+  `SPEICHER_SCHLUESSEL`. Auf einem Wandgerät gilt «bleibt offen» nicht: Das
+  Blatt schliesst fünf Sekunden nach dem Senden. **Nie** im Speicher: ein Text
+  (nicht einmal der, den man gerade tippt, wenn das Blatt zugeht). Was dagegen
+  beim Hub liegt: die **Ruhezeit je Zimmer** und der **Schalter «Kinder dürfen
+  Durchsagen machen»** (beides in `homepilot-data.json`, gelten für alle
+  Geräte), der **Verlauf** (nur wohin und wann, nie der Text, sieben Tage,
+  höchstens zehn Zeilen je Person) und die **eigenen Sätze je Zimmer**. Die
+  eigenen Sätze gelten als Freitext: Ohne lokale Stimme (Piper) sagt der Hub sie
+  nicht (nur die sechs festen Sätze gehen ohne), und ein Satz mit einem
+  Zeichen, das sich nicht schreiben lässt, wird abgewiesen.
 - **Ortung.** Die Erlaubnis dafür gibt das Betriebssystem je
   Installation; nach einer Neuinstallation muss man sie ohnehin neu
   erteilen.

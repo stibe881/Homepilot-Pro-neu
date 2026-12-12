@@ -17,7 +17,7 @@ from fastapi import (
     Response,
 )
 
-from ...core import alarmbericht, alarmpflege, bildarchiv, cliparchiv
+from ...core import alarmbericht, alarmpflege, bildarchiv, cliparchiv, zugriff
 from ...core import throttle as throttle_module
 from ...core.errors import HomePilotError
 from ...core.users import Capability, kind_darf_schalten
@@ -394,13 +394,23 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
                     "kind": str(entity.kind) if entity is not None else "",
                     "room": entity.room if entity is not None else None,
                 }
-        bilder = bildarchiv.fenster(
-            bildarchiv.liste(bildarchiv.ordner(hub.config.data_file)), von, bis
-        )
+        # Bilder und Clips gehören einer Kamera: Wer die nicht sehen darf
+        # (Raumschranke, Gast-Freigabe, Probierkonto), bekommt sie auch hier
+        # nicht aufgelistet - dieselbe Frage wie am Livebild
+        # (zugriff.bild_sichtbar).
+        bilder = [
+            meta
+            for meta in bildarchiv.fenster(
+                bildarchiv.liste(bildarchiv.ordner(hub.config.data_file)), von, bis
+            )
+            if zugriff.bild_sichtbar(user, meta)
+        ]
         clips = [
             meta
             for meta in cliparchiv.liste(cliparchiv.ordner(hub.config.data_file))
-            if isinstance(meta.get("at"), (int, float)) and von <= meta["at"] <= bis
+            if isinstance(meta.get("at"), (int, float))
+            and von <= meta["at"] <= bis
+            and zugriff.bild_sichtbar(user, meta)
         ]
         return {
             "von": von,
@@ -415,8 +425,15 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
     @app.get("/api/alarm/bild/{kennung}")
     async def alarm_bild(kennung: str, request: Request) -> Response:
         """Ein archiviertes Standbild - die Kennung kommt aus dem Blatt."""
-        require(request, Capability.CONTROL)
-        daten = bildarchiv.lesen(bildarchiv.ordner(hub.config.data_file), kennung)
+        user = require(request, Capability.CONTROL)
+        folder = bildarchiv.ordner(hub.config.data_file)
+        meta = bildarchiv.metadaten(folder, kennung)
+        # Unsichtbar und nicht vorhanden sehen gleich aus (404): Ein 403
+        # verriete, dass es das Bild gibt. Ein Bild ohne Metadaten gibt es
+        # nicht - ohne sie liesse sich seine Kamera nicht prüfen.
+        if meta is None or not zugriff.bild_sichtbar(user, meta):
+            raise HTTPException(status_code=404, detail="Dieses Bild gibt es nicht mehr")
+        daten = bildarchiv.lesen(folder, kennung)
         if daten is None:
             raise HTTPException(status_code=404, detail="Dieses Bild gibt es nicht mehr")
         return Response(

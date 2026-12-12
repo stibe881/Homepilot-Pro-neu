@@ -64,8 +64,10 @@ import uuid
 from collections.abc import Awaitable, Callable, Coroutine, Iterable, Mapping
 from typing import TYPE_CHECKING, Any, TypeVar
 
-from . import haus3d, haus3dablage, haus3dplan
+from . import haus3d, haus3dablage, haus3dbildschirm, haus3ddurchsage, haus3dplan
 from .haus3dablage import Ablage, Punkt
+from .haus3dfolgendienst import Folgendienst
+from .haus3dklangdienst import Gruppenstand
 from .haus3dplan import HAUPTPLAN, PlanFehler
 from .users import Capability, User
 
@@ -170,10 +172,19 @@ class Haus3dDienst:
         self._kennbuch: dict[str, str] = {}
         # Alter Raumname → neuer, bis die Raumliste es bestätigt.
         self._raeume_offen: dict[str, str] = {}
+        # Was die Bildschirm-Ebene zeigt (Punkt 787), roh von der Platte - geprüft
+        # wird beim Lesen (``bildschirme_lesen``), nie vertraut.
+        self._bildschirme_roh: Any = None
         # Mit welcher Art ein Gerät zuletzt verglichen wurde - damit nicht
         # jede Zustandsmeldung im Haus eine Kennung ausrechnet.
         self._arten: dict[str, Any] = {}
         self._abmelden: list[Callable[[], None]] = []
+        # Die Mitglieder der Cast-Gruppen für die Linien des Klangs (Punkt 789): im
+        # Hintergrund gelesen, nie in einer Anfrage (core/haus3dklangdienst.py).
+        self.klang = Gruppenstand(hub)
+        # Die Aufträge «Musik folgt der Bewegung» (Punkt 790): nur im Speicher, mit eigenem Takt, der nur
+        # läuft, solange es einen gibt. Die Uhr ist die dieses Dienstes: Wer sie ersetzt, ersetzt beide.
+        self.folgen = Folgendienst(hub, uhr=lambda: self.uhr())
         # Was gerade schreibt oder darauf wartet - ``stop()`` und
         # ``abwarten()`` warten darauf.
         self._laufend: set[asyncio.Future[Any]] = set()
@@ -253,6 +264,9 @@ class Haus3dDienst:
         for abmelden in self._abmelden:
             abmelden()
         self._abmelden = []
+        await self.klang.stop()
+        # Ein Neustart des Hubs beendet jeden Auftrag «Musik folgt der Bewegung»: Er wartet auf den Takt.
+        await self.folgen.stop()
         # Was gerade schreibt, schreibt zu Ende; Neues kommt keines dazu.
         if self._laufend:
             await asyncio.wait(set(self._laufend), timeout=5)
@@ -287,6 +301,7 @@ class Haus3dDienst:
         self._verlauf = list(geladen.verlauf)
         self._kennbuch = dict(geladen.kennbuch)
         self._raeume_offen = dict(geladen.raeume_offen)
+        self._bildschirme_roh = await asyncio.to_thread(self._ablage.bildschirme_lesen)
         self._arten = {}
         self._geladen = True
         return geladen
@@ -387,6 +402,168 @@ class Haus3dDienst:
             "revision": self._revision,
             "leer": not haus3dplan.hat_stockwerke(self._building),
         }
+
+    def plan_lesen(self) -> tuple[int, dict[str, Any]]:
+        """Die Revision und der Plan, wie sie jetzt gelten - nur zum Lesen (Punkt 786).
+
+        Für die Routen, die aus dem Plan etwas **ableiten** (der Kamerablick
+        rechnet Sichtfelder): Sie sollen den Plan nicht über ``_building``
+        anfassen, und sie dürfen ihn nicht verändern. Gibt den Plan selbst
+        zurück, keine Kopie - eine Kopie je Anfrage wäre für Dutzende
+        Zuschauer alle paar Sekunden vergeudet; wer ihn verändert, bricht
+        die Zusage, und ein Test sieht nach."""
+        return self._revision, self._building
+
+    # ── Bildschirme (Punkt 787) ────────────────────────────────────────
+
+    def bildschirme_lesen(self) -> dict[str, dict[str, Any]]:
+        """Was die Bildschirm-Ebene auf jedem Fernseher und Monitor zeigen soll - nur zum Lesen.
+
+        Je Möbel des Plans, das eine Bildfläche hat (``tv_wall``, ``tv_board``, ``desk``),
+        die Einstellung, wenn jemand eine gesetzt hat; **nach der Prüfung**, die
+        auch das Speichern macht - die Datei kann aus einer Sicherung stammen.
+        Eine Kopie je Aufruf: Wer sie verändert, ändert nichts am Dienst."""
+        moebel = {m["id"]: m["art"] for m in haus3dbildschirm.bildschirm_moebel(self._building)}
+        return haus3dbildschirm.gespeichert_lesen(self._bildschirme_roh, moebel)
+
+    async def bildschirme_setzen(
+        self,
+        roh: Any,
+        *,
+        admin: bool,
+        benutzer: str,
+        kamera_ok: Callable[[str], bool] | None = None,
+        fuehler_ok: Callable[[str], bool] | None = None,
+    ) -> dict[str, dict[str, Any]]:
+        """Die Einstellung der Bildschirm-Ebene setzen: genannte Bildschirme ersetzen ihre
+        bisherige Einstellung, ``None`` setzt zurück, die übrigen bleiben.
+
+        ``admin`` sagt die Route (Geräte einrichten, kein Probierkonto) - wie beim Plan
+        setzt der Dienst es durch und verlässt sich nicht darauf, dass die Seite die
+        Knöpfe ausblendet. Wirft ``ValueError`` mit einem deutschen Satz, wenn die
+        Einstellung nicht passt (die Route macht daraus 422), und ``PlanFehler`` ohne
+        Recht oder bei Plattenfehler. ``kamera_ok`` und ``fuehler_ok`` fragen, ob es die
+        gewählte Kamera und die gewählten Fühler für den Einrichtenden gibt (die Route
+        reicht sie herein; der Dienst kennt die Geräte nicht). Unter derselben Sperre
+        wie der Plan: Zwischen dem Lesen des bisherigen Stands und dem Schreiben darf
+        kein zweiter Aufruf dazwischenkommen - er läse denselben Stand, und einer der
+        beiden schriebe die Änderung des anderen weg; und der Plan, gegen den geprüft
+        wird, bleibt bis zum Schreiben der, der er war."""
+        if not admin:
+            raise PlanFehler("unauthorized", haus3dplan.SATZ_KEIN_RECHT)
+        await self._sicher_geladen()
+        return await self._geschuetzt(self._bildschirme_ablauf(roh, benutzer, kamera_ok, fuehler_ok))
+
+    async def _bildschirme_ablauf(
+        self,
+        roh: Any,
+        benutzer: str,
+        kamera_ok: Callable[[str], bool] | None,
+        fuehler_ok: Callable[[str], bool] | None,
+    ) -> dict[str, dict[str, Any]]:
+        async with self._sperre:
+            moebel = {m["id"]: m["art"] for m in haus3dbildschirm.bildschirm_moebel(self._building)}
+            bisher = haus3dbildschirm.gespeichert_lesen(self._bildschirme_roh, moebel)
+            neu = haus3dbildschirm.einstellung_pruefen(
+                roh, moebel, bisher, kamera_ok=kamera_ok, fuehler_ok=fuehler_ok
+            )
+            inhalt = {"bildschirme": neu}
+            await self._auf_platte(self._ablage.bildschirme_schreiben, inhalt)
+            self._bildschirme_roh = inhalt
+            # Keine Namen, keine Titel, keine Kameras im Log: nur wer und wie viele.
+            log.info("haus3d ereignis=bildschirme_gesetzt wer=%s anzahl=%d", benutzer, len(neu))
+            return neu
+
+    # ── Durchsage (Punkt 788) ──────────────────────────────────────────
+
+    #: Wo in der Datendatei die Ruhezeiten, der Verlauf (ohne Text) und der
+    #: Schalter «Kinder dürfen Durchsagen machen» liegen. Haushaltsangaben,
+    #: nicht persönlich - die persönlichen Sätze stehen in den Einstellungen
+    #: der Person (``durchsageRaeume``), nicht hier.
+    DURCHSAGE_RUHE = "haus3d_durchsage_ruhe"
+    DURCHSAGE_VERLAUF = "haus3d_durchsage_verlauf"
+    DURCHSAGE_EINSTELLUNG = "haus3d_durchsage_einstellung"
+
+    def etagen_lesen(self, raumnamen: Iterable[str]) -> list[dict[str, Any]]:
+        """Die Etagen des Plans mit den Zimmern des Hubs darin - nur zum Lesen.
+
+        Für die Durchsage: Der Hub kennt sonst keine Etagen. ``raumnamen`` sind die
+        Zimmer, die die Person sehen darf; was sie nicht sieht, steht in keiner
+        Etage (``haus3ddurchsage.etagen``). Der Plan selbst wird nicht herausgegeben."""
+        return haus3ddurchsage.etagen(self._building, raumnamen)
+
+    def durchsage_ruhe_lesen(self) -> dict[str, dict[str, Any]]:
+        """Die Ruhezeiten je Zimmer, wie sie jetzt gelten (Zimmer → ``an``/``von``/``bis``)."""
+        return haus3ddurchsage.ruhe_aus_zeilen(self.hub.data.get(self.DURCHSAGE_RUHE))
+
+    def durchsage_ruhe_setzen(self, raum: str, eintrag: dict[str, Any] | None) -> None:
+        """Die Ruhezeit eines Zimmers setzen; ``None`` nimmt sie weg.
+
+        Die Prüfung (wer, welches Zimmer, welche Zeit) macht die Route - hier wird nur
+        gespeichert."""
+        ruhen = self.durchsage_ruhe_lesen()
+        if eintrag is None:
+            ruhen.pop(raum, None)
+        else:
+            ruhen[raum] = eintrag
+        self.hub.data.set(self.DURCHSAGE_RUHE, haus3ddurchsage.ruhe_zu_zeilen(ruhen))
+
+    def durchsage_verlauf_lesen(self, user: str) -> list[dict[str, Any]]:
+        """Die eigenen Zeilen, neueste zuerst - ohne Text, nie die der anderen."""
+        return haus3ddurchsage.verlauf_von(
+            self.hub.data.get(self.DURCHSAGE_VERLAUF), user, self.uhr()
+        )
+
+    def durchsage_verlauf_anfuegen(self, user: str, ziel_text: str) -> None:
+        """«Gesendet an X um …» festhalten. Kein Text, kein Zimmer ausser dem Zieltext."""
+        zeilen = haus3ddurchsage.verlauf_anfuegen(
+            self.hub.data.get(self.DURCHSAGE_VERLAUF), user, ziel_text, self.uhr()
+        )
+        self.hub.data.set(self.DURCHSAGE_VERLAUF, zeilen)
+
+    def durchsage_verlauf_loeschen(self, user: str) -> None:
+        """Den eigenen Verlauf sofort löschen - die Zeilen der anderen bleiben."""
+        self.hub.data.set(
+            self.DURCHSAGE_VERLAUF,
+            haus3ddurchsage.verlauf_ohne(self.hub.data.get(self.DURCHSAGE_VERLAUF), user),
+        )
+
+    def durchsage_ruhende(self, boxen: Iterable[Any]) -> set[str]:
+        """Welche dieser Boxen ruhen gerade? Für die alten Wege (Durchsage-Kachel,
+        Abläufe), die keine Zimmer kennen. Ohne eingerichtete Ruhezeit leer - dann
+        bleibt alles wie vor Punkt 788."""
+        ruhen = self.durchsage_ruhe_lesen()
+        if not ruhen:
+            return set()
+        return haus3ddurchsage.ruhende_boxen(
+            [box.as_dict() for box in boxen], ruhen, haus3ddurchsage.minute_von(self.uhr())
+        )
+
+    def durchsage_kinder_erlaubt(self) -> bool:
+        """Dürfen Kinder durchsagen? Standard: nein - der Besitzer schaltet es ein."""
+        for zeile in self.hub.data.get(self.DURCHSAGE_EINSTELLUNG):
+            if isinstance(zeile, dict):
+                return zeile.get("kinder") is True
+        return False
+
+    def durchsage_kinder_setzen(self, erlaubt: bool) -> None:
+        self.hub.data.set(self.DURCHSAGE_EINSTELLUNG, [{"kinder": bool(erlaubt)}])
+
+    def _durchsage_raeume_umziehen(self, umbenannt: Mapping[str, str]) -> None:
+        """Die Ruhezeiten folgen einem umbenannten Zimmer.
+
+        Sie hängen am Namen: Ohne das gälte die Nachtruhe des Kinderzimmers nach dem
+        Umbenennen nicht mehr - still, und nachts. Die persönlichen Sätze je Zimmer
+        folgen nicht (sie stehen in den Einstellungen jeder Person und gehen bei einem
+        neuen Namen schlicht leer aus)."""
+        ruhen = self.durchsage_ruhe_lesen()
+        geaendert = False
+        for alt, neu in umbenannt.items():
+            if alt in ruhen and neu not in ruhen:
+                ruhen[neu] = ruhen.pop(alt)
+                geaendert = True
+        if geaendert:
+            self.hub.data.set(self.DURCHSAGE_RUHE, haus3ddurchsage.ruhe_zu_zeilen(ruhen))
 
     # ── Plan ───────────────────────────────────────────────────────────
 
@@ -948,6 +1125,7 @@ class Haus3dDienst:
         if not faellig:
             return None
         bereiche = {haus3d.bereich_id(alt): haus3d.bereich_id(neu) for alt, neu in faellig.items()}
+        self._durchsage_raeume_umziehen(faellig)
         revision = await self._umziehen({}, bereiche, "raum")
         self._raeume_offen = {
             alt: neu for alt, neu in self._raeume_offen.items() if alt not in faellig

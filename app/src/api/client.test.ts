@@ -135,6 +135,16 @@ describe('hubClient', () => {
       await expect(hubClient('http://hub', 't').get('/api/neu')).rejects.toThrow('neusten Stand');
     });
 
+    it('nennt bei einem 404 mit Satz des Hubs diesen und nicht «auf dem neusten Stand»', async () => {
+      // Eine Raumschranke macht eine Box unsichtbar: Der Hub antwortet 404 mit
+      // «Diese Box kennt der Hub nicht» - der Satz «Ist er auf dem neusten
+      // Stand?» schickte die Person auf die falsche Spur.
+      antworte(404, '{"detail":"Diese Box kennt der Hub nicht"}');
+      await expect(hubClient('http://hub', 't').post('/api/broadcast', {})).rejects.toThrow(
+        'Diese Box kennt der Hub nicht'
+      );
+    });
+
     it('bleibt beim eigenen Satz, wenn der Hub selbst stolpert', async () => {
       antworte(500, '{"detail":"Traceback (most recent call last)"}');
       await expect(hubClient('http://hub', 't').get('/x')).rejects.toThrow('Im Hub');

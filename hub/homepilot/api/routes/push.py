@@ -39,6 +39,7 @@ from ...core import (
     storenwaechter,
     waschkueche,
     watchdog,
+    zugriff,
 )
 from ...core.users import Capability, Role
 from ..context import ApiContext
@@ -901,14 +902,43 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         body: DoorbellSoundTestRequest, request: Request
     ) -> dict[str, Any]:
         """Einen Ton anhören, bevor er gespeichert wird - auf den gerade
-        gewählten Boxen, auch wenn sie noch nicht gespeichert sind."""
-        current_user(request)
+        gewählten Boxen, auch wenn sie noch nicht gespeichert sind.
+
+        Wer hier spielen darf, entscheidet dieselbe Stelle wie bei der
+        Durchsage (`core/zugriff.py`, Punkt 783): Die Taste prüfte bisher nur
+        «angemeldet» und liess Ton und - bei eingeschalteter Ansage - den
+        gespeicherten Satz auf jeder Box des Hauses klingen, für Gast, Kind
+        mit Raumschranke und Probierkonto gleichermassen."""
+        user = require(request, Capability.CONTROL)
         if body.sound is not None and body.sound not in klingelton.BY_KEY:
             raise HTTPException(status_code=404, detail="Diesen Klingelton kennt der Hub nicht")
+        # Ohne Angabe gilt die gespeicherte Wahl - auch die wird geprüft.
+        gespeichert = [
+            str(box["id"])
+            for box in klingelton.einstellung_lesen(hub.data.get(klingelton.DATA_KEY))["speakers"]
+        ]
+        gewuenscht = body.speakers if body.speakers is not None else gespeichert
+        urteil = zugriff.urteil_durchsage(user, hub.registry.all(), gewuenscht)
+        if urteil.art in (zugriff.VERBOTEN, zugriff.UNSICHTBAR, zugriff.KEINE_ZIELE):
+            raise HTTPException(status_code=urteil.status, detail=urteil.satz)
+        if not gewuenscht:
+            # Nichts gewählt heisst hier still, nicht «alle» (Kopf von
+            # klingelton.py) - bei jedem Konto, auch im Testmodus.
+            raise HTTPException(
+                status_code=400, detail="Kein Lautsprecher gewählt oder erreichbar"
+            )
+        if urteil.art == zugriff.TESTMODUS:
+            # Probierkonto: angenommen, nichts gespielt.
+            return {"ok": True, "sandbox": True, "sent": []}
+        # Wer das ganze Haus hat, spielt wie bisher (ohne Angabe: die
+        # gespeicherte Wahl mit ihren Zeitspannen). Wer eine Raumschranke hat,
+        # spielt nur auf den Boxen, die das Urteil nennt.
+        eingeschraenkt = not zugriff.hat_ganzes_haus(user)
+        boxen = urteil.ziele if body.speakers is not None or eingeschraenkt else None
         # Ohne Nachtregel: Wer um elf abends die Testtaste drückt, will
         # etwas hören - die Regel gilt dem echten Klingeln.
         gespielt = await hub.ton.klingelton_abspielen(
-            sound=body.sound, speakers=body.speakers, nacht=False
+            sound=body.sound, speakers=boxen, nacht=False
         )
         if not gespielt:
             raise HTTPException(

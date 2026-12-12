@@ -19,7 +19,8 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel
 
-from ...core.users import Capability, Role
+from ...core import zugriff
+from ...core.users import Capability
 from ..context import ApiContext
 
 log = logging.getLogger(__name__)
@@ -48,17 +49,22 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
             )
         return integration
 
-    def darf_pflegen(request: Request) -> None:
+    def darf_pflegen(request: Request) -> bool:
         """Die Senderliste gehört dem Haus, nicht dem Besuch.
 
         Ein Gast darf Radio hören – die Liste ändern hiesse, sie für alle
-        zu ändern, und das ist etwas anderes als eine Lautstärke.
+        zu ändern, und das ist etwas anderes als eine Lautstärke. Gibt zurück,
+        ob es nur ein Test ist: Das Probierkonto wird angenommen und ändert
+        nichts (Punkt 783) - wie bei den Favoriten, die dieselbe Art Liste
+        sind (`core/zugriff.py`, `urteil_haus_einstellung`).
         """
         user = require(request, Capability.CONTROL)
-        if user.role == Role.GUEST:
+        urteil = zugriff.urteil_haus_einstellung(user)
+        if urteil.art == zugriff.VERBOTEN:
             raise HTTPException(
                 status_code=403, detail="Gäste können die Senderliste nicht ändern"
             )
+        return urteil.art == zugriff.TESTMODUS
 
     @app.get("/api/radio/stations")
     async def list_stations(request: Request) -> dict[str, Any]:
@@ -100,11 +106,16 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
     @app.post("/api/radio/stations")
     async def add_station(body: StationRequest, request: Request) -> dict[str, Any]:
         """Einen gefundenen Sender in die Liste des Hauses aufnehmen."""
-        darf_pflegen(request)
+        testmodus = darf_pflegen(request)
         name = body.name.strip()
         if not name:
             raise HTTPException(status_code=400, detail="Der Sender braucht einen Namen")
         integration = radio()
+        if testmodus:
+            return {
+                "stations": [station.as_dict() for station in integration.stations()],
+                "sandbox": True,
+            }
         gespeichert: list[dict[str, Any]] = [
             entry
             for entry in hub.data.get(integration.STORE_KEY)
@@ -132,7 +143,7 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         Datei gehört dem Hub, und ein Knopf, der sie stillschweigend nicht
         ändert, wäre eine Attrappe.
         """
-        darf_pflegen(request)
+        testmodus = darf_pflegen(request)
         integration = radio()
         vorher = hub.data.get(integration.STORE_KEY)
         nachher = [
@@ -147,6 +158,11 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
                 detail=f"'{name}' ist nicht gemerkt – Sender aus der config.yaml "
                 "lassen sich nur dort entfernen",
             )
+        if testmodus:
+            return {
+                "stations": [station.as_dict() for station in integration.stations()],
+                "sandbox": True,
+            }
         hub.data.set(integration.STORE_KEY, nachher)
         await integration.refresh_now()
         return {"stations": [station.as_dict() for station in integration.stations()]}

@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import secrets
 import time
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -26,19 +27,22 @@ from ... import qr as qr_module
 from ...core import giessen as giessen_module
 from ...core import goodnight as goodnight_module
 from ...core import (
+    haus3ddurchsage,
     heimgruss,
     rueckgriff,
     say,
     sprachnotiz,
     wlanschein,
+    zugriff,
 )
 from ...core import (
     throttle as throttle_module,
 )
+from ...core import timers as timers_module
 from ...core.config_edit import add_cast_device
 from ...core.errors import HomePilotError
 from ...core.source import as_source, user_source
-from ...core.users import Capability
+from ...core.users import Capability, Role
 from ...integrations import geofence as geofence_module
 from .. import configio
 from ..context import ApiContext
@@ -281,29 +285,149 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
 
     # ── Durchsage ──────────────────────────────────────────────────────────
 
+    def sprecher_der_anfrage(request: Request) -> list[str]:
+        """Die Boxen aus der Adresse (`?speakers=a,b`) - leer heisst alle."""
+        return [
+            teil
+            for teil in request.query_params.get("speakers", "").split(",")
+            if teil
+        ]
+
+    def durchsage_urteil(
+        request: Request,
+        user: Any,
+        speakers: list[str] | None,
+        text: str | None = None,
+    ) -> zugriff.Durchsageurteil:
+        """Darf diese Person durchsagen - und wohin? (Punkt 783, 788)
+
+        Dieselbe Frage für die getippte, die gesprochene und die
+        hinterlegte Durchsage: Wer sie hier nicht bekommt, bekommt sie
+        auch dort nicht. Die Entscheidung selbst steht rein in
+        `core/zugriff.py`; hier nur die Übersetzung in Statuscodes, das
+        Zugriffsprotokoll und der Testmodus.
+
+        Der Schalter «Kinder dürfen Durchsagen machen» (beim Besitzer, im
+        Durchsage-Blatt des 3D-Hauses) gilt nur dort, wo der Text zum Prüfen
+        da ist: Die getippte Durchsage reicht ihn als `text` herein, und ein
+        Kind kommt dann nur mit einem der festen Sätze durch. Sprachnotiz,
+        Heimgruss, Timer und Jarvis haben keine feste Liste - dort bleibt es
+        bei «Kinder nicht», Schalter hin oder her."""
+        urteil = zugriff.urteil_durchsage(
+            user,
+            hub.registry.all(),
+            speakers,
+            kinder_erlaubt=hub.haus3d.durchsage_kinder_erlaubt(),
+            kind_text=text,
+        )
+        if urteil.art in (zugriff.VERBOTEN, zugriff.UNSICHTBAR, zugriff.KEINE_ZIELE):
+            raise HTTPException(status_code=urteil.status, detail=urteil.satz)
+        return urteil
+
+    def ruhe_filtern(
+        user: Any, urteil: zugriff.Durchsageurteil, uebergehen: bool = False
+    ) -> tuple[list[str] | None, list[str]]:
+        """Die Ruhezeit je Zimmer auf den alten Wegen (Punkt 788).
+
+        Gibt die Boxen zurück, die jetzt sprechen dürfen, und die Namen der
+        ruhenden. Ist nirgends eine Ruhezeit eingerichtet, bleibt alles wie es
+        war (`urteil.ziele` unverändert, auch `None` für «alle»). Wer übergehen
+        darf, steht in `haus3ddurchsage.darf_ruhe_uebergehen`. Sind **alle**
+        gemeinten Boxen in Ruhe, spricht niemand - die Antwort ist dann 409 mit
+        einem Satz, kein stilles Nichts.
+
+        Brand und Alarm laufen hier nicht durch: Sie rufen `say.speak` selbst."""
+        if urteil.art == zugriff.TESTMODUS:
+            return urteil.ziele, []
+        boxen = say.lautsprecher(hub, urteil.ziele)
+        ruhend = hub.haus3d.durchsage_ruhende(boxen)
+        if not ruhend or (uebergehen and haus3ddurchsage.darf_ruhe_uebergehen(user)):
+            return urteil.ziele, []
+        frei = [box.id for box in boxen if box.id not in ruhend]
+        namen = [box.name for box in boxen if box.id in ruhend]
+        if not frei:
+            raise HTTPException(status_code=409, detail=haus3ddurchsage.SATZ_RUHE)
+        return frei, namen
+
+    def durchsage_protokoll(
+        request: Request, user: Any, urteil: zugriff.Durchsageurteil, art: str
+    ) -> None:
+        """Wer hat welche Box angesprochen - ohne den Text: Was jemand ins
+        Haus ruft, gehört nicht ins Protokoll, nur dass und wohin.
+
+        Aufgerufen wird es **nach** dem Erfolg (oder im Testmodus statt
+        seiner): Eine Durchsage, die an der fehlenden Sprachausgabe oder
+        einer zu kurzen Aufnahme scheitert, hat niemanden angesprochen und
+        füllte sonst das Protokoll (Grenze 1000 Zeilen) mit Zeilen für
+        Durchsagen, die es nie gab. Die Boxen sind genau die, die das
+        Urteil nennt - im Testmodus auch dann nur die genannten."""
+        testmodus = urteil.art == zugriff.TESTMODUS
+        for entity in say.lautsprecher(hub, urteil.ziele):
+            hub.audit.record(
+                user.name,
+                entity,
+                f"{art} (Testmodus)" if testmodus else art,
+                throttle_module.client_address(request),
+            )
+
+    def probe_antwort(urteil: zugriff.Durchsageurteil) -> dict[str, Any]:
+        """Die Antwort an ein Probierkonto: angenommen, nichts gesprochen.
+
+        Mit leeren `sent`/`errors`, damit eine ältere App nichts Falsches
+        anzeigt - und `message` für alle, die sie lesen."""
+        return {
+            "ok": True,
+            "sandbox": True,
+            "sent": [],
+            "errors": [],
+            "message": urteil.satz,
+        }
+
     @app.post("/api/broadcast")
     async def broadcast(body: BroadcastRequest, request: Request) -> dict[str, Any]:
         """«Essen ist fertig» auf die Cast-Boxen im Haus.
 
         Der Hub macht aus dem Text eine MP3 (gTTS) und lässt sie die
-        Boxen abspielen. Die Ton-Adresse wird aus der Anfrage abgeleitet:
-        Dieselbe Adresse, unter der die App den Hub erreicht, erreichen
-        im Normalfall auch die Lautsprecher.
+        Boxen abspielen. Die Ton-Adresse stammt aus der Anfrage, wenn sie
+        eine Heimnetz-Adresse oder die eingestellte ist (`say.adresse_lernbar`)
+        - sonst aus der gemerkten: Dieselbe Adresse, unter der die App den
+        Hub erreicht, erreichen im Normalfall auch die Lautsprecher, aber
+        den Host-Kopf bestimmt der Absender.
+
+        Wer durchsagen darf und wohin, steht in `core/zugriff.py` (Punkt
+        783): kein Gast, kein Kind, nur sichtbare Boxen, im Testmodus kein
+        Ton.
         """
         user = require(request, Capability.CONTROL)
+        if not haus3ddurchsage.kodierbar(body.text):
+            # Gültiges JSON mit einem einzelnen Surrogat: Sonst scheiterte erst die Tonerzeugung
+            # oder das Protokoll, als 500.
+            raise HTTPException(status_code=422, detail=haus3ddurchsage.SATZ_UNLESBAR)
+        urteil = durchsage_urteil(request, user, body.speakers, text=body.text)
+        if urteil.art == zugriff.TESTMODUS:
+            durchsage_protokoll(request, user, urteil, "durchsage")
+            return probe_antwort(urteil)
+        ziele, geruht = ruhe_filtern(user, urteil, body.ruhe_uebergehen)
+        # Ein Kind (nur mit dem Schalter beim Besitzer) spricht auch hier nie lauter als im
+        # 3D-Weg - die Tabelle in docs/haus3d.md gilt für beide Wege.
+        lautstaerke = (
+            haus3ddurchsage.kind_lautstaerke(body.volume) if user.role == Role.KID else body.volume
+        )
         # Die Adresse merken - Abläufe brauchen sie für ihre Durchsagen.
-        say.remember_base(hub, str(request.base_url))
+        say.adresse_lernen(hub, user, str(request.base_url))
         try:
-            return await say.speak(
+            antwort = await say.speak(
                 hub,
                 body.text,
-                speakers=body.speakers or None,
-                volume=body.volume,
-                base=str(request.base_url),
+                speakers=ziele,
+                volume=lautstaerke,
+                base=say.adresse_der_anfrage(hub, str(request.base_url)),
                 source=user_source(user.name),
             )
         except HomePilotError as err:
             raise HTTPException(status_code=400, detail=str(err)) from err
+        durchsage_protokoll(request, user, replace(urteil, ziele=ziele), "durchsage")
+        return {**antwort, "geruht": geruht} if geruht else antwort
 
     @app.get("/api/broadcast/{token}.mp3")
     async def broadcast_audio(token: str) -> Response:
@@ -338,25 +462,32 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         nativen App: core/sprachnotiz.py.
         """
         user = require(request, Capability.CONTROL)
-        say.remember_base(hub, str(request.base_url))
+        urteil = durchsage_urteil(request, user, sprecher_der_anfrage(request))
+        if urteil.art == zugriff.TESTMODUS:
+            durchsage_protokoll(request, user, urteil, "durchsage (Sprachnotiz)")
+            return probe_antwort(urteil)
+        ziele, geruht = ruhe_filtern(
+            user, urteil, request.query_params.get("ruhe_uebergehen") == "1"
+        )
+        say.adresse_lernen(hub, user, str(request.base_url))
         audio = await request.body()
         try:
             sprachnotiz.pruefen(audio)
-            return await say.play_audio(
+            adresse = say.adresse_der_anfrage(hub, str(request.base_url))
+            if not adresse:
+                raise HomePilotError(say.ADRESSE_UNBEKANNT)
+            antwort = await say.play_audio(
                 hub,
                 audio,
-                str(request.base_url).rstrip("/"),
-                speakers=[
-                    teil
-                    for teil in request.query_params.get("speakers", "").split(",")
-                    if teil
-                ]
-                or None,
+                adresse,
+                speakers=ziele,
                 volume=_lautstaerke(request.query_params.get("volume")),
                 source=user_source(user.name),
             )
         except HomePilotError as err:
             raise HTTPException(status_code=400, detail=str(err)) from err
+        durchsage_protokoll(request, user, replace(urteil, ziele=ziele), "durchsage (Sprachnotiz)")
+        return {**antwort, "geruht": geruht} if geruht else antwort
 
     # ── Der Anrufbeantworter des Hauses (Punkt 259 der Werkbank) ───────────
     #
@@ -375,9 +506,15 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         haben wollte.
         """
         user = require(request, Capability.CONTROL)
+        # Wer nicht durchsagen darf, darf auch nichts hinterlegen, das später
+        # durchgesagt wird - sonst wäre das Band der Weg um die Prüfung.
+        urteil = durchsage_urteil(request, user, sprecher_der_anfrage(request))
+        if urteil.art == zugriff.TESTMODUS:
+            durchsage_protokoll(request, user, urteil, "heimgruss")
+            return {**probe_antwort(urteil), "message": None}
         # Die Adresse jetzt schon merken: Beim Abspielen kommt keine
         # App-Anfrage vorbei, von der man sie ablesen könnte.
-        say.remember_base(hub, str(request.base_url))
+        say.adresse_lernen(hub, user, str(request.base_url))
         audio = await request.body()
         try:
             sprachnotiz.pruefen(audio)
@@ -389,11 +526,7 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
             # Ankunft die Nachricht nicht verbraucht: Wer sie gesprochen
             # hat, weiss, was drin ist.
             zone=geofence_module.zonenkennung(user.name),
-            speakers=[
-                teil
-                for teil in request.query_params.get("speakers", "").split(",")
-                if teil
-            ],
+            speakers=urteil.ziele or [],
             volume=_lautstaerke(request.query_params.get("volume")),
             typ=sprachnotiz.medientyp(audio),
             now=time.time(),
@@ -432,26 +565,53 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
     @app.get("/api/timers")
     async def list_timers(request: Request) -> dict[str, Any]:
         require(request, Capability.CONTROL)
-        return {"timers": hub.timers.list()}
+        return {"timers": hub.timers.anzeigen()}
 
     @app.post("/api/timers")
     async def start_timer(body: TimerRequest, request: Request) -> dict[str, Any]:
         """Der Eierwecker, den man nie suchen muss: Nach Ablauf kommt eine
         Push an alle und - wo Boxen stehen - eine Durchsage."""
         user = require(request, Capability.CONTROL)
-        say.remember_base(hub, str(request.base_url))
+        say.adresse_lernen(hub, user, str(request.base_url))
+        # Der Text des Timers ist frei wählbar und klingt beim Ablauf auf den
+        # Boxen: Das darf nur, wer auch durchsagen darf (Punkt 783) - dann auf
+        # den Boxen, die er erreicht. Alle anderen bekommen die Push, nicht
+        # die Stimme.
+        urteil = zugriff.urteil_durchsage(user, hub.registry.all(), None)
         try:
-            entry = hub.timers.start(body.minutes, body.text, by=user.name)
+            if user.sandbox:
+                # Probierkonto: angenommen, nicht gestartet. Der Timer meldete
+                # sich sonst per Push bei allen im Haus - und mit seinem Text.
+                eintrag = timers_module.neuer_eintrag(
+                    body.minutes, body.text, user.name, time.time(), sprechen=False
+                )
+                return {
+                    "ok": True,
+                    "sandbox": True,
+                    "timer": timers_module.oeffentlich(eintrag),
+                    "timers": hub.timers.anzeigen(),
+                }
+            entry = hub.timers.start(
+                body.minutes,
+                body.text,
+                by=user.name,
+                sprechen=urteil.frei,
+                ziele=urteil.ziele,
+            )
         except HomePilotError as err:
             raise HTTPException(status_code=400, detail=str(err)) from err
-        return {"ok": True, "timer": entry, "timers": hub.timers.list()}
+        return {
+            "ok": True,
+            "timer": timers_module.oeffentlich(entry),
+            "timers": hub.timers.anzeigen(),
+        }
 
     @app.delete("/api/timers/{timer_id}")
     async def cancel_timer(timer_id: str, request: Request) -> dict[str, Any]:
         require(request, Capability.CONTROL)
         if not hub.timers.cancel(timer_id):
             raise HTTPException(status_code=404, detail="Diesen Timer gibt es nicht (mehr).")
-        return {"ok": True, "timers": hub.timers.list()}
+        return {"ok": True, "timers": hub.timers.anzeigen()}
 
     # Die zwei Griffe der Sperrbildschirm-Karte (Punkt 605 der Werkbank).
     # Als POST, obwohl es das DELETE oben schon gibt: Der Knopf auf der
@@ -463,7 +623,7 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         require(request, Capability.CONTROL)
         if not hub.timers.cancel(timer_id):
             raise HTTPException(status_code=404, detail="Diesen Timer gibt es nicht (mehr).")
-        return {"ok": True, "timers": hub.timers.list()}
+        return {"ok": True, "timers": hub.timers.anzeigen()}
 
     @app.post("/api/timers/{timer_id}/verlaengern")
     async def extend_timer(
@@ -480,7 +640,11 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
             raise HTTPException(status_code=400, detail=str(err)) from err
         if entry is None:
             raise HTTPException(status_code=404, detail="Diesen Timer gibt es nicht (mehr).")
-        return {"ok": True, "timer": entry, "timers": hub.timers.list()}
+        return {
+            "ok": True,
+            "timer": timers_module.oeffentlich(entry),
+            "timers": hub.timers.anzeigen(),
+        }
 
     # ── Gäste-WLAN ─────────────────────────────────────────────────────────
 

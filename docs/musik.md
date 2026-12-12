@@ -204,6 +204,29 @@ Ein Favorit, den es nicht mehr gibt, hält den Ablauf nicht an – er
 hinterlässt eine Zeile im Protokoll. Ein umbenannter Sender soll nicht
 dazu führen, dass danach das Licht nicht mehr ausgeht.
 
+## Im 3D-Haus
+
+Wer das 3D-Haus im Browser offen hat, sieht über jeder spielenden Box eine Karte
+mit Zurück, Pause, Weiter und Lautstärke und kann im Blatt «Klang» Sender und
+Playlists starten (Besitzer und Bewohner; Kinder und Konten mit Raumschranke
+nur die Tasten - auch wenn ein Zuspieler in einem ihrer Zimmer steht). Ohne Cover - statt dessen der Anfangsbuchstabe; die Tasten gehen
+über dieselbe Befehlsroute wie die Kachel, Sender und Playlists über die
+Zuspieler Radio und Spotify. Übersicht und Grenzen: `docs/haus3d.md`, Abschnitt
+«Klang im 3D-Haus».
+
+**Die Musik folgt der Bewegung** (Punkt 790): Ein Schalter an der aufgeklappten
+Karte lässt den Hub eine Playlist oder einen Sender, die **der Hub selbst
+gestartet hat**, auf die Box im Nachbarzimmer umziehen, wenn sich dort etwas
+bewegt und es im Zimmer davor still wurde (Bewegung, nicht Personen; geschätzte
+Zahlen, im Haus abzustimmen; nur im Speicher). Der Umzug stellt den Zuspieler mit
+`play_on` um, über dieselbe Schrittfolge wie die Befehlsroute (Protokoll
+«play_on (folgt der Bewegung)»), und achtet die Ruhezeit. Seither wählt auch
+`ton.traeger_fuer` den Träger nach der Regel von `haus3dklang.traeger_waehlen`
+(nur spielende Zuspieler; zwei oder keiner = keiner): **Eine pausierte Wiedergabe
+lässt sich darum nicht von Hand auf eine andere Box umziehen**, und bei zwei
+spielenden Zuspielern merkt sich die Durchsage keinen Träger. Regel, Rechte und Grenzen:
+`docs/haus3d.md`, Abschnitt «Musik folgt der Bewegung im 3D-Haus».
+
 ## Wo es im Code steht
 
 | Was | Wo |

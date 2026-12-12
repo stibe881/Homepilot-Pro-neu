@@ -530,3 +530,123 @@ def test_durchsage_ohne_wunsch_wird_verstaendlich_laut():
     # Der Wert selbst ist die Abmachung: 70 Prozent, verständlich, ohne
     # zu erschrecken. Ob er greift, prüft der Test unten am Aufruf.
     assert DURCHSAGE_VOLUME == 70
+
+
+# ── Wer trägt die Musik einer Box? (Punkt 790) ─────────────────────────────
+
+
+async def _zuspieler(hub, name, kennung, box, zustand="playing", **mehr):
+    """Ein Zuspieler (Radio, Spotify) mit Ziel ``box``, der jeden Befehl aufschreibt."""
+    from homepilot.core.integration import Integration
+
+    protokoll = _Box()
+
+    class Zuspieler(Integration):
+        async def setup(self) -> None:
+            await self.add_entity(
+                kennung,
+                EntityKind.MEDIA_PLAYER,
+                name,
+                state={"state": zustand, "device": box, "volume": 50, **mehr},
+                commands=["play", "pause", "play_on", "play_radio", "play_playlist"],
+            )
+
+        async def handle_command(self, entity, command, data):
+            protokoll.befehle.append((command, dict(data)))
+
+    Zuspieler.name = f"zs_{kennung}"
+    integration = Zuspieler(hub, {})
+    hub.integrations._integrations[Zuspieler.name] = integration
+    await integration.setup()
+    return protokoll, f"{Zuspieler.name}.{kennung}"
+
+
+async def test_verschieben_zieht_die_playlist_um_und_nicht_das_radio_das_noch_auf_die_box_eingetragen_ist(hub):
+    """Der Fehler vom Messstand: Das Radio stand noch auf die Box eingetragen (es spielt nichts mehr), die
+    Playlist von Spotify spielte dort. Vorher nahm der Hub den ersten Zuspieler mit dem Namen der Box - und
+    das Radio zog um, während die Playlist stehen blieb."""
+    await _box_bauen(hub)
+    radio, _ = await _zuspieler(hub, "Radio", "radio", "Küche", zustand="idle")
+    spotify, _ = await _zuspieler(hub, "Spotify", "spotify", "Küche", zustand="playing")
+
+    ergebnis = await hub.ton.verschieben("testboxen.box", "Wohnzimmer")
+
+    assert spotify.befehle == [("play_on", {"device": "Wohnzimmer"})]
+    assert radio.befehle == []
+    assert ergebnis["player"] == "Spotify"
+
+
+async def test_verschieben_mit_zwei_spielenden_zuspielern_sagt_es_in_worten_und_bewegt_keinen(hub):
+    await _box_bauen(hub)
+    radio, _ = await _zuspieler(hub, "Radio", "radio", "Küche")
+    spotify, _ = await _zuspieler(hub, "Spotify", "spotify", "Küche")
+
+    with pytest.raises(HomePilotError, match="mehrere Zuspieler"):
+        await hub.ton.verschieben("testboxen.box", "Wohnzimmer")
+
+    assert radio.befehle == [] and spotify.befehle == []
+
+
+async def test_verschieben_wenn_kein_zuspieler_mehr_spielt_sagt_es_in_worten_statt_den_falschen_zu_bewegen(hub):
+    await _box_bauen(hub)
+    radio, _ = await _zuspieler(hub, "Radio", "radio", "Küche", zustand="paused")
+
+    with pytest.raises(HomePilotError, match="Spotify oder Radio"):
+        await hub.ton.verschieben("testboxen.box", "Wohnzimmer")
+
+    assert radio.befehle == []
+
+
+async def test_der_traeger_wird_nach_der_einen_regel_gewaehlt_die_auch_die_musik_der_bewegung_benutzt(hub):
+    box, _ = await _box_bauen(hub)
+    entity = hub.registry.get("testboxen.box")
+    _, radio_id = await _zuspieler(hub, "Radio", "radio", "Küche", zustand="idle")
+    assert hub.ton.traeger_fuer(entity) == (None, "keiner")
+    _, spotify_id = await _zuspieler(hub, "Spotify", "spotify", "Küche")
+    traeger, grund = hub.ton.traeger_fuer(entity)
+    assert (traeger.id, grund) == (spotify_id, "ok")
+    await hub.registry.update_state(radio_id, {"state": "playing"})
+    assert hub.ton.traeger_fuer(entity) == (None, "mehrdeutig")
+
+
+async def test_ein_zuspieler_der_die_box_unter_ihrem_selbst_vergebenen_namen_fuehrt_ist_ihr_traeger(hub):
+    """Spotify meldet eine in der App umbenannte Box unter genau diesem Namen (``uebersetzte_namen``): Der Träger
+    wird auch über den Anzeigenamen gefunden, nicht nur über den, den die Integration liefert."""
+    _, box_id = await _box_bauen(hub, name="Cast-Gerät 7")
+    hub.registry.get(box_id).display_name = "Esszimmer"
+    _, spotify_id = await _zuspieler(hub, "Spotify", "spotify", "Esszimmer")
+    traeger, grund = hub.ton.traeger_fuer(hub.registry.get(box_id))
+    assert (traeger.id, grund) == (spotify_id, "ok")
+
+
+async def test_ein_zuspieler_ist_sein_eigener_traeger(hub):
+    _, radio_id = await _zuspieler(hub, "Radio", "radio", "Küche", zustand="idle")
+    radio = hub.registry.get(radio_id)
+    assert hub.ton.traeger_fuer(radio) == (radio, "ok")
+
+
+async def test_die_durchsage_merkt_sich_den_spielenden_zuspieler_und_nicht_den_ersten_eingetragenen(hub):
+    _, box_id = await _box_bauen(hub)
+    await _zuspieler(hub, "Radio", "radio", "Küche", zustand="idle", station="Radio SRF 3")
+    _, spotify_id = await _zuspieler(hub, "Spotify", "spotify", "Küche")
+
+    gemerkt = hub.ton.zustand_merken([box_id])
+
+    assert gemerkt[box_id]["player"] == spotify_id
+
+
+async def test_die_durchsage_merkt_bei_zwei_spielenden_zuspielern_keinen_weil_keiner_gemeint_ist(hub):
+    _, box_id = await _box_bauen(hub)
+    await _zuspieler(hub, "Radio", "radio", "Küche")
+    await _zuspieler(hub, "Spotify", "spotify", "Küche")
+
+    assert hub.ton.zustand_merken([box_id])[box_id]["player"] is None
+
+
+async def test_umzugsfaehig_ist_der_traeger_der_einen_regel(hub):
+    """Die Durchsage fragt nur «ist da einer?» - und bekommt dieselbe Antwort wie das Verschieben."""
+    _, box_id = await _box_bauen(hub)
+    entity = hub.registry.get(box_id)
+    assert hub.ton._umzugsfaehig(entity) is None
+    _, spotify_id = await _zuspieler(hub, "Spotify", "spotify", "Küche")
+    assert hub.ton._umzugsfaehig(entity).id == spotify_id

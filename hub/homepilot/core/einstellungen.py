@@ -25,6 +25,7 @@ fünf».
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 
@@ -37,3 +38,17 @@ def verschmelzen(alt: dict[str, Any], neu: dict[str, Any]) -> dict[str, Any]:
         else:
             zusammen[schluessel] = wert
     return zusammen
+
+
+def schreibbar(wert: Any) -> bool:
+    """Lässt sich dieser Bestand als UTF-8-JSON schreiben? (rein, testbar)
+
+    Gültiges JSON darf ein einzelnes Surrogat tragen (``"\\ud83d"``): Python liest es
+    anstandslos, aber ein Bestand damit liesse sich weder in der Antwort noch in der
+    Datendatei schreiben - jede Anfrage, die ihn berührt, wäre eine 500. Darum weisen die
+    Routen so einen Zug ab, bevor er gespeichert wird."""
+    try:
+        json.dumps(wert, ensure_ascii=False).encode("utf-8")
+    except (TypeError, ValueError):
+        return False
+    return True

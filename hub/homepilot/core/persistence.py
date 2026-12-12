@@ -309,6 +309,31 @@ def archivname_erlaubt(name: str) -> bool:
 FLUSH_DELAY = 1.0
 
 
+_EINZELNES_SURROGAT = re.compile("[\ud800-\udfff]")
+
+
+def _surrogate_ersetzen(wert: Any) -> None:
+    """Ersetzt einzelne Surrogate in allen Texten durch U+FFFD - an Ort und Stelle. (testbar)
+
+    An Ort und Stelle, weil Leser Listen und Wörterbücher des Bestands in der Hand halten:
+    Ein neuer Baum liesse sie das alte Gift weiter sehen."""
+    if isinstance(wert, dict):
+        for schluessel in list(wert):
+            inhalt = wert[schluessel]
+            if isinstance(inhalt, str):
+                wert[schluessel] = _EINZELNES_SURROGAT.sub("\ufffd", inhalt)
+            else:
+                _surrogate_ersetzen(inhalt)
+            if isinstance(schluessel, str) and _EINZELNES_SURROGAT.search(schluessel):
+                wert[_EINZELNES_SURROGAT.sub("\ufffd", schluessel)] = wert.pop(schluessel)
+    elif isinstance(wert, list):
+        for position, inhalt in enumerate(wert):
+            if isinstance(inhalt, str):
+                wert[position] = _EINZELNES_SURROGAT.sub("\ufffd", inhalt)
+            else:
+                _surrogate_ersetzen(inhalt)
+
+
 class DataStore:
     def __init__(self, path: str | Path | None) -> None:
         # Ohne Pfad läuft alles nur im Speicher – so legen Tests und
@@ -375,6 +400,15 @@ class DataStore:
             return
         self._dirty = False
         self._last_write = time.monotonic()
+        # Erst der ganze Text, dann die Datei: Scheitert das Umwandeln, liegt keine halbe
+        # temporäre Datei herum.
+        try:
+            inhalt = self._als_text()
+        except (TypeError, ValueError) as err:
+            # Ein Wert, der sich nicht schreiben lässt, darf nicht jeden späteren Schreibvorgang
+            # (und den Takt des Hubs, der ihn ruft) mitnehmen - vermerken, nicht werfen.
+            log.error("Konnte %s nicht speichern: %s", self.path, err)
+            return
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             with tempfile.NamedTemporaryFile(
@@ -385,7 +419,7 @@ class DataStore:
                 suffix=".tmp",
                 delete=False,
             ) as handle:
-                json.dump(self._data, handle, ensure_ascii=False, indent=2)
+                handle.write(inhalt)
                 handle.flush()
                 os.fsync(handle.fileno())
                 temporary = handle.name
@@ -394,6 +428,25 @@ class DataStore:
             os.chmod(self.path, 0o600)
         except OSError as err:
             log.error("Konnte %s nicht speichern: %s", self.path, err)
+
+    def _als_text(self) -> str:
+        """Der Datenbestand als JSON-Text, der sich als UTF-8 schreiben lässt.
+
+        Gültiges JSON darf ein einzelnes Surrogat tragen (``"\\ud83d"``), und Python nimmt es
+        beim Lesen einer Anfrage an - als UTF-8 schreiben lässt es sich nicht. Gleich dort
+        abzuweisen ist Sache der Zwischenschicht vor den Routen (``api/unschreibbar.py``); hier die
+        letzte Sicherung: Das Zeichen wird durch U+FFFD ersetzt, im Speicher **und** auf der
+        Platte. Als ``\\uXXXX`` zu schreiben, wie es die erste Fassung tat, hätte den Giftwert
+        verewigt: Er stünde in der Datei, und nach jedem Neustart scheiterte dieselbe Antwort
+        wieder."""
+        text = json.dumps(self._data, ensure_ascii=False, indent=2)
+        try:
+            text.encode("utf-8")
+        except UnicodeEncodeError:
+            log.error("Ein Wert im Datenbestand lässt sich nicht als UTF-8 schreiben - das Zeichen wird ersetzt")
+            _surrogate_ersetzen(self._data)
+            text = json.dumps(self._data, ensure_ascii=False, indent=2)
+        return text
 
     def _backup_dir(self) -> Path | None:
         return self.path.parent / "backups" if self.path else None
@@ -548,7 +601,8 @@ class DataStore:
         Beilagen von der Platte. Über eine temporäre Datei, damit eine
         halb geschriebene Sicherung nie wie eine ganze aussieht."""
         assert self.path is not None
-        rohdaten = json.dumps(self._data, ensure_ascii=False, indent=2).encode("utf-8")
+        # Derselbe Text wie in der Datendatei, mit derselben Sicherung gegen Surrogate.
+        rohdaten = self._als_text().encode("utf-8")
         temporary = target.with_name(target.name + ".tmp")
         with tarfile.open(temporary, mode="w:gz") as archiv:
             info = tarfile.TarInfo(ARCHIV_DATENDATEI)

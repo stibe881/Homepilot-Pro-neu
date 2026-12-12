@@ -222,6 +222,17 @@ describe('sprecherFuer', () => {
 });
 
 describe('bestaetigung', () => {
+  it('sagt im Testmodus den Satz des Hubs und nicht «Keine Box erreicht»', () => {
+    expect(
+      bestaetigung({
+        sandbox: true,
+        sent: [],
+        errors: [],
+        message: 'Testmodus: Die Durchsage wurde nicht gemacht.',
+      })
+    ).toBe('Testmodus: Die Durchsage wurde nicht gemacht.');
+  });
+
   it('nennt die eine Box beim Namen', () => {
     expect(bestaetigung({ sent: ['Küche'] })).toBe('Läuft auf Küche');
   });

@@ -329,8 +329,16 @@ def test_bruecke_seite_und_stil_laden_nichts_von_aussen():
     assert "@import" not in STIL
     quellen = re.findall(r"""\b(?:src|href)\s*=\s*["']([^"']*)["']""", ohne_kommentare(SEITE))
     assert sorted(quellen) == ["bruecke.css", "bruecke.js"]
-    # Geladen wird genau ein Modul, und zwar das mitgelieferte.
-    assert re.findall(r"\bimport\(([^)]*)\)", BRUECKE) == ["'./neonplan/neonplan3d.js'"]
+    # Geladen wird NeonPlan selbst und die feste Liste der eigenen Dateien
+    # (Punkt 784) - je ein ausgeschriebenes ``import('./name.js')``, nie ein
+    # Name aus Daten oder Adressen. Früher stand hier "genau ein Import"; die
+    # Liste ist die Verallgemeinerung, nicht eine Lockerung: Jede Datei darin
+    # muss im Paket liegen, auf der Hub-Seite eine Einzelroute haben und
+    # neben der Brücke (nie in neonplan/) wohnen - test_haus3d_erweiterungen.py.
+    importe = re.findall(r"\bimport\(([^)]*)\)", BRUECKE)
+    liste = re.findall(r"\['([a-z0-9_]+\.js)', \(\) => import\('\./([a-z0-9_]+\.js)'\)\]", BRUECKE)
+    assert liste and all(a == b for a, b in liste)
+    assert importe == ["'./neonplan/neonplan3d.js'"] + [f"'./{name}'" for name, _ in liste]
     assert not re.search(r"^\s*import\s", BRUECKE, re.MULTILINE)
 
 

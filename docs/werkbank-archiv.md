@@ -10014,3 +10014,1002 @@ für Home Assistant gebaut; hier gibt es keinen.
   selbst.
 
 Stellen: `hub/homepilot/core/haus3d.py`, `core/haus3dplan.py`, `core/haus3dablage.py`, `core/haus3ddienst.py`, `hub/homepilot/api/routes/haus3d.py`, `hub/homepilot/haus3d/` (`bruecke.js`, `seite.html`, `neonplan/`, `HERKUNFT.md`), `scripts/neonplan_holen.py`, `app/src/screens/Haus3dScreen.tsx`, `app/src/screens/Haus3dScreen.web.tsx`, `app/src/lib/haus3d.ts`, `app/src/lib/reiterordnung.ts`, `app/src/components/Rail.tsx`, `hub/homepilot/integrations/group.py`; Übersicht in `docs/haus3d.md`
+
+### 783. Bestand schliessen - Durchsagen-, Medien- und Kamerabild-Wege, Hub-Adresse ✓ erledigt
+
+Vorbedingung für die Erweiterungen des 3D-Hauses (Kamerablick, Durchsage,
+Klang …): Die Gegenlesung maass, dass die Regeln der Befehlsroute auf den
+alten Wegen nicht galten. Wer sie umgehen wollte, nahm eine andere Route.
+
+- **Gemessen am Wegwerf-Hub:** `POST /api/media/{id}/fade` stellte für
+  einen **Gast** die Küchenbox von 35 auf 100, für ein **Kind** ausserhalb
+  seiner Raumschranke und für das **Probierkonto** wirklich;
+  `/api/broadcast` und `/voice` prüften nur «darf schalten» - Gast, Kind
+  und Probierkonto kamen bis zur Sprachausgabe; ein Gast mit Token
+  vergiftete mit `Host: evil.example` die Adresse `hub_base`, unter der
+  Alarm, Klingelton, Heimgruss und Beamer-Wecker später den Ton laden; das
+  Probierkonto sah Kamerabilder über `snapshot`, `clip` und `stream`.
+- **Eine Funktion statt fünf Prüfungen.** `core/zugriff.py` (rein) sagt
+  für jedes Konto und Gerät dasselbe wie die Befehlsroute: unsichtbar oder
+  unbekannt = 404, Kind und Schloss = 403, Probierkonto = angenommen und
+  nicht ausgeführt. Die Befehlsroute benutzt sie selbst (Verhalten
+  unverändert, ein Test hält die Gleichheit fest), ebenso Einblenden,
+  Umzug, Schlummer, Wecker, Favorit starten, Gruppenmitglieder, die Liste
+  der Schlummer-Timer und die Durchsage in drei Fassungen (getippt,
+  gesprochen, aufs Band).
+- **Durchsagen:** kein Gast, kein Kind (Entscheid: Standard aus, der
+  Schalter beim Besitzer folgt mit dem Durchsagen-Blatt), nur sichtbare
+  Boxen, «alle» heisst bei Raumschranke «alle sichtbaren» und nie eine
+  leere Liste; das Probierkonto macht keinen Ton («Testmodus: Die Durchsage
+  wurde nicht gemacht.»). Ins Zugriffsprotokoll: wer welche Box, nie der
+  Text. Brand und Alarm bleiben unabhängig.
+- **Die Adresse der Boxen** kommt nicht mehr aus dem Host-Kopf eines
+  beliebigen Kontos: gemerkt wird nur vom Besitzer und nur eine
+  Heimnetz-Adresse oder `push.public_url`; eine früher eingeschleuste
+  Adresse gilt beim Lesen nicht mehr.
+- **Kamerabilder:** das Probierkonto sieht auf keinem Weg eins (Standbild,
+  Aufnahme, Livebild, Clip-Archiv, archivierte Standbilder).
+- **Nachbesserung (Prüfer der Stufe):** Das Ereignisblatt des Alarms listete
+  Standbilder und Clips ungefiltert, `/api/alarm/bild` und
+  `/api/automations/bild` gaben jedes archivierte Bild an jedes Konto mit dem
+  Recht heraus - Probierkonto, Gast und Kinder ausserhalb ihrer Zimmer
+  eingeschlossen. Jetzt gilt für Clips und Bilder dieselbe Funktion
+  (`zugriff.bild_sichtbar`, aus den Metadaten). Dazu: Der Küchen-Timer
+  spricht seinen Text nur noch, wenn der Starter durchsagen darf; Jarvis
+  (Werkzeug «durchsage» und `lautsprecher`) fragt dieselbe Stelle; Nachtruhe,
+  Lautstärkeplan und Favoriten sind für Gäste zu und für das Probierkonto
+  nur Test, Wecker und Verlauf nennen nur sichtbare Boxen; Boxen werden vor
+  dem Testmodus geprüft; das Protokoll schreibt nach dem Erfolg und nur die
+  genannten Boxen. Die Adresse: keine beliebigen Einzelwörter, keine
+  Schleife, kein Link-Local; der Besitzer lernt sie schon beim Öffnen der App
+  (`/api/me`); die Warnung kommt einmal je Adresse. Der Wächter gegen
+  Adresszuweisungen liest rekursiv, mehrzeilig und meldet Aliase. Die App
+  zeigt bei einem 404 den Satz des Hubs.
+- **Nachbesserung (zweite Runde):** Zwei Wege gingen noch an der Prüfung
+  vorbei und weckten das Haus: die Klingelton-Probe
+  (`/api/push/doorbell-sound/test`, Ton und Ansage auf jeder Box, für jedes
+  Konto) und der **Probealarm** der Brandmeldeanlage (Push an alle, Ton auf
+  allen Boxen, Schaltbefehle ohne Kindersperre, auch für Gast, Kind und
+  Probierkonto). Die Probe fragt jetzt die Durchsage-Stelle; der Probealarm
+  verlangt ein Hausbewohner-Recht, das Probierkonto wird dort nur
+  angenommen - der echte Alarm bleibt an keiner Rolle. Dazu: Ein Favorit
+  hinter einer unsichtbaren Box lässt sich nicht per `id` überschreiben (wie
+  der Wecker); der Favoriten-Start prüft zuerst die Sichtbarkeit des
+  Favoriten (kein Unterschied «unbekannt»/«fremd»); der Wecker prüft seine
+  Eingabe auch im Testmodus; `pending` nennt nur sichtbare Boxen; die
+  Senderliste von TuneIn nimmt das Probierkonto nur an; `/api/timers` gibt
+  `sprechen`/`ziele` nicht heraus; die Hub-Adresse wird nie durch eine
+  schlechtere ersetzt (Heimnetz vor `push.public_url` vor VPN) und der Satz
+  «Adresse unbekannt» sagt, dass auch mit `push.public_url` einmal als
+  Besitzer geöffnet werden muss; der Wächter liest jede eigene Datei ausser
+  Stilen, Daten, Schriften und Bildern. Vier Mutationen, die ungemerkt
+  überlebten, haben je einen Test (Jarvis ohne Nennung, Favoriten-Ziel,
+  Wecker des Probierkontos mit unbekanntem Spieler, unbekannte Kennung mit
+  Raumschranke). **Der Lautstärkeplan** nennt Boxen: Lesen zeigt nur
+  die sichtbaren, Stellen dürfen nur Konten mit dem ganzen Haus (siehe
+  `docs/haus3d.md`).
+- **Ehrlich gemacht:** `docs/haus3d.md` sagte, die Seite komme «nirgends
+  hin als zum Hub». Das stimmt für Verbindungen, nicht für Navigation der
+  obersten Ebene (gemessen: `location.href` erreichte einen fremden
+  Server; `navigate-to` gibt es in keinem Browser). Ein Wächter
+  (`tests/test_haus3d_waechter.py`) hält fest, dass keine eigene
+  Brückendatei der Seite eine Adresse zuweist - ausser den zwei festen
+  Rückwegen in `zurueck()`. Er ist ein lexikalischer Schutz vor Versehen,
+  kein Beweis gegen Absicht.
+- **Bekannte Grenzen / offen:** Ein Kind ohne Raumliste sieht auf den alten
+  Wegen weiter alle Kameras (der Entscheid «sieht keine» gehört zum
+  Kamerablick und ändert die Kacheln der Kinder). Wer nur über eine
+  öffentliche Adresse bedient, braucht `push.public_url`; im Haus nach dem
+  Einspielen einmal prüfen, ob die gemerkte Adresse noch gilt. Nachtruhe
+  und Favoriten dürfen weiter Kinder ändern. Die Durchsage-Kachel der App zeigt
+  Gästen und Kindern, die sie noch sehen, «Dafür fehlt die Berechtigung».
+  Nur an Demo-Geräten mit abgefangener Sprachausgabe gemessen - nicht an
+  echten Boxen, nicht in Safari.
+
+Stellen: `hub/homepilot/core/zugriff.py`, `core/say.py` (`adresse_lernbar`, `adresse_rang`, `adresse_lernen`, `adresse_der_anfrage`, `lautsprecher`), `core/musik.py` (`favorit_ziel`), `api/routes/haus.py`, `api/routes/medien.py`, `api/routes/entities.py`, `api/routes/beamer.py`, `api/routes/alarm.py`, `api/routes/automations.py`, `api/routes/jarvis.py`, `api/routes/push.py`, `api/routes/brand.py`, `api/routes/radio.py`, `core/timers.py`, `core/bildarchiv.py`, `app/src/api/client.ts`, `hub/tests/test_zugriff.py`, `hub/tests/test_haus3d_waechter.py`; Übersicht in `docs/haus3d.md`
+
+### 784. Die gemeinsame Grundlage der eigenen Erweiterungen des 3D-Hauses ✓ erledigt
+
+Das tragende Gerüst, das die fünf eigenen Funktionen des 3D-Hauses später
+gemeinsam benutzen (Kamerablick, Bildschirme, Wetterlage, Durchsage,
+Klang): eigene Fassungen dessen, was NeonPlan als bezahlte, signierte
+Erweiterungen verkauft. NeonPlan bleibt unverändert unter `neonplan/`; was
+HomePilot dazu schreibt, liegt **neben** `bruecke.js`. **Keine der Funktionen
+selbst ist gebaut** - das Gerüst zeigt nichts und setzt, solange niemand
+darauf baut, nichts in Gang.
+
+- **Ein Lader.** `ERWEITERUNGEN` in `bruecke.js` ist eine feste Liste von
+  Namen mit je einem ausgeschriebenen `import()`; der Hub liefert jede
+  Datei als Einzelroute (`EIGENE_SKRIPTE`, ohne Pfadparameter, ohne
+  Anmeldung wie `bruecke.js`). `seite.html`, `pruefsummen.json`,
+  `HERKUNFT.md` und jeder andere Name bleiben darüber unerreichbar. Der
+  Bestandstest «genau ein Import» ist auf die feste Liste verallgemeinert
+  (jede Datei der Liste liegt neben der Brücke, hat eine Route und steht
+  in beiden Listen), nicht aufgeweicht.
+- **Die Bühnenhilfe `buehne.js`.** Eine Schleife (nach NeonPlans Bild, im
+  Leerlauf 3 Schritte in der Sekunde), `anmelden(name, ebene)` mit Wurzel
+  in der Bühne (`pointer-events:none`), Wiederanhängen nach Editor → 3D,
+  Ist-Höhe der Etage statt des Ziels von `floorBase`, «keine Etage» bei
+  «Alle Etagen», eine Probe auf die acht benutzten Felder des Engine-Objekts
+  bei jedem Schritt (fehlt eines, ruhen die Ebenen still), EINE
+  «Sichtbar?»-Prüfung (Fläche, `IntersectionObserver`, `visibilityState`)
+  und EIN Taktgeber, EIN Aufräumen beim Abmelden (`blob:`, Ablagen,
+  Ebenen, Dock, Hörer), die Gruppe «HomePilot» im Dock von NeonPlan
+  (`.fp3d-overlay`; mit Ausweichleiste in der Bühne).
+- **Wächter und Routentest über alles, was später dazukommt.** Der Wächter
+  liest jede Datei im Ordner ausser `neonplan/` (Markup, zweiter Weg ins
+  Netz, Navigation, Token in Adressen, Speicher, Rückschau, die Namen der
+  gesperrten Verträge, Beschriftungen der Bezahl-Erweiterungen,
+  Importe); Ausnahmen von `bruecke.js` mit genauer Zahl. Der Routentest geht
+  über alle Routen unter `/api/haus3d/` (401 ohne und mit falschem Token und
+  mit `?token=`, 403 Gast; offen nur `einloesen` und `ws`, namentlich), der
+  Quelltextwächter gegen `dispatch_command`, `by_token`,
+  `sessions.identity`, `scenes.activate` über alle `haus3d*`-Routen- und
+  Dienstdateien. **Anwendungsfehler der Erweiterungs-Routen sind nie 401,
+  403 oder 429** (die Brücke deutet diese hausweit als Zutritt verloren und
+  Bremse): 404, 409 oder 422; ein Test liest den Quelltext als Syntaxbaum
+  (auch `HTTPException(401, …)`, `status.HTTP_429_…`, Konstanten,
+  Zuweisungen an `.status_code`; Unlesbares zählt als Fund) und fragt zur
+  Laufzeit mit Unsinn.
+- **Nachgebessert nach der ersten Prüfung** (Zwischenstand 2): Die Schleife
+  hat eine Fehlergrenze (ein werfendes `ms()` eines Takts hielt vorher
+  alle Ebenen an), ein Takt tickt nie schneller als einmal je Sekunde, die
+  Gruppe «HomePilot» bricht um und bleibt auch mit fünf Knöpfen bei 390 und
+  320 px im Fenster, der Pfadriegel der Brücke dekodiert den Abfrageteil
+  (`?%74oken=x`; ein wörtliches `%` im Wert wie `50%25` geht durch) und weist
+  `?token` ohne `=` und `//` ab (mit der echten Funktion getestet, nicht mit
+  einer Abschrift), die Verdrahtung von 401/403/429
+  an den Erweiterungen hat einen Test, und die Wächter erkennen mehr
+  Schreibweisen (Statuscodes, Packnamen, `DOMParser`).
+- **Nachgebessert nach der zweiten Prüfung** (Zwischenstand 3): Der Pfadriegel
+  dekodiert Paar für Paar und lässt ein wörtliches `%` im Wert durch
+  (`50%25`; vorher warf er dort, eine spätere Klang-Suche hätte bei «100 %»
+  nie angefragt), roh bleibt jedes `%` ohne Paar abgewiesen; der Bühnentest
+  hält den Riegel gegen einen zweiten Wecker (`neu()` im `zeichnen`) und
+  den Fehlerzähler beim Anhängen; die Wächter kennen `camera_wall`/`cameraWall`
+  und eine Statuszahl als Argument einer Hilfsfunktion (`_absage(429)`); die
+  Doku nennt die Dock-Breite je Knopfzahl, die Ruhelage der Ringe («unter
+  einem Pixel») und die Wurzel-Regel von `gehaengt`.
+- **Gemessen** (Chromium, zwei Etagen, 1180 × 820 / 820 × 1180 / 390 × 844,
+  Demo-Hub): Ringe auf den Pins (beim Gleiten 0 px, im Ruhezustand unter einem Pixel); beim
+  Gleiten der Etage in 17 von 18 Bildern der Ist-Wert (nie das Ziel, das um
+  bis zu 6 m danebenläge); «Alle Etagen» ohne Ring; Ebene und Dock
+  überleben Editor → 3D; Dock ohne Überdeckung; verborgener Rahmen: in 60 s
+  null Zeichnungen, Takte und Anfragen; Abmelden räumt alles auf; Probe
+  schaltet ab und wieder ein. **Nicht gemessen:** Safari/WebKit, echte
+  iPhones und iPads, Wandtablets, ein im Hintergrund verdeckter Reiter am
+  echten Browser (nur mit gefälschtem Dokument geprüft).
+
+Stellen: `hub/homepilot/haus3d/buehne.js`, `hub/homepilot/haus3d/bruecke.js` (Abschnitt «Eigene Erweiterungen», `ERWEITERUNGEN`, `WERKZEUG`, `erweiterungenRufen`), `hub/homepilot/api/routes/haus3d.py` (`EIGENE_SKRIPTE`), `hub/homepilot/haus3d/HERKUNFT.md`, `hub/tests/test_haus3d_buehne.py`, `hub/tests/js/buehne_harness.mjs`, `hub/tests/js/bruecke_erweiterung_harness.mjs`, `hub/tests/test_haus3d_erweiterungen.py`, `hub/tests/test_haus3d_waechter.py`, `hub/tests/test_haus3d_paket.py`, `hub/tests/test_haus3d_api.py`; Übersicht in `docs/haus3d.md` («Die gemeinsame Grundlage der eigenen Erweiterungen»)
+
+### 785. Wetterlage im 3D-Haus (eigene Fassung) ✓ erledigt
+
+Die zweite der fünf eigenen Funktionen des 3D-Hauses (nach dem Gerüst,
+Punkt 784): das Wetter draussen als Bild im Haus - HomePilots eigene
+Fassung dessen, was NeonPlan als bezahlte Erweiterung verkauft. NeonPlans
+Wetter-Felder und -Funktionen bleiben unberührt (am laufenden Bild:
+`viewer.weather` leer, sein Regen unsichtbar); beschriftet ist mit eigenen
+Namen, im Dock der Knopf «Wetterlage» in der Gruppe «HomePilot».
+
+- **Quelle.** `integrations/weather.py` fragt zusätzlich Bewölkung, Wind,
+  Böen und Windrichtung ab und legt einen Block `now` an (`jetzt_block`,
+  rein); alle bisherigen Schlüssel bleiben. Die Feldnamen stammen aus dem
+  Wissen über Open-Meteo, **nicht aus einem Abruf**: Lehnt der Dienst sie
+  mit 400 ab, fragt der Hub mit `temperature_2m,weather_code` allein nach
+  und schreibt eine Warnzeile - Wetterkarte, Regenvorwarnung, Giessen und
+  Winterlage fallen nicht aus, weil das Haus Wind zeichnen will (so schrieb
+  es die Gegenlesung vor; der Entwurf hatte die Abfrage nur erweitert).
+- **Übersetzung** (`core/haus3dwetter.py`, rein, in `mypy-sauber.txt`):
+  `WMO_BILD` kennt genau die Codes von `weather.WMO` (ein Test hält es
+  fest); es blitzt nur bei 95, 96, 99; 82 regnet stark ohne Blitz (die
+  Quelle ordnet ihm das Gewittersymbol zu); Hagel nur im Gewitter; die
+  Winter-Codes ergeben Schnee oder Eisregen. Dazu Windstärke, Richtung nach
+  Plan-Welt (gedreht um `settings.north`), ein Satz mit Temperatur und
+  Wind in Worten, und die Sonnenhöhe in Grad (die Koordinaten verlassen
+  den Hub nie).
+- **Route** `GET /api/haus3d/wetter`, lesend, `no-store`, Eingang wie
+  `bewohner()` (Kopf Pflicht, `?token=` 401, Gast 403). Auch **ein Kind mit
+  Raumschranke sieht das Wetter** (Entscheid des Nutzers; das Wetter hat
+  keinen Raum und ist nicht sensibel - die Geräteliste der App zeigt es einem
+  solchen Kind **nicht**, das 3D-Haus bewusst schon, ein Test hält beides
+  fest): `darf_wetter_sehen` gilt nur für die Art Wetter, die Route
+  sucht nur Wetter-Entitäten heraus, und ein Test hält fest, dass dasselbe
+  Kind das Wohnzimmer weiterhin nicht sieht. Es wird nie ein Wetter
+  erfunden: nicht erreichbar, älter als zwei Stunden oder unbekannter Code
+  heisst `lage: null` mit Grund, und die Seite zeichnet nichts. Nie
+  Koordinaten, Ortsname oder Kennung in der Antwort (Test); das Wetter
+  bleibt aus `stand`.
+- **Seite** (`wetter.js`, neben `bruecke.js`, auf der Grundlage aus Punkt
+  784: keine eigene Schleife, keine eigene Sichtbarkeitsprüfung, kein
+  eigenes Dock): zwei Leinwände hinter und vor dem Haus (`pointer-events:none`),
+  Himmelstönung, Wolkenbank, Nebel, Niesel, Regen, Starkregen, Schnee,
+  Eisregen, Blitze, Wind; höchstens 600 Teilchen in Weltkoordinaten, ein
+  Dach-Gitter nach Etage (nur sichtbare, fast deckende Etagen, Ist-Höhe) mit
+  Aufprallringen, im Rundgang und bei «Bewegung reduzieren» nur die
+  Tönung, ein Wächter über die Zeichenzeit, 20 Bilder in der Sekunde,
+  Takt alle 120 s und nur sichtbar. Die Wanderung der Wolkenbank läuft nur,
+  solange die Bank angezeigt wird (sonst tickte Chromium die Animation eines
+  `display:none`-Elements auf dem Hauptfaden: 6 bis 8 % einer CPU bei klarem
+  Himmel); das Fenster setzt sich über die Oberkante von NeonPlans Dock.
+- **Stufen und Fenster.** aus / sparsam / voll und der Schalter «Blitze»
+  je Gerät im Speicher der Seite (`homepilot.haus3d.wetter`, in
+  `SPEICHER_SCHLUESSEL` und `docs/einstellungen.md`); «sparsam» (Regen aus) als
+  Voreinstellung auf Wandgeräten (`WERKZEUG.wandgeraet()`) und geteilten
+  Wandtablets; Leerlauf auf Wandgeräten nach drei Minuten; Vorschau nur auf
+  diesem Gerät; Blitze nur im Gewitter, mit Mindestabstand 6 s, höchstens
+  zwei Spitzen je Sekunde, Aufhellung gedeckelt (0,16 / 0,05).
+- **Tests.** 74 Hub-Tests (`test_haus3dwetter.py`: Tabelle gegen `weather.WMO`,
+  Lage, Satz, `wetterbild` mit allen Gründen, Quelle mit nachgebauter
+  Antwort, mit und ohne die neuen Felder, Rückfallanfrage bei 400, Route mit
+  allen Rollen) und 55 Seiten-Tests (`test_haus3d_wetter.py`, `wetter.js` in
+  node mit der echten Datei: Dach-Gitter, Blickpunkt, Blitzkurve und
+  Abstand, Tönung, Windrichtung gegen den Hub, Zeichenplan, Antwort
+  prüfen; Paket: keine gesperrten Namen, die gelesenen Felder kommen im
+  NeonPlan-Bündel vor; mit einer Attrappe der Bühnenhilfe auch, was die Datei
+  beim Hub anfragt, wie sich das Fenster über das Dock legt und was eine
+  Berührung am Wandgerät tut). Zwanzig Mutationen im Wegwerf-Worktree wurden rot
+  (u. a. Raumschranke für Kinder, 82 blitzt, Alter, Ortsname in der Antwort,
+  Rückfallanfrage, Geist-Etagen im Gitter, Blitzabstand, «Bewegung
+  reduzieren», Voreinstellung am Wandgerät, Teilchendeckel, Tönungsdeckel,
+  Windrichtung, `setWeather` und `fetch` in der Datei, Wetter im Stand); zwei
+  waren zuerst nicht rot (Geist-Etage über einem deckenden Stockwerk, Wetter
+  in `ARTEN` bei einem Besitzer) und bekamen dafür einen Test. Die zweite
+  Gegenprüfung fand vierzehn weitere, die grün blieben (u. a. `weiter` ohne
+  Abfrage oder bei jedem Stand, geteilte Tablets, Berührung, Doppelabruf,
+  Boden aus ausgeblendeter Etage, Nebensätze im kompakten Fenster); alle
+  achtundzwanzig der Nachbesserung sind jetzt rot. Und `weiter` fragte bei
+  jedem Stand nach (ohne WebSocket kein Takt von 120 s): nun nur nach einer
+  Pause oder frühestens nach 60 s.
+- **Gemessen** (Chromium, Software-GL, Wegwerf-Hub, zwei Etagen, 1180 × 820,
+  390 × 844, 320 × 568, 820 × 1180): alle Zustände, Drehen, Zoomen und
+  Pin-Tipp gehen durch die Leinwände, Editor → 3D hängt die Ebenen neu,
+  «Alle Etagen», Rundgang (nur Tönung), verborgener Rahmen 150 s: null
+  Zeichnungen, null Anfragen; Takt 120 s; Rollen (Kind mit Raumschranke ja,
+  Gast 403); Tag und Nacht; «Bewegung reduzieren»; Leerlauf; Blitzabstand
+  (13 Blitze in 150 s, kleinster Abstand 7 s); CSP 0 Verstösse, keine
+  Seitenfehler. **Nicht gemessen:** Safari/WebKit, echte Geräte und
+  Wandtablets, die echten Open-Meteo-Feldnamen (am ersten Lauf im Haus im
+  Hub-Log nachsehen), ein Wetter am Haus statt für Zell.
+
+Stellen: `hub/homepilot/core/haus3dwetter.py`, `hub/homepilot/integrations/weather.py`, `hub/homepilot/api/routes/haus3d.py` (`haus3d_wetter`, `EIGENE_SKRIPTE`), `hub/homepilot/haus3d/wetter.js`, `hub/homepilot/haus3d/buehne.js` (`SPEICHER_SCHLUESSEL`), `hub/homepilot/haus3d/bruecke.js` (`ERWEITERUNGEN`, `WERKZEUG`), `hub/tests/test_haus3dwetter.py`, `hub/tests/test_haus3d_wetter.py`, `hub/tests/js/wetter_harness.mjs`; Übersicht in `docs/haus3d.md` («Wetterlage im 3D-Haus»)
+
+### 786. Kamerablick im 3D-Haus (eigene Fassung) ✓ erledigt
+
+Die dritte der fünf eigenen Funktionen des 3D-Hauses (nach dem Gerüst,
+Punkt 784, und der Wetterlage, Punkt 785): wo die Kameras hängen, was sie
+zuletzt gemeldet haben und - auf Wunsch - ein Standbild. HomePilots eigene
+Fassung dessen, was NeonPlan als bezahltes Kamera-Cockpit verkauft; dessen
+Felder, Menüpunkte und Befehle (`camera-look`, `camera-wall-*`,
+`lookThrough`, `frame_source`, `pictures`) fasst die Datei nicht an und
+beantwortet sie nicht. Beschriftet ist mit eigenen Namen: im Dock der Knopf
+«Kamerablick» in der Gruppe «HomePilot», im Fenster «Zuletzt bewegt» und «Im
+Blickfeld».
+
+- **Übersetzung** (`core/haus3dkamera.py`, rein, in `mypy-sauber.txt`):
+  `ansicht` (Zustand, Bewegung, Erkennungen; eine Erkennung gilt höchstens
+  300 s, eine laufende ohne Zeitpunkt ist «jetzt»), `spur` (Kamerafolge, Bruch
+  bei mehr als 120 s Lücke, nichts Älteres als 300 s), `sichtfeld` (an den
+  Wänden der Etage gekappt; 90°/4,5 m, bei einer Deckenkamera 360°/3 m;
+  `dx = -sin(r)`, `dz = cos(r)`), `im_feld`, `bild_erlaubt` (Reihenfolge Gast,
+  nicht freigegeben, Probierkonto, offline, privat - wer die Kamera nicht
+  sehen darf, erfährt nichts über ihren Zustand), `kameraplaetze`,
+  `geraeteplaetze`, `im_blick` (Namen nur sichtbarer Geräte),
+  `kameras_sichtbar_fuer` (Gast nein, **Kind ohne Raumliste keine Kamera**),
+  `Protokollpause` (30 s je Konto, Kamera und Art).
+- **Bildablage** (`core/haus3dbild.py`): je Kamera ein Abruf beim Controller in
+  1,5 s, gleichzeitige Abrufe zusammengelegt, Breite nur auf feste Stufen
+  320/640/960/1280, ein neues Rohbild verwirft die alten Verkleinerungen,
+  höchstens 48 Kameras, nur JPEG/PNG bis 12 MB, Fehler nicht gemerkt,
+  Pillow nur wenn vorhanden (sonst geht das Original hinaus).
+- **Routen** (`api/routes/haus3d.py`): `GET /api/haus3d/kameras` (`no-store`),
+  `GET /api/haus3d/kamerabild/{kennung}?breite=` (**eine** 404 für «gibt es
+  nicht» und «nicht freigegeben»; **Probierkonto 403** mit dem Satz der übrigen
+  Bildwege - es sieht auf keinem Weg ein Bild; 409 offline/privat; `?token=`
+  401) und `POST /api/haus3d/kamerazugriff` (das Zugriffsprotokoll: einmal je
+  Öffnen, über `hub.audit`, 30 s gedämpft, kein Bild, kein Text; das
+  Probierkonto hinterlässt keine Spur). Dieselbe Sichtbarkeit wie der Stand
+  (`sichtbar()`, ein Test vergleicht die Mengen für Besitzer, Bewohner, Kind
+  mit und ohne Raumliste, Probierkonto und geteiltes Tablet). Kein
+  Anwendungsfehler ist 401/403/429; der Wächter von Punkt 784 kennt als
+  einzige 403-Stelle der neuen Routen das Probierkonto-Recht an der Bildroute
+  (`ERLAUBTE_STELLEN`). `plan_lesen()` am Dienst statt eines Griffs in
+  `hub.haus3d._building`.
+- **Seite** (`kamera.js`, neben `bruecke.js`, auf der Grundlage aus Punkt 784:
+  `anmelden`, Taktgeber, `sichtbar()`, die Gruppe «HomePilot»): Marker mit
+  Abzeichen (Person, Tier, Fahrzeug, Paket, nur solange frisch), Fächer und
+  Spur auf einer Ebene vor den Pins, Marker und Fenster oben; die Wand (Kacheln,
+  vier Schalter) und das Blatt (grosses Standbild, Zustand, Erkennungen mit Alter,
+  «Im Blickfeld», Spur mit ehrlichem Satz: die Reihenfolge der Meldungen, kein
+  gemessener Weg). Standbilder im Takt (Wand ~3 s, Blatt ~1,5 s) als Blob mit
+  `Authorization`-Kopf, mit `createImageBitmap` auf eine Zeichenfläche (kein
+  `<img>`, keine `blob:`-Adresse), die **Content-Security-Policy bleibt
+  unverändert**. Lage alle 5 s, nur wenn etwas gezeigt wird und nur sichtbar;
+  im verborgenen Rahmen null Anfragen und null Zeichnungen. Marker nach der
+  Ist-Höhe der Etage (`z.basis`), nicht dem Ziel von `floorBase`; Kegel und
+  Spur ruhen beim Ziehen. Geteiltes Wandtablet: alles aus; Wandgerät: Wand und
+  Blatt schliessen nach drei Minuten ohne Berührung, Hörer nur dort und nur
+  solange offen. «Livebild öffnen» an NeonPlans Kamerakachel öffnet das eigene
+  Blatt (`WERKZEUG.beiMehrInfo`, neuer Haken der Brücke). Einstellungen je
+  Gerät unter `homepilot.haus3d.kamera` (`SPEICHER_SCHLUESSEL`,
+  `docs/einstellungen.md`).
+- **Kachelbild in NeonPlans Raumblatt: nicht gebaut, bewusst.** Es ginge nur
+  über `entity_picture` in `kern.states` (gegengeprobt: mit einer `data:`-URL
+  zeigt die Kachel das Bild); «Livebild öffnen» führt aber ohne ein Bild im
+  Zustand in das eigene Blatt - das ist der Weg. Wer es doch will: Rechteprüfung
+  davor, nur `data:`, nur solange das Raumblatt offen ist.
+- **Tests.** 100 Hub-Tests (`test_haus3dkamera.py`: Fächer, Wände, Spur,
+  Erkennungen, Rechte, Bildablage mit und ohne Pillow, Protokollpause), 62
+  Routentests (`test_haus3d_kamerarouten.py`: sieben Konten, Gleichheit von
+  `stand` und `kameras`, «Im Blickfeld» ohne Namen unsichtbarer Geräte, `?token=`
+  401, Gast 403, Probierkonto kein Bild und kein Controller-Abruf, eine 404,
+  Zugriffsprotokoll genau einmal je Öffnen, Antwort ohne Adresse und Kennung
+  im Hub, kein Weg zu `dispatch_command`) und 63 Seiten-Tests
+  (`test_haus3d_kamera.py`, `kamera.js` in node mit der echten Datei und einer
+  Attrappe der Bühnenhilfe: Einstellung, Antwort prüfen, Texte, Projektion,
+  wann gefragt wird, Wand, Blatt, Protokoll genau einmal, Bilder aus,
+  geteiltes Tablet, Leerlauf, Aufräumen, späte Antwort, verborgenes Haus;
+  Paket: keine gesperrten Namen und Beschriftungen, kein `<img>`, keine
+  `blob:`-Adresse, kein Zugang in einer Adresse, keine eigene Schleife).
+  Von 28 Mutationen im Wegwerf-Worktree (Kind ohne Raumliste sieht Kameras,
+  Bild fürs Probierkonto, Reihenfolge der Bildrechte, Protokoll ohne Dämpfung
+  oder fürs Probierkonto, Breite nicht gerundet, Erkennungen ewig frisch,
+  Spur ohne Bruch, Token in der Adresse, Controller-Abruf je Bild,
+  gespiegelte Richtung, Hörer am Fenster, geteiltes Tablet mit Markern,
+  Bitmaps nicht freigegeben, Token im Bildpfad, Haken nimmt Unbekannte,
+  Marker auf der Ziel- statt der Ist-Höhe, Marker in «Alle Etagen», `blob:`-Adresse)
+  wurden alle rot. Fünf waren zuerst nicht rot (Protokoll je Abfragerunde,
+  verborgenes Haus mit offener Wand, zu lange Leerlaufzeit, Token-Muster,
+  Knopf bei Konto ohne Kameras) und bekamen dafür je einen Test oder eine
+  schärfere Szene.
+- **Gemessen** (Chromium, Software-GL, Wegwerf-Hub mit vier Probe-Kameras,
+  zwei Etagen, 1180 × 820 und 390 × 844): Marker gegen den Pin eines Geräts auf
+  demselben Punkt in Ruhe, beim Zoomen und nach dem Drehen 0 bis 1 Pixel (beim
+  Gleiten der Etage 13 bis 16 Pixel hinterher, 600 ms danach wieder 0); Drehen,
+  Zoomen und Tipp gehen durch; «Alle Etagen»; Editor → 3D; Wand und Blatt auf
+  beiden Grössen (auf dem Telefon sass das Blatt zuerst auf dem Dock);
+  verborgener Rahmen 60 s: null Anfragen, null Zeichnungen; Rollenmatrix in API
+  und Browser; geteiltes Tablet mit Leerlauf nach 195 s; «Livebild öffnen»;
+  Last am Hub (12 Betrachter, 2160 Anfragen, 12 Abrufe beim Controller je
+  Kamera in 21 s); CSP 0 Verstösse, keine Seitenfehler, kein `?token=`.
+  **Nicht gemessen:** Safari/WebKit, echte Kameras und die Grössenparameter von
+  Protect, Wandtablets, ein echter Grundriss.
+- **Offen** (siehe `docs/haus3d.md`, «Grenzen»): Ein Kind ohne Raumliste sieht auf
+  den alten Wegen der App (Kacheln, Bildrouten) weiter alle Kameras - der
+  Entscheid gilt für das 3D-Haus.
+- **Zweite Runde (Nachbesserung nach zwei unabhängigen Prüfungen).**
+  - *Zugriffsprotokoll:* hing allein am POST der Seite. Jetzt schreibt auch die
+    Bildroute (eine Zeile je Betrachtung, `bild_ausgeliefert`), ein Konto hat ein
+    Stundenbudget von 120 Zeilen am gemeinsamen Puffer (`ZEILEN_JE_STUNDE`), die
+    Seite merkt Gemeldetes je Kamera (späte Kameras und das Wiederöffnen der
+    Wand melden nach), wiederholt einen verlorenen POST bis dreimal und
+    lässt eine unbekannte Kennung weg statt die ganze Anfrage zu verwerfen. Der
+    Docstring der Route sagt nicht mehr, als die Technik hält.
+  - *Rechte:* das geteilte Wandtablet zeigt keine Namen und Zustände mehr, bis
+    «Auf diesem Gerät einschalten» gedrückt ist (und fragt den Hub vorher
+    nicht - bis auf die eine erste Frage, die klärt, dass das Gerät geteilt ist); das Blatt beachtet den Schalter «Zuletzt bewegt»; Bild- und
+    Protokollziele kommen aus derselben Liste wie die Kacheln (`wandKameras`).
+  - *Bild:* ein ausbleibendes Bild bekommt «Bild vor N s» und wird abgeblendet,
+    statt wie ein Livebild stehen zu bleiben; Marker haben ein Ziel von 44
+    Punkten (Kreis 30); Wand und Wetterfenster schliessen einander
+    (`fensterGruppe` in `buehne.js`); auf dem Telefon rückt das Blatt aus
+    «Livebild öffnen» nach oben und die Wand tritt zurück; die Schalterreihe
+    ist auf kleinen Fenstern einzeilig.
+  - *Pillow* steht im Extra `bild` (Dockerfile und `pyproject.toml`), der Hub
+    warnt einmal, wenn es fehlt. Der 413-Satz nennt die wirkliche Grenze.
+  - *Tests:* Mutationen, die in der ersten Runde grün blieben (Namen unsichtbarer
+    Geräte, Kind im WebSocket, Probierkonto-Flags und -Reihenfolge, Wand
+    wieder öffnen, Bitmap-Freigabe, Kennungsmuster, Logzeile), sind rot; 30
+    Mutationen im Wegwerf-Worktree, alle rot.
+  - *Bewusst nicht gebaut:* ein Filter im Plan (`building/get` nennt die
+    Kameraplätze jedem Konto - NeonPlan zeichnet nichts davon, und ein Filter
+    liesse beim Speichern durch ein Konto ohne Kamerarecht die Kameras aus dem
+    Plan fallen); die sehr kleinen Fenster (320 × 568: Wand rund 107 Punkte) sind
+    nutzbar, aber knapp, als Grenze festgehalten. Safari/WebKit bleibt
+    ungeprüft.
+- **Dritte Runde (Nachbesserung nach der zweiten Prüfung).**
+  - *Wand nach dem Blatt:* Die Behebung der «Wand schaut über dem Blatt
+    hervor» (die Wand wird auf dem Telefon bei offenem Blatt verborgen) hatte
+    eine Regression: Nach dem Schliessen des Blatts blieb die Wand unsichtbar,
+    obwohl sie als offen galt (Knopf leuchtete, Bilder liefen weiter, der
+    erste Tipp schloss sie, erst der zweite öffnete sie), weil die Bühne das
+    Fenster nur bei einer Änderung neu legt. `blattZu` legt es jetzt selbst
+    neu; der Harness-Fall hatte die Bühne nach dem Schliessen von Hand neu
+    zeichnen lassen und den Fehler damit verdeckt. Dieselbe Fehlerklasse
+    an der Nachbarstelle: Tippt jemand auf dem Telefon bei offenem Blatt auf
+    «Kamerablick», ging die Wand auf und blieb verborgen - jetzt schliesst das
+    Blatt (`wandTritZurueck`, rein; ein Test je Richtung).
+  - *Kleine Fenster:* Im niedrigen Fenster (Bühne unter 300 Punkten, Telefon
+    quer: 193) liegen die Kacheln in **einer** Reihe zum seitlichen Wischen
+    (`wandGitterStil`), und das Bild im Blatt bekommt eine Obergrenze und
+    steht eingepasst (`blattBildHoehe`) - vorher verschwand die zweite Reihe
+    unter dem Rand, und das Bild füllte mit 16:9 mehr als das Blatt hoch ist.
+    Bei 320 × 568 bleibt es eng (Wand rund 107 Punkte; Grenze unverändert,
+    Begründung in `docs/haus3d.md`).
+  - *Lage nur, wenn etwas gezeigt wird:* Der Tipp auf «Kamerablick» und
+    `weiter()` fragten auf dem gesperrten geteilten Tablet den Hub nach
+    Namen, die die Wand gar nicht zeigt; eine Stelle (`lageNoetig`) gilt für
+    Takt, `weiter()` und Öffnen. Gemessen: 1 Frage beim Start, danach keine.
+  - *Stundenbudget:* Ist es verbraucht, schreibt der Hub einmal je Stunde und
+    Konto eine Warnzeile (`protokollbudget_leer`, `Protokollpause.budget_hinweis`)
+    - ohne Kennung einer Kamera. Vorher schwieg das Protokoll ohne jede Spur.
+  - *Pillow* steht ausdrücklich in `dev` (die CI installiert `.[dev]`; es kam
+    nur zufällig über python-roborock herein), ein Test hält es fest.
+  - *Doku:* drei veraltete Aussagen richtiggestellt (das Wandtablet fragt
+    «gar nicht», die erste Runde der Rollenmessung, die Zahl der Tests); das
+    Willkommensfenster von NeonPlan am Telefon steht unter «Grenzen».
+  - *Tests:* fünfzehn Mutationen (Wand nach dem Blatt, Rückzug immer/nie, Knopf bei
+    offenem Blatt, Gitter und Bildgrenze nicht gesetzt oder nie, Lage ohne
+    `lageNoetig` bei Öffnen und bei `weiter()`, Budgethinweis nie/immer/ohne
+    Merken, Pillow nicht in `dev`) im Wegwerf-Worktree, eine blieb zuerst grün
+    (Bildgrenze nicht auf die Fläche gesetzt) und bekam eine Prüfung.
+
+Stellen: `hub/homepilot/core/haus3dkamera.py`, `hub/homepilot/core/haus3dbild.py`, `hub/homepilot/core/haus3ddienst.py` (`plan_lesen`), `hub/homepilot/api/routes/haus3d.py` (`sichtbar`, `haus3d_kameras`, `haus3d_kamerabild`, `haus3d_kamerazugriff`, `EIGENE_SKRIPTE`), `hub/homepilot/haus3d/kamera.js`, `hub/homepilot/haus3d/buehne.js` (`SPEICHER_SCHLUESSEL`), `hub/homepilot/haus3d/bruecke.js` (`ERWEITERUNGEN`, `WERKZEUG.beiMehrInfo`), `hub/tests/test_haus3dkamera.py`, `hub/tests/test_haus3d_kamerarouten.py`, `hub/tests/test_haus3d_kamera.py`, `hub/tests/js/kamera_harness.mjs`; Übersicht in `docs/haus3d.md` («Kamerablick im 3D-Haus»)
+
+### 787. Bildschirmbild im 3D-Haus (eigene Fassung) ✓ erledigt
+
+Die vierte der fünf eigenen Funktionen des 3D-Hauses (nach dem Gerüst,
+Punkt 784, der Wetterlage, Punkt 785, und dem Kamerablick, Punkt 786): Ein
+Fernseher oder Monitor im gezeichneten Haus zeigt, was auf dem echten läuft -
+die Farbe der App, ihren Namen und die Titelzeile; stattdessen eine
+**gezeichnete Tafel**, wenn ein Fühler es verlangt, oder ein
+**Kamera-Standbild**. HomePilots eigene Fassung dessen, was NeonPlan als
+bezahlte Bildschirm-Erweiterung verkauft; deren Felder und Befehle fasst die
+Datei nicht an und beantwortet sie nicht. Beschriftet ist mit eigenen Namen:
+im Dock der Knopf «Bildschirmbild» in der Gruppe «HomePilot», im Fenster
+«Quelle» mit «Automatisch», «Kamera», «Fühler-Regeln», «Aus».
+
+- **Kein Bild im Modell, eine Ebene darüber.** Je Bildschirm eine Zeichenfläche
+  in der Bühne vor `.fp3d-labels`, mit `matrix3d` (Homographie) auf die
+  Bildfläche gestellt, `pointer-events:none`: Drehen, Zoomen und Tippen gehen ans
+  Haus. Die Bildfläche je Möbelart (`tv_wall`, `tv_board`, `desk`) rechnet die
+  Seite mit den Massen von NeonPlan 4.1.2, gemessen an dessen Möbeln; ein Test
+  hält die drei Formeln gegen das mitgelieferte Bündel fest, damit eine
+  Auffrischung rot wird, nicht das Bild falsch. Sichtbar je Bild: gewählte Etage
+  (in «Alle Etagen» nichts), Vorderseite (positive Fläche), im Bild, in Ruhe, und
+  eine **Strahlenprobe** (7 × 5 Punkte, `viewer.rayAt`): **mehr als 15 Prozent
+  verdeckt = kein Bild**, ganz oder nicht. Bei Sprüngen über 8 Pixel wird
+  ausgeblendet, 150 ms nach dem Stillstand kommt das Bild zurück; nach
+  Editor → 3D findet die Seite das Haus selbst wieder. Fehlt ein Feld von
+  `viewer`, schaltet sich die Ebene still ab (das Blatt bleibt).
+- **Inhalt.** Automatisch: App-Farbe (Tabelle der bekannten Apps, sonst eine
+  stabile Hash-Farbe, abgedunkelt bis weisse Schrift 4,5 : 1 erreicht), App-Name,
+  Titelzeile und der **Anfangsbuchstabe des Titels**; **kein Cover aus dem Netz**,
+  kein Proxy (Entscheid des Nutzers). Zwillinge, Geisterbild und Konsolen wie bei
+  der Live-Karte (`core/livekarten.py`, wiederverwendet). Kamera: Standbild alle
+  5 s (im Blatt 3 s) über die **vorhandene Bildablage und die Route
+  `kamerabild`** des Kamerablicks, mit denselben Rechten, ein Bild je Kamera auch
+  bei mehreren Bildschirmen. Fühler-Regeln: bis 6 je Bildschirm, die erste
+  zutreffende gilt, die Tafel **gezeichnet** (Palette, sechs Symbole, Text bis 24
+  Zeichen), Fühler nur `sensor` und `binary_sensor` - nie Schloss, Alarmanlage
+  oder Kamera. **Kein Kamerabild auf dem echten Fernseher** (kein Schaltweg).
+- **Das Blatt** öffnet über den gemeinsamen Verteiler (`WERKZEUG.beiMehrInfo`,
+  Punkt 786; Kamera und Bildschirm hängen sich ein, Lautsprecher können
+  folgen): Vorschau, was läuft, Zustand, für Berechtigte der Abschnitt «Quelle».
+  Es schaltet nichts. Ein Tipp auf einen nicht verknüpften Fernseher geht an
+  NeonPlans eigenes Gerät (unverändert); solche Bildschirme erreichen das Blatt
+  über die Liste im Fenster.
+- **Hub** (`core/haus3dbildschirm.py`, rein, in `mypy-sauber.txt`; `bildschirme.json`
+  im Ordner `haus3d` über `core/haus3dablage.py`; `bildschirme_lesen` und
+  `bildschirme_setzen` am Dienst unter der Sperre des Plans): `GET
+  /api/haus3d/bildschirme` (`no-store`; **ein Gerät, das das Konto nicht sieht,
+  kommt nicht vor**; `regeln` und `auswahl` nur für Berechtigte), `PUT`/`POST`
+  `/api/haus3d/bildschirme` (höchstens 16 KB, **nur `darf_zeichnen`**, Probierkonto
+  403, 422 mit Satz bei falscher Form, 503 bei Plattenfehler - die einzige 403 ist
+  das Recht), `POST /api/haus3d/bildschirmblatt` (eine Logzeile je geöffnetem
+  Blatt, nie je Bild, ohne Namen und Titel; unsichtbarer Bildschirm 404).
+  Grenzen der Einstellung: 40 Bildschirme, 6 Regeln, Texte bis 24 Zeichen,
+  Farbe nur aus der Palette, das Möbel muss im Plan stehen. Plan und
+  `furniture` werden dafür weder gelesen noch geschrieben. Kein Eintrag in
+  `DIENSTE`/`ARTEN`, keine Änderung an `_abspieler`, `packs/list`, `license/get`.
+- **Rechte.** Probierkonto: **kein Kamerabild** (`kamerabild` 403, die Ebene zeichnet
+  die Farbfläche, ohne Satz), Speichern 403. Kind mit Raumliste: nur Bildschirme
+  und Kameras seiner Räume; Kind ohne Raumliste: keine Kamera. Eine Quelle, die
+  das Konto nicht sehen darf, fällt **ohne Spur** auf «Automatisch» zurück; ein
+  Zwilling, den es nicht sieht, spendet nichts. Gast 403. Geteiltes Wandtablet:
+  Ebene von sich aus **aus**, einschaltbar; ein Wandgerät schliesst Ebene und
+  Blatt nach drei Minuten ohne Berührung; im verborgenen Rahmen null Anfragen und
+  null Zeichnungen. Einstellung je Gerät unter `homepilot.haus3d.bildschirme`
+  (`SPEICHER_SCHLUESSEL`, `docs/einstellungen.md`).
+- **Tests.** Tests des reinen Moduls (`test_haus3dbildschirm.py`), Routentests (`test_haus3d_bildschirmrouten.py`: alle Konten, Gleichheit von
+  `stand` und `bildschirme` je Konto, `?token=` 401, Gast 403, Probierkonto kein
+  Bild, PUT nur mit Recht, ein Blatt - eine Logzeile; die Auswahl kappt Kameras und Fühler je bei 200 und sagt, wie
+  viele fehlen), Seiten- und Paket-Tests
+  (`test_haus3d_bildschirm.py` mit `tests/js/bildschirm_harness.mjs`: die echte
+  Datei in node, Fläche je Art mit festen Zahlen, Homographie, Vorderseite,
+  Urteile, Zeichnen, Blatt, Rechte, verborgenes Haus; Paket: keine gesperrten
+  Namen und Beschriftungen, keine Adresse nach aussen, kein Markup, kein `<img>`,
+  kein Token in einer Adresse, CSP unverändert, Prüfung des NeonPlan-Bündels
+  und der gelesenen `viewer`-Felder), dazu Tests der Ablage und des Dienstes (die Zahlen
+  stehen hier nicht: Sie veralten mit jeder Nachbesserung, `pytest --collect-only` zählt
+  sie). Kein Satz einer Fehlermeldung wiederholt, was der Aufrufer schickte: Der Name
+  eines unbekannten Feldes mit einem Surrogat machte aus der 422 eine 500 (Nachbesserung
+  3), darum steht er nicht im Satz - ein Test je Stufe der Verschachtelung.
+  **55 Mutationen** im Wegwerf-Worktree (15-Prozent-Grenze, Vorzeichen der
+  Vorderseite, drei Flächenformeln, Sprung, Ruhe, Leerlauf, Bildtakt, Haken
+  beansprucht alles, Probierkonto bekommt Bild, PUT ohne Recht, Quelle ohne
+  Sichtprüfung, Regeln ohne Sichtprüfung, Schloss als Fühler und als gebundenes
+  Gerät, Palette, Textlänge, Regelzahl, 16 KB, Kontrast, erste/letzte Regel,
+  Geisterbild, Zwillinge, `media-src`, Token, Markup, `eval`, `<img>`, direktes
+  `fetch`, Bezahlnamen, gesperrte Namen, Schaltweg, eigene Schleife, fehlende
+  Listeneinträge, Blatt je Aufruf und für fremden Bildschirm): 52 waren sofort
+  rot. Zwei blieben grün und bekamen einen Test (Kontrastschwelle stand nur als
+  Name im Test, eine fremde Adresse im Skript war nicht verboten), die dritte
+  (`bilderHolen` ohne eigene Sichtbarkeitsprüfung) ist ein gleichwertiger
+  Austausch, weil der Taktgeber dieselbe Prüfung schon macht - als doppelter
+  Boden gelassen.
+- **Gemessen** (Chromium, Software-GL, Wegwerf-Hub mit Demo und Probe-Kameras,
+  Plan mit zwei Etagen und je einem `tv_wall`, `tv_board`, `desk`; 1180 × 820 und
+  390 × 844): Ecken der Abbildung gegen die gerechneten höchstens 0,015 px
+  (iPad) und 0,011 px (Telefon); Fläche der Abbildung gegen die Formel 0,6 px²;
+  gemalte Pixel gegen das Polygon: Hüllrechteck innerhalb 1 px; Vorderseite über
+  fünf Drehungen 0 Abweichungen von 20; Etagenregel (EG, OG, «Alle Etagen»,
+  Raum); Verdeckung mit einem Schrank davor in neun Ansichten, Urteil gleich
+  der unabhängigen Probe (57 Prozent verdeckt: kein Bild, 8,6 und 0 Prozent:
+  Bild); Durchgriff (Drehen, Zoomen, Tipp meldet `hass-more-info`, das Blatt
+  öffnet, eine Protokollzeile); Editor → 3D dreimal; Bildabrufe je Kamera alle
+  5,07 s, zwei Kameras für drei Bildschirme, im Blatt alle 3 s; verborgener
+  Rahmen 60 s: null Anfragen, null Zeichnungen (auch mit offenem Fenster und
+  Blatt); Rollenmatrix in API und Browser (alle Konten); geteiltes Tablet mit
+  Ruhe nach 195 s; Nachführung: beim Ziehen keine Bilder, 1,7 s nach dem
+  Loslassen wieder alle vier (die Kamera von NeonPlan gleitet nach), beim Zoomen
+  nach 0,16 s; Leerlauf: 2,6 Prozent einer CPU mit Ebene und vier Bildern gegen
+  0,7 Prozent ohne; CSP 0 Verstösse, keine Seitenfehler, kein `?token=`.
+  **Nicht gemessen:** Safari/WebKit, echte Fernseher und Kameras, grosse
+  Pläne, Möbel mit `variant`, ein Wandtablet im Leerlauf.
+- **Entscheide, die vom Entwurf abweichen.** Die Bildbreite ist 320 statt 240
+  (der Hub rastet auf 320/640/960/1280; 240 hätte dasselbe Bild geliefert und
+  teilt sich so die Stufe mit der Kamerawand). Ein gebundenes Gerät, das nicht
+  sichtbar ist, lässt den ganzen Eintrag weg. Wer einrichtet und einen Fühler
+  nicht sehen darf, verliert diese Regel beim Speichern.
+- **Nachbesserung** (nach der Gegenlesung, vierzehn Befunde): Ein Kamera-Standbild
+  gilt höchstens 30 Sekunden (`bildFrisch`, beim Abruf **und** beim Malen - hängt der
+  Controller oder bleibt der Takt aus, steht kein eingefrorenes Bild auf dem
+  Fernseher); im Blatt-Takt (3 s) holt nur die Kamera des offenen Blatts, alle
+  anderen bleiben bei 5 s (`bildFaellig`); die Ruhe räumt einmal auf, nicht bei jedem
+  Takt; die Probe-Entscheidung «Probe geht nicht heisst kein Bild» (`verdecktAus`) und
+  die Quelle ohne Bildrecht (`wirksameQuelle`: «Automatisch», kein Satz über eine
+  Kamera, die der Betrachter nicht sieht) sind reine Funktionen mit Test. Der Hub
+  lehnt beim Speichern eine Kamera oder einen Fühler ab, die der Einrichtende nicht
+  sieht (422), dazu Surrogate und nicht endliche Zahlen mit deutschem Satz; die
+  Listen sind gekappt (40 Bildschirme, 200 Kameras/Fühler) und sagen im Blatt, wie
+  viele fehlen (`ausgelassen`). Der Doku-Commit hatte rund 110 fremde Zeilen von
+  `docs/haus3d.md` gelöscht - zurückgeholt, ein Test hält die Abschnitte fest.
+  Neue Tests: Zwilling im Zimmer, das das Konto nicht sieht (Route), Körpergrenzen,
+  Blatt-Pause je Konto, Sperre bei zwei gleichzeitigen Einstellungen, 14 Szenen im
+  Harness (Etage, Basis, Ruhe, Hörer, Knopf, Wiederholung des Blatt-Logs, Fristen,
+  Alter beim Malen). Mutationen: 48 Änderungen an einer Kopie, 46 sofort rot; die
+  grüne «Alter beim Malen» bekam einen eigenen Test und ist nun rot, die andere
+  (`bilder_ok` in der Kamerafrage des Speicherns) ist gleichwertig, weil ein
+  Probierkonto vorher an `darf_zeichnen` scheitert - als zweiter Riegel gelassen.
+- **Offen** (siehe `docs/haus3d.md`, «Grenzen» und «Am Gerät zu prüfen»): die
+  Pixelprobe bei jeder Auffrischung von NeonPlan, Safari/WebKit, echte Geräte.
+
+Stellen: `hub/homepilot/core/haus3dbildschirm.py`, `hub/homepilot/core/haus3dablage.py` (`bildschirme_lesen`, `bildschirme_schreiben`), `hub/homepilot/core/haus3ddienst.py` (`bildschirme_lesen`, `bildschirme_setzen`), `hub/homepilot/api/routes/haus3d.py` (`bildschirm_lage`, `haus3d_bildschirme`, `haus3d_bildschirme_setzen`, `haus3d_bildschirmblatt`, `EIGENE_SKRIPTE`), `hub/homepilot/haus3d/bildschirm.js`, `hub/homepilot/haus3d/buehne.js` (`SPEICHER_SCHLUESSEL`), `hub/homepilot/haus3d/bruecke.js` (`ERWEITERUNGEN`), `hub/tests/test_haus3dbildschirm.py`, `hub/tests/test_haus3d_bildschirmrouten.py`, `hub/tests/test_haus3d_bildschirm.py`, `hub/tests/js/bildschirm_harness.mjs`; Übersicht in `docs/haus3d.md` («Bildschirmbild im 3D-Haus»)
+
+### 788. Durchsage im 3D-Haus (eigene Fassung) ✓ erledigt
+
+Die fünfte Funktion der eigenen Erweiterungen des 3D-Hauses, die dritte mit
+Blatt (nach Kamerablick, Punkt 786, und Bildschirmbild, Punkt 787): Zimmer
+antippen, Satz antippen, der Lautsprecher im Zimmer spricht. HomePilots eigene
+Fassung dessen, was NeonPlan als bezahltes Durchsagen-Modul verkauft; deren
+Felder und Befehle fasst die Datei nicht an. Beschriftet ist mit dem eigenen
+Namen **«Durchsage»** (Dock-Gruppe «HomePilot», Blatt-Kopf); kein Name einer
+Bezahl-Erweiterung, kein gesperrter Menüpunkt, «Durchsagen» im Plural nur als
+Satz («Durchsagen machen die Erwachsenen im Haus.»), nie als Knopf.
+
+- **Blatt** (`haus3d/durchsage.js`, neben `bruecke.js`, über `ERWEITERUNGEN` und
+  `EIGENE_SKRIPTE` geladen; `anmelden()`, der gemeinsame Taktgeber, `sichtbar()`
+  und die Dock-Gruppe aus Punkt 784): Ziele «Dieser Raum», «Alle Zimmer», je
+  Etage, «Wo sich etwas bewegt»; die Zeile «Geht an: …» mit den Boxen und den
+  ausfallenden Zimmern samt Grund; Sätze (Zimmer, meine, Standard), Freitext nur
+  wenn der Hub `freitext_moeglich` sagt, Lautstärke 30/50/70/90 (70 vorgewählt,
+  Kinder höchstens 70); ⚙ nur für Berechtigte (Ruhezeit je Zimmer, Sätze je Zimmer,
+  nur Besitzer der Kinderschalter). Position fest an `body`, z-index 800,
+  deckend, unter Meldungen (900) und Rückfrage (1100); auf dem iPad links neben
+  dem Dock, auf dem Telefon als Bodenblatt; die Höhe endet über dem Dock
+  (`dockOben`). Das Zimmer kommt aus `viewer.roomId` über die Zuordnung des Hubs
+  (`etagen[].plan` mit der `area_id`), nie über den Namen im Plan. Schliesst 5 s
+  nach gelungenem Senden, wenn nicht getippt wird; auf einem Wandgerät (Einstellung
+  «Wandpanel» der App, nicht das Konto) nie von selbst offen (60 s). Ereignis `homepilot:durchsage-oeffnen { raum }` als
+  Vertrag für die Lautsprecher-Karte (Stufe 6); es hängt noch nichts daran.
+- **Hub** (`core/haus3ddurchsage.py`, rein, in `mypy-sauber.txt`; Ablage in
+  `core/haus3ddienst.py`; Routen `api/routes/haus3ddurchsage.py`): `GET`, `POST`
+  `/api/haus3d/durchsage` und `…/ruhe`, `…/saetze`, `…/verlauf`, `…/einstellung`.
+  Gesendet wird **je Box gleichzeitig** (höchstens 8, 15 s Frist) über die
+  **Befehlsroute der Kachel**; `ton.zustand_merken` **vor** jeder Lautstärke,
+  `ton.durchsage_zurueck` danach als eigene Aufgabe (nicht im Testmodus), eine
+  Sperre je Box, Doppeltipp 3 s, 8 je Minute. Anwendungsfehler sind 409/422/404, nie
+  401/403/429 (Ausnahme: die Rechte-403 `durchsage_recht_fehlt`, im Wächter-Test
+  namentlich erlaubt). Log: eine Zeile je Durchsage, nie Text, nie Namen.
+  `say.audio_fuer(hub, text, nur_lokal)` ist aus `speak()` herausgelöst; die
+  Regel «Freitext nur mit Piper» steht in der Route, nicht in `speak()`.
+- **Rechte** (Entscheide des Nutzers): Kinder dürfen **nicht**, ausser der
+  Besitzer schaltet «Kinder dürfen Durchsagen machen» ein (Haushaltsschalter,
+  Standard aus, nur `manage_users`, gilt für 3D-Weg **und** `/api/broadcast`);
+  dann nur eigene Zimmer, nur feste Sätze, nie Freitext, nie Ruhezeit übergehen.
+  Gäste 403 überall. Das Probierkonto sieht das Blatt, macht aber keinen Ton und
+  ruft keine Box (Testmodus), richtet keine Ruhezeit ein (403). Geteilte
+  Wandtablets wie ein Bewohner, mit Ruhezeit, ohne Übergehen **und ohne die
+  Ruhezeit einzurichten** (nach der Prüfung: sonst schaltete man sie vor dem Senden
+  aus). Cast-Fernseher
+  (`has_screen`) und Gruppen nie Ziel. Eigene Sätze je Zimmer persönlich
+  (`durchsageRaeume`, 8 je Zimmer, 200 Zeichen). Verlauf **ohne Text**: «gesendet
+  an <Ziel> um <Zeit>», 10 Zeilen, 7 Tage, löschbar, nur die eigenen.
+- **Ruhezeit je Zimmer** gilt auf **drei** Wegen, ausser bei Brand und Alarm:
+  Blatt, Durchsage-Kachel der App (`geruht` in der Antwort, 409 wenn alle Boxen
+  ruhen, `ruhe_uebergehen` nur als Feld, **kein Knopf in der App**) und Abläufe
+  (Aktion `broadcast`, ausgenommen Auslöser Rauch- oder Gasmelder **an** und
+  Alarmanlage **im Alarm** - «dringend» gab es als Wort nicht, es heisst jetzt
+  `ist_dringend` und prüft den Zustand, nicht die Art). Einrichten nur mit
+  `edit_devices`, nie das Probierkonto, nie ein Wandtablet. Gilt auf **drei** Wegen;
+  Szenen, Timer-Ansagen, Heimgruss, Klingelton-Ansage, Jarvis, Konsolenwache und
+  Watchdog sprechen weiter direkt (bei Szenen Absicht: eine Szene kann aus einem
+  Alarm-Ablauf kommen; ein Wächter-Test ordnet jede sprechende Datei mit Grund ein).
+  Eine Kamera, die Rauch *hört* (`detected_smoke_alarm` an), ist dringend wie ein
+  Rauchmelder (`ist_dringend` fragt die Brandmeldeanlage). Sobald **irgendwo** Ruhezeit gilt, schweigen auf den alten
+  Wegen auch Gruppen und Boxen ohne Zimmer, und «Alle Zimmer» nimmt zimmerlose
+  Boxen nicht mit (`irgendwo_ruhe`).
+- **Nachbesserung nach der Prüfung** (zwei unabhängige Prüfer, Recht und Bild):
+  ein einzelnes Surrogat in einem Satz (`"a\ud83d"`) legte den Hub lahm (jeder
+  weitere Schreibvorgang scheiterte) - jetzt 422 (`kodierbar`, `schreibbar` auch an
+  `PUT /api/prefs` und `/api/houseprefs`, `/api/broadcast`), und `DataStore._write`
+  ersetzt ein einzelnes Surrogat beim Schreiben durch U+FFFD (nicht durch die `\uXXXX`-Schreibweise,
+  die den Giftwert nach einem Neustart zurückgebracht hätte); eigene Sätze (Zimmer, persönlich)
+  sind **Freitext** und brauchen ohne Piper den Vorrat (nur die sechs festen Sätze
+  gehen ohne); kein vorgewähltes «Alle Zimmer» mehr (kein Ziel, Sätze gesperrt);
+  Doppeltipp-Platz wird freigegeben, wenn nichts hinausging; ein Kind spricht auch auf
+  dem alten Weg höchstens mit 70; der Verlauf nennt die erreichten Zimmer; das Blatt
+  rückt auf niedrigen Fenstern (844 × 390) nach oben statt den Dock zu überdecken; die
+  Zeitfelder der Ruhezeit stehen in einer eigenen Zeile (AM/PM nicht abgeschnitten).
+- **Zweite Nachbesserung** (die Prüfer der zweiten Runde): Die Falle mit dem einzelnen
+  Surrogat stand an jeder Route, die einen Namen annimmt (`PUT /api/entities/{id}/meta`,
+  Zimmer umbenennen) - jetzt eine **Zwischenschicht vor allen Routen**
+  (`api/unschreibbar.py`, 422), und `DataStore` ersetzt das Zeichen durch U+FFFD statt es
+  als `\uXXXX` zu verewigen; Freitext kommt nicht mehr in den Vorrat (`say-cache`);
+  Zimmer- und persönliche Sätze sind ohne lokale Stimme grau (`saetze_gesperrt`) und der
+  Hinweis stimmt; ein Kind ohne eigene Zimmer bekommt keine Zimmerliste und `senden: false`;
+  das Blatt beginnt unter dem Chip-Streifen statt 62 pt darunter (offene Einstellungsleiste
+  von NeonPlan); die tote Vorschau-Flagge ist weg; die Doku sagt «drei Wege» und das
+  Leerlauf-Schliessen hängt am Wandpanel der App, nicht am Konto.
+  Ausserdem Tests für Lücken: «fester Satz plus Anhang» (Kind), die Grössenprüfung der
+  Sätze, `ohne_zimmer` nur der sichtbaren Boxen, `no-store` an der Sende-Antwort,
+  eine Kamera ist dringend, wenn sie Rauch hört (`detected_smoke_alarm` an), sonst nie. Die Tests sind am alten Stand rot und die Lückentests
+  gegen je eine Mutation (22 Mutationen, alle rot).
+- **Dritte Runde.** Die Zwischenschicht `api/unschreibbar.py` erkennt auch einen JSON-Körper
+  in UTF-16/32 (NUL-Bytes im Körper heissen «genau lesen») und fängt eine zu tiefe
+  Verschachtelung ab (`RecursionError`, vorher eine 500 vor der Anmeldung). Körper über
+  4 MiB gehen ungeprüft durch - ein Bild oder eine Sicherung ist kein Name; wer dort
+  ein Surrogat einschleust, trifft nur den Speicher bis zum Neustart, nie die Platte.
+  Das Blatt legt sich neu, wenn NeonPlans Einstellungsleiste erst nach dem Öffnen aufgeht.
+  Neue Tests für sechs Lücken (Grossschreibung des Escapes, PATCH/DELETE, Kreis in den
+  Daten, Sicherung ohne Giftzeichen, Kind ohne Zimmer, Hinweis nur bei offenem Schalter),
+  je an einer Mutation rot belegt.
+- **Tests.** `test_haus3ddurchsage.py` (reines Modul), `test_haus3d_durchsagerouten.py`
+  (alle Konten als Rollenmatrix, Piper-Regel mit und ohne Stimme, Verlauf ohne
+  Text, Ruhezeit je Weg, parallel statt nacheinander, Zustand vor der
+  Lautstärke, Sperre je Box, Doppeltipp, die Sperre nach einer gescheiterten
+  Durchsage wieder frei, kein `dispatch_command` ausserhalb der Befehlsroute),
+  `test_haus3d_durchsage.py` mit `tests/js/durchsage_harness.mjs` (die echte
+  Datei in node: Ziele, Zimmer aus der Zuordnung, Lautstärken, Blatt, Verlauf,
+  Rechte, verborgenes Haus, Ereignis, Wandtablet), dazu Tests im Paket und im
+  Wächter (gesperrte Namen und Beschriftungen, keine Adresse nach aussen, kein
+  Markup, kein Token in einer Adresse, CSP unverändert, gemeinsamer Lader nicht
+  doppelt), im Dienst, in `say` und in `zugriff`. Die Zahlen stehen hier nicht
+  (`pytest --collect-only` zählt sie). **60 Mutationen** im Wegwerf-Worktree
+  (Ziel-Eigenschaften, Nachlauf, Kamerafenster, Ruhezeit, Übergehen je Rolle,
+  Piper-Regel, Zustand, Parallelität, Testmodus, Kinderschalter, Sperre, Doppeltipp,
+  Text im Log, Ruhezeit auf den alten Wegen, Zuordnung nach Namen, Verlauf mit
+  Text, Wandtablet, Ereignis im verborgenen Haus, Token in der Adresse): 57 sofort
+  rot, drei grün und danach mit je einem Test rot: «Freitext ohne Piper» (die
+  Stimme wird **vor** dem Ziel geprüft), «Sperre nie gegeben» (nach einer
+  gescheiterten Durchsage ist die Box wieder frei) und «Zimmer über den Namen im
+  Plan» (ein Hub-Zimmername ist keine Plan-Kennung). Der erste Lauf war ungültig
+  (die Doku fehlte im Worktree, alles rot) und wurde wiederholt.
+- **Gemessen** (Chromium, Software-GL, Wegwerf-Hub mit Demo und sechs nachgebauten
+  Cast-Lautsprechern, Plan mit zwei Etagen, 1180 × 820, 390 × 844, 1024 × 600): Blatt
+  340 × 508 im Fenster und ohne Überdeckung von Dock, Etagenkarten und Raumblatt;
+  bei 1024 × 600 überdeckte es zuerst «Anzeige», «Zeitreise» und «Zurück» - behoben
+  mit `dockOben`, danach keine Überlappung. Senden: genau ein `play_url` je Box,
+  «Alle Zimmer» fünf Boxen je einmal, Lautstärke 70; mit Nachtruhe-Deckel 40 wird
+  aus 90 ein 40. Blatt nach 4,2 s offen, nach 6 s zu. Ziehen und Zoomen gehen bei
+  offenem Blatt durch. Editor → 3D dreimal. Verborgener Rahmen 60 s: null
+  Anfragen, null Zeichnungen. Rollenmatrix am Hub und im Browser mit allen acht
+  Konten. CSP 0 Verstösse, 0 Seitenfehler, 0 Anfragen nach aussen, 0 mit `token=`.
+  **Nicht gemessen:** Safari/WebKit, echte Cast-Boxen, echte Stimmen, die Tastatur
+  auf dem Telefon; die Zeiten der Cast-Boxen sind eine Annahme.
+- **Entscheide, die vom Entwurf abweichen.** Doppeltipp und Mengenbremse sind ein
+  409 statt eines 429 (die Brücke deutet 429 hausweit als «gebremst»). Kinder
+  bekommen nur die festen Standardsätze, nicht Zimmer- und persönliche Listen
+  (eine Liste, die das Kind selbst schreiben könnte, wäre ein Weg für Freitext).
+  Der Kinderschalter sitzt nur im Blatt, nicht in den Einstellungen der App (die
+  bleibt unberührt). Ein getippter Satz, der zufällig im Vorrat liegt, geht auch
+  ohne Piper. Auf den alten Wegen sind alle Boxen ruhend ein 409. Auf dem Telefon
+  ist der Dock-Knopf nur vor der Raumwahl erreichbar (NeonPlan blendet sein Dock
+  bei offenem Raum aus); das löst Stufe 6.
+- **Offen** (siehe `docs/haus3d.md`, «Durchsage im 3D-Haus» und «Am Gerät zu
+  prüfen»): Jarvis-Durchsage ohne Raumschranke und Küchen-Timer von Gast oder Kind
+  mit freiem Text (beides aus Punkt 783 benannt, nicht angefasst), der Schalter «Kinder
+  dürfen Durchsagen machen» an Timer und Jarvis, Safari/WebKit, echte Boxen und
+  Stimmen.
+
+Stellen: `hub/homepilot/core/haus3ddurchsage.py`, `hub/homepilot/core/haus3ddienst.py` (Durchsage-Ablage), `hub/homepilot/core/say.py` (`audio_fuer`), `hub/homepilot/core/zugriff.py` (`urteil_durchsage`), `hub/homepilot/core/automation.py` (Aktion `broadcast`), `hub/homepilot/api/routes/haus3ddurchsage.py`, `hub/homepilot/api/routes/haus.py` (`durchsage_urteil`, `ruhe_filtern`), `hub/homepilot/api/routes/haus3d.py` (`EIGENE_SKRIPTE`), `hub/homepilot/haus3d/durchsage.js`, `hub/homepilot/haus3d/buehne.js` (`SPEICHER_SCHLUESSEL`), `hub/homepilot/haus3d/bruecke.js` (`ERWEITERUNGEN`), `hub/tests/test_haus3ddurchsage.py`, `hub/tests/test_haus3d_durchsagerouten.py`, `hub/tests/test_haus3d_durchsage.py`, `hub/tests/js/durchsage_harness.mjs`; Übersicht in `docs/haus3d.md` («Durchsage im 3D-Haus»)
+
+### 789. Klang im 3D-Haus (eigene Fassung) ✓ erledigt
+
+Die letzte der fünf Funktionen der eigenen Erweiterungen des 3D-Hauses (nach
+Wetterlage 785, Kamerablick 786, Bildschirmbild 787 und Durchsage 788):
+Karten über den spielenden Lautsprechern mit Zurück, Pause, Weiter und
+Lautstärke, ein Ring am Boden, Linien zwischen den Boxen einer Gruppe, und ein
+Blatt, in dem man Sender und Playlists auf einer Box startet. HomePilots
+eigene Fassung dessen, was NeonPlan als bezahltes Paket verkauft; deren Felder
+und Befehle fasst die Datei nicht an. Beschriftet ist mit dem eigenen Namen
+**«Klang»** (Dock-Gruppe «HomePilot»); kein Name einer Bezahl-Erweiterung, kein
+gesperrter Menüpunkt (der Wächter sperrt jetzt auch «Kino»).
+
+- **Kein Cover aus dem Netz** (Entscheid des Nutzers). Der Hub holt kein Bild,
+  es gibt keine Route `klang/cover`, keinen Zwischenspeicher und keine Adresse
+  einer Quelle in der Antwort; statt des Covers eine Kachel mit dem
+  Anfangsbuchstaben in einer von acht Farben (`farbindex`, aus dem Namen
+  gerechnet, nicht `hash()`). Die Content-Security-Policy ist unverändert.
+- **Karten** (`haus3d/klang.js`, über `anmelden()`, den gemeinsamen Taktgeber,
+  `sichtbar()` und die Dock-Gruppe aus Punkt 784; kein eigener Takt, keine
+  eigene Sichtbarkeitsprüfung): mittig über dem Pin, 8 pt Luft; Ausweichen
+  zuerst seitwärts, dann nach oben, zuletzt unter den Pin, immer mit
+  Führungslinie; **auch vor den Pins anderer Geräte** (NeonPlans Pins liegen
+  über der Ebene; die Messung zeigte einen Pin auf der Weiter-Taste); zwei
+  Boxen mit derselben Musik im selben Zimmer teilen eine Karte («+ 1»);
+  höchstens sechs Karten, dann «+ n weitere». Titel, Interpret, Lautstärke live
+  aus `hass.states`; die Route liefert nur Dauer und Stelle, Gruppen, Quellen.
+  Die Stelle rechnet weiter, nie über die Dauer, steht bei Pause still; Balken
+  nur, wenn die Box Stelle und Dauer meldet. Aufgeklappt: ganzer Titel (zwei
+  Zeilen), Tasten, Stumm, Regler (gesendet beim Loslassen), «Durchsage hierher».
+  Fernseher und Beamer bekommen keine Karte (sie gehören dem Bildschirmbild),
+  Zuspieler (Radio, Spotify) auch nicht.
+- **Schmale Bühne (< 700 pt):** keine Karten, eine **Leiste** mit einem Chip
+  (zwei ab 472 pt; rechts bleibt Platz für NeonPlans «Rundgang»), bei offenem
+  Zimmer dessen Boxen zuerst, und das **Klang-Blatt** (Jetzt läuft, Wo soll es
+  spielen?, Favoriten, Sender, Playlists, Gruppen, Einstellung).
+- **Ringe:** ab Werk ruhig (stehend); «bewegt» nur auf Wunsch (aus / ruhig /
+  bewegt, je Gerät in `homepilot.haus3d.klang`), nur solange die Bühne in den
+  letzten zehn Sekunden berührt wurde, nie bei «Bewegung reduzieren»; Web
+  Animations, keine eigene Schleife.
+- **Gruppen gezeigt, nicht gebaut:** Linien (ein aufspannender Baum) nur, wenn
+  die Gruppe spielt und ihre Mitglieder gelesen sind, nur zwischen sichtbaren
+  Mitgliedern. Die Mitglieder holt ein Hintergrunddienst
+  (`core/haus3dklangdienst.py`): nie in der Anfrage, höchstens eine Abfrage je
+  Gruppe zugleich, nach 10 Minuten erneuert, nur solange sie spielt, eine leere
+  Antwort gilt als ungelesen (Wiederholung nach zwei Minuten). Die Route meldet
+  `stand: unbekannt | gelesen`. Ohne Gruppe im Haus entfallen Linien und Eintrag
+  ohne Meldung.
+- **Hub** (`core/haus3dklang.py`, rein, in `mypy-sauber.txt`; Routen
+  `api/routes/haus3dklang.py`, ebenfalls): `GET /api/haus3d/klang` (Karten,
+  Gruppen, Boxen, Sender, Playlists, Favoriten; nur aus der sichtbaren Liste;
+  `no-store`; `?token=` ist 401) und `POST /api/haus3d/klang/spielen`
+  `{box, art, name}`: der Hub sucht den Zuspieler selbst (nur unter den
+  sichtbaren, nur einen, der den Namen wirklich in seiner Liste führt) und
+  schickt **einen** Befehl durch die **Befehlsroute der Kachel** (Kindersperre,
+  Raumschranke, Probierkonto, Protokoll). Zurück, Pause, Weiter, Lautstärke und
+  Stumm laufen nur über `POST /api/haus3d/dienst`. Die Bestandswege
+  `/api/media/{id}/move`, `/members` und `/favorites/{id}/play` und
+  `ton.verschieben` benutzt der Klang nicht (Quelltext-Test); `media_player.play_media`
+  bleibt für NeonPlan abgelehnt. Anwendungsfehler sind 404, 409 oder 422, nie 401
+  oder 429; die einzige 403 ist `klang_recht_fehlt` (im Status-Wächter namentlich
+  erlaubt). Doppeltipp 2 s und zehn Starts je Minute sind ein 409. Das Log nennt
+  nur Zahlen, nie einen Titel, ein Zimmer oder einen Boxnamen.
+- **Rechte** (Entscheide des Nutzers): Sender, Playlists und Favoriten starten nur
+  Konten, die die Zuspieler sehen (Besitzer, Bewohner, geteilte Wandtablets wie
+  Bewohner); Kinder und Konten mit Raumschranke bekommen 403 mit Satz, und im
+  Blatt ist der Bereich nicht angeboten; das Probierkonto sieht alles, aber nichts
+  startet (`sandbox: true`, Protokoll «(Testmodus)»); Gäste 403 am ganzen 3D-Haus.
+  Die Tasten gehen für jedes Konto nur auf sichtbaren Boxen.
+- **«Durchsage hierher»** an der aufgeklappten Karte und in jeder Zeile des
+  Blatts löst nur das Ereignis `homepilot:durchsage-oeffnen { raum }` aus Punkt
+  788 aus (kein eigener Sendeweg); das Klang-Blatt schliesst sich dabei. Auf dem
+  Telefon löst das das Dock-Problem der Durchsage für Zimmer mit spielender Box:
+  NeonPlan blendet sein Dock bei offenem Zimmer aus (die drei HomePilot-Knöpfe
+  messen 0 × 0), die Klang-Leiste bleibt.
+- **Nachbesserungen aus der Messung** (am Bild gesehen, dann mit Test belegt): ein
+  fremder Pin sass auf der Weiter-Taste (Hindernisse in `kartenSetzen`); das
+  Loslassen auf dem Regler klappte die Karte zu (der Klick stieg auf); von
+  «Sonntagmorgen» blieben auf der Karte drei Buchstaben (breitere Karte, kleinere
+  Tasten, aufgeklappt der ganze Titel); die offene Karte schnitt bei langen
+  Titeln 15 pt ab (Untertitel einzeilig); die zweite Chip-Hälfte lag unter
+  «Rundgang» (`LEISTE_RECHTS`, `leistenChips`).
+- **Nachbesserung nach der ersten Prüfung** (zwei unabhängige Prüfer, Rechte und
+  Bild; je Befund ein Test, der am alten Stand rot ist): ein `art` als Liste oder
+  Objekt war ein 500 statt eines 422; eine Absage der Befehlsroute ging mit ihrem
+  Text (Kennung, Adresse) ins Blatt, und eine Ausnahme des Zuspielers schrieb
+  ihren Text samt Traceback ins Log - jetzt ein fester Satz je Statuscode und im
+  Log nur die Art; Konten mit Raumschranke starten nichts, auch wenn ein
+  Zuspieler in ihrem Zimmer steht (`darf_quellen`); die Nintendo Switch und der
+  Plex-Server sind keine Lautsprecher mehr (`LAUTSPRECHER_BEFEHLE`); «Durchsage
+  hierher» nur mit `darf.durchsage` (dieselbe Rechnung wie das Durchsage-Blatt,
+  `darf_durchsagen`) und `kann.durchsage`; Buchstabe und Farbe der Kachel rechnet
+  die Seite aus dem Live-Titel (FNV-1a, Hub und Seite gleich), ein Buchstabe ist
+  ein Zeichen; die Karten weichen NeonPlans Etagenleiste und Raumblatt aus; der
+  Knopf «+ n weitere» steht links vom «Rundgang» und ist **einer** (jede
+  Zeichnung hängte einen an); Gruppenlinien nach 4 s statt 30 s (höchstens drei
+  Nachfragen); im Modus «aus» keine Abfrage; das Probierkonto erfährt den
+  Testmodus an den Tasten; das Blatt beginnt mit der angetippten Box. Dazu
+  Testlücken, die Mutationen grün liessen (Körpergrenze, Name gestrippt,
+  `allow_nan=False`, 401/429, Fehler in Folge, Wandleerlauf, Dienst-Stopp,
+  `FEHLER_PAUSE_S`, Leiste mit offenem Zimmer, «+ n weitere»).
+- **Nachbesserung nach der zweiten Prüfung** (wieder zwei Prüfer; je Befund ein
+  Test, am alten Stand rot belegt): die angetippte, aufgeklappte Karte fiel
+  hinter «+ n weitere», wenn sie aufgeklappt keinen Platz fand (`offeneKarte`
+  blieb gesetzt, keine Rückmeldung) - sie hat jetzt Vorrang in `kartenSetzen`
+  (`vorrang`), und findet sie auch so keinen, öffnet sich das Blatt mit ihrer
+  Box; der Hinweis im Blatt für «im ganzen Haus kein Radio, kein Spotify» sagt
+  das (`SATZ_KEIN_ZUSPIELER_IM_HAUS`) statt einem Besitzer, der alles sieht, ihm
+  fehle ein Recht; Hub und Seite trennen Wörter an derselben, ausdrücklich
+  aufgezählten Menge Leerraum (`LEERRAUM`; vorher trennten `split()` und `\s`
+  bei U+001F, U+0085 und U+FEFF verschieden und die Kachelfarbe wich ab).
+  Testlücken, die neun Mutationen grün liessen: Gruppe ohne Tonbefehle ist kein
+  Ziel; derselbe Doppeltipp-Schlüssel **mit** Namen ist ein Entscheid (zwei
+  verschiedene Sender binnen zwei Sekunden auf dieselbe Box gehen beide durch);
+  die Fläche des Knopfs «+ n weitere» als Hindernis der zweiten Zeichnung;
+  das Mehr-Info im Modus «aus» (der Test hatte gar keine Daten, verneinte also
+  aus anderem Grund); der Beobachter schliesst das offene Blatt im verborgenen
+  Rahmen; Nachlesen (2,5 s) und Gruppennachfrage (4 s) fragen nach dem
+  Verbergen nichts mehr; die Meldung bei einem scheiternden Befehl. Die neunte
+  (Tastenreihe der Karte ohne `darfSteuern`) ist gleichwertig: Dieselbe Prüfung
+  steht schon in `wiedergabeKnoepfe`, die Reihe bliebe leer - kein Test nötig.
+- **Nicht gebaut, mit Absicht:** «Musik folgt dir» (Punkt 790, Stufe 7): kein
+  Schalter, keine Route, kein Auftragsdienst. `traeger_waehlen` (welcher
+  Zuspieler eine Box trägt: nur spielende, keiner oder mehrere = keiner) ist
+  gebaut und getestet, aber an keine Route gehängt; `ton._umzugsfaehig` bleibt
+  unberührt. *(Inzwischen gebaut: Punkt 790, «Musik folgt der Bewegung».)*
+- **Tests.** `test_haus3dklang.py` (rein), `test_haus3dklangdienst.py`
+  (Gruppenstand), `test_haus3d_klangrouten.py` (Rollenmatrix mit allen Konten,
+  kein Weg am Befehlsweg vorbei, die drei Bestandswege nicht benutzt, kein «http»
+  in der Antwort, Doppeltipp, Gruppen im Hintergrund), `test_haus3d_klang.py` mit
+  `tests/js/klang_harness.mjs` (die echte Datei in node: Projektion, Zusammenlegen,
+  Ausweichen, Baum der Gruppe, Palette, Rechte, Ringe, verborgenes Haus) und die
+  Paket-Tests (keine gesperrten Namen und Beschriftungen, keine Adresse nach
+  aussen, kein `innerHTML`/`eval`, kein Token in einer Adresse, CSP unverändert,
+  gemeinsamer Lader nicht doppelt, benutzte Felder von `viewer` je Auffrischung).
+  Die Zahlen stehen hier nicht (`pytest --collect-only` zählt sie).
+  **Mutationen:** 44 Mutationen im Wegwerf-Worktree (Hub-Kern, Route, Dienst, Seite); 41 waren auf Anhieb rot, drei nicht: die Doppeltipp-Sperre nach einer Absage der Befehlsroute, die Erneuerung nach 10 Minuten (die Tests rechneten mit der Konstante selbst) und die zweite Abfrage je Gruppe bei altem Stand. Für alle drei gibt es seither einen Test (`test_eine_absage_mit_satz_der_befehlsroute_gibt_den_platz_im_doppeltipp_schutz_frei`, `test_die_zehn_minuten_sind_wirklich_zehn_und_nicht_eine_zahl_aus_dem_modul`, `test_eine_langsame_erneuerung_wird_nicht_von_einer_zweiten_abgeloest`); nachgemessen sind alle 44 rot.
+- **Gemessen** (Chromium, Software-GL, Wegwerf-Hub mit Demo-artigen Cast-Boxen,
+  Radio, Spotify und einer Gruppe, Plan mit zwei Etagen; 1180 × 820, 390 × 844,
+  1024 × 600): Karte 8 pt über dem Pin, Mitte 0 pt; Ziehen ±82,1° bei ±150 pt, Rad
+  über der Karte und daneben, Regler dreht nicht (0,00°); Tasten je ein Befehl über
+  die Dienstroute; Sender und Playlist je genau einmal auf der gewählten Box, auch
+  beim Doppeltipp; Etagenwechsel; Editor → 3D dreimal ohne Doppeltes; verborgener
+  Rahmen 60 s: null Anfragen, null Zeichnungen (mit offener Karte und offenem
+  Blatt); Leerlauf: 2 Abfragen in 60 s; Rollenmatrix mit allen Konten; lange
+  Titel; Ringe ruhig 0 Zeichnungen je 5 s, bewegt mit Berührung etwa 30 (die der
+  Ansicht); Gruppenabfragen nach 5, 634 und 1243 s; CSP 0 Verstösse, 0
+  Seitenfehler, 0 Anfragen nach aussen (kein Cover), 0 mit `token=`.
+  **Nicht gemessen:** Safari/WebKit, echte Cast-Boxen und -Gruppen, echtes
+  Spotify und TuneIn, ein Wandtablet mit bewegten Ringen im Leerlauf, die Leiste
+  gegen NeonPlans Hinweisfenster «Neu fürs Handy» (es überdeckt sie, bis man es
+  wegtippt).
+- **Offen** (siehe `docs/haus3d.md`, «Klang im 3D-Haus» und «Am Gerät zu
+  prüfen»): Punkt 790 «Musik folgt dir» *(inzwischen gebaut: Punkt 790, «Musik folgt der Bewegung»)*; das Verhalten an echten Gruppen; ein
+  Zimmer ohne spielende Box hat auf dem Telefon weiter keinen Weg zur Durchsage
+  bei offenem Zimmer.
+
+Stellen: `hub/homepilot/core/haus3dklang.py`, `hub/homepilot/core/haus3dklangdienst.py`, `hub/homepilot/core/haus3ddienst.py` (`klang`), `hub/homepilot/api/routes/haus3dklang.py`, `hub/homepilot/api/routes/haus3d.py` (`EIGENE_SKRIPTE`), `hub/homepilot/haus3d/klang.js`, `hub/homepilot/haus3d/buehne.js` (`SPEICHER_SCHLUESSEL`), `hub/homepilot/haus3d/bruecke.js` (`ERWEITERUNGEN`), `hub/tests/test_haus3dklang.py`, `hub/tests/test_haus3dklangdienst.py`, `hub/tests/test_haus3d_klangrouten.py`, `hub/tests/test_haus3d_klang.py`, `hub/tests/js/klang_harness.mjs`; Übersicht in `docs/haus3d.md` («Klang im 3D-Haus»)
+
+### 790. Musik folgt der Bewegung im 3D-Haus (eigene Fassung) ✓ erledigt
+
+Der Rest des Klangs (Punkt 789): Wer eine Playlist oder einen Sender über den Hub
+gestartet hat und das Zimmer wechselt, lässt die Musik mit einem Schalter an der
+aufgeklappten Klang-Karte und im Klang-Blatt auf die Box im Nachbarzimmer
+umziehen. Eigene Fassung, kein Name und keine Schnittstelle eines Bezahl-Packs.
+Es heisst **«Musik folgt der Bewegung»**, nie «folgt dir»: Der Hub kennt Melder
+und Kameras je Zimmer, nicht Personen; ein Satz im Blatt sagt es («Ein Kind oder
+ein Haustier im Nachbarzimmer kann die Musik mitnehmen.»). Entscheid des
+Nutzers: Er startet Musik über den Hub (Spotify, TuneIn), darum wird genau diese
+mitgenommen; direkt gecastete Musik lässt sich nicht umziehen, dort fehlt der
+Schalter, mit einem Satz warum.
+
+- **Vorab-Fehler behoben:** `ton._umzugsfaehig` nahm den **ersten** Zuspieler,
+  dessen Ziel so hiess wie die Box, auch einen, der längst etwas anderes tat. Am
+  Messstand zog das Radio um, das noch auf die Box eingetragen war, während die
+  Playlist stehen blieb. Jetzt wählt `ton.traeger_fuer` nach derselben reinen
+  Regel wie die Musik der Bewegung (`haus3dklang.traeger_waehlen`: nur spielende
+  Zuspieler, keiner oder zwei = kein Träger); beim Verschieben von Hand kommt ein
+  deutscher Satz statt dem falschen Zuspieler, die Durchsage verhält sich ohne
+  Träger wie zuvor. Eine Quelle der Wahrheit, nicht zwei Kopien.
+- **Weg A, eine Schrittfolge für Befehle** (`core/befehlsweg.py`): Die Schritte
+  der Befehlsroute nach dem Urteil (Protokoll mit Zusatz, Testmodus, PIN am
+  Wandtablet, Quelle, `dispatch_command`, Statuscodes) stehen in **einer**
+  Funktion, die die Route **und** der Dienst rufen; die Route verhält sich
+  byte-identisch (Gleichheitstests gegen eine Abschrift der alten Route für
+  Besitzer, Kind, Gast, Probierkonto, unsichtbares Gerät, Schloss und
+  Alarmanlage mit PIN). Ein Quelltext-Wächter hält fest, dass der Dienst nie
+  `dispatch_command` ruft, und dass die Bestandswege `/api/media/{id}/move`,
+  `/members`, `/favorites/{id}/play` und `ton.verschieben` nicht benutzt werden.
+- **Regel** (`core/haus3dfolgen.py`, rein, in `mypy-sauber.txt`; `core/raumbelegung.py`
+  trägt die Belegung gemeinsam mit der Durchsage, die sich dabei nicht ändert):
+  bleibt / zieht um / endet mit Grund als Schlüsselwort. Das Quellzimmer braucht
+  einen Melder und muss 45 s still sein, genau ein anderes Zimmer mit Box darf
+  belegt sein, im Zielzimmer muss genau eine Lautsprecher-Box stehen (Gruppen,
+  Fernseher, Beamer, Zuspieler nie), zwischen zwei Sprüngen 120 s, nach 8 Sprüngen
+  oder 3 Stunden Ende, dazu Ende bei Pause oder wenn kein Zuspieler mehr trägt.
+  **Geschätzt, im Haus abzustimmen** (benannte Konstanten mit Begründung).
+- **Dienst** (`core/haus3dfolgendienst.py`, in `mypy-sauber.txt`): Aufträge nur
+  im Speicher (ein Neustart beendet jeden), ein Auftrag je Box (der zweite 409),
+  höchstens 4 im Haus und 2 je Konto, Takt 15 s nur solange es einen Auftrag gibt,
+  jeder Auftrag im eigenen `try` (ein Fehler endet nur ihn: `fehlgeschlagen`). Je
+  Takt wird der **Anleger neu geprüft** (besteht das Konto, derselbe Token, nicht
+  Kind, Gast, Probe, darf es steuern, sieht es Quell- und Zielbox): sonst endet
+  der Auftrag. Der Sprung geht nur durch die gemeinsame Schrittfolge, mit Zusatz
+  im Protokoll («play_on (folgt der Bewegung)») und `gegen=[Quelle, Ziel]` (der
+  Zuspieler steht in keinem Zimmer), und die **Ruhezeit** (Zimmer und Nachtruhe
+  des Tonmeisters) gilt: Der Auftrag wartet, der Stand sagt es. Gefunden und
+  behoben beim Bauen: ein neu angelegtes gleichnamiges Konto erbte den Auftrag
+  (jetzt Token verglichen); zwei Rennen beim Sprung (Auftrag währenddessen
+  beendet; Zielbox währenddessen belegt).
+- **Route** (`api/routes/haus3dklang.py`): `POST /api/haus3d/klang/folgen`
+  `{box, an}` und das Feld `folgen` im `GET`. Kind und Probierkonto 403
+  `klang_recht_fehlt` mit Satz, Gast 403 am ganzen Haus, Teilzeit nur auf
+  sichtbaren Boxen (sonst 404), das Wandtablet wie ein Bewohner (beendet aber nur
+  den eigenen Auftrag); ein fremder Auftrag erscheint als «läuft schon» ohne
+  Namen, Zimmer und Sprünge; Doppeltipp idempotent; nie 401/429.
+- **Seite** (`haus3d/klang.js`, kein neues Skript, kein neuer Zeitgeber): Schalter
+  (`role=switch`), Zeilen («folgt der Bewegung: Küche → Flur», «wartet auf die
+  Ruhezeit», «endet in 2 h 10 min»), Satz zum Ende und zum Neustart des Hubs
+  (erkannt an `hub_seit`), `folgenHoehe` rechnet den Bereich in die feste Höhe der
+  aufgeklappten Karte.
+- **Gefunden am Bild:** Die feste Kartenhöhe schnitt die Zeile «endet in …» und
+  den Knopf «Zu» unten ab (die Platzierung rechnet vor dem Zeichnen) - der
+  Bereich wird jetzt mitgerechnet. Ein Melder, der seit dem Start des Hubs nie
+  gewechselt hat, hat keine Stille (`still_unbekannt`): ehrlich statt geraten.
+- **Tests.** `test_haus3dfolgen.py` (Regel mit allen Grenzwerten 44/45 s,
+  119/120 s, 7/8 Sprünge, 2:59/3:00 h; ein/zwei belegte Zimmer; Quellzimmer ohne
+  Melder; Zielzimmer mit 0/1/2 Boxen; Gruppe und Fernseher als Ziel; Hin und Her;
+  Weg durch drei Zimmer), `test_haus3dfolgendienst.py`, `test_haus3dfolgenrouten.py`
+  (Rollenmatrix), `test_befehlsweg.py`, `test_raumbelegung.py`, `test_ton.py`
+  (der Fall «Radio steht noch auf der Box, Playlist spielt»), `test_haus3d_klang.py`
+  mit dem JS-Prüfstand, `tests/folgenwelt.py` (ein erfundenes Haus). Die Zahlen
+  stehen hier nicht (`pytest --collect-only` zählt sie). **Mutationen:**
+  65 Mutationen im
+  Wegwerf-Worktree (Regel, Dienst, gemeinsame Schrittfolge, `ton`, Route, Seite;
+  darunter die Pflichten `traeger_fuer`, Anleger-Neuprüfung, Ruhezeit und «ein
+  Auftrag je Box»); 54 waren auf Anhieb rot, elf nicht. Für zehn davon gibt es
+  seither einen Test (Kind und Probierkonto hören je ihren Satz; der Takt hält ohne
+  Auftrag an; das Zimmer des laufenden Auftrags steht nicht in der Antwort, wenn
+  die Person es eben nicht mehr sieht; ein von Hand beendeter Auftrag gilt nicht als
+  «fehlgeschlagen»; die Gnadenfrist nach dem Sprung; eine Box mit dem Auftrag eines
+  anderen Kontos ist kein Ziel; das Konto ist als Quelle am Befehl; der Träger wird
+  auch über den Anzeigennamen gefunden; der Deckel gilt genau an seiner Zahl) - die
+  zehn sind nachgemessen rot. Die elfte ist gleichwertig: In der Route ist der Zweig
+  «Konto → 403» ein zweiter Riegel hinter `folgen_recht`, der dieselbe Frage
+  (`konto_grund`) schon vorher stellt; er ist von aussen nicht erreichbar.
+- **Gemessen** (Chromium, Software-GL, Wegwerf-Hub mit drei Cast-Boxen, Radio,
+  Spotify als Attrappen, die ihren Zustand wirklich umstellen; Zeiten nur in der
+  Messung über eine Startdatei ausserhalb des Repos verkürzt): Rollenmatrix am Hub
+  und am Bild; Umzug Küche → Flur nach einem Takt mit einem einzigen `play_on`,
+  Karte folgt; zwei belegte Zimmer und Zielzimmer mit zwei Boxen: bleibt;
+  Spotify und Radio auf einer Box: endet statt das Falsche zu bewegen; Ruhezeit
+  wartet und zieht danach um; Teilzeit sieht das Zimmer ohne Rechte nie; Fehler
+  im Zuspieler lässt den anderen Auftrag und den Takt weiterlaufen; Takt hält ohne
+  Auftrag an; Neustart des Hubs beendet den Auftrag, die Seite sagt es (auch nach
+  einer Pause über drei Abfragen: `hatteAuftrag` getrennt von den Karten); Telefon
+  390 × 844; verborgener Rahmen 60 s null Anfragen, null Zeichnungen; CSP 0
+  Verstösse, 0 Anfragen nach aussen, 0 mit `token=`.
+  **Nicht gemessen:** echte Melder und ihre Nachlaufzeiten, echtes Spotify und
+  TuneIn, eine echte Cast-Box nach dem Umzug, die geschätzten Zahlen im Haus,
+  Safari/WebKit, ein Wandtablet im Leerlauf.
+- **Nachbesserung nach der ersten Prüfung** (Befunde niedrig, alle behoben):
+  der Dienst nannte jede Absage mit 404 «Konto» - jetzt trägt `Ausgang.abgewiesen`,
+  ob das **Urteil** den Befehl abwies (Konto) oder erst der Zuspieler (`HomePilotError`,
+  unbekannter Befehl, unbekannte Kennung: «fehlgeschlagen»); der Szenen-Sonderfall
+  (`hub.scenes.fremde_szene`) steht jetzt in der Gleichheitstabelle und hat einen
+  eigenen Test; die Folgenroute sagt bei falschem Körper ihren eigenen Satz
+  («braucht eine Box und «an»»); beendete Aufträge werden am Token-Fingerabdruck
+  zugeordnet, nicht nur am Namen; ein Test hält fest, dass der Dienst die Zielbox in
+  `gegen` mitgibt; zwei Zeilen des Schutzes für den verborgenen Rahmen
+  (`pausiert`-Guard, `hubSeit` in `ruhen()`) haben Tests. In Doku und Blatt gesagt:
+  Eine Pause (auch eine Durchsage) beendet den Auftrag; eine Kamera im Kinder- oder
+  Schlafzimmer zählt als Melder, die Ruhezeit schützt; pausierte Wiedergabe lässt
+  sich nicht mehr von Hand umziehen.
+- **Offen** (siehe `docs/haus3d.md`, «Musik folgt der Bewegung im 3D-Haus» und «Am
+  Gerät zu prüfen»): die Zahlen im Haus abstimmen; Verhalten an echten Meldern und
+  Zuspielern. Die App-Fassung auf iPhone und iPad zeigt das 3D-Haus nur als Karte,
+  die den Browser öffnet - dort wirkt die Funktion im Browser.
+
+Stellen: `hub/homepilot/core/haus3dfolgen.py`, `hub/homepilot/core/haus3dfolgendienst.py`, `hub/homepilot/core/raumbelegung.py`, `hub/homepilot/core/befehlsweg.py`, `hub/homepilot/core/ton.py` (`traeger_fuer`), `hub/homepilot/core/haus3dklang.py` (`traeger_waehlen`), `hub/homepilot/core/haus3ddienst.py` (`folgen`), `hub/homepilot/api/routes/haus3dklang.py`, `hub/homepilot/api/routes/entities.py`, `hub/homepilot/haus3d/klang.js`, `hub/tests/test_haus3dfolgen.py`, `hub/tests/test_haus3dfolgendienst.py`, `hub/tests/test_haus3dfolgenrouten.py`, `hub/tests/test_befehlsweg.py`, `hub/tests/test_raumbelegung.py`, `hub/tests/folgenwelt.py`, `hub/tests/test_ton.py`, `hub/tests/test_haus3d_klang.py`, `hub/tests/js/klang_harness.mjs`; Übersicht in `docs/haus3d.md` («Musik folgt der Bewegung im 3D-Haus»)

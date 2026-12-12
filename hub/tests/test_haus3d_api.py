@@ -2368,12 +2368,25 @@ def test_ohne_anmeldung_stehen_nur_die_seite_und_das_einloesen_offen():
         "haus3d_seite",
         "haus3d_bruecke",
         "haus3d_stil",
+        "haus3d_skript",
         "haus3d_einloesen",
         "haus3d_ws",
     }
     gefunden = set(re.findall(r"async def (haus3d_\w+)\(", quelle))
     angemeldet = gefunden - ohne_anmeldung
-    assert angemeldet == {"haus3d_stand", "haus3d_ruf", "haus3d_dienst", "haus3d_uebergabe"}
+    assert angemeldet == {
+        "haus3d_stand",
+        "haus3d_ruf",
+        "haus3d_dienst",
+        "haus3d_uebergabe",
+        "haus3d_wetter",
+        "haus3d_kameras",
+        "haus3d_kamerabild",
+        "haus3d_kamerazugriff",
+        "haus3d_bildschirme",
+        "haus3d_bildschirme_setzen",
+        "haus3d_bildschirmblatt",
+    }
     for name in angemeldet:
         kopf, _, rumpf = quelle.partition(f"async def {name}(")
         rumpf = rumpf.split("    @app.", 1)[0]

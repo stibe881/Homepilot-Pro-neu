@@ -31,6 +31,8 @@ homepilot/api/routes/dashboard.py
 homepilot/api/routes/funk.py
 homepilot/api/routes/grundriss.py
 homepilot/api/routes/haus3d.py
+homepilot/api/routes/haus3ddurchsage.py
+homepilot/api/routes/haus3dklang.py
 homepilot/api/routes/konsolenzeit.py
 homepilot/api/routes/medien.py
 homepilot/api/routes/nintendo.py
@@ -42,6 +44,7 @@ homepilot/api/routes/radio.py
 homepilot/api/routes/raeume.py
 homepilot/api/routes/rueckblick.py
 homepilot/api/server.py
+homepilot/api/unschreibbar.py
 homepilot/core/__init__.py
 homepilot/core/ablaufsimulation.py
 homepilot/core/abschaltung.py
@@ -57,6 +60,7 @@ homepilot/core/batterie.py
 homepilot/core/batterieprognose.py
 homepilot/core/beamer.py
 homepilot/core/beamerdienst.py
+homepilot/core/befehlsweg.py
 homepilot/core/bereich.py
 homepilot/core/bildarchiv.py
 homepilot/core/bilder.py
@@ -87,8 +91,17 @@ homepilot/core/gutscheine.py
 homepilot/core/gutscheinort.py
 homepilot/core/haus3d.py
 homepilot/core/haus3dablage.py
+homepilot/core/haus3dbild.py
+homepilot/core/haus3dbildschirm.py
 homepilot/core/haus3ddienst.py
+homepilot/core/haus3ddurchsage.py
+homepilot/core/haus3dfolgen.py
+homepilot/core/haus3dfolgendienst.py
+homepilot/core/haus3dklang.py
+homepilot/core/haus3dklangdienst.py
+homepilot/core/haus3dkamera.py
 homepilot/core/haus3dplan.py
+homepilot/core/haus3dwetter.py
 homepilot/core/hausblatt.py
 homepilot/core/heimgruss.py
 homepilot/core/hub.py
@@ -124,6 +137,7 @@ homepilot/core/pushbuendel.py
 homepilot/core/pushruhe.py
 homepilot/core/pushverlauf.py
 homepilot/core/pushziel.py
+homepilot/core/raumbelegung.py
 homepilot/core/raumbilder.py
 homepilot/core/registry.py
 homepilot/core/replace.py
@@ -160,6 +174,7 @@ homepilot/core/vorlagen.py
 homepilot/core/widgetkarten.py
 homepilot/core/wirkung.py
 homepilot/core/wlanschein.py
+homepilot/core/zugriff.py
 homepilot/integrations/__init__.py
 homepilot/integrations/adaptive.py
 homepilot/integrations/demo.py

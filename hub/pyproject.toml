@@ -68,6 +68,11 @@ beleg = ["pypdf>=4.0"]
 # Fotografierte Belege (Punkt 533): Tesseract über pytesseract; das
 # Programm selbst kommt im Abbild per apt (tesseract-ocr + deu).
 ocr = ["pytesseract>=0.3.10", "Pillow>=10"]
+# Standbilder des Kamerablicks im 3D-Haus (Punkt 786): Pillow verkleinert sie auf
+# die Breite der Kachel. Eigener Eintrag statt «ocr», damit das Bild nicht daran
+# hängt, dass die Belegerkennung im Abbild bleibt - ohne Pillow gingen die
+# Originale hinaus (200 bis 400 KB je Bild statt 15), und niemand merkte es.
+bild = ["Pillow>=10"]
 # Haustür-Live-Aktivität: direkter APNs-Versand (HTTP/2 + ES256-Signatur).
 # Nur dafür - der übrige Push läuft über Expo mit aiohttp.
 # Jarvis, der Sprachassistent (Punkt 766): das Sprachmodell von Anthropic.
@@ -88,6 +93,12 @@ dev = [
     # Test nie, und `dock_error_status_name` - ein Name, den es nie gab -
     # verschluckte den vollen Schmutzwassertank monatelang (Punkt 263).
     "python-roborock>=3.0",
+    # Die Tests zum Kamerablick (Punkt 786) messen die Breite der Standbilder in
+    # Pixeln und setzen darum Pillow voraus. Es kam bisher nur zufällig mit
+    # (python-roborock zieht vacuum-map-parser, das zieht Pillow): Fiele diese Kette
+    # weg, wären die Pixelzusagen ungeprüft oder die Tests rot, ohne dass jemand
+    # wüsste, warum.
+    "Pillow>=10",
     # Linter, Typprüfung und Abdeckung - siehe [tool.ruff] und [tool.mypy].
     "ruff>=0.6",
     "mypy>=1.11",

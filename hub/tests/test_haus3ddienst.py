@@ -1742,6 +1742,21 @@ async def test_eine_abgebrochene_speicherung_schreibt_zu_ende_und_haelt_die_sper
     assert lesen(ordner / "plan-main.json") == {"revision": 1, "building": haus(raeume=1)}
 
 
+async def test_stop_des_dienstes_stoppt_auch_die_abfragen_der_gruppen_des_klangs(zuhause):
+    """Eine Abfrage der Mitglieder einer Cast-Gruppe läuft im Hintergrund (Punkt 789); ohne ``stop`` hinge sie nach dem
+    Halt des Hubs weiter an der Box (die Mutation, den Aufruf zu streichen, blieb grün)."""
+    gerufen: list[int] = []
+    echt = zuhause.haus3d.klang.stop
+
+    async def beobachtet() -> None:
+        gerufen.append(1)
+        await echt()
+
+    zuhause.haus3d.klang.stop = beobachtet
+    await zuhause.haus3d.stop()
+    assert gerufen == [1]
+
+
 async def test_stop_wartet_auf_eine_laufende_speicherung(zuhause, ordner):
     ablage = zuhause.haus3d._ablage
     echt = ablage.plan_schreiben
@@ -2580,3 +2595,191 @@ async def test_mehr_als_fuenfzig_vormerkungen_hebt_der_dienst_nicht_auf(zuhause,
     offen = lesen(ordner / "kennungen.json")["raeume_offen"]
     assert len(offen) == 50
     assert "Alt 0" not in offen and offen["Alt 54"] == "Neu 54"
+
+
+# ── Bildschirme (Punkt 787) ─────────────────────────────────────────────
+
+
+def haus_mit_bildschirmen(*moebel):
+    """Ein Plan, dessen Möbel die gegebenen sind (Kennung, Art)."""
+    plan = haus()
+    plan["floors"][0]["furniture"] = [{"id": k, "type": art, "x": 1, "z": 1, "w": 1, "d": 0.2, "h": 0.7} for k, art in moebel]
+    return plan
+
+
+AUS = {"quelle": {"art": "aus"}}
+
+
+async def test_bildschirme_setzen_braucht_das_recht_zu_zeichnen_und_schreibt_sonst_nichts(zuhause, ordner):
+    await speichern(zuhause, haus_mit_bildschirmen(("tv1", "tv_wall")))
+    with pytest.raises(PlanFehler) as fehler:
+        await zuhause.haus3d.bildschirme_setzen({"bildschirme": {"tv1": AUS}}, admin=False, benutzer="Noah")
+    assert fehler.value.code == "unauthorized"
+    assert not (ordner / "bildschirme.json").exists()
+    assert zuhause.haus3d.bildschirme_lesen() == {}
+
+
+async def test_bildschirme_setzen_speichert_liest_zurueck_und_aendert_die_revision_des_plans_nicht(zuhause, ordner):
+    await speichern(zuhause, haus_mit_bildschirmen(("tv1", "tv_wall"), ("pult", "desk")))
+    revision = zuhause.haus3d.plan_lesen()[0]
+    neu = await zuhause.haus3d.bildschirme_setzen({"bildschirme": {"tv1": AUS}}, admin=True, benutzer="Stefan")
+    assert neu == {"tv1": {"quelle": {"art": "aus"}, "regeln": []}}
+    assert zuhause.haus3d.bildschirme_lesen() == neu
+    assert (ordner / "bildschirme.json").exists()
+    assert zuhause.haus3d.plan_lesen()[0] == revision
+
+
+async def test_bildschirme_setzen_schreibt_wer_und_wie_viele_ins_log_aber_keine_namen(zuhause, caplog):
+    await speichern(zuhause, haus_mit_bildschirmen(("tv1", "tv_wall")))
+    regel = {"fuehler": "binary_sensor.geheim_im_flur", "vergleich": "gleich", "wert": "on", "tafel": {"farbe": "rot", "text": "Geheimtext"}}
+    with caplog.at_level(logging.INFO, logger=LOG):
+        await zuhause.haus3d.bildschirme_setzen(
+            {"bildschirme": {"tv1": {"quelle": {"art": "fuehler"}, "regeln": [regel]}}}, admin=True, benutzer="Stefan"
+        )
+    zeilen = [r.getMessage() for r in caplog.records if "bildschirme_gesetzt" in r.getMessage()]
+    assert zeilen == ["haus3d ereignis=bildschirme_gesetzt wer=Stefan anzahl=1"]
+    assert "geheim" not in caplog.text.lower()
+
+
+async def test_bildschirme_setzen_lehnt_ein_moebel_ab_das_nicht_im_plan_steht(zuhause, ordner):
+    await speichern(zuhause, haus_mit_bildschirmen(("sofa", "sofa")))
+    with pytest.raises(ValueError, match="Bildfläche"):
+        await zuhause.haus3d.bildschirme_setzen({"bildschirme": {"sofa": AUS}}, admin=True, benutzer="Stefan")
+    with pytest.raises(ValueError, match="Bildfläche"):
+        await zuhause.haus3d.bildschirme_setzen({"bildschirme": {"fehlt": AUS}}, admin=True, benutzer="Stefan")
+    assert not (ordner / "bildschirme.json").exists()
+
+
+async def test_ein_moebel_das_aus_dem_plan_verschwindet_nimmt_seine_einstellung_mit(zuhause):
+    await speichern(zuhause, haus_mit_bildschirmen(("tv1", "tv_wall")))
+    await zuhause.haus3d.bildschirme_setzen({"bildschirme": {"tv1": AUS}}, admin=True, benutzer="Stefan")
+    await speichern(zuhause, haus_mit_bildschirmen(("tv9", "tv_wall")))
+    assert zuhause.haus3d.bildschirme_lesen() == {}
+
+
+async def test_zwei_gleichzeitige_einstellungen_verlieren_einander_nicht(zuhause, ordner):
+    """Beide lesen sonst denselben bisherigen Stand (leer), mischten je ihren Bildschirm dazu und
+    schrieben nacheinander: Der zweite Schreiber nähme den ersten wieder weg, und niemand
+    bemerkte es. Die Sperre macht aus den beiden eine Reihe (Nachbesserung zu Punkt 787)."""
+    await speichern(zuhause, haus_mit_bildschirmen(("tv1", "tv_wall"), ("pult", "desk")))
+    ablage = zuhause.haus3d._ablage
+    echt = ablage.bildschirme_schreiben
+
+    def langsam(inhalt):
+        time.sleep(0.05)
+        echt(inhalt)
+
+    ablage.bildschirme_schreiben = langsam
+    await asyncio.gather(
+        zuhause.haus3d.bildschirme_setzen({"bildschirme": {"tv1": AUS}}, admin=True, benutzer="Stefan"),
+        zuhause.haus3d.bildschirme_setzen({"bildschirme": {"pult": AUS}}, admin=True, benutzer="Livia"),
+    )
+    assert set(zuhause.haus3d.bildschirme_lesen()) == {"tv1", "pult"}
+    assert set(lesen(ordner / "bildschirme.json")["bildschirme"]) == {"tv1", "pult"}
+
+
+async def test_bildschirme_setzen_reicht_die_fragen_nach_kamera_und_fuehler_an_die_pruefung_weiter(zuhause):
+    await speichern(zuhause, haus_mit_bildschirmen(("tv1", "tv_wall")))
+    with pytest.raises(ValueError, match="Kamera gibt es nicht"):
+        await zuhause.haus3d.bildschirme_setzen(
+            {"bildschirme": {"tv1": {"quelle": {"art": "kamera", "id": "camera.flur"}}}},
+            admin=True, benutzer="Stefan", kamera_ok=lambda _k: False,
+        )
+    assert zuhause.haus3d.bildschirme_lesen() == {}
+
+
+async def test_nach_einem_neustart_gilt_die_einstellung_und_wird_beim_lesen_wieder_geprueft(tmp_path, ordner):
+    async with laufend(tmp_path) as hub:
+        await speichern(hub, haus_mit_bildschirmen(("tv1", "tv_wall"), ("pult", "desk")))
+        await hub.haus3d.bildschirme_setzen({"bildschirme": {"tv1": AUS}}, admin=True, benutzer="Stefan")
+    # Aus einer Sicherung, die nie eine Prüfung sah: ein Schloss als Fühler und eine fremde Quelle.
+    datei = ordner / "bildschirme.json"
+    gespeichert = json.loads(datei.read_text("utf-8"))
+    gespeichert["bildschirme"]["pult"] = {
+        "quelle": {"art": "fuehler"},
+        "regeln": [{"fuehler": "lock.haustuer", "vergleich": "gleich", "wert": "on", "tafel": {"farbe": "rot", "text": "x"}}],
+    }
+    datei.write_text(json.dumps(gespeichert), "utf-8")
+    async with laufend(tmp_path) as hub:
+        assert hub.haus3d.bildschirme_lesen() == {"tv1": {"quelle": {"art": "aus"}, "regeln": []}}
+
+
+# ── Durchsage (Punkt 788): Ablage in der Datendatei ──────────────────────
+
+RUHE = {"an": True, "von": "22:00", "bis": "07:00"}
+
+
+async def test_die_ruhezeit_je_zimmer_ueberlebt_einen_neustart_und_wird_beim_lesen_geprueft(tmp_path):
+    async with laufend(tmp_path) as hub:
+        assert hub.haus3d.durchsage_ruhe_lesen() == {}
+        hub.haus3d.durchsage_ruhe_setzen("Küche", RUHE)
+        hub.haus3d.durchsage_ruhe_setzen("Bad", {**RUHE, "an": False})
+    async with laufend(tmp_path) as hub:
+        assert hub.haus3d.durchsage_ruhe_lesen() == {"Küche": RUHE, "Bad": {**RUHE, "an": False}}
+        hub.haus3d.durchsage_ruhe_setzen("Bad", None)
+        assert list(hub.haus3d.durchsage_ruhe_lesen()) == ["Küche"]
+
+
+async def test_eine_ruhezeit_aus_einer_alten_sicherung_mit_unlesbarer_zeit_gilt_nicht(tmp_path):
+    async with laufend(tmp_path) as hub:
+        hub.data.set(hub.haus3d.DURCHSAGE_RUHE, [{"raum": "Küche", "an": True, "von": "x", "bis": "07:00"}])
+        assert hub.haus3d.durchsage_ruhe_lesen() == {}
+
+
+async def test_der_kinderschalter_ist_ohne_eintrag_aus_und_ueberlebt_einen_neustart(tmp_path):
+    async with laufend(tmp_path) as hub:
+        assert hub.haus3d.durchsage_kinder_erlaubt() is False
+        hub.haus3d.durchsage_kinder_setzen(True)
+    async with laufend(tmp_path) as hub:
+        assert hub.haus3d.durchsage_kinder_erlaubt() is True
+        hub.haus3d.durchsage_kinder_setzen(False)
+        assert hub.haus3d.durchsage_kinder_erlaubt() is False
+
+
+async def test_ein_kaputter_schalter_in_der_datei_gilt_als_aus(tmp_path):
+    """Ein Wert, der nicht ausdrücklich ``True`` ist, schaltet die Kinder nie frei."""
+    async with laufend(tmp_path) as hub:
+        for roh in ([{"kinder": "ja"}], [{"kinder": 1}], ["quatsch"], []):
+            hub.data.set(hub.haus3d.DURCHSAGE_EINSTELLUNG, roh)
+            assert hub.haus3d.durchsage_kinder_erlaubt() is False
+
+
+async def test_der_verlauf_gehoert_der_person_und_loeschen_raeumt_nur_ihre_zeilen_weg(zuhause):
+    dienst = zuhause.haus3d
+    dienst.uhr = lambda: 1_700_000_000.0
+    dienst.durchsage_verlauf_anfuegen("anna", "Küche")
+    dienst.durchsage_verlauf_anfuegen("ben", "Alle Zimmer")
+    assert [z["ziel_text"] for z in dienst.durchsage_verlauf_lesen("anna")] == ["Küche"]
+    dienst.durchsage_verlauf_loeschen("anna")
+    assert dienst.durchsage_verlauf_lesen("anna") == []
+    assert [z["ziel_text"] for z in dienst.durchsage_verlauf_lesen("ben")] == ["Alle Zimmer"]
+
+
+async def test_der_verlauf_in_der_datei_traegt_keinen_text(tmp_path):
+    async with laufend(tmp_path) as hub:
+        hub.haus3d.durchsage_verlauf_anfuegen("anna", "Küche")
+        zeilen = hub.data.get(hub.haus3d.DURCHSAGE_VERLAUF)
+        assert len(zeilen) == 1 and set(zeilen[0]) == {"user", "ziel_text", "at"}
+
+
+async def test_ruhende_boxen_sind_ohne_eingerichtete_ruhezeit_leer_und_sonst_die_im_ruhenden_zimmer(tmp_path):
+    async with laufend(tmp_path, rooms={"Küche": ["demo.speaker_kitchen"]}) as hub:
+        dienst = hub.haus3d
+        boxen = [e for e in hub.registry.all() if e.id == "demo.speaker_kitchen"]
+        assert boxen
+        dienst.uhr = lambda: time.mktime((2025, 1, 1, 23, 0, 0, 0, 0, -1))
+        assert dienst.durchsage_ruhende(boxen) == set()
+        dienst.durchsage_ruhe_setzen("Küche", RUHE)
+        assert dienst.durchsage_ruhende(boxen) == {"demo.speaker_kitchen"}
+        dienst.uhr = lambda: time.mktime((2025, 1, 1, 12, 0, 0, 0, 0, -1))
+        assert dienst.durchsage_ruhende(boxen) == set()
+
+
+async def test_die_ruhezeit_zieht_mit_einem_umbenannten_zimmer_um(tmp_path):
+    """Sie hängt am Namen. Ohne das gälte die Nachtruhe des Kinderzimmers nach dem
+    Umbenennen nicht mehr - still, und nachts."""
+    async with laufend(tmp_path, rooms={"Küche": ["demo.light_livingroom"]}) as hub:
+        hub.haus3d.durchsage_ruhe_setzen("Küche", RUHE)
+        await hub.haus3d.raum_umbenannt("Küche", "Kochen")
+    async with laufend(tmp_path, rooms={"Kochen": ["demo.light_livingroom"]}) as hub:
+        assert hub.haus3d.durchsage_ruhe_lesen() == {"Kochen": RUHE}

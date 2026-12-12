@@ -87,6 +87,7 @@ from . import (
     cliparchiv,
     feiertage,
     gemeldet,
+    haus3ddurchsage,
     kamera,
     nachtruhe,
     personenbild,
@@ -3852,12 +3853,25 @@ class AutomationEngine:
             # {wert} des Auslösers (kamera.fill) - «{gerät} im {raum}
             # meldet {wert}» gilt damit für alle Melder auf einmal.
             quelle = self.hub.registry.get(ausloeser or "") if ausloeser else None
+            gemeint = [str(s) for s in action.get("speakers") or []] or None
+            # Ruhezeit je Zimmer (Punkt 788): Eine Durchsage, die ein Ablauf
+            # um halb eins auslöst, weckt das Kinderzimmer genauso wie eine
+            # getippte. Brand und Alarm übergehen sie - als Auslöser des
+            # Ablaufs; ihre eigenen Durchsagen rufen say.speak ohnehin selbst.
+            if not haus3ddurchsage.ist_dringend(quelle):
+                boxen = say.lautsprecher(self.hub, gemeint)
+                ruhend = self.hub.haus3d.durchsage_ruhende(boxen)
+                if ruhend:
+                    frei = [box.id for box in boxen if box.id not in ruhend]
+                    if not frei:
+                        return "Ruhezeit - keine Durchsage"
+                    gemeint = frei
             await say.speak(
                 self.hub,
                 self._mit_platzhaltern(
                     self._mit_termin(kamera.fill(str(action.get("text") or ""), quelle))
                 ),
-                speakers=[str(s) for s in action.get("speakers") or []] or None,
+                speakers=gemeint,
                 volume=action.get("volume"),
             )
         elif atype == "presence":

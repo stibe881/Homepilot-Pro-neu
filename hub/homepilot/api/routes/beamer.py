@@ -71,7 +71,7 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         # er auf dem Beamer, wenn in den Einstellungen keine andere steht.
         # Ohne das hier bliebe sie unbekannt, bis jemand eine Durchsage
         # macht (dort wurde sie bisher als Einziges gemerkt).
-        say.remember_base(hub, str(request.base_url))
+        say.adresse_lernen(hub, user, str(request.base_url))
         sicht = dienst.sicht()
         if not user.can(Capability.EDIT_CONFIG):
             # Die ADB-Befehle sind Sache derer, die sie ändern dürfen.

@@ -402,3 +402,91 @@ def test_export_laesst_fremde_private_gutscheine_zuhause(tmp_path):
         assert [row["id"] for row in daten["family_vouchers"]] == ["2", "3"]
         # Die Sicherung dagegen behält alles - sie bleibt im Haus.
         assert len(hub.data.get("family_vouchers")) == 3
+
+
+def test_ein_einzelnes_surrogat_im_bestand_legt_das_schreiben_nicht_lahm(tmp_path, caplog):
+    """Gültiges JSON darf ``"a\\ud83d"`` tragen, Python liest es - als UTF-8 schreiben lässt es sich nicht.
+    Früher scheiterte ``_write`` dort mit einem ``UnicodeEncodeError`` (kein ``OSError``), liess eine halbe
+    temporäre Datei liegen, und jeder weitere Schreibvorgang und der Takt des Hubs scheiterten mit."""
+    path = tmp_path / "daten.json"
+    store = DataStore(path)
+    store.set("gift", [{"text": "a\ud83d"}])
+    store.flush()
+    # Die Datei steht und ist gültiges JSON; das Zeichen ist ersetzt, nicht verewigt.
+    assert json.loads(path.read_text(encoding="utf-8"))["gift"][0]["text"] == "a\ufffd"
+    assert list(tmp_path.glob("*.tmp")) == []
+    # Alles Weitere schreibt wie gewohnt.
+    store.set("nachher", [{"x": "Grüsse"}])
+    store.flush()
+    gelesen = json.loads(path.read_text(encoding="utf-8"))
+    assert gelesen["nachher"] == [{"x": "Grüsse"}] and "gift" in gelesen
+    # Und eine Sicherung bricht daran nicht ab.
+    assert store.backup() is not None
+    assert DataStore(path).load()["gift"][0]["text"] == "a\ufffd"
+
+
+def test_das_giftzeichen_steht_nach_dem_schreiben_weder_auf_der_platte_noch_im_speicher(tmp_path):
+    """Die Ersatzschreibweise ``\\ud83d`` verewigte den Giftwert: Nach einem Neustart las der Hub ihn
+    wieder ein, und dieselbe Antwort (zum Beispiel die Liste der Geräte) war wieder eine 500. Jetzt ist
+    das Zeichen ersetzt - in der Datei und im Bestand, den die Leser in der Hand halten."""
+    path = tmp_path / "daten.json"
+    store = DataStore(path)
+    zeilen = [{"name": "a\ud83d", "tief": {"liste": ["\udc00x"]}, "k\ud800": 1}]
+    store.set("gift", zeilen)
+    store.flush()
+    roh = path.read_text(encoding="utf-8")
+    assert "\\ud83d" not in roh.lower() and "\\udc00" not in roh.lower() and "\\ud800" not in roh.lower()
+    # Dieselbe Liste, die der Leser in der Hand hält: heil und ohne Surrogat.
+    json.dumps(zeilen, ensure_ascii=False).encode("utf-8")
+    assert zeilen[0]["tief"]["liste"] == ["\ufffdx"]
+    assert "k\ufffd" in zeilen[0]
+
+
+def test_ein_wert_der_sich_nicht_als_json_schreiben_laesst_wirft_nicht_und_laesst_nichts_liegen(tmp_path):
+    path = tmp_path / "daten.json"
+    store = DataStore(path)
+    store.set("gut", [{"x": 1}])
+    store.flush()
+    store.set("kaputt", [{"x": object()}])  # darf nicht werfen
+    store.flush()
+    assert list(tmp_path.glob("*.tmp")) == []
+    assert json.loads(path.read_text(encoding="utf-8"))["gut"] == [{"x": 1}]
+
+
+def test_ein_wert_der_sich_nicht_in_text_wandeln_laesst_legt_das_schreiben_nicht_lahm(tmp_path, caplog):
+    """Ein Kreis in den Daten wirft beim Umwandeln einen ``ValueError`` («Circular reference»), keinen
+    ``TypeError``: ``_write`` muss beide fangen, sonst scheitert jeder weitere Schreibvorgang und der
+    Takt des Hubs, der ihn ruft, mit."""
+    path = tmp_path / "daten.json"
+    store = DataStore(path)
+    kreis: list = []
+    kreis.append(kreis)
+    store.set("kreis", kreis)
+    store.flush()  # darf nicht werfen
+    assert "Konnte" in caplog.text
+    store.set("kreis", [])
+    store.set("nachher", [{"x": 1}])
+    store.flush()
+    assert json.loads(path.read_text(encoding="utf-8"))["nachher"] == [{"x": 1}]
+
+
+def test_die_sicherung_traegt_das_giftzeichen_nicht_weiter(tmp_path):
+    """Das Archiv wird aus dem Speicher geschrieben, nicht von der Platte: Ohne dieselbe Sicherung
+    gegen Surrogate wie die Datendatei bräche die Sicherung am ``UnicodeEncodeError`` ab - oder
+    trüge das Zeichen ins Archiv, und ein Zurückspielen brächte die 500 zurück."""
+    import tarfile
+
+    from homepilot.core.persistence import ARCHIV_DATENDATEI
+
+    path = tmp_path / "daten.json"
+    store = DataStore(path)
+    store.set("gift", [{"text": "a\ud83d"}])
+    eintrag = store.backup()
+    assert eintrag is not None
+    archive = sorted((tmp_path / "backups").glob("homepilot-data-*.tar.gz")) or sorted(
+        tmp_path.rglob("homepilot-data-*.tar.gz")
+    )
+    assert archive, "Die Sicherung liegt als Archiv vor"
+    with tarfile.open(archive[0], mode="r:gz") as tar:
+        inhalt = tar.extractfile(ARCHIV_DATENDATEI).read().decode("utf-8")  # type: ignore[union-attr]
+    assert json.loads(inhalt)["gift"][0]["text"] == "a\ufffd"
