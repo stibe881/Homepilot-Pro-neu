@@ -426,7 +426,10 @@ def regel_pruefen(roh: Any, fuehler_ok: Callable[[str], bool] | None = None) -> 
         raise ValueError("Regel: «über» und «unter» brauchen eine Zahl.")
     tafel = _nur_schluessel(regel.get("tafel"), {"farbe", "symbol", "text"}, "Tafel")
     farbe = tafel.get("farbe")
-    if farbe not in PALETTE:
+    # PALETTE ist ein dict: Ein Listen- oder Objektwert wäre «unhashable» und gäbe einen
+    # TypeError statt des deutschen Satzes - per PUT eine 500, und aus einer
+    # handgeschriebenen bildschirme.json hätte er jeden Lesezugriff gestürzt.
+    if not isinstance(farbe, str) or farbe not in PALETTE:
         raise ValueError("Tafel: die Farbe muss aus der Palette sein.")
     symbol = tafel.get("symbol")
     if symbol is not None and symbol not in SYMBOLE:

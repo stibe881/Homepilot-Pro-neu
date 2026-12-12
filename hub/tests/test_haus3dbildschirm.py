@@ -250,6 +250,27 @@ def test_die_tafel_nimmt_die_farbe_nur_als_name_aus_der_palette():
         bs.regel_pruefen(regel(farbe="magenta"))
 
 
+@pytest.mark.parametrize("farbe", [["rot"], {"rot": 1}, 7, None, True])
+def test_eine_farbe_die_kein_text_ist_gibt_den_deutschen_satz_und_keine_ausnahme_anderer_art(farbe):
+    # Ein Listen- oder Objektwert ist als Schlüssel nicht hashbar: Der Vergleich mit der Palette
+    # (einem dict) gäbe einen TypeError - per PUT eine 500, und aus einer handgeschriebenen
+    # bildschirme.json hätte er jedes Lesen gestürzt.
+    with pytest.raises(ValueError, match="Palette"):
+        bs.regel_pruefen(regel(farbe=farbe))
+
+
+def test_eine_gespeicherte_regel_mit_listenfarbe_wirft_das_lesen_nicht_um():
+    roh = {
+        "bildschirme": {
+            "tv1": {"quelle": {"art": "fuehler"}, "regeln": [regel(farbe=["rot"])]},
+            "tv2": {"quelle": {"art": "aus"}},
+        }
+    }
+    gelesen = bs.gespeichert_lesen(roh, MOEBEL)
+    assert "tv1" not in gelesen
+    assert gelesen["tv2"]["quelle"]["art"] == "aus"
+
+
 def test_die_tafel_nimmt_nur_symbole_aus_der_kleinen_auswahl():
     with pytest.raises(ValueError, match="Symbol"):
         bs.regel_pruefen(regel(symbol="totenkopf"))
