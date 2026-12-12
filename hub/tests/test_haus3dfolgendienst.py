@@ -494,6 +494,69 @@ def test_der_takt_laeuft_nur_solange_es_einen_auftrag_gibt_und_haelt_danach_an(w
     assert d.durchlaeufe == gezaehlt
 
 
+def test_nach_dem_halt_startet_ein_neuer_auftrag_den_takt_wieder(w):
+    # Nach dem letzten Auftrag hält der Takt an. Ein neuer Auftrag muss ihn neu anlaufen lassen: Bliebe ein fertiger
+    # Takt als «läuft» stehen, würde nach dem ersten Halt nie wieder ein Auftrag bearbeitet - der Schalter stünde an
+    # und die Musik zöge nie um.
+    d = w.dienst()
+
+    async def schnell(_s):
+        await asyncio.sleep(0.01)
+
+    d.warte = schnell
+    anlegen(w)
+    assert w.aufruf(_bis, lambda: d.durchlaeufe >= 2)
+    d.beenden(w.hub.users.by_name("Stefan"), KUECHE, False)
+    assert w.aufruf(_bis, lambda: d._takt.done())
+    erster = d._takt
+    gezaehlt = d.durchlaeufe
+    assert anlegen(w).art == "ok"
+    assert d._takt is not erster and not d._takt.done()
+    assert w.aufruf(_bis, lambda: d.durchlaeufe >= gezaehlt + 2)
+    # Und er macht auch wieder, wofür er da ist.
+    w.bewegung("Wohnzimmer")
+    w.weiter(100)
+    assert w.aufruf(_bis, lambda: w.attrappe.play_on())
+
+
+def _verlegen(w, box, raum):
+    """Die Box wird in ein anderes Zimmer gestellt (oder, mit ``None``, in keines)."""
+    entitaet = w.hub.registry.get(box)
+    entitaet.room = raum
+    entitaet.rooms = [raum] if raum else []
+
+
+def test_wird_die_box_in_ein_anderes_zimmer_verlegt_rechnet_die_regel_mit_dem_neuen_quellzimmer(w):
+    # Das Zimmer stand beim Anlegen im Auftrag und wurde nie nachgeführt. Hier: Im Flur bewegt sich jemand, die Küche
+    # ist still - mit dem alten Quellzimmer zöge die Musik in den Flur. Steht die Box inzwischen **im** Flur, ist
+    # dort, wo sie spielt, noch jemand: Sie bleibt («noch da»).
+    anlegen(w)
+    w.bewegung("Flur")
+    _verlegen(w, KUECHE, "Flur")
+    w.weiter(100)
+    w.lauf()
+    assert w.attrappe.play_on() == []
+    assert auftrag(w, KUECHE).raum == "Flur" and grund(w, KUECHE) == "noch_da"
+
+
+def test_eine_box_die_in_ein_zimmer_ohne_melder_verlegt_wird_bleibt_mit_dem_satz_kein_melder(w):
+    anlegen(w)
+    _verlegen(w, KUECHE, "Kinderzimmer")
+    w.bewegung("Wohnzimmer")
+    w.weiter(100)
+    w.lauf()
+    assert w.attrappe.play_on() == []
+    assert auftrag(w, KUECHE).raum == "Kinderzimmer" and grund(w, KUECHE) == "kein_melder"
+
+
+def test_eine_box_die_in_gar_kein_zimmer_mehr_steht_beendet_den_auftrag_mit_dem_grund_kein_zimmer(w):
+    anlegen(w)
+    _verlegen(w, KUECHE, None)
+    w.lauf()
+    assert auftrag(w, KUECHE) is None
+    assert w.dienst()._beendet[-1].grund == "kein_zimmer"
+
+
 def test_nach_dem_sprung_hat_die_neue_box_zeit_anzulaufen_statt_dass_der_auftrag_gleich_endet(w):
     # Eine Cast-Box meldet erst nach ein paar Sekunden, dass sie spielt: Der nächste Takt sieht sie noch still. Ohne
     # die Gnadenfrist (``ANLAUF_S``) endete der Auftrag gerade dann, wenn der Sprung gelungen ist.

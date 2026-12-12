@@ -2244,7 +2244,22 @@ und es heilt sich, sobald der Melder das erste Mal wechselt.
   (nichts wird gespeichert, auch nicht über `hub.data`); die Seite erkennt es an
   `hub_seit` und schreibt «Der Hub wurde neu gestartet - die Musik folgt der
   Bewegung nicht mehr.». `hub.haus3d.stop()` wartet auf den Takt und beendet ihn
-  sauber.
+  sauber. **Auch nach einer langen Pause des Hubs:** Ein echter Neustart (Docker,
+  Bau) dauert länger als drei Abfragen (15 s), und nach drei Fehlschlägen wirft die
+  Seite ihre Karten weg. Dass ein eigener Auftrag da war, steht deshalb in einer
+  eigenen Merkzahl (`hatteAuftrag` in `klang.js`, bei jeder gelungenen Antwort
+  nach dem Vergleich nachgeführt, in `ruhen()` vergessen) und nicht in den
+  Karten; sonst schwieg die Seite gerade nach den echten Neustarts. Gemessen vorher
+  mit 6 s Pause (Satz da) und 30 s (kein Satz, Schalter aus); der JS-Prüfstand
+  hält die lange Pause fest, dazu die drei Gegenfälle (Hub lief durch, kein
+  Auftrag davor, Auftrag schon vor der Pause beendet: kein Wort).
+- **Das Quellzimmer gilt, wie es jetzt ist.** Der Dienst liest das Zimmer der
+  Quellbox bei **jedem** Takt neu (nicht nur beim Anlegen und nach einem Sprung):
+  Wer die Box in ein anderes Zimmer verlegt, hat der Musik ein anderes
+  Quellzimmer gegeben - mit dem alten rechnete die Regel sonst bis zur
+  Drei-Stunden-Grenze weiter («noch da» oder «kein Melder» im falschen Zimmer).
+  Steht die Box in gar keinem Zimmer mehr, endet der Auftrag («Diese Box steht
+  in keinem Zimmer.», Grund `kein_zimmer`).
 - **Ein Auftrag je Box.** Der zweite auf derselben Box ist ein 409 («Die Musik
   folgt hier schon der Bewegung.», ohne Namen von Personen). Höchstens **4** im
   ganzen Haus, **2** je Konto (409 mit deutschem Satz).

@@ -1471,6 +1471,68 @@ Object.assign(SZENEN, {
     return r;
   },
 
+  async folgen_neustart_nach_langer_pause_des_hubs_wird_trotzdem_gemeldet() {
+    // Ein echter Neustart (Docker, Bau) dauert länger als drei Abfragen: Nach drei Fehlschlägen wirft die Seite ihre
+    // Daten weg. Dass ein eigener Auftrag da war, muss sie trotzdem wissen.
+    let stand = FOLGEN({ auftraege: [EIGENER()], hub_seit: 1000 });
+    let weg = false;
+    const lage = () => (weg ? { ok: false } : MIT_FOLGEN(stand));
+    const a = await starten({}, lage);
+    await abfragen(a);
+    const r = { vorher: a.m.diagnose().hatteAuftrag };
+    weg = true;
+    for (let i = 0; i < 6; i += 1) await abfragen(a);
+    r.hatDatenWaehrendDerPause = a.m.diagnose().hatDaten;
+    r.merktAuftragWaehrendDerPause = a.m.diagnose().hatteAuftrag;
+    weg = false;
+    stand = FOLGEN({ hub_seit: 2000 });
+    await abfragen(a);
+    a.spur.knopfTipp();
+    await a.leer();
+    r.neustart = a.texte().filter((t) => t === a.m.FOLGEN_NEUSTART).length;
+    r.hatteDanach = a.m.diagnose().hatteAuftrag;
+    // Dieselbe lange Pause, aber der Hub lief durch (gleiche ``hub_seit``) und der Auftrag besteht: kein Wort.
+    stand = FOLGEN({ auftraege: [EIGENER()], hub_seit: 5000 });
+    const b = await starten({}, lage);
+    await abfragen(b);
+    weg = true;
+    for (let i = 0; i < 6; i += 1) await abfragen(b);
+    weg = false;
+    await abfragen(b);
+    b.spur.knopfTipp();
+    await b.leer();
+    r.ohneNeustart = b.texte().filter((t) => t === b.m.FOLGEN_NEUSTART).length;
+    // Ohne eigenen Auftrag davor schweigt die Seite auch nach langer Pause und neuer ``hub_seit``.
+    stand = FOLGEN({ hub_seit: 7000 });
+    const c = await starten({}, lage);
+    await abfragen(c);
+    weg = true;
+    for (let i = 0; i < 6; i += 1) await abfragen(c);
+    weg = false;
+    stand = FOLGEN({ hub_seit: 8000 });
+    await abfragen(c);
+    c.spur.knopfTipp();
+    await c.leer();
+    r.ohneAuftrag = c.texte().filter((t) => t === c.m.FOLGEN_NEUSTART).length;
+    // Ein Auftrag, der vor der Pause schon geendet hatte, wird nach der Pause nicht als verloren gemeldet.
+    stand = FOLGEN({ auftraege: [EIGENER()], hub_seit: 9000 });
+    const d = await starten({}, lage);
+    await abfragen(d);
+    stand = FOLGEN({ hub_seit: 9000 });
+    await abfragen(d);
+    r.endeVorDerPause = d.m.diagnose().hatteAuftrag;
+    weg = true;
+    for (let i = 0; i < 6; i += 1) await abfragen(d);
+    weg = false;
+    stand = FOLGEN({ hub_seit: 9500 });
+    await abfragen(d);
+    d.spur.knopfTipp();
+    await d.leer();
+    r.geendetVorPause = d.texte().filter((t) => t === d.m.FOLGEN_NEUSTART).length;
+    for (const x of [a, b, c, d]) x.aufraeumen();
+    return r;
+  },
+
   async folgen_nach_ruhen_ist_der_schalter_stumm_und_der_hubstand_vergessen() {
     // Ein verborgener Rahmen (``ruhen``) darf keinen Aufruf auslösen - auch nicht über einen Schalter, den ein
     // früheres Blatt noch in der Hand hält - und behält keinen Stand des Hubs im Speicher.
@@ -1482,9 +1544,10 @@ Object.assign(SZENEN, {
     klick(kartenKnoten(wurzel, KUECHE_ID));
     ({ wurzel } = await oeffneEbene(a));
     const sch = schalterVon(kartenKnoten(wurzel, KUECHE_ID))[0];
-    const r = { hubSeitVorher: a.m.diagnose().hubSeit };
+    const r = { hubSeitVorher: a.m.diagnose().hubSeit, hatteVorher: a.m.diagnose().hatteAuftrag };
     a.m.ruhen();
     r.hubSeitNachher = a.m.diagnose().hubSeit;
+    r.hatteNachher = a.m.diagnose().hatteAuftrag;
     const vorher = a.spur.anfragen.length;
     klick(sch);
     await a.leer();

@@ -755,11 +755,28 @@ def test_das_blatt_zeigt_schalter_den_offenen_satz_den_grund_nach_dem_ende_und_d
 
 
 @braucht_node
+def test_ein_neustart_des_hubs_wird_auch_nach_einer_pause_ueber_drei_abfragen_gemeldet():
+    """Befund bild2-N1: Nach drei Fehlschlägen wirft die Seite ihre Daten weg; dass der Auftrag einmal da war,
+    steht in einer eigenen Merkzahl (``hatteAuftrag``). Ohne sie schwieg die Seite nach jedem echten Neustart
+    (er dauert länger als 15 s) - der Schalter stand aus, ohne ein Wort."""
+    r = szene("folgen_neustart_nach_langer_pause_des_hubs_wird_trotzdem_gemeldet")
+    assert r["vorher"] is True
+    assert r["hatDatenWaehrendDerPause"] is False and r["merktAuftragWaehrendDerPause"] is True
+    assert r["neustart"] == 1
+    assert r["hatteDanach"] is False
+    # Lief der Hub durch, ist die lange Pause kein Neustart; ohne eigenen Auftrag oder nach dessen Ende gibt es nichts zu melden.
+    assert r["ohneNeustart"] == 0
+    assert r["ohneAuftrag"] == 0
+    assert r["endeVorDerPause"] is False and r["geendetVorPause"] == 0
+
+
+@braucht_node
 def test_nach_ruhen_loest_der_schalter_keinen_aufruf_aus_und_der_hubstand_ist_vergessen():
     """Ein verborgener Rahmen macht null Anfragen: auch nicht über einen Schalter, den ein früheres Blatt hielt
     (der Guard «pausiert» in ``folgenSetzen``), und der Stand des Hubs bleibt nicht im Speicher (``hubSeit``)."""
     r = szene("folgen_nach_ruhen_ist_der_schalter_stumm_und_der_hubstand_vergessen")
     assert r["hubSeitVorher"] == 1000 and r["hubSeitNachher"] is None
+    assert r["hatteVorher"] is True and r["hatteNachher"] is False
     assert r["anfragenImRuhen"] == 0 and r["posts"] == 0
 
 

@@ -10987,7 +10987,8 @@ Schalter, mit einem Satz warum.
   Spotify und Radio auf einer Box: endet statt das Falsche zu bewegen; Ruhezeit
   wartet und zieht danach um; Teilzeit sieht das Zimmer ohne Rechte nie; Fehler
   im Zuspieler lässt den anderen Auftrag und den Takt weiterlaufen; Takt hält ohne
-  Auftrag an; Neustart des Hubs beendet den Auftrag, die Seite sagt es; Telefon
+  Auftrag an; Neustart des Hubs beendet den Auftrag, die Seite sagt es (auch nach
+  einer Pause über drei Abfragen: `hatteAuftrag` getrennt von den Karten); Telefon
   390 × 844; verborgener Rahmen 60 s null Anfragen, null Zeichnungen; CSP 0
   Verstösse, 0 Anfragen nach aussen, 0 mit `token=`.
   **Nicht gemessen:** echte Melder und ihre Nachlaufzeiten, echtes Spotify und

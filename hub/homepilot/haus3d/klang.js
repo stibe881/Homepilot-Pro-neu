@@ -621,6 +621,10 @@ let folgenOffen = false; // läuft gerade ein Aufruf von klang/folgen
 let folgenSatz = null; // { box, text } - die Absage des Hubs, bis zum nächsten Versuch
 let folgenNeustart = 0; // wann (ms) die Seite merkte, dass der Hub neu gestartet hat, während ein eigener Auftrag lief
 let hubSeit = null; // ``folgen.hub_seit`` der letzten Antwort
+// Hatte die letzte Antwort einen eigenen Auftrag? Getrennt von ``daten`` gemerkt: Nach drei Fehlschlägen wirft die Seite
+// ``daten`` weg (damit keine veralteten Karten stehen), und ein echter Neustart des Hubs dauert länger als 15 s - ohne
+// diese Merkzahl wüsste sie danach nicht mehr, dass der Auftrag einmal da war, und schwiege über sein Ende.
+let hatteAuftrag = false;
 let blattFokus = null; // die Box, deren Chip das Blatt geöffnet hat: Sie steht in «Jetzt läuft» zuerst
 let gruppenVersuche = 0; // wie oft schon nachgefragt wurde, weil der Hub die Mitglieder einer Gruppe noch las
 let gruppenUhr = 0;
@@ -704,15 +708,16 @@ async function abfragen() {
   laedt = false;
   if (meine !== generation) return;
   if (antwort && antwort.status === 200 && antwort.koerper && antwort.koerper.ok === true && Array.isArray(antwort.koerper.karten)) {
-    const fruehere = daten;
     daten = antwort.koerper;
     geholt = Date.now();
     fehlerInFolge = 0;
     // Ein Neustart des Hubs beendet jeden Auftrag, ohne eine Spur zu lassen: Er fällt an ``hub_seit`` auf.
     const block = folgenBlock(daten);
     const seit = block ? block.hub_seit : null;
-    if (neustartErkannt(hubSeit, seit, hatEigenenAuftrag(fruehere))) folgenNeustart = Date.now();
+    if (neustartErkannt(hubSeit, seit, hatteAuftrag)) folgenNeustart = Date.now();
     if (Number.isFinite(seit)) hubSeit = seit;
+    // Erst nach dem Vergleich: Die neue Antwort sagt, was **jetzt** gilt, nicht was vor dem Neustart war.
+    hatteAuftrag = hatEigenenAuftrag(daten);
   } else {
     fehlerInFolge += 1;
     // Ein Hub, der nicht antwortet, soll keine Karten stehen lassen, die längst nicht mehr stimmen.
@@ -1909,6 +1914,7 @@ export function ruhen() {
   folgenSatz = null;
   folgenNeustart = 0;
   hubSeit = null;
+  hatteAuftrag = false;
   generation += 1;
   laedt = false;
   clearTimeout(nachlesenUhr);
@@ -1960,6 +1966,7 @@ export function diagnose() {
     pausiert,
     // Der Stand des Hubs, den die Seite zuletzt sah: Nach ``ruhen()`` darf er nicht überleben (Neustart-Erkennung).
     hubSeit,
+    hatteAuftrag,
     zaehler: { ...zaehl },
   };
 }

@@ -319,6 +319,16 @@ class Folgendienst:
             self._entfernen(eintrag, "box_weg")
             return
         quell_dict = next(g for g in geraete if g.get("id") == eintrag.box)
+        # Das Zimmer der Quellbox wird bei **jedem** Takt neu gelesen, nicht nur beim Anlegen und nach einem Sprung: Wer
+        # die Box in ein anderes Zimmer verlegt, hat der Musik damit ein anderes Quellzimmer gegeben. Mit dem alten
+        # rechnete die Regel weiter («noch da» oder «kein Melder» bis zur Drei-Stunden-Grenze) - wie bei den Konten
+        # gilt, was **jetzt** ist. Steht die Box in gar keinem Zimmer mehr, gibt es nichts, woran die Bewegung zu
+        # messen wäre.
+        raum = quell_dict.get("room")
+        if not raum:
+            self._entfernen(eintrag, "kein_zimmer")
+            return
+        eintrag.raum = str(raum)
         traeger, tgrund = self._ton().traeger_fuer(quelle)
         andere = {box for box in self._auftraege if box != eintrag.box}
         anlauf = eintrag.letzter is not None and jetzt - eintrag.letzter < ANLAUF_S
