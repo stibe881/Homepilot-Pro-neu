@@ -414,9 +414,9 @@ def test_der_klang_benutzt_nur_den_weg_der_bruecke_und_nichts_von_den_gesperrten
         assert verboten not in KLANG, verboten
     for gesperrt in ("setWeather", "setScreens", "setSound", "lookThrough", "setAnchors", "camera-look", "camera-wall", "frame_source", "pictures", "packs/", "license/"):
         assert gesperrt not in KLANG, gesperrt
-    # Anfragen nur über ``frage`` (``anfrage`` der Bühnenhilfe), nur an diese drei Pfade.
+    # Anfragen nur über ``frage`` (``anfrage`` der Bühnenhilfe), nur an diese vier Pfade (der vierte seit Punkt 790).
     pfade = set(re.findall(r"frage\('([^']+)'", KLANG))
-    assert pfade == {"klang", "dienst", "klang/spielen"}
+    assert pfade == {"klang", "dienst", "klang/spielen", "klang/folgen"}
     assert "import { anmelden, anfrage, dockKnopf, fensterGruppe, lesen, melden, speichern, sichtbar, takt } from './buehne.js';" in KLANG
 
 
@@ -460,11 +460,13 @@ def test_die_beschriftungen_tragen_eigene_namen_und_nie_einen_der_bezahl_erweite
     assert "name: 'Klang'" in KLANG
 
 
-def test_der_klang_fragt_nie_die_bestandswege_der_musik_und_baut_kein_folgen():
-    """``/api/media/…`` gibt es nur in der App; ``folgen`` ist Stufe 7 (Werkbank 790)."""
+def test_der_klang_fragt_nie_die_bestandswege_der_musik_und_verspricht_nie_ein_folgen_mir_oder_dir():
+    """``/api/media/…`` gibt es nur in der App. «Musik folgt der Bewegung» (Punkt 790) geht über ``klang/folgen``;
+    der Hub kennt Bewegungsmelder und keine Personen, darum steht nirgends «folgt mir» oder «folgt dir»."""
     sauber = re.sub(r"//.*|/\*[\s\S]*?\*/", "", KLANG)
     assert "api/media" not in sauber and "/move" not in sauber and "/members" not in sauber and "favorites" not in sauber
-    assert "folgen" not in sauber and "Folgt" not in sauber
+    assert not re.search(r"folgt\s+(mir|dir|uns|euch)", sauber, re.IGNORECASE)
+    assert sauber.count("'klang/folgen'") == 1
 
 
 def test_der_klang_hat_einen_eintrag_in_der_doku_der_3d_seite():
@@ -647,3 +649,124 @@ def test_nach_drei_fehlern_in_folge_stehen_keine_karten_mehr_nach_zwei_noch():
     assert r["erst"] is True and r["nachZwei"] is True and r["nachDrei"] is False
     assert r["wieder"] is True and r["nachZweiNeuen"] is True, "eine gute Antwort setzt die Zählung zurück"
     assert r["gast"] is False
+
+
+# ── Musik folgt der Bewegung (Punkt 790) ───────────────────────────────────
+
+
+@braucht_node
+def test_die_rechnungen_zu_musik_folgt_der_bewegung_sagen_nur_was_der_hub_sagt():
+    r = szene("folgen_rechnungen")
+    assert r["titel"] == "Musik folgt der Bewegung"
+    assert r["hinweis"] == "Der Hub erkennt Bewegung, nicht Personen: Ein Kind oder ein Haustier im Nachbarzimmer kann die Musik mitnehmen."
+    # Ohne Block, ohne Recht, ohne Box: gar nichts anbieten - auch keinen Satz.
+    assert r["verborgen"] == ["verborgen"] * 5
+    assert r["aus"] == "aus" and r["an"] == "an"
+    assert r["nein"]["art"] == "nein" and r["nein"]["satz"].startswith("Diese Musik hat der Hub nicht gestartet")
+    assert r["fremd"]["art"] == "fremd"
+    assert r["beendetNurMitBox"] == "nein"
+
+
+@braucht_node
+def test_die_restzeit_steht_in_stunden_und_minuten_und_nie_negativ():
+    r = szene("folgen_rechnungen")
+    assert r["endet"] == ["weniger als eine Minute", "weniger als eine Minute", "1 min", "1 min", "59 min", "1 h", "1 h 1 min", "2 h 10 min", "3 h", "", "", ""]
+
+
+@braucht_node
+def test_die_zeilen_unter_dem_schalter_nennen_den_weg_die_ruhezeit_und_das_ende():
+    r = szene("folgen_rechnungen")
+    assert r["zeilenVoll"] == ["folgt der Bewegung: Küche → Wohnzimmer", "wartet auf die Ruhezeit", "endet in 2 h 10 min"]
+    assert r["zeilenOhneVon"] == ["folgt der Bewegung: Wohnzimmer", "endet in 2 h 10 min"]
+    # Das Zimmer, das die Person nicht sehen darf, kommt vom Hub als null: dann steht es nirgends.
+    assert r["zeilenOhneRaum"] == ["folgt der Bewegung"]
+    # Die Seite rechnet mit der Uhr des Hubs plus der Zeit seit der Antwort, nie mit ihrer eigenen Uhr gegen die des Hubs.
+    assert r["zeilenVergangen"][-1] == "endet in 2 h"
+    assert r["zeilenFremd"] == []
+
+
+@braucht_node
+def test_nach_dem_ende_steht_der_grund_des_hubs_und_nach_einem_neustart_ein_satz():
+    r = szene("folgen_rechnungen")
+    assert r["beendet"] == [
+        "Folgt der Bewegung nicht mehr: Die Musik hat angehalten.",
+        "Folgt der Bewegung nicht mehr.",
+        "Folgt der Bewegung nicht mehr.",
+    ]
+    assert r["neustart"] == [True, False, False, False, False]
+    assert r["neustartSichtbar"] == [True, True, False, False, False]
+    assert r["eigener"] == [True, False, False]
+    assert r["fehler"] == [None, "Gerade spielt nichts.", "Das hat nicht geklappt.", "Das hat nicht geklappt.", "Das hat nicht geklappt."]
+
+
+@braucht_node
+def test_der_schalter_an_der_karte_ruft_den_hub_einmal_liest_danach_nach_und_zeigt_die_zeilen():
+    r = szene("folgen_schalter_an_der_karte_ruft_den_hub_und_liest_nach")
+    assert r["zu"] == 0  # Die zugeklappte Karte hat keinen Schalter.
+    assert r["vorher"]["rolle"] == "switch" and r["vorher"]["an"] == "false"
+    # Ein Doppeltipp vor der Antwort ist ein Aufruf.
+    assert r["posts"] == [{"box": "media_player.kueche", "an": True}]
+    # Ein Weg, kein Raten: erst die Anfrage, dann das Nachlesen des Standes.
+    assert r["reihe"] == ["klang/folgen", "klang"]
+    assert r["nachher"]["an"] == "true"
+    assert r["nachher"]["texte"][1:] == ["folgt der Bewegung: Küche → Wohnzimmer", "wartet auf die Ruhezeit", "endet in 2 h 10 min"]
+    # Wo es nicht geht, steht der Satz des Hubs statt des Schalters.
+    assert r["wohnenSchalter"] == 0 and r["wohnenSchalterOffen"] == 0
+    assert r["wohnenSatz"] == ["Diese Musik hat der Hub nicht gestartet - sie lässt sich nicht mitnehmen."]
+
+
+@braucht_node
+def test_ausschalten_schickt_an_false_und_die_zeilen_verschwinden():
+    r = szene("folgen_aus_ruft_den_hub_mit_an_false")
+    assert r["vorher"] == "true" and r["nachher"] == "false" and r["zeilen"] == []
+    assert r["posts"] == [{"box": "media_player.kueche", "an": False}]
+
+
+@braucht_node
+def test_ohne_recht_gibt_es_weder_schalter_noch_satz_noch_hinweis_auch_bei_einem_aelteren_hub():
+    r = szene("folgen_ohne_recht_gibt_es_nichts_nicht_einmal_einen_satz")
+    assert r["karte"] == [] and r["schalter"] == 0 and r["blatt"] == [] and r["bereiche"] == 0
+    assert r["alterHub"] == {"schalter": 0, "hinweis": 0}
+
+
+@braucht_node
+def test_das_blatt_zeigt_schalter_den_offenen_satz_den_grund_nach_dem_ende_und_den_neustart_genau_einmal():
+    r = szene("folgen_im_blatt_mit_satz_beendet_zeile_und_neustart")
+    assert r["schalter"] == 1 and r["hinweis"] == 1 and r["wohnen"] == 1
+    assert r["beendet"] == ["Folgt der Bewegung nicht mehr: Die Musik hat angehalten."]
+    assert r["neustart"] == 1
+    # Ohne eigenen Auftrag davor ist ein Wechsel von ``hub_seit`` kein Grund für ein Wort.
+    assert r["neustartOhneAuftrag"] == 0
+
+
+@braucht_node
+def test_eine_absage_des_hubs_steht_als_satz_da_und_der_schalter_bleibt_aus():
+    r = szene("folgen_absage_des_hubs_steht_als_satz_und_der_schalter_bleibt")
+    assert r == {"satz": 1, "an": "false", "netz": 1}
+
+
+@braucht_node
+def test_ein_fremder_auftrag_zeigt_nur_dass_er_laeuft_und_beenden_nur_wo_der_hub_es_erlaubt():
+    r = szene("folgen_fremder_auftrag_zeigt_nur_laeuft_schon")
+    assert r["nurSatz"] == {"schalter": 0, "an": None, "satz": 1, "zeilen": 0}
+    assert r["darfBeenden"]["schalter"] == 1 and r["darfBeenden"]["zeilen"] == 0
+    assert r["darfBeenden"]["post"] == [{"box": "media_player.kueche", "an": False}]
+
+
+@braucht_node
+def test_musik_folgt_der_bewegung_braucht_keinen_zeitgeber_und_ein_verborgener_rahmen_fragt_nichts():
+    r = szene("folgen_ohne_zeitgeber_und_ein_verborgener_rahmen_fragt_nichts")
+    assert r["neueZeitgeber"] == 0 and r["takte"] is True and r["zeichnungen"] is True
+    assert r["verborgen"] == {"anfragen": 0, "uhren": 0, "neu": 0}
+
+
+def test_klang_js_baut_den_neuen_bereich_nur_mit_textcontent_und_nur_ueber_die_anfrage_der_bruecke():
+    sauber = re.sub(r"//.*|/\*[\s\S]*?\*/", "", KLANG)
+    for verboten in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function", "fetch(", "XMLHttpRequest",
+                     "sendBeacon", "new WebSocket", "EventSource", "new Worker", "?token=", "location."):
+        assert verboten not in sauber, verboten
+
+
+def test_die_beschriftung_des_schalters_nennt_keine_bezahl_erweiterung_und_kein_gesperrtes_menue():
+    for name in ("Kamera-Cockpit", "Bildschirme live", "Wetter draussen", "Durchsagen-Modul", "Klang & Kino"):
+        assert name not in KLANG, name

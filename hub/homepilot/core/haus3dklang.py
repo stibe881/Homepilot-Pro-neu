@@ -502,19 +502,28 @@ def satz_zum_status(status: int) -> str:
     }.get(status, SATZ_BEFEHL_GESCHEITERT)
 
 
-def traeger_waehlen(box_name: str, kandidaten: Iterable[Mapping[str, Any]]) -> tuple[str | None, str]:
+def traeger_waehlen(
+    box_name: str | Iterable[str], kandidaten: Iterable[Mapping[str, Any]]
+) -> tuple[str | None, str]:
     """Welcher Zuspieler trägt die Musik, die gerade auf dieser Box läuft? (rein, testbar)
 
-    Ein Baustein für «Musik folgt dir» (Stufe 7), hier noch von keiner Route gerufen. ``ton._umzugsfaehig``
-    nimmt den **ersten** Zuspieler, dessen Ziel so heisst wie die Box - auch einen, der längst etwas anderes
-    tut. Am Messstand zog deshalb das Radio um, das noch auf die Box eingetragen war, während die Playlist
-    stehen blieb. Hier zählen nur Zuspieler, die **spielen**; gibt es keinen, bleibt es (nichts zum Mitnehmen),
-    gibt es zwei, bleibt es auch (wer trägt?). ``kandidaten``: Geräte mit dem Befehl ``play_on``."""
+    **Die eine Regel** für «wer zieht um?»: Der Tonmeister (``ton.traeger_fuer``, für das Verschieben von
+    Hand und die Durchsage) und die Musik, die der Bewegung folgt (Punkt 790), fragen beide hier. Früher
+    nahm ``ton._umzugsfaehig`` den **ersten** Zuspieler, dessen Ziel so heisst wie die Box - auch einen, der
+    längst etwas anderes tut. Am Messstand zog deshalb das Radio um, das noch auf die Box eingetragen war,
+    während die Playlist stehen blieb. Hier zählen nur Zuspieler, die **spielen**; gibt es keinen, bleibt es
+    (nichts zum Mitnehmen), gibt es zwei, bleibt es auch (wer trägt?).
+
+    ``box_name``: der Name, unter dem der Zuspieler die Box führt - oder mehrere (Spotify meldet eine in der
+    App umbenannte Box unter ihrem Anzeigenamen, siehe ``uebersetzte_namen`` in ``integrations/spotify.py``).
+    ``kandidaten``: Geräte mit dem Befehl ``play_on``."""
+    namen = {box_name} if isinstance(box_name, str) else {str(n) for n in box_name}
+    namen.discard("")
     spielend = [
         c
         for c in kandidaten
         if "play_on" in (c.get("commands") or ())
-        and str(_roh(c).get("device") or "") == box_name
+        and str(_roh(c).get("device") or "") in namen
         and str(_roh(c).get("state") or "").lower() in SPIELT
     ]
     if not spielend:

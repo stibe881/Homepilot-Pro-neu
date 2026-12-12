@@ -37,21 +37,26 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Iterable, Mapping
-from datetime import datetime
 from typing import Any
 
 from . import brandmelder, ton
 from .haus3d import bereich_id
+
+# Die Raumbelegung steht seit Punkt 790 in ``raumbelegung.py``: Die Musik, die der Bewegung folgt,
+# liest dieselben Melder, und zwei Lesarten gingen auseinander. Die alten Namen bleiben hier, damit
+# Routen und Tests weiter ``haus3ddurchsage.belegung`` sagen können.
+from .raumbelegung import (  # noqa: F401 - Verweise auf die gemeinsame Stelle
+    KAMERA_S,
+    MELDER_KLASSEN,
+    MELDER_WOERTER,
+    NACHLAUF_S,
+    art_von,
+    belegung,
+    ist_melder,
+    melder_raeume,
+    raeume_von,
+)
 from .users import Role
-
-#: Wie lange nach dem letzten «an» ein Zimmer noch als belegt gilt.
-NACHLAUF_S = 600.0
-#: Wie lange eine Kamerabewegung zählt - dieselbe Frist wie die App
-#: (``KAMERA_BEWEGUNG_MS`` in ``app/src/lib/bewegung.ts``); ein Test liest sie dort.
-KAMERA_S = 180.0
-
-MELDER_KLASSEN = ("motion", "occupancy", "presence")
-MELDER_WOERTER = ("bewegung", "präsenz", "praesenz", "motion", "presence")
 
 #: Die vier Arten, ein Ziel zu nennen.
 ZIEL_ARTEN = ("raeume", "alle", "etage", "belegt")
@@ -133,20 +138,6 @@ def kodierbar(text: str) -> bool:
 # ── Geräte ──────────────────────────────────────────────────────────────────
 
 
-def art_von(geraet: Mapping[str, Any]) -> str:
-    """Die Geräteart als Text, ob Aufzählung oder schon Text (rein, testbar)."""
-    art = geraet.get("kind")
-    return str(getattr(art, "value", art))
-
-
-def raeume_von(geraet: Mapping[str, Any]) -> list[str]:
-    """Alle Zimmer eines Geräts (rein, testbar): ``rooms`` zuerst, sonst ``room``."""
-    zimmer = [str(r) for r in (geraet.get("rooms") or []) if r]
-    if not zimmer and geraet.get("room"):
-        zimmer = [str(geraet["room"])]
-    return zimmer
-
-
 def ist_ziel(geraet: Mapping[str, Any]) -> bool:
     """Taugt dieses Gerät als Ziel einer Durchsage? (rein, testbar)
 
@@ -172,77 +163,6 @@ def boxen_je_raum(geraete: Iterable[Mapping[str, Any]]) -> dict[str, list[Mappin
         for raum in raeume_von(geraet) or [""]:
             ergebnis.setdefault(raum, []).append(geraet)
     return ergebnis
-
-
-def ist_melder(geraet: Mapping[str, Any]) -> bool:
-    """Meldet dieses Gerät Bewegung? (rein, testbar) - wie ``alarm_rules.ist_bewegung`` und die App."""
-    art = art_von(geraet)
-    if art == "camera":
-        return True
-    if art != "binary_sensor":
-        return False
-    klasse = str((geraet.get("state") or {}).get("device_class") or "").lower()
-    if klasse:
-        return klasse in MELDER_KLASSEN
-    name = str(geraet.get("name") or "").lower()
-    return any(wort in name for wort in MELDER_WOERTER)
-
-
-def _epoche(wert: Any) -> float | None:
-    """Ein Zeitpunkt (Protect meldet ``last_motion`` als ISO-Text) in Sekunden seit 1970 (rein, testbar)."""
-    if isinstance(wert, bool):
-        return None
-    if isinstance(wert, (int, float)):
-        return float(wert)
-    try:
-        return datetime.fromisoformat(str(wert)).timestamp()
-    except ValueError:
-        return None
-
-
-def belegung(geraete: Iterable[Mapping[str, Any]], jetzt: float) -> dict[str, str]:
-    """Zimmer → ``"jetzt"`` oder ``"kuerzlich"`` (rein, testbar).
-
-    «Belegt» heisst: dort hat sich etwas bewegt - nicht, dass jemand dort sitzt. Ein Melder
-    auf «an» zählt «jetzt»; einer, der vor höchstens ``NACHLAUF_S`` auf «aus» fiel,
-    «kürzlich». Eine Kamera zählt mit einer erkannten Sache oder Bewegung, höchstens
-    ``KAMERA_S`` alt (dieselbe Frist wie die App). Zimmer ohne Melder stehen nicht in der
-    Antwort. Es werden nur Bewegungsfelder gelesen, nie ein Bild."""
-    ergebnis: dict[str, str] = {}
-    for geraet in geraete:
-        if not ist_melder(geraet) or geraet.get("available", True) is False:
-            continue
-        zustand = geraet.get("state") or {}
-        wert = ""
-        if art_von(geraet) == "camera":
-            zuletzt = _epoche(zustand.get("last_motion"))
-            if zuletzt is not None and jetzt - zuletzt > KAMERA_S:
-                continue
-            aktiv = str(zustand.get("motion")) == "on" or any(
-                str(feld).startswith("detected_") and str(v) == "on" for feld, v in zustand.items()
-            )
-            wert = "jetzt" if aktiv else ""
-        elif str(zustand.get("state")) == "on":
-            wert = "jetzt"
-        else:
-            wechsel = geraet.get("last_change")
-            if (
-                isinstance(wechsel, (int, float))
-                and not isinstance(wechsel, bool)
-                and 0 <= jetzt - float(wechsel) <= NACHLAUF_S
-            ):
-                wert = "kuerzlich"
-        if not wert:
-            continue
-        for raum in raeume_von(geraet):
-            if ergebnis.get(raum) != "jetzt":
-                ergebnis[raum] = wert
-    return ergebnis
-
-
-def melder_raeume(geraete: Iterable[Mapping[str, Any]]) -> set[str]:
-    """In welchen Zimmern gibt es überhaupt einen Melder? (rein, testbar)"""
-    return {raum for geraet in geraete if ist_melder(geraet) for raum in raeume_von(geraet)}
 
 
 # ── Plan ────────────────────────────────────────────────────────────────────

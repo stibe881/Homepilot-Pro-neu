@@ -60,6 +60,7 @@ homepilot/core/batterie.py
 homepilot/core/batterieprognose.py
 homepilot/core/beamer.py
 homepilot/core/beamerdienst.py
+homepilot/core/befehlsweg.py
 homepilot/core/bereich.py
 homepilot/core/bildarchiv.py
 homepilot/core/bilder.py
@@ -94,6 +95,8 @@ homepilot/core/haus3dbild.py
 homepilot/core/haus3dbildschirm.py
 homepilot/core/haus3ddienst.py
 homepilot/core/haus3ddurchsage.py
+homepilot/core/haus3dfolgen.py
+homepilot/core/haus3dfolgendienst.py
 homepilot/core/haus3dklang.py
 homepilot/core/haus3dklangdienst.py
 homepilot/core/haus3dkamera.py
@@ -134,6 +137,7 @@ homepilot/core/pushbuendel.py
 homepilot/core/pushruhe.py
 homepilot/core/pushverlauf.py
 homepilot/core/pushziel.py
+homepilot/core/raumbelegung.py
 homepilot/core/raumbilder.py
 homepilot/core/registry.py
 homepilot/core/replace.py

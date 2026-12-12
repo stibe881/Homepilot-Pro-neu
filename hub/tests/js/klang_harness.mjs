@@ -188,19 +188,20 @@ const LAGE = (extra = {}) => ({
 const ANTWORT = (status, wert) => ({ status, json: async () => wert });
 
 /** Der Hub der Szenen. */
-function hub(lage = LAGE(), spielen = () => ANTWORT(200, { ok: true, sandbox: false, testmodus: false }), dienst = () => ANTWORT(200, { ok: true, ausgefuehrt: 1, fehler: [] })) {
+function hub(lage = LAGE(), spielen = () => ANTWORT(200, { ok: true, sandbox: false, testmodus: false }), dienst = () => ANTWORT(200, { ok: true, ausgefuehrt: 1, fehler: [] }), folgen = () => ANTWORT(404, {})) {
   return (pfad, wahl) => {
-    if (pfad === 'klang' && !(wahl && wahl.inhalt)) return ANTWORT(200, lage);
+    if (pfad === 'klang' && !(wahl && wahl.inhalt)) return ANTWORT(200, typeof lage === 'function' ? lage() : lage);
     if (pfad === 'klang/spielen') return spielen(wahl.inhalt);
+    if (pfad === 'klang/folgen') return folgen(wahl.inhalt);
     if (pfad === 'dienst') return dienst(wahl.inhalt);
     return ANTWORT(404, {});
   };
 }
 const pfade = (spur) => spur.anfragen.map((a) => a.pfad);
 
-async function starten(wahl = {}, lage, spielen, dienst) {
+async function starten(wahl = {}, lage, spielen, dienst, folgen) {
   const a = await mitAttrappe(wahl);
-  a.spur.antwort = hub(lage, spielen, dienst);
+  a.spur.antwort = hub(lage, spielen, dienst, folgen);
   a.m.start(a.werkzeug);
   return a;
 }
@@ -1305,6 +1306,244 @@ const SZENEN = {
     return r;
   },
 };
+
+// ── Musik folgt der Bewegung (Punkt 790) ───────────────────────────────────
+
+const JETZT_HUB = 1_700_000_000;
+const KUECHE_ID = 'media_player.kueche';
+const WOHNEN_ID = 'media_player.wohnen';
+const NEIN_SATZ = 'Diese Musik hat der Hub nicht gestartet - sie lässt sich nicht mitnehmen.';
+const EIGENER = (extra = {}) => ({
+  box: KUECHE_ID, eigener: true, darf_beenden: true, seit: JETZT_HUB - 600, endet_um: JETZT_HUB + 7800, spruenge: 1, raum: 'Wohnzimmer', von: 'Küche',
+  wartet: null, grund: 'niemand', satz: 'Nirgends sonst bewegt sich etwas.', ...extra,
+});
+const FOLGEN = (extra = {}) => ({
+  darf: true, satz: '', hub_seit: 1000,
+  boxen: { [KUECHE_ID]: { moeglich: true, grund: 'ok', satz: '' }, [WOHNEN_ID]: { moeglich: false, grund: 'nicht_vom_hub', satz: NEIN_SATZ } },
+  auftraege: [], beendet: [], ...extra,
+});
+const MIT_FOLGEN = (folgen, darf = {}) => LAGE({ darf: { steuern: true, quellen: true, durchsage: true, folgen: folgen.darf === true, testmodus: false, ...darf }, folgen });
+const SCHALTER = 'Musik folgt der Bewegung';
+const schalterVon = (wurzel) => alle(wurzel, (k) => k.attr['data-hp-folgen-schalter'] === '1');
+const kartenKnoten = (wurzel, id) => wurzel.kinder[1].kinder.find((k) => k.attr['data-hp-karte'] === id);
+
+Object.assign(SZENEN, {
+  async folgen_rechnungen() {
+    const a = await mitAttrappe();
+    const m = a.m;
+    const lage = (f) => ({ folgen: f });
+    const r = {
+      titel: m.FOLGEN_TITEL, hinweis: m.FOLGEN_HINWEIS,
+      verborgen: [m.folgenModell(null, KUECHE_ID).art, m.folgenModell(lage(null), KUECHE_ID).art, m.folgenModell(lage(FOLGEN({ darf: false })), KUECHE_ID).art, m.folgenModell(lage(FOLGEN()), null).art,
+        m.folgenModell(lage(FOLGEN()), 'media_player.gibt_es_nicht').art],
+      aus: m.folgenModell(lage(FOLGEN()), KUECHE_ID).art,
+      nein: m.folgenModell(lage(FOLGEN()), WOHNEN_ID),
+      an: m.folgenModell(lage(FOLGEN({ auftraege: [EIGENER()] })), KUECHE_ID).art,
+      fremd: m.folgenModell(lage(FOLGEN({ auftraege: [{ box: KUECHE_ID, eigener: false, darf_beenden: false, satz: 'Die Musik folgt hier schon der Bewegung.' }] })), KUECHE_ID),
+      beendetNurMitBox: m.folgenModell(lage(FOLGEN({ boxen: {}, beendet: [{ box: KUECHE_ID, grund: 'zeit', satz: 'Nach drei Stunden endet das von selbst.' }] })), KUECHE_ID).art,
+      endet: [0, 59, 60, 61, 3599, 3600, 3660, 7800, 10_800, -1, NaN, null].map((x) => m.endetIn(x)),
+      zeilenVoll: m.folgenZeilen(EIGENER({ wartet: 'ruhezeit' }), JETZT_HUB, 0),
+      zeilenOhneVon: m.folgenZeilen(EIGENER({ von: null }), JETZT_HUB, 0),
+      zeilenOhneRaum: m.folgenZeilen(EIGENER({ von: null, raum: null, endet_um: undefined }), JETZT_HUB, 0),
+      zeilenVergangen: m.folgenZeilen(EIGENER(), JETZT_HUB, 600),
+      zeilenFremd: m.folgenZeilen({ eigener: false }, JETZT_HUB, 0),
+      beendet: [m.beendetZeile({ satz: 'Die Musik hat angehalten.' }), m.beendetZeile({}), m.beendetZeile(null)],
+      neustartSichtbar: [m.neustartSichtbar(1000, 1000), m.neustartSichtbar(1000, 1000 + m.FOLGEN_NEUSTART_MS - 1), m.neustartSichtbar(1000, 1000 + m.FOLGEN_NEUSTART_MS), m.neustartSichtbar(0, 5), m.neustartSichtbar(1000, 500)],
+      neustart: [m.neustartErkannt(1000, 2000, true), m.neustartErkannt(1000, 1000, true), m.neustartErkannt(1000, 2000, false), m.neustartErkannt(null, 2000, true), m.neustartErkannt(1000, undefined, true)],
+      eigener: [m.hatEigenenAuftrag(lage(FOLGEN({ auftraege: [EIGENER()] }))), m.hatEigenenAuftrag(lage(FOLGEN())), m.hatEigenenAuftrag(null)],
+      fehler: [m.folgenFehler(200, { ok: true }), m.folgenFehler(409, { detail: ' Gerade spielt nichts. ' }), m.folgenFehler(500, {}), m.folgenFehler(403, null), m.folgenFehler(200, { ok: false })],
+    };
+    a.aufraeumen();
+    return r;
+  },
+
+  async folgen_schalter_an_der_karte_ruft_den_hub_und_liest_nach() {
+    let stand = FOLGEN();
+    const a = await starten({}, () => MIT_FOLGEN(stand), undefined, undefined, (inhalt) => {
+      stand = FOLGEN({ auftraege: [EIGENER({ wartet: 'ruhezeit' })] });
+      return ANTWORT(200, { ok: true, folgen: stand });
+    });
+    await abfragen(a);
+    let { wurzel } = await oeffneEbene(a);
+    const zu = schalterVon(kartenKnoten(wurzel, KUECHE_ID)).length;
+    klick(kartenKnoten(wurzel, KUECHE_ID));
+    ({ wurzel } = await oeffneEbene(a));
+    const knoten = () => kartenKnoten(wurzel, KUECHE_ID);
+    const sch = schalterVon(knoten())[0];
+    const vorher = { text: sch.textContent, rolle: sch.attr.role, an: sch.attr['aria-checked'], texte: alleTexte(knoten()).filter((t) => t.includes('folgt')) };
+    const anfragenVorher = pfade(a.spur).length;
+    klick(sch);
+    klick(sch); // Doppeltipp, bevor die Antwort da ist
+    await a.leer();
+    ({ wurzel } = await oeffneEbene(a));
+    const posts = a.spur.anfragen.filter((x) => x.pfad === 'klang/folgen').map((x) => x.wahl.inhalt);
+    const reihe = pfade(a.spur).slice(anfragenVorher);
+    const nachher = schalterVon(knoten())[0];
+    const r = {
+      zu, vorher, posts, reihe,
+      nachher: { an: nachher.attr['aria-checked'], texte: alleTexte(knoten()).filter((t) => t.includes('folgt') || t.includes('wartet') || t.includes('endet')) },
+      wohnenSchalter: schalterVon(kartenKnoten(wurzel, WOHNEN_ID)).length,
+    };
+    klick(kartenKnoten(wurzel, WOHNEN_ID));
+    ({ wurzel } = await oeffneEbene(a));
+    r.wohnenSatz = alleTexte(kartenKnoten(wurzel, WOHNEN_ID)).filter((t) => t === NEIN_SATZ);
+    r.wohnenSchalterOffen = schalterVon(kartenKnoten(wurzel, WOHNEN_ID)).length;
+    a.aufraeumen();
+    return r;
+  },
+
+  async folgen_aus_ruft_den_hub_mit_an_false() {
+    let stand = FOLGEN({ auftraege: [EIGENER()] });
+    const a = await starten({}, () => MIT_FOLGEN(stand), undefined, undefined, () => { stand = FOLGEN(); return ANTWORT(200, { ok: true, folgen: stand }); });
+    await abfragen(a);
+    let { wurzel } = await oeffneEbene(a);
+    klick(kartenKnoten(wurzel, KUECHE_ID));
+    ({ wurzel } = await oeffneEbene(a));
+    const sch = schalterVon(kartenKnoten(wurzel, KUECHE_ID))[0];
+    const vorher = sch.attr['aria-checked'];
+    klick(sch);
+    await a.leer();
+    ({ wurzel } = await oeffneEbene(a));
+    const r = {
+      vorher, posts: a.spur.anfragen.filter((x) => x.pfad === 'klang/folgen').map((x) => x.wahl.inhalt),
+      nachher: schalterVon(kartenKnoten(wurzel, KUECHE_ID))[0].attr['aria-checked'],
+      zeilen: alleTexte(kartenKnoten(wurzel, KUECHE_ID)).filter((t) => t.startsWith('folgt')),
+    };
+    a.aufraeumen();
+    return r;
+  },
+
+  async folgen_ohne_recht_gibt_es_nichts_nicht_einmal_einen_satz() {
+    const a = await starten({}, MIT_FOLGEN(FOLGEN({ darf: false, satz: 'Die Musik der Bewegung folgen lassen die Erwachsenen im Haus.', boxen: {} })));
+    await abfragen(a);
+    let { wurzel } = await oeffneEbene(a);
+    klick(kartenKnoten(wurzel, KUECHE_ID));
+    ({ wurzel } = await oeffneEbene(a));
+    a.spur.knopfTipp();
+    await a.leer();
+    const r = {
+      karte: alleTexte(kartenKnoten(wurzel, KUECHE_ID)).filter((t) => /folgt|Bewegung|Haustier/.test(t)),
+      schalter: schalterVon(wurzel).length + schalterVon(a.blatt()).length,
+      blatt: a.texte().filter((t) => /folgt der Bewegung|Haustier|Bewegung, nicht Personen/.test(t)),
+      bereiche: alle(a.blatt(), (k) => 'data-hp-folgen' in k.attr).length + alle(wurzel, (k) => 'data-hp-folgen' in k.attr).length,
+    };
+    // Ein älterer Hub kennt den Block gar nicht.
+    const b = await starten({}, LAGE());
+    await abfragen(b);
+    b.spur.knopfTipp();
+    await b.leer();
+    r.alterHub = { schalter: schalterVon(b.blatt()).length, hinweis: b.texte().filter((t) => t.includes('Haustier')).length };
+    a.aufraeumen();
+    b.aufraeumen();
+    return r;
+  },
+
+  async folgen_im_blatt_mit_satz_beendet_zeile_und_neustart() {
+    let stand = FOLGEN({ auftraege: [EIGENER()] });
+    const a = await starten({}, () => MIT_FOLGEN(stand));
+    a.spur.knopfTipp();
+    await a.leer();
+    const r = { schalter: schalterVon(a.blatt()).length, hinweis: a.texte().filter((t) => t === a.m.FOLGEN_HINWEIS).length, wohnen: a.texte().filter((t) => t === NEIN_SATZ).length };
+    // Der Auftrag endet (Musik hält an): Der Grund steht da, auch wenn die Box keine Karte mehr hat.
+    stand = FOLGEN({ boxen: {}, beendet: [{ box: 'media_player.bad', grund: 'musik_haelt_an', satz: 'Die Musik hat angehalten.', um: JETZT_HUB }] });
+    await abfragen(a);
+    r.beendet = a.texte().filter((t) => t.includes('Folgt der Bewegung nicht mehr'));
+    // Neustart des Hubs: eigener Auftrag da, dann ist er weg und ``hub_seit`` anders.
+    const b = await starten({}, () => MIT_FOLGEN(stand));
+    stand = FOLGEN({ auftraege: [EIGENER()], hub_seit: 1000 });
+    await abfragen(b);
+    stand = FOLGEN({ hub_seit: 2000 });
+    await abfragen(b);
+    b.spur.knopfTipp();
+    await b.leer();
+    r.neustart = b.texte().filter((t) => t === b.m.FOLGEN_NEUSTART).length;
+    // Ohne eigenen Auftrag davor wechselt ``hub_seit`` ohne Wort.
+    const c = await starten({}, () => MIT_FOLGEN(stand));
+    stand = FOLGEN({ hub_seit: 1000 });
+    await abfragen(c);
+    stand = FOLGEN({ hub_seit: 3000 });
+    await abfragen(c);
+    c.spur.knopfTipp();
+    await c.leer();
+    r.neustartOhneAuftrag = c.texte().filter((t) => t === c.m.FOLGEN_NEUSTART).length;
+    for (const x of [a, b, c]) x.aufraeumen();
+    return r;
+  },
+
+  async folgen_absage_des_hubs_steht_als_satz_und_der_schalter_bleibt() {
+    const a = await starten({}, MIT_FOLGEN(FOLGEN()), undefined, undefined, () => ANTWORT(409, { ok: false, detail: 'Gerade spielt nichts.', grund: 'spielt_nichts' }));
+    await abfragen(a);
+    let { wurzel } = await oeffneEbene(a);
+    klick(kartenKnoten(wurzel, KUECHE_ID));
+    ({ wurzel } = await oeffneEbene(a));
+    klick(schalterVon(kartenKnoten(wurzel, KUECHE_ID))[0]);
+    await a.leer();
+    ({ wurzel } = await oeffneEbene(a));
+    const r = { satz: alleTexte(kartenKnoten(wurzel, KUECHE_ID)).filter((t) => t === 'Gerade spielt nichts.').length, an: schalterVon(kartenKnoten(wurzel, KUECHE_ID))[0].attr['aria-checked'] };
+    // Der Hub antwortet gar nicht: ein Satz, nichts angenommen.
+    const b = await starten({}, MIT_FOLGEN(FOLGEN()), undefined, undefined, () => { throw new Error('netz'); });
+    await abfragen(b);
+    ({ wurzel } = await oeffneEbene(b));
+    klick(kartenKnoten(wurzel, KUECHE_ID));
+    ({ wurzel } = await oeffneEbene(b));
+    klick(schalterVon(kartenKnoten(wurzel, KUECHE_ID))[0]);
+    await b.leer();
+    ({ wurzel } = await oeffneEbene(b));
+    r.netz = alleTexte(kartenKnoten(wurzel, KUECHE_ID)).filter((t) => t.includes('antwortet nicht')).length;
+    a.aufraeumen();
+    b.aufraeumen();
+    return r;
+  },
+
+  async folgen_fremder_auftrag_zeigt_nur_laeuft_schon() {
+    const fremd = (darf) => FOLGEN({ auftraege: [{ box: KUECHE_ID, eigener: false, darf_beenden: darf, satz: 'Die Musik folgt hier schon der Bewegung.' }] });
+    const r = {};
+    for (const darf of [false, true]) {
+      let stand = fremd(darf);
+      const a = await starten({}, () => MIT_FOLGEN(stand), undefined, undefined, () => ANTWORT(200, { ok: true, folgen: stand }));
+      await abfragen(a);
+      let { wurzel } = await oeffneEbene(a);
+      klick(kartenKnoten(wurzel, KUECHE_ID));
+      ({ wurzel } = await oeffneEbene(a));
+      const knoten = kartenKnoten(wurzel, KUECHE_ID);
+      const sch = schalterVon(knoten);
+      r[darf ? 'darfBeenden' : 'nurSatz'] = {
+        schalter: sch.length, an: sch[0] ? sch[0].attr['aria-checked'] : null,
+        satz: alleTexte(knoten).filter((t) => t === 'Die Musik folgt hier schon der Bewegung.').length,
+        zeilen: alleTexte(knoten).filter((t) => t.startsWith('folgt der Bewegung:')).length,
+      };
+      if (sch[0]) {
+        klick(sch[0]);
+        await a.leer();
+        r.darfBeenden.post = a.spur.anfragen.filter((x) => x.pfad === 'klang/folgen').map((x) => x.wahl.inhalt);
+      }
+      a.aufraeumen();
+    }
+    return r;
+  },
+
+  async folgen_ohne_zeitgeber_und_ein_verborgener_rahmen_fragt_nichts() {
+    const a = await starten({}, MIT_FOLGEN(FOLGEN({ auftraege: [EIGENER({ wartet: 'ruhezeit' })] })));
+    const uhrenStart = a.uhren.length;
+    const takteStart = Object.keys(a.spur.takte).sort();
+    await abfragen(a);
+    await oeffneEbene(a);
+    a.spur.knopfTipp();
+    await a.leer();
+    const r = {
+      neueZeitgeber: a.uhren.filter((u) => !u.aus).length - uhrenStart,
+      takte: Object.keys(a.spur.takte).sort().join() === takteStart.join(),
+      // Das Blatt zeichnet bei jeder Antwort neu; ``innerHTML`` und ähnliches gibt es in der Attrappe gar nicht - ein Zugriff würfe.
+      zeichnungen: a.m.diagnose().zaehler.zeichnungen > 0,
+    };
+    // Ein verborgener Rahmen: Der Takt der Bühnenhilfe läuft nicht, also gibt es keine Anfrage.
+    const b = await starten({}, MIT_FOLGEN(FOLGEN()));
+    r.verborgen = { anfragen: b.spur.anfragen.length, uhren: b.uhren.length, neu: b.spur.neu };
+    a.aufraeumen();
+    b.aufraeumen();
+    return r;
+  },
+});
 
 const lauf = SZENEN[szene];
 if (!lauf) {

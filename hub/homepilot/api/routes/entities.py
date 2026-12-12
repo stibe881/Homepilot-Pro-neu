@@ -22,6 +22,7 @@ from fastapi import (
 from ...core import (
     batterie,
     batterieprognose,
+    befehlsweg,
     cliparchiv,
     kurzverlauf,
     spaeter,
@@ -31,8 +32,7 @@ from ...core import (
 from ...core import replace as replace_module
 from ...core import streams as streams_modul
 from ...core import throttle as throttle_module
-from ...core.errors import HomePilotError, UnknownEntityError, UnsupportedCommandError
-from ...core.source import as_source, user_source
+from ...core.errors import UnknownEntityError
 from ...core.streams import (
     SEGMENT_NAME,
     StreamError,
@@ -192,7 +192,6 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         entity_id: str, body: CommandRequest, request: Request
     ) -> dict[str, Any]:
         user = require(request, Capability.CONTROL)
-        entity = hub.registry.get(entity_id)
         # Sichtbar? Darf ein Kind das schalten? Probierkonto? Die Antwort
         # steht in core/zugriff.py und gilt für jeden Weg zum Gerät, nicht
         # nur für diesen (Punkt 783): Durchsage, Ausblenden, Umzug,
@@ -203,53 +202,25 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         # aber das ist ein Bildschirm und keine Regel, und wer die
         # Adresse kennt, kommt daran vorbei. Sehen darf es beides
         # weiterhin; «ist abgeschlossen?» beruhigt.
-        urteil = zugriff.urteil_steuern(user, entity, entity_id)
-        if entity is None or urteil.art in (zugriff.UNSICHTBAR, zugriff.VERBOTEN):
-            raise HTTPException(status_code=urteil.status, detail=urteil.satz)
-        hub.audit.record(
-            user.name,
-            entity,
-            f"{body.command} (Testmodus)" if user.sandbox else body.command,
-            throttle_module.client_address(request),
+        #
+        # Die ganze Schrittfolge - Urteil, Protokoll, Testmodus, Alarm-PIN,
+        # Quelle, Szenen, Befehl - steht seit Punkt 790 in
+        # core/befehlsweg.py: Die Musik, die der Bewegung folgt, handelt
+        # ohne Anfrage und geht durch dieselbe Funktion, nicht durch eine
+        # Kopie davon.
+        ausgang = await befehlsweg.befehl_ausfuehren(
+            hub,
+            user,
+            entity_id,
+            body.command,
+            body.data,
+            adresse=throttle_module.client_address(request),
         )
-        if urteil.art == zugriff.TESTMODUS:
-            # Punkt 665 der Werkbank: Der Befehl kommt an - Rückmeldung,
-            # Zugriffsprotokoll, alles wie sonst -, geht aber nie an die
-            # Integration. Kein Zustand wird vorgetäuscht: Wer schaltet,
-            # sieht schlicht keine Änderung an der Kachel, und genau das
-            # ist der Testmodus - kein Haus, das lügt.
-            return {"ok": True, "entity": entity.as_dict(), "sandbox": True}
-        daten = body.data
-        if user.shared and entity.integration == "alarm":
-            # Am Wandtablet ist die PIN auch über die Kachel auf der
-            # Startseite Pflicht. Ohne das hier führte der Weg über den
-            # Alarm-Bildschirm durch die PIN, der kurze Weg daneben
-            # vorbei - und der kurze Weg ist der, den man nimmt.
-            daten = {**(body.data or {}), "require_pin": True}
-        try:
-            with as_source(user_source(user.name)):
-                # Szenen einer Integration (Hue) gehen über die
-                # Szenen-Verwaltung: Die Bridge kann eine Szene nur
-                # aufrufen, das Zurücknehmen beim zweiten Druck merkt
-                # sich der Hub selbst (core/scenes.py, fremde_szene).
-                if (
-                    body.command == "activate"
-                    and str(getattr(entity.kind, "value", entity.kind)) == "scene"
-                    and entity.state.get("lights")
-                ):
-                    await hub.scenes.fremde_szene(entity)
-                    entity = hub.registry.get(entity_id) or entity
-                else:
-                    entity = await hub.integrations.dispatch_command(
-                        entity_id, body.command, daten
-                    )
-        except UnknownEntityError as err:
-            raise HTTPException(status_code=404, detail=str(err)) from err
-        except UnsupportedCommandError as err:
-            raise HTTPException(status_code=400, detail=str(err)) from err
-        except HomePilotError as err:
-            raise HTTPException(status_code=500, detail=str(err)) from err
-        return {"ok": True, "entity": entity.as_dict()}
+        if not ausgang.ok:
+            raise HTTPException(status_code=ausgang.status, detail=ausgang.satz)
+        if ausgang.testmodus:
+            return {"ok": True, "entity": ausgang.entity.as_dict(), "sandbox": True}
+        return {"ok": True, "entity": ausgang.entity.as_dict()}
 
     @app.put("/api/entities/{entity_id}/room")
     async def set_entity_room(

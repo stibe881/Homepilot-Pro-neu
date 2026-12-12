@@ -19,6 +19,13 @@ und je ein Test hält sie fest:
   (ein Recht, das fehlt: Kind, Raumschranke, ein Zuspieler, den dieses Konto nicht sieht), und die Seite
   bietet nie an, was ihr ``darf`` verneint. Gibt es im ganzen Haus keinen Zuspieler, fehlt niemandem ein
   Recht: Das ist ein 409 mit dem Grund ``kein_zuspieler``.
+
+Dazu (Punkt 790) **«Musik folgt der Bewegung»**: ``POST /api/haus3d/klang/folgen`` legt einen Auftrag an oder
+beendet ihn, und ``GET`` trägt unter ``folgen`` je Box, ob es geht, und den Stand der Aufträge, die dieses Konto
+sieht. Den Auftrag führt ``core/haus3dfolgendienst.py``; hier stehen nur Rechte, Form und Statuscodes. Kind und
+Probierkonto bekommen ``klang_recht_fehlt`` (403) - kein Auftrag, der von allein Musik echter Boxen bewegt, für
+ein Konto, das sonst nur zum Schein schaltet; ein Gast kommt am ganzen 3D-Haus nicht herein. Auf einer Box,
+die das Konto nicht sieht, gibt es **nichts**: 404, wie bei ``spielen``.
 """
 
 from __future__ import annotations
@@ -31,7 +38,8 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from ...core import haus3d, haus3ddurchsage, haus3dklang
+from ...core import haus3d, haus3ddienst, haus3ddurchsage, haus3dfolgen, haus3dklang
+from ...core.raumbelegung import bewegungsstand
 from ...core.users import Capability, Role, User, kid_rooms
 from ..context import ApiContext
 from ..models import CommandRequest
@@ -113,9 +121,95 @@ def registrieren(
             "steuern": user.can(Capability.CONTROL),
             "quellen": ja,
             "durchsage": durchsage,
+            # Dieselbe Antwort wie beim Anlegen (``folgen_recht``): Die Seite bietet den Schalter nur, wo er gilt.
+            "folgen": haus3dfolgen.folgen_recht(user)[0],
             # Das Probierkonto drückt Tasten, und die Befehlsroute schaltet nichts: Die Seite sagt es dazu.
             "testmodus": bool(user.sandbox),
         }, satz
+
+    # ── Musik folgt der Bewegung (Punkt 790) ───────────────────────────
+
+    def darf_alle_beenden(user: User) -> bool:
+        """Fremde Aufträge beenden darf, wer das Haus einrichten darf - nicht das geteilte Wandtablet.
+
+        Ein Wandtablet hängt im Flur und gehört allen; dort soll nicht jeder Vorbeikommende die Musik anderer
+        abstellen können. Der Anleger darf seinen eigenen immer beenden."""
+        return haus3ddienst.darf_zeichnen(user) and not user.shared
+
+    def folgen_stand(user: User, geraete: list[dict[str, Any]], ha_ids: dict[str, str | None]) -> dict[str, Any]:
+        """Der Block ``folgen`` der Antwort: ob es geht, je Box warum nicht, und die Aufträge dieses Kontos.
+
+        Nur Boxen und Zimmer, die dieses Konto sieht - ``geraete`` ist schon seine Sicht. Fremde Aufträge stehen
+        als «läuft schon» darin, ohne Namen (``Folgendienst.ansicht``)."""
+        ja, satz = haus3dfolgen.folgen_recht(user)
+        stand: dict[str, Any] = {
+            "darf": ja,
+            "satz": satz,
+            # Ein Neustart des Hubs beendet jeden Auftrag: Die Seite erkennt ihn daran, dass diese Zahl wechselt.
+            "hub_seit": hub.started_at,
+            "boxen": {},
+            "auftraege": [],
+            "beendet": [],
+        }
+        if not ja:
+            return stand
+        # Die Uhr des Dienstes: Melder melden Epochen, und die Tests stellen sie.
+        belegung = bewegungsstand(geraete, hub.haus3d.folgen.uhr())
+        boxen: dict[str, Any] = {}
+        for g in geraete:
+            ha = ha_ids.get(str(g["id"]))
+            if not ha or not haus3dklang.ist_lautsprecher(g):
+                continue
+            entity = hub.registry.get(str(g["id"]))
+            _traeger, tgrund = hub.ton.traeger_fuer(entity) if entity is not None else (None, "keiner")
+            moeglich, grund = haus3dfolgen.box_moeglich(g, tgrund, belegung)
+            boxen[ha] = {"moeglich": moeglich, "grund": grund, "satz": "" if moeglich else haus3dfolgen.SAETZE.get(grund, "")}
+        sichtbar_ids = {str(g["id"]): ha_ids.get(str(g["id"])) for g in geraete}
+        stand["boxen"] = boxen
+        stand.update(hub.haus3d.folgen.ansicht(user, sichtbar_ids, darf_alle_beenden(user)))
+        return stand
+
+    @app.post("/api/haus3d/klang/folgen")
+    async def haus3d_klang_folgen(request: Request) -> JSONResponse:
+        """Die Musik einer Box der Bewegung folgen lassen - oder damit aufhören (Punkt 790).
+
+        Körper ``{"box": <Kennung>, "an": true|false}``. Erst das Recht (Kind und Probierkonto: 403
+        ``klang_recht_fehlt``), dann die Form, dann die Box (nur eine, die dieses Konto sieht - sonst 404, auch
+        wenn dort ein fremder Auftrag läuft). Ein Doppeltipp ist kein Fehler: «an» bei laufendem eigenem Auftrag
+        und «aus» ohne Auftrag geben den Stand zurück. Antwort immer der Block ``folgen`` wie im ``GET``."""
+        user = bewohner(request)
+        ja, satz = haus3dfolgen.folgen_recht(user)
+        if not ja:
+            raise klang_recht_fehlt(satz)
+
+        roh = objekt(await koerper(request, MAX_KOERPER))
+        box, an = (roh or {}).get("box"), (roh or {}).get("an")
+        if roh is None or not isinstance(box, str) or not box or len(box) > haus3dklang.MAX_NAME or not isinstance(an, bool):
+            return ungueltig(haus3dklang.SATZ_FORM)
+
+        geraete = sichtbar(user, hub.registry.all())
+        ha_ids = kennungen(geraete)
+        ziel = next((g for g in geraete if ha_ids.get(str(g["id"])) == box and haus3dklang.ist_lautsprecher(g)), None)
+        if ziel is None:
+            return nicht_gefunden(haus3dklang.SATZ_KEINE_BOX, "keine_box")
+        box_id = str(ziel["id"])
+        dienst = hub.haus3d.folgen
+
+        if an:
+            anlage = dienst.anlegen(user, box_id)
+            if anlage.art == "nein":
+                if anlage.grund == "keine_box":
+                    return nicht_gefunden(anlage.satz, "keine_box")
+                if anlage.grund == "konto":
+                    raise klang_recht_fehlt(anlage.satz)
+                return absage(anlage.satz or haus3dklang.SATZ_FORM, anlage.grund)
+        else:
+            ergebnis = dienst.beenden(user, box_id, darf_alle_beenden(user))
+            if ergebnis == "fremd":
+                raise klang_recht_fehlt("Diese Musik lässt jemand anderes der Bewegung folgen - nur wer das angelegt hat, beendet es.")
+        log.info("haus3d_folgen user=%s an=%d", user.name, int(an))
+        stand = folgen_stand(user, geraete, ha_ids)
+        return JSONResponse({"ok": True, "folgen": stand}, headers={"Cache-Control": "no-store"})
 
     # ── Lesen ──────────────────────────────────────────────────────────
 
@@ -151,6 +245,7 @@ def registrieren(
             "karten": karten,
             "gruppen": gruppen,
             "boxen": boxen if darf["quellen"] else [],
+            "folgen": folgen_stand(user, geraete, ha_ids),
             "sender": [],
             "playlists": [],
             "favoriten": [],

@@ -66,6 +66,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 
 from . import haus3d, haus3dablage, haus3dbildschirm, haus3ddurchsage, haus3dplan
 from .haus3dablage import Ablage, Punkt
+from .haus3dfolgendienst import Folgendienst
 from .haus3dklangdienst import Gruppenstand
 from .haus3dplan import HAUPTPLAN, PlanFehler
 from .users import Capability, User
@@ -181,6 +182,9 @@ class Haus3dDienst:
         # Die Mitglieder der Cast-Gruppen für die Linien des Klangs (Punkt 789): im
         # Hintergrund gelesen, nie in einer Anfrage (core/haus3dklangdienst.py).
         self.klang = Gruppenstand(hub)
+        # Die Aufträge «Musik folgt der Bewegung» (Punkt 790): nur im Speicher, mit eigenem Takt, der nur
+        # läuft, solange es einen gibt. Die Uhr ist die dieses Dienstes: Wer sie ersetzt, ersetzt beide.
+        self.folgen = Folgendienst(hub, uhr=lambda: self.uhr())
         # Was gerade schreibt oder darauf wartet - ``stop()`` und
         # ``abwarten()`` warten darauf.
         self._laufend: set[asyncio.Future[Any]] = set()
@@ -261,6 +265,8 @@ class Haus3dDienst:
             abmelden()
         self._abmelden = []
         await self.klang.stop()
+        # Ein Neustart des Hubs beendet jeden Auftrag «Musik folgt der Bewegung»: Er wartet auf den Takt.
+        await self.folgen.stop()
         # Was gerade schreibt, schreibt zu Ende; Neues kommt keines dazu.
         if self._laufend:
             await asyncio.wait(set(self._laufend), timeout=5)

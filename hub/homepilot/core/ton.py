@@ -41,7 +41,7 @@ from contextvars import ContextVar
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from . import klingelton, lautplan, say
+from . import haus3dklang, klingelton, lautplan, say
 from .errors import HomePilotError
 from .source import as_source
 from .source import current as aktuelle_quelle
@@ -561,24 +561,45 @@ class Tonmeister:
 
     # ── Verschieben ────────────────────────────────────────────────────
 
-    def _umzugsfaehig(self, entity: Any) -> Any:
-        """Wer die Wiedergabe dieser Box umziehen kann.
+    def traeger_fuer(self, entity: Any) -> tuple[Any, str]:
+        """Wer die Wiedergabe dieser Box umziehen kann - und, wenn keiner, warum nicht.
 
         Entweder die Box selbst (Radio, Spotify - beides sind Player mit
-        einem Ziel) oder der Player, der gerade auf sie spielt.
+        einem Ziel) oder der Player, der gerade auf sie spielt. Zurück
+        kommen ``(Träger, "ok")`` oder ``(None, "keiner" | "mehrdeutig")``.
+
+        Gewählt wird nach **derselben** Regel wie bei der Musik, die der
+        Bewegung folgt (``haus3dklang.traeger_waehlen``), und die zählt nur
+        Zuspieler, die gerade **spielen**. Vorher nahm diese Funktion den
+        ersten Zuspieler, dessen Ziel so hiess wie die Box - auch einen,
+        der längst etwas anderes tat. Am Messstand zog das Radio um, das
+        noch auf die Box eingetragen war, während die Playlist stehen
+        blieb. Stehen zwei spielend auf derselben Box, gibt es keinen
+        Träger: Lieber sagt der Hub, dass er nicht weiss, welche Musik
+        gemeint ist, als die falsche zu bewegen.
         """
         if "play_on" in entity.commands:
-            return entity
+            return entity, "ok"
         name = entity.state.get("device") or entity.name
-        for kandidat in self.hub.registry.all():
-            if "play_on" not in kandidat.commands:
-                continue
-            # Auch der Anzeigename zählt: Spotify meldet eine in der App
-            # umbenannte Box unter genau diesem Namen (siehe
-            # uebersetzte_namen in integrations/spotify.py).
-            if str(kandidat.state.get("device") or "") in (entity.name, entity.label, name):
-                return kandidat
-        return None
+        kandidaten = [
+            {"id": kandidat.id, "commands": kandidat.commands, "state": kandidat.state}
+            for kandidat in self.hub.registry.all()
+            if "play_on" in kandidat.commands
+        ]
+        # Auch der Anzeigename zählt: Spotify meldet eine in der App
+        # umbenannte Box unter genau diesem Namen (siehe
+        # uebersetzte_namen in integrations/spotify.py).
+        gewaehlt, grund = haus3dklang.traeger_waehlen(
+            {str(entity.name), str(entity.label), str(name)}, kandidaten
+        )
+        if gewaehlt is None:
+            return None, grund
+        return self.hub.registry.get(gewaehlt), "ok"
+
+    def _umzugsfaehig(self, entity: Any) -> Any:
+        """Der Träger allein - für die Durchsage, die nur wissen will, ob einer da ist."""
+        traeger, _grund = self.traeger_fuer(entity)
+        return traeger
 
     async def verschieben(self, entity_id: str, ziel: str) -> dict[str, Any]:
         """Dieselbe Wiedergabe auf einer anderen Box weiterlaufen lassen."""
@@ -591,12 +612,21 @@ class Tonmeister:
         ziel_entity = self.hub.registry.get(ziel_name)
         if ziel_entity is not None:
             ziel_name = ziel_entity.name
-        traeger = self._umzugsfaehig(entity)
+        traeger, grund = self.traeger_fuer(entity)
+        if traeger is None and grund == "mehrdeutig":
+            # Zwei Zuspieler spielen auf dieser Box: Der Hub weiss nicht, welche
+            # Musik gemeint ist, und rät nicht.
+            raise HomePilotError(
+                f"Auf «{entity.label}» spielen gerade mehrere Zuspieler (Spotify "
+                "und Radio) - der Hub weiss nicht, welche Musik er umziehen soll. "
+                "Halte eine davon an."
+            )
         if traeger is None:
             raise HomePilotError(
-                f"«{entity.label}» spielt direkt von einem Gerät im Haus - das "
-                "kann der Hub nicht umziehen. Verschieben geht, was der Hub "
-                "selbst gestartet hat (Spotify oder Radio)."
+                f"«{entity.label}» spielt direkt von einem Gerät im Haus oder "
+                "gerade nichts - das kann der Hub nicht umziehen. Verschieben "
+                "geht, was der Hub selbst gestartet hat (Spotify oder Radio) "
+                "und was gerade spielt."
             )
         await self.hub.integrations.dispatch_command(
             traeger.id, "play_on", {"device": ziel_name}

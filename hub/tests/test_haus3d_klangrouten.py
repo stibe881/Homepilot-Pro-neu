@@ -209,12 +209,13 @@ def test_die_antwort_traegt_nie_eine_adresse_nie_ein_bild_und_nie_no_cache_fehlt
         assert antwort.headers["cache-control"] == "no-store"
 
 
-def test_es_gibt_keine_route_fuer_cover_und_keine_fuer_folgen(haus):
-    """Cover aus dem Netz: nein (Entscheid). Musik folgt dir: Stufe 7 (Werkbank 790)."""
+def test_es_gibt_keine_route_fuer_cover(haus):
+    """Cover aus dem Netz: nein (Entscheid). «Musik folgt der Bewegung» hat seit Punkt 790 ihre eigene Route
+    (``tests/test_haus3dfolgenrouten.py``); ein Bild gibt es dort nicht."""
     _h, client, _a = haus
-    for pfad in ("/api/haus3d/klang/cover/media_player.probeklang_kueche", "/api/haus3d/klang/folgen"):
-        assert client.get(pfad, headers=auth()).status_code in (404, 405)
-        assert client.post(pfad, json={"box": "x"}, headers=auth()).status_code in (404, 405)
+    pfad = "/api/haus3d/klang/cover/media_player.probeklang_kueche"
+    assert client.get(pfad, headers=auth()).status_code in (404, 405)
+    assert client.post(pfad, json={"box": "x"}, headers=auth()).status_code in (404, 405)
 
 
 def test_die_karte_hat_buchstabe_und_farbe_statt_eines_covers(haus):
@@ -274,7 +275,7 @@ def test_eine_person_mit_raumschranke_startet_nichts_403_mit_eigenem_satz_auch_w
     assert antwort.status_code == 403 and antwort.json()["detail"] == haus3dklang.SATZ_RAUMSCHRANKE
     assert attrappe.starts() == []
     assert lesen(client, TEILZEIT).json()["darf"] == {
-        "steuern": True, "quellen": False, "durchsage": True, "testmodus": False,
+        "steuern": True, "quellen": False, "durchsage": True, "folgen": True, "testmodus": False,
     }
     # Das Radio im Zimmer der Teilzeit: Sie sieht es jetzt - und darf trotzdem nichts starten.
     client.portal.call(

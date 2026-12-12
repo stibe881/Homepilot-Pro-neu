@@ -32,7 +32,16 @@
  *
  * Die Schleife, die Sichtbarkeit, den Taktgeber und das Dock gibt es schon (buehne.js). Hier
  * läuft kein Zeitgeber im Leerlauf, und ein verborgener Rahmen macht null Anfragen und null
- * Zeichnungen. Nicht in dieser Stufe: «Musik folgt dir» (Werkbank 790).
+ * Zeichnungen.
+ *
+ * **Musik folgt der Bewegung** (Punkt 790): An der aufgeklappten Karte und im Blatt steht für eine
+ * Box, deren Musik der Hub selbst gestartet hat, ein Schalter. Ist er an, zieht die Musik von allein
+ * in das Nachbarzimmer um, in dem sich etwas bewegt, sobald es im ersten still ist. Der Hub kennt
+ * Bewegungsmelder, keine Personen - darum heisst es «der Bewegung», nie «folgt mir», und ein Satz im
+ * Blatt sagt es offen. Die Seite entscheidet nichts: Ob der Schalter erscheint, ob er geht, was
+ * darunter steht und warum ein Auftrag endete, sagt der Hub (``folgen`` in ``GET klang``). Der
+ * Schalter ruft ``klang/folgen`` und liest danach den Stand nach (ein Weg, kein Raten). Es gibt keinen
+ * eigenen Zeitgeber dafür: Der Stand kommt mit dem Abruf, den die Karte ohnehin macht.
  *
  * Alles Entscheidbare steht oben als reine Funktion (``export``, in node mit der echten
  * Datei geprüft: hub/tests/test_haus3d_klang.py).
@@ -454,6 +463,110 @@ export function startMeldung(status, koerper, name) {
   return { text: satz || 'Das hat nicht geklappt.', art: 'fehler' };
 }
 
+// ── Musik folgt der Bewegung (Punkt 790) ─────────────────────────────────
+
+/** Die Beschriftung des Schalters - nie «folgt mir»: Der Hub erkennt Bewegung, keine Personen. */
+export const FOLGEN_TITEL = 'Musik folgt der Bewegung';
+/** Der Satz im Blatt, der es offen sagt. */
+export const FOLGEN_HINWEIS =
+  'Der Hub erkennt Bewegung, nicht Personen: Ein Kind oder ein Haustier im Nachbarzimmer kann die Musik mitnehmen.';
+export const FOLGEN_NEUSTART = 'Der Hub wurde neu gestartet - die Musik folgt der Bewegung nicht mehr.';
+/** So lange nach der Erkennung steht der Satz zum Neustart da (ms): wie lange der Hub einen beendeten Auftrag zeigt. */
+export const FOLGEN_NEUSTART_MS = 10 * 60 * 1000;
+
+/** Steht der Satz zum Neustart noch da? (rein, testbar) */
+export function neustartSichtbar(erkannt, jetzt) {
+  return Number.isFinite(erkannt) && erkannt > 0 && Number.isFinite(jetzt) && jetzt - erkannt >= 0 && jetzt - erkannt < FOLGEN_NEUSTART_MS;
+}
+
+/** Der Block ``folgen`` der Antwort, oder ``null`` (rein, testbar). */
+export function folgenBlock(daten) {
+  const f = daten && daten.folgen;
+  return f && typeof f === 'object' ? f : null;
+}
+
+/**
+ * Was zu einer Box gehört (rein, testbar): ``art`` ist ``verborgen`` (kein Recht oder keine Box: gar nichts
+ * anbieten), ``nein`` (es geht nicht: ein Satz statt des Schalters), ``aus`` (Schalter aus), ``an`` (eigener
+ * Auftrag läuft) oder ``fremd`` (ein anderes Konto hat ihn angelegt: nur «läuft schon», beenden nur, wo der
+ * Hub es erlaubt). Die Seite rechnet kein Recht selbst: ``darf`` und die Sätze kommen vom Hub.
+ */
+export function folgenModell(daten, boxId) {
+  const f = folgenBlock(daten);
+  const nichts = { art: 'verborgen', satz: '', auftrag: null, beendet: null };
+  if (!f || f.darf !== true || !boxId) return nichts;
+  const auftraege = Array.isArray(f.auftraege) ? f.auftraege : [];
+  const beendet = (Array.isArray(f.beendet) ? f.beendet : []).find((b) => b && b.box === boxId) || null;
+  const auftrag = auftraege.find((a) => a && a.box === boxId) || null;
+  if (auftrag) {
+    return auftrag.eigener === true
+      ? { art: 'an', satz: '', auftrag, beendet: null }
+      : { art: 'fremd', satz: typeof auftrag.satz === 'string' ? auftrag.satz : '', auftrag, beendet: null };
+  }
+  const boxen = f.boxen && typeof f.boxen === 'object' ? f.boxen : {};
+  const eine = boxen[boxId];
+  if (!eine) return beendet ? { ...nichts, art: 'nein', beendet } : nichts;
+  if (eine.moeglich !== true) return { art: 'nein', satz: typeof eine.satz === 'string' ? eine.satz : '', auftrag: null, beendet };
+  return { art: 'aus', satz: '', auftrag: null, beendet };
+}
+
+/** Wie lange der Auftrag noch läuft (rein, testbar): «2 h 10 min», «45 min», «weniger als eine Minute». */
+export function endetIn(sekunden) {
+  if (!Number.isFinite(sekunden) || sekunden < 0) return '';
+  const minuten = Math.floor(sekunden / 60);
+  if (minuten < 1) return 'weniger als eine Minute';
+  const h = Math.floor(minuten / 60);
+  const m = minuten % 60;
+  if (!h) return `${m} min`;
+  return m ? `${h} h ${m} min` : `${h} h`;
+}
+
+/**
+ * Die Zeilen unter dem Schalter bei einem laufenden eigenen Auftrag (rein, testbar). ``hubJetzt``: die Uhr des
+ * Hubs zum Zeitpunkt der Antwort (``jetzt``), ``vergangen``: Sekunden seither - die Seite rechnet nie mit ihrer eigenen
+ * Uhr gegen die des Hubs.
+ */
+export function folgenZeilen(auftrag, hubJetzt, vergangen) {
+  if (!auftrag || auftrag.eigener !== true) return [];
+  const zeilen = [];
+  const wohin = typeof auftrag.raum === 'string' && auftrag.raum ? auftrag.raum : '';
+  const woher = typeof auftrag.von === 'string' && auftrag.von ? auftrag.von : '';
+  zeilen.push(wohin && woher ? `folgt der Bewegung: ${woher} → ${wohin}` : wohin ? `folgt der Bewegung: ${wohin}` : 'folgt der Bewegung');
+  if (auftrag.wartet) zeilen.push('wartet auf die Ruhezeit');
+  if (Number.isFinite(auftrag.endet_um) && Number.isFinite(hubJetzt)) {
+    const rest = endetIn(auftrag.endet_um - hubJetzt - (Number.isFinite(vergangen) ? vergangen : 0));
+    if (rest) zeilen.push(`endet in ${rest}`);
+  }
+  return zeilen;
+}
+
+/** Die Zeile nach dem Ende (rein, testbar): der Satz des Hubs, nie ein Grund, den die Seite selbst erfindet. */
+export function beendetZeile(beendet) {
+  const satz = beendet && typeof beendet.satz === 'string' ? beendet.satz.trim() : '';
+  return satz ? `Folgt der Bewegung nicht mehr: ${satz}` : 'Folgt der Bewegung nicht mehr.';
+}
+
+/**
+ * Hat der Hub neu gestartet, während ein eigener Auftrag lief? (rein, testbar) Ein Neustart beendet jeden Auftrag
+ * und lässt keine Spur: Die Seite erkennt ihn daran, dass ``hub_seit`` wechselt.
+ */
+export function neustartErkannt(vorherSeit, jetztSeit, hatteAuftrag) {
+  return Boolean(hatteAuftrag && Number.isFinite(vorherSeit) && Number.isFinite(jetztSeit) && vorherSeit !== jetztSeit);
+}
+
+/** Hat dieses Konto im Block einen eigenen laufenden Auftrag? (rein, testbar) */
+export function hatEigenenAuftrag(daten) {
+  const f = folgenBlock(daten);
+  return Boolean(f && Array.isArray(f.auftraege) && f.auftraege.some((a) => a && a.eigener === true));
+}
+
+/** Der Satz zur Antwort auf ``klang/folgen`` (rein, testbar): ``null`` bei Erfolg, sonst der Satz des Hubs. */
+export function folgenFehler(status, koerper) {
+  if (status === 200 && koerper && koerper.ok === true) return null;
+  const satz = koerper && typeof koerper.detail === 'string' && koerper.detail.trim() ? koerper.detail.trim() : '';
+  return satz || 'Das hat nicht geklappt.';
+}
+
 // ═════════════════════════════════════════════════════════════════════════
 // 2. Zustand
 // ═════════════════════════════════════════════════════════════════════════
@@ -495,6 +608,10 @@ let schliessenUhr = 0;
 let beobachter = null;
 let beobachterUhr = 0;
 let regler = null; // { id, wert } - ein Regler, der gerade gezogen wird
+let folgenOffen = false; // läuft gerade ein Aufruf von klang/folgen
+let folgenSatz = null; // { box, text } - die Absage des Hubs, bis zum nächsten Versuch
+let folgenNeustart = 0; // wann (ms) die Seite merkte, dass der Hub neu gestartet hat, während ein eigener Auftrag lief
+let hubSeit = null; // ``folgen.hub_seit`` der letzten Antwort
 let blattFokus = null; // die Box, deren Chip das Blatt geöffnet hat: Sie steht in «Jetzt läuft» zuerst
 let gruppenVersuche = 0; // wie oft schon nachgefragt wurde, weil der Hub die Mitglieder einer Gruppe noch las
 let gruppenUhr = 0;
@@ -505,7 +622,7 @@ const kartenKnoten = new Map(); // Kennung → Element
 let weitereKnopf = null; // der eine Knopf «+ n weitere»
 const ringKnoten = new Map(); // Kennung → { g, a, b, art, anim }
 
-const zaehl = { anfragen: 0, befehle: 0, gestartet: 0, zeichnungen: 0 };
+const zaehl = { anfragen: 0, befehle: 0, gestartet: 0, folgen: 0, zeichnungen: 0 };
 
 function wandgeraet() {
   try {
@@ -578,9 +695,15 @@ async function abfragen() {
   laedt = false;
   if (meine !== generation) return;
   if (antwort && antwort.status === 200 && antwort.koerper && antwort.koerper.ok === true && Array.isArray(antwort.koerper.karten)) {
+    const fruehere = daten;
     daten = antwort.koerper;
     geholt = Date.now();
     fehlerInFolge = 0;
+    // Ein Neustart des Hubs beendet jeden Auftrag, ohne eine Spur zu lassen: Er fällt an ``hub_seit`` auf.
+    const block = folgenBlock(daten);
+    const seit = block ? block.hub_seit : null;
+    if (neustartErkannt(hubSeit, seit, hatEigenenAuftrag(fruehere))) folgenNeustart = Date.now();
+    if (Number.isFinite(seit)) hubSeit = seit;
   } else {
     fehlerInFolge += 1;
     // Ein Hub, der nicht antwortet, soll keine Karten stehen lassen, die längst nicht mehr stimmen.
@@ -798,6 +921,80 @@ function chipKlein(text, beiKlick) {
     beiKlick();
   });
   return b;
+}
+
+/** Eine Zeile Text unter dem Schalter. */
+function folgenText(text, farbe) {
+  return el('div', `${KLEIN}${farbe ? `;color:${farbe}` : ''}`, text);
+}
+
+/** Der Schalter «Musik folgt der Bewegung» ruft den Hub und liest danach den Stand nach (ein Weg, kein Raten). */
+async function folgenSetzen(box, an) {
+  if (folgenOffen || pausiert) return;
+  folgenOffen = true;
+  folgenSatz = null;
+  folgenNeustart = 0;
+  neuZeichnen();
+  const meine = generation;
+  const antwort = await frage('klang/folgen', { box, an }, 15000);
+  folgenOffen = false;
+  if (meine !== generation) return;
+  const satz = antwort ? folgenFehler(antwort.status, antwort.koerper) : 'Der Hub antwortet nicht - es wurde nichts geändert.';
+  if (satz) folgenSatz = { box, text: satz };
+  if (antwort) zaehl.folgen += 1;
+  // Der Stand kommt vom Hub, nie aus der Antwort geraten: gleich nachlesen (läuft gerade eine Abfrage, kurz danach).
+  if (laedt) bald();
+  else await abfragen();
+  neuZeichnen();
+}
+
+/**
+ * Der Bereich «Musik folgt der Bewegung» einer Box (Karte und Blatt zeigen denselben): Schalter, oder - wo es
+ * nicht geht - ein Satz warum, darunter die Zeilen des Hubs. Ohne Recht gibt es gar nichts.
+ */
+function folgenBereich(box, hubJetzt, mitNeustart = true) {
+  const m = folgenModell(daten, box);
+  if (m.art === 'verborgen') return null;
+  const wurzel = el('div', 'display:flex;flex-direction:column;gap:3px');
+  wurzel.setAttribute('data-hp-folgen', m.art);
+  if (m.art === 'nein') {
+    wurzel.append(folgenText(m.satz || 'Das geht hier nicht.'));
+    if (m.beendet) wurzel.append(folgenText(beendetZeile(m.beendet)));
+    return wurzel;
+  }
+  const an = m.art === 'an';
+  const darfBeenden = m.art === 'fremd' && m.auftrag && m.auftrag.darf_beenden === true;
+  if (m.art === 'fremd' && !darfBeenden) {
+    wurzel.append(folgenText(m.satz || 'Die Musik folgt hier schon der Bewegung.'));
+    return wurzel;
+  }
+  const schalter = el('button', `${KNOEPFCHEN};font-size:12px;padding:0 10px;align-self:flex-start${an ? `;${CHIP_AN}` : ''}`, FOLGEN_TITEL);
+  schalter.type = 'button';
+  schalter.setAttribute('role', 'switch');
+  schalter.setAttribute('aria-checked', an || darfBeenden ? 'true' : 'false');
+  schalter.setAttribute('data-hp-folgen-schalter', '1');
+  if (folgenOffen) schalter.disabled = true;
+  stoppen(schalter);
+  schalter.addEventListener('click', (ereignis) => {
+    ereignis.stopPropagation();
+    folgenSetzen(box, !(an || darfBeenden));
+  });
+  wurzel.append(schalter);
+  if (m.art === 'fremd') wurzel.append(folgenText(m.satz || 'Die Musik folgt hier schon der Bewegung.'));
+  const vergangen = (Date.now() - geholt) / 1000;
+  for (const zeile of folgenZeilen(m.auftrag, hubJetzt, vergangen)) wurzel.append(folgenText(zeile));
+  if (folgenSatz && folgenSatz.box === box) wurzel.append(folgenText(folgenSatz.text, MELDUNG_FARBE.fehler));
+  if (mitNeustart && !an && neustartSichtbar(folgenNeustart, Date.now())) wurzel.append(folgenText(FOLGEN_NEUSTART, MELDUNG_FARBE.warn));
+  return wurzel;
+}
+
+/** Ein Stempel dessen, was ``folgenBereich`` zeigt: ändert er sich nicht, wird die Karte nicht neu gebaut. */
+function folgenStempel(box) {
+  const m = folgenModell(daten, box);
+  if (m.art === 'verborgen') return '-';
+  const a = m.auftrag;
+  const rest = a && Number.isFinite(a.endet_um) ? Math.floor((a.endet_um - ((daten && daten.jetzt) || 0) - (Date.now() - geholt) / 1000) / 60) : '';
+  return [m.art, m.satz, a ? `${a.raum}|${a.von}|${a.wartet}|${a.spruenge}|${a.grund}` : '', rest, m.beendet ? m.beendet.grund : '', folgenOffen, folgenSatz ? folgenSatz.text : '', neustartSichtbar(folgenNeustart, Date.now())].join('~');
 }
 
 // ═════════════════════════════════════════════════════════════════════════
@@ -1168,7 +1365,7 @@ function karteFuellen(knoten, m, offen) {
   // Nur neu bauen, wenn sich etwas zeigt: Ein Tipp, der zwischen Drücken und Loslassen auf einen
   // frisch gebauten Knopf fiele, ginge sonst verloren.
   const stelle = offen ? Math.floor((stelleJetzt(m, geholt, Date.now()) ?? -2) / 2) : '';
-  const stempel = [m.id, m.spielt, m.titel, m.interpret, m.app, m.name, m.mit.length, m.lautstaerke, m.stumm, m.farbe, m.buchstabe, offen, stelle, darfSteuern(), durchsageAnbieten(daten, m), JSON.stringify(m.kann || {})].join('|');
+  const stempel = [m.id, m.spielt, m.titel, m.interpret, m.app, m.name, m.mit.length, m.lautstaerke, m.stumm, m.farbe, m.buchstabe, offen, stelle, darfSteuern(), durchsageAnbieten(daten, m), JSON.stringify(m.kann || {}), offen ? folgenStempel(m.id) : ''].join('|');
   if (knoten.getAttribute('data-hp-stempel') === stempel) return;
   knoten.setAttribute('data-hp-stempel', stempel);
   knoten.replaceChildren();
@@ -1204,6 +1401,8 @@ function karteFuellen(knoten, m, offen) {
   }
   const fortschritt = balken(m);
   if (fortschritt) unten.append(fortschritt);
+  const folgen = folgenBereich(m.id, daten ? daten.jetzt : null);
+  if (folgen) unten.append(folgen);
   const aktionen = el('div', 'display:flex;gap:6px;justify-content:flex-end');
   if (durchsageAnbieten(daten, m)) aktionen.append(durchsageKnopf(m));
   aktionen.append(
@@ -1369,6 +1568,8 @@ function jetztLaeuft(wurzel) {
     }
     const b = balken(m);
     if (b) zeile.append(b);
+    const folgen = folgenBereich(m.id, daten ? daten.jetzt : null, false);
+    if (folgen) zeile.append(folgen);
     // Auf dem Telefon blendet NeonPlan sein Dock aus, sobald ein Zimmer offen ist - und damit den
     // Knopf «Durchsage». Das Klang-Blatt ist dort über die Chips der Leiste erreichbar.
     if (durchsageAnbieten(daten, m)) {
@@ -1378,6 +1579,22 @@ function jetztLaeuft(wurzel) {
     }
     wurzel.append(zeile);
   }
+  folgenHinweis(wurzel);
+}
+
+/**
+ * Am Ende von «Jetzt läuft»: wo der Schalter angeboten wird, der offene Satz dazu; und die Boxen, deren Auftrag eben
+ * geendet hat und die nicht mehr spielen (sie haben keine Karte mehr, aber der Grund soll nicht verschwinden).
+ */
+function folgenHinweis(wurzel) {
+  const f = folgenBlock(daten);
+  if (!f || f.darf !== true) return;
+  const spielende = new Set(modelle().map((m) => m.id));
+  for (const b of Array.isArray(f.beendet) ? f.beendet : []) {
+    if (b && !spielende.has(b.box)) wurzel.append(el('div', `${KLEIN};margin-top:6px`, beendetZeile(b)));
+  }
+  if (neustartSichtbar(folgenNeustart, Date.now()) && !hatEigenenAuftrag(daten)) wurzel.append(el('div', `${KLEIN};margin-top:6px;color:${MELDUNG_FARBE.warn}`, FOLGEN_NEUSTART));
+  wurzel.append(el('div', `${KLEIN};margin-top:8px`, FOLGEN_HINWEIS));
 }
 
 function quellenBereich(wurzel) {
@@ -1658,6 +1875,11 @@ export function ruhen() {
   livePlay = null;
   liveStempel = '';
   regler = null;
+  // Nichts von «Musik folgt der Bewegung» bleibt im Speicher: Nach der Pause fragt die Seite den Hub neu.
+  folgenOffen = false;
+  folgenSatz = null;
+  folgenNeustart = 0;
+  hubSeit = null;
   generation += 1;
   laedt = false;
   clearTimeout(nachlesenUhr);
