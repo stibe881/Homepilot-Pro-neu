@@ -1693,6 +1693,15 @@ async function beamerRuhtSchwarz(browser) {
     fetch(`${HUB}${pfad}`, { method: 'POST', headers: kopf, body: JSON.stringify(body ?? {}) });
   let schluessel = '';
   try {
+    // Die Adresse, unter der der Beamer den Hub erreicht, trägt man im Haus
+    // ein - und hier auch. Seit Punkt 783 lernt der Hub keine
+    // Schleifenadresse mehr aus dem Host-Kopf einer Anfrage (keine Box
+    // erreicht ihn unter «127.0.0.1»); die Probe liefe sonst ohne Adresse.
+    await fetch(`${HUB}/api/beamer/einstellungen`, {
+      method: 'PUT',
+      headers: kopf,
+      body: JSON.stringify({ adresse: HUB }),
+    });
     await ruf('/api/beamer/reset');
     const sicht = await (await fetch(`${HUB}/api/beamer`, { headers: kopf })).json();
     schluessel = String(sicht.adresse ?? '').split('#key=')[1] ?? '';
