@@ -10733,3 +10733,122 @@ Satz («Durchsagen machen die Erwachsenen im Haus.»), nie als Knopf.
   Stimmen.
 
 Stellen: `hub/homepilot/core/haus3ddurchsage.py`, `hub/homepilot/core/haus3ddienst.py` (Durchsage-Ablage), `hub/homepilot/core/say.py` (`audio_fuer`), `hub/homepilot/core/zugriff.py` (`urteil_durchsage`), `hub/homepilot/core/automation.py` (Aktion `broadcast`), `hub/homepilot/api/routes/haus3ddurchsage.py`, `hub/homepilot/api/routes/haus.py` (`durchsage_urteil`, `ruhe_filtern`), `hub/homepilot/api/routes/haus3d.py` (`EIGENE_SKRIPTE`), `hub/homepilot/haus3d/durchsage.js`, `hub/homepilot/haus3d/buehne.js` (`SPEICHER_SCHLUESSEL`), `hub/homepilot/haus3d/bruecke.js` (`ERWEITERUNGEN`), `hub/tests/test_haus3ddurchsage.py`, `hub/tests/test_haus3d_durchsagerouten.py`, `hub/tests/test_haus3d_durchsage.py`, `hub/tests/js/durchsage_harness.mjs`; Übersicht in `docs/haus3d.md` («Durchsage im 3D-Haus»)
+
+### 789. Klang im 3D-Haus (eigene Fassung) ✓ erledigt
+
+Die letzte der fünf Funktionen der eigenen Erweiterungen des 3D-Hauses (nach
+Wetterlage 785, Kamerablick 786, Bildschirmbild 787 und Durchsage 788):
+Karten über den spielenden Lautsprechern mit Zurück, Pause, Weiter und
+Lautstärke, ein Ring am Boden, Linien zwischen den Boxen einer Gruppe, und ein
+Blatt, in dem man Sender und Playlists auf einer Box startet. HomePilots
+eigene Fassung dessen, was NeonPlan als bezahltes Paket verkauft; deren Felder
+und Befehle fasst die Datei nicht an. Beschriftet ist mit dem eigenen Namen
+**«Klang»** (Dock-Gruppe «HomePilot»); kein Name einer Bezahl-Erweiterung, kein
+gesperrter Menüpunkt (der Wächter sperrt jetzt auch «Kino»).
+
+- **Kein Cover aus dem Netz** (Entscheid des Nutzers). Der Hub holt kein Bild,
+  es gibt keine Route `klang/cover`, keinen Zwischenspeicher und keine Adresse
+  einer Quelle in der Antwort; statt des Covers eine Kachel mit dem
+  Anfangsbuchstaben in einer von acht Farben (`farbindex`, aus dem Namen
+  gerechnet, nicht `hash()`). Die Content-Security-Policy ist unverändert.
+- **Karten** (`haus3d/klang.js`, über `anmelden()`, den gemeinsamen Taktgeber,
+  `sichtbar()` und die Dock-Gruppe aus Punkt 784; kein eigener Takt, keine
+  eigene Sichtbarkeitsprüfung): mittig über dem Pin, 8 pt Luft; Ausweichen
+  zuerst seitwärts, dann nach oben, zuletzt unter den Pin, immer mit
+  Führungslinie; **auch vor den Pins anderer Geräte** (NeonPlans Pins liegen
+  über der Ebene; die Messung zeigte einen Pin auf der Weiter-Taste); zwei
+  Boxen mit derselben Musik im selben Zimmer teilen eine Karte («+ 1»);
+  höchstens sechs Karten, dann «+ n weitere». Titel, Interpret, Lautstärke live
+  aus `hass.states`; die Route liefert nur Dauer und Stelle, Gruppen, Quellen.
+  Die Stelle rechnet weiter, nie über die Dauer, steht bei Pause still; Balken
+  nur, wenn die Box Stelle und Dauer meldet. Aufgeklappt: ganzer Titel (zwei
+  Zeilen), Tasten, Stumm, Regler (gesendet beim Loslassen), «Durchsage hierher».
+  Fernseher und Beamer bekommen keine Karte (sie gehören dem Bildschirmbild),
+  Zuspieler (Radio, Spotify) auch nicht.
+- **Schmale Bühne (< 700 pt):** keine Karten, eine **Leiste** mit einem Chip
+  (zwei ab 472 pt; rechts bleibt Platz für NeonPlans «Rundgang»), bei offenem
+  Zimmer dessen Boxen zuerst, und das **Klang-Blatt** (Jetzt läuft, Wo soll es
+  spielen?, Favoriten, Sender, Playlists, Gruppen, Einstellung).
+- **Ringe:** ab Werk ruhig (stehend); «bewegt» nur auf Wunsch (aus / ruhig /
+  bewegt, je Gerät in `homepilot.haus3d.klang`), nur solange die Bühne in den
+  letzten zehn Sekunden berührt wurde, nie bei «Bewegung reduzieren»; Web
+  Animations, keine eigene Schleife.
+- **Gruppen gezeigt, nicht gebaut:** Linien (ein aufspannender Baum) nur, wenn
+  die Gruppe spielt und ihre Mitglieder gelesen sind, nur zwischen sichtbaren
+  Mitgliedern. Die Mitglieder holt ein Hintergrunddienst
+  (`core/haus3dklangdienst.py`): nie in der Anfrage, höchstens eine Abfrage je
+  Gruppe zugleich, nach 10 Minuten erneuert, nur solange sie spielt, eine leere
+  Antwort gilt als ungelesen (Wiederholung nach zwei Minuten). Die Route meldet
+  `stand: unbekannt | gelesen`. Ohne Gruppe im Haus entfallen Linien und Eintrag
+  ohne Meldung.
+- **Hub** (`core/haus3dklang.py`, rein, in `mypy-sauber.txt`; Routen
+  `api/routes/haus3dklang.py`, ebenfalls): `GET /api/haus3d/klang` (Karten,
+  Gruppen, Boxen, Sender, Playlists, Favoriten; nur aus der sichtbaren Liste;
+  `no-store`; `?token=` ist 401) und `POST /api/haus3d/klang/spielen`
+  `{box, art, name}`: der Hub sucht den Zuspieler selbst (nur unter den
+  sichtbaren, nur einen, der den Namen wirklich in seiner Liste führt) und
+  schickt **einen** Befehl durch die **Befehlsroute der Kachel** (Kindersperre,
+  Raumschranke, Probierkonto, Protokoll). Zurück, Pause, Weiter, Lautstärke und
+  Stumm laufen nur über `POST /api/haus3d/dienst`. Die Bestandswege
+  `/api/media/{id}/move`, `/members` und `/favorites/{id}/play` und
+  `ton.verschieben` benutzt der Klang nicht (Quelltext-Test); `media_player.play_media`
+  bleibt für NeonPlan abgelehnt. Anwendungsfehler sind 404, 409 oder 422, nie 401
+  oder 429; die einzige 403 ist `klang_recht_fehlt` (im Status-Wächter namentlich
+  erlaubt). Doppeltipp 2 s und zehn Starts je Minute sind ein 409. Das Log nennt
+  nur Zahlen, nie einen Titel, ein Zimmer oder einen Boxnamen.
+- **Rechte** (Entscheide des Nutzers): Sender, Playlists und Favoriten starten nur
+  Konten, die die Zuspieler sehen (Besitzer, Bewohner, geteilte Wandtablets wie
+  Bewohner); Kinder und Konten mit Raumschranke bekommen 403 mit Satz, und im
+  Blatt ist der Bereich nicht angeboten; das Probierkonto sieht alles, aber nichts
+  startet (`sandbox: true`, Protokoll «(Testmodus)»); Gäste 403 am ganzen 3D-Haus.
+  Die Tasten gehen für jedes Konto nur auf sichtbaren Boxen.
+- **«Durchsage hierher»** an der aufgeklappten Karte und in jeder Zeile des
+  Blatts löst nur das Ereignis `homepilot:durchsage-oeffnen { raum }` aus Punkt
+  788 aus (kein eigener Sendeweg); das Klang-Blatt schliesst sich dabei. Auf dem
+  Telefon löst das das Dock-Problem der Durchsage für Zimmer mit spielender Box:
+  NeonPlan blendet sein Dock bei offenem Zimmer aus (die drei HomePilot-Knöpfe
+  messen 0 × 0), die Klang-Leiste bleibt.
+- **Nachbesserungen aus der Messung** (am Bild gesehen, dann mit Test belegt): ein
+  fremder Pin sass auf der Weiter-Taste (Hindernisse in `kartenSetzen`); das
+  Loslassen auf dem Regler klappte die Karte zu (der Klick stieg auf); von
+  «Sonntagmorgen» blieben auf der Karte drei Buchstaben (breitere Karte, kleinere
+  Tasten, aufgeklappt der ganze Titel); die offene Karte schnitt bei langen
+  Titeln 15 pt ab (Untertitel einzeilig); die zweite Chip-Hälfte lag unter
+  «Rundgang» (`LEISTE_RECHTS`, `leistenChips`).
+- **Nicht gebaut, mit Absicht:** «Musik folgt dir» (Punkt 790, Stufe 7): kein
+  Schalter, keine Route, kein Auftragsdienst. `traeger_waehlen` (welcher
+  Zuspieler eine Box trägt: nur spielende, keiner oder mehrere = keiner) ist
+  gebaut und getestet, aber an keine Route gehängt; `ton._umzugsfaehig` bleibt
+  unberührt.
+- **Tests.** `test_haus3dklang.py` (rein), `test_haus3dklangdienst.py`
+  (Gruppenstand), `test_haus3d_klangrouten.py` (Rollenmatrix mit allen Konten,
+  kein Weg am Befehlsweg vorbei, die drei Bestandswege nicht benutzt, kein «http»
+  in der Antwort, Doppeltipp, Gruppen im Hintergrund), `test_haus3d_klang.py` mit
+  `tests/js/klang_harness.mjs` (die echte Datei in node: Projektion, Zusammenlegen,
+  Ausweichen, Baum der Gruppe, Palette, Rechte, Ringe, verborgenes Haus) und die
+  Paket-Tests (keine gesperrten Namen und Beschriftungen, keine Adresse nach
+  aussen, kein `innerHTML`/`eval`, kein Token in einer Adresse, CSP unverändert,
+  gemeinsamer Lader nicht doppelt, benutzte Felder von `viewer` je Auffrischung).
+  Die Zahlen stehen hier nicht (`pytest --collect-only` zählt sie).
+  **Mutationen:** 44 Mutationen im Wegwerf-Worktree (Hub-Kern, Route, Dienst, Seite); 41 waren auf Anhieb rot, drei nicht: die Doppeltipp-Sperre nach einer Absage der Befehlsroute, die Erneuerung nach 10 Minuten (die Tests rechneten mit der Konstante selbst) und die zweite Abfrage je Gruppe bei altem Stand. Für alle drei gibt es seither einen Test (`test_eine_absage_mit_satz_der_befehlsroute_gibt_den_platz_im_doppeltipp_schutz_frei`, `test_die_zehn_minuten_sind_wirklich_zehn_und_nicht_eine_zahl_aus_dem_modul`, `test_eine_langsame_erneuerung_wird_nicht_von_einer_zweiten_abgeloest`); nachgemessen sind alle 44 rot.
+- **Gemessen** (Chromium, Software-GL, Wegwerf-Hub mit Demo-artigen Cast-Boxen,
+  Radio, Spotify und einer Gruppe, Plan mit zwei Etagen; 1180 × 820, 390 × 844,
+  1024 × 600): Karte 8 pt über dem Pin, Mitte 0 pt; Ziehen ±82,1° bei ±150 pt, Rad
+  über der Karte und daneben, Regler dreht nicht (0,00°); Tasten je ein Befehl über
+  die Dienstroute; Sender und Playlist je genau einmal auf der gewählten Box, auch
+  beim Doppeltipp; Etagenwechsel; Editor → 3D dreimal ohne Doppeltes; verborgener
+  Rahmen 60 s: null Anfragen, null Zeichnungen (mit offener Karte und offenem
+  Blatt); Leerlauf: 2 Abfragen in 60 s; Rollenmatrix mit allen Konten; lange
+  Titel; Ringe ruhig 0 Zeichnungen je 5 s, bewegt mit Berührung etwa 30 (die der
+  Ansicht); Gruppenabfragen nach 5, 634 und 1243 s; CSP 0 Verstösse, 0
+  Seitenfehler, 0 Anfragen nach aussen (kein Cover), 0 mit `token=`.
+  **Nicht gemessen:** Safari/WebKit, echte Cast-Boxen und -Gruppen, echtes
+  Spotify und TuneIn, ein Wandtablet mit bewegten Ringen im Leerlauf, die Leiste
+  gegen NeonPlans Hinweisfenster «Neu fürs Handy» (es überdeckt sie, bis man es
+  wegtippt).
+- **Offen** (siehe `docs/haus3d.md`, «Klang im 3D-Haus» und «Am Gerät zu
+  prüfen»): Punkt 790 «Musik folgt dir»; das Verhalten an echten Gruppen; ein
+  Zimmer ohne spielende Box hat auf dem Telefon weiter keinen Weg zur Durchsage
+  bei offenem Zimmer.
+
+Stellen: `hub/homepilot/core/haus3dklang.py`, `hub/homepilot/core/haus3dklangdienst.py`, `hub/homepilot/core/haus3ddienst.py` (`klang`), `hub/homepilot/api/routes/haus3dklang.py`, `hub/homepilot/api/routes/haus3d.py` (`EIGENE_SKRIPTE`), `hub/homepilot/haus3d/klang.js`, `hub/homepilot/haus3d/buehne.js` (`SPEICHER_SCHLUESSEL`), `hub/homepilot/haus3d/bruecke.js` (`ERWEITERUNGEN`), `hub/tests/test_haus3dklang.py`, `hub/tests/test_haus3dklangdienst.py`, `hub/tests/test_haus3d_klangrouten.py`, `hub/tests/test_haus3d_klang.py`, `hub/tests/js/klang_harness.mjs`; Übersicht in `docs/haus3d.md` («Klang im 3D-Haus»)

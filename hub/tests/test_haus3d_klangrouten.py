@@ -600,3 +600,19 @@ def test_der_quellwaechter_des_3d_hauses_sieht_alle_drei_neuen_dateien_und_finde
         if "klang" in datei.name:
             text = datei.read_text(encoding="utf-8")
             assert not any(w in text for w in VERBOTEN)
+
+
+def test_eine_absage_mit_satz_der_befehlsroute_gibt_den_platz_im_doppeltipp_schutz_frei(haus, monkeypatch):
+    """Der Platz wird auch frei, wenn die Befehlsroute mit einer Absage antwortet (nicht nur bei einem Absturz)."""
+    from fastapi import HTTPException
+
+    hub, client, attrappe = haus
+
+    async def abgelehnt(entity, command, data):
+        raise HTTPException(status_code=409, detail="Die Box ist gerade nicht bereit.")
+
+    monkeypatch.setattr(attrappe, "handle_command", abgelehnt)
+    erste = spielen(client, BESITZER, HA[KUECHE], "playlist", "Kochen")
+    zweite = spielen(client, BESITZER, HA[KUECHE], "playlist", "Kochen")
+    assert erste.status_code == 409 and zweite.status_code == 409
+    assert zweite.json()["grund"] != "zu_schnell"

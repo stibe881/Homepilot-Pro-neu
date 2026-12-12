@@ -194,3 +194,45 @@ async def test_der_hub_weg_fragt_die_integration_der_gruppe_und_gibt_kennungen_d
     stand.anfordern("cast.g", True)
     await fertig(stand)
     assert stand.mitglieder("cast.g") == (["cast.a"], "gelesen")
+
+
+@pytest.mark.asyncio
+async def test_die_zehn_minuten_sind_wirklich_zehn_und_nicht_eine_zahl_aus_dem_modul():
+    """Die anderen Tests rechnen mit ``ERNEUERN_S`` selbst und merkten nicht, wenn der Wert schrumpft."""
+    assert dienst.ERNEUERN_S == 600.0
+    stand, uhr, aufrufe = gebaut()
+    stand.anfordern("g", True)
+    await fertig(stand)
+    uhr.jetzt += 599
+    assert stand.anfordern("g", True) is False
+    uhr.jetzt += 2
+    assert stand.anfordern("g", True) is True
+    await fertig(stand)
+    assert len(aufrufe) == 2
+
+
+@pytest.mark.asyncio
+async def test_eine_langsame_erneuerung_wird_nicht_von_einer_zweiten_abgeloest():
+    """Bei einem alten Stand ist die Zeit längst um; nur der Vermerk «läuft» hält die zweite Verbindung zurück."""
+    tor = asyncio.Event()
+    aufrufe: list[str] = []
+
+    async def leser(gruppe: str) -> list[str]:
+        aufrufe.append(gruppe)
+        if len(aufrufe) > 1:
+            await tor.wait()
+        return ["a"]
+
+    stand = Gruppenstand(None, leser)
+    uhr = Uhr()
+    stand.uhr = uhr
+    stand.anfordern("g", True)
+    await fertig(stand)
+    uhr.jetzt += 2 * dienst.ERNEUERN_S
+    assert stand.anfordern("g", True) is True
+    await asyncio.sleep(0)
+    uhr.jetzt += 5 * dienst.ERNEUERN_S
+    assert [stand.anfordern("g", True) for _ in range(3)] == [False, False, False]
+    tor.set()
+    await fertig(stand)
+    assert aufrufe == ["g", "g"]
