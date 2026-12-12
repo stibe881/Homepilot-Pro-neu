@@ -433,7 +433,7 @@ PACKNAMEN = re.compile(
     re.I,
 )
 MENUEPUNKTE = re.compile(
-    r"""(['"`])\s*(?:\S{1,3}\s+)?(?:Kameras|Spur|Wetter|Zeitreise|Durch die Kamera schauen)\s*\1"""
+    r"""(['"`])\s*(?:\S{1,3}\s+)?(?:Kameras|Spur|Wetter|Zeitreise|Durch die Kamera schauen|Durchsagen)\s*\1"""
 )
 
 #: Wo eine Datei eine Regel brechen darf, mit der erlaubten Zahl (und warum).
@@ -646,6 +646,9 @@ def test_die_namen_der_gesperrten_vertraege_kommen_in_keiner_eigenen_datei_vor(z
         "const t = 'Zeitreise';",
         "const t = '🔒 Zeitreise';",
         "const t = 'Durch die Kamera schauen';",
+        # Die Durchsage (Punkt 788) heisst im Singular; der Plural ist der Menüpunkt der Bezahl-Erweiterung.
+        "const t = 'Durchsagen';",
+        "const t = '📢 Durchsagen';",
     ],
 )
 def test_keine_beschriftung_traegt_den_namen_einer_bezahl_erweiterung(zeile):

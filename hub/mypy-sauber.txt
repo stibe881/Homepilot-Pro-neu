@@ -31,6 +31,7 @@ homepilot/api/routes/dashboard.py
 homepilot/api/routes/funk.py
 homepilot/api/routes/grundriss.py
 homepilot/api/routes/haus3d.py
+homepilot/api/routes/haus3ddurchsage.py
 homepilot/api/routes/konsolenzeit.py
 homepilot/api/routes/medien.py
 homepilot/api/routes/nintendo.py
@@ -90,6 +91,7 @@ homepilot/core/haus3dablage.py
 homepilot/core/haus3dbild.py
 homepilot/core/haus3dbildschirm.py
 homepilot/core/haus3ddienst.py
+homepilot/core/haus3ddurchsage.py
 homepilot/core/haus3dkamera.py
 homepilot/core/haus3dplan.py
 homepilot/core/haus3dwetter.py

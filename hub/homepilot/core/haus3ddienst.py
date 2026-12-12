@@ -64,7 +64,7 @@ import uuid
 from collections.abc import Awaitable, Callable, Coroutine, Iterable, Mapping
 from typing import TYPE_CHECKING, Any, TypeVar
 
-from . import haus3d, haus3dablage, haus3dbildschirm, haus3dplan
+from . import haus3d, haus3dablage, haus3dbildschirm, haus3ddurchsage, haus3dplan
 from .haus3dablage import Ablage, Punkt
 from .haus3dplan import HAUPTPLAN, PlanFehler
 from .users import Capability, User
@@ -462,6 +462,97 @@ class Haus3dDienst:
             # Keine Namen, keine Titel, keine Kameras im Log: nur wer und wie viele.
             log.info("haus3d ereignis=bildschirme_gesetzt wer=%s anzahl=%d", benutzer, len(neu))
             return neu
+
+    # ── Durchsage (Punkt 788) ──────────────────────────────────────────
+
+    #: Wo in der Datendatei die Ruhezeiten, der Verlauf (ohne Text) und der
+    #: Schalter «Kinder dürfen Durchsagen machen» liegen. Haushaltsangaben,
+    #: nicht persönlich - die persönlichen Sätze stehen in den Einstellungen
+    #: der Person (``durchsageRaeume``), nicht hier.
+    DURCHSAGE_RUHE = "haus3d_durchsage_ruhe"
+    DURCHSAGE_VERLAUF = "haus3d_durchsage_verlauf"
+    DURCHSAGE_EINSTELLUNG = "haus3d_durchsage_einstellung"
+
+    def etagen_lesen(self, raumnamen: Iterable[str]) -> list[dict[str, Any]]:
+        """Die Etagen des Plans mit den Zimmern des Hubs darin - nur zum Lesen.
+
+        Für die Durchsage: Der Hub kennt sonst keine Etagen. ``raumnamen`` sind die
+        Zimmer, die die Person sehen darf; was sie nicht sieht, steht in keiner
+        Etage (``haus3ddurchsage.etagen``). Der Plan selbst wird nicht herausgegeben."""
+        return haus3ddurchsage.etagen(self._building, raumnamen)
+
+    def durchsage_ruhe_lesen(self) -> dict[str, dict[str, Any]]:
+        """Die Ruhezeiten je Zimmer, wie sie jetzt gelten (Zimmer → ``an``/``von``/``bis``)."""
+        return haus3ddurchsage.ruhe_aus_zeilen(self.hub.data.get(self.DURCHSAGE_RUHE))
+
+    def durchsage_ruhe_setzen(self, raum: str, eintrag: dict[str, Any] | None) -> None:
+        """Die Ruhezeit eines Zimmers setzen; ``None`` nimmt sie weg.
+
+        Die Prüfung (wer, welches Zimmer, welche Zeit) macht die Route - hier wird nur
+        gespeichert."""
+        ruhen = self.durchsage_ruhe_lesen()
+        if eintrag is None:
+            ruhen.pop(raum, None)
+        else:
+            ruhen[raum] = eintrag
+        self.hub.data.set(self.DURCHSAGE_RUHE, haus3ddurchsage.ruhe_zu_zeilen(ruhen))
+
+    def durchsage_verlauf_lesen(self, user: str) -> list[dict[str, Any]]:
+        """Die eigenen Zeilen, neueste zuerst - ohne Text, nie die der anderen."""
+        return haus3ddurchsage.verlauf_von(
+            self.hub.data.get(self.DURCHSAGE_VERLAUF), user, self.uhr()
+        )
+
+    def durchsage_verlauf_anfuegen(self, user: str, ziel_text: str) -> None:
+        """«Gesendet an X um …» festhalten. Kein Text, kein Zimmer ausser dem Zieltext."""
+        zeilen = haus3ddurchsage.verlauf_anfuegen(
+            self.hub.data.get(self.DURCHSAGE_VERLAUF), user, ziel_text, self.uhr()
+        )
+        self.hub.data.set(self.DURCHSAGE_VERLAUF, zeilen)
+
+    def durchsage_verlauf_loeschen(self, user: str) -> None:
+        """Den eigenen Verlauf sofort löschen - die Zeilen der anderen bleiben."""
+        self.hub.data.set(
+            self.DURCHSAGE_VERLAUF,
+            haus3ddurchsage.verlauf_ohne(self.hub.data.get(self.DURCHSAGE_VERLAUF), user),
+        )
+
+    def durchsage_ruhende(self, boxen: Iterable[Any]) -> set[str]:
+        """Welche dieser Boxen ruhen gerade? Für die alten Wege (Durchsage-Kachel,
+        Abläufe), die keine Zimmer kennen. Ohne eingerichtete Ruhezeit leer - dann
+        bleibt alles wie vor Punkt 788."""
+        ruhen = self.durchsage_ruhe_lesen()
+        if not ruhen:
+            return set()
+        return haus3ddurchsage.ruhende_boxen(
+            [box.as_dict() for box in boxen], ruhen, haus3ddurchsage.minute_von(self.uhr())
+        )
+
+    def durchsage_kinder_erlaubt(self) -> bool:
+        """Dürfen Kinder durchsagen? Standard: nein - der Besitzer schaltet es ein."""
+        for zeile in self.hub.data.get(self.DURCHSAGE_EINSTELLUNG):
+            if isinstance(zeile, dict):
+                return zeile.get("kinder") is True
+        return False
+
+    def durchsage_kinder_setzen(self, erlaubt: bool) -> None:
+        self.hub.data.set(self.DURCHSAGE_EINSTELLUNG, [{"kinder": bool(erlaubt)}])
+
+    def _durchsage_raeume_umziehen(self, umbenannt: Mapping[str, str]) -> None:
+        """Die Ruhezeiten folgen einem umbenannten Zimmer.
+
+        Sie hängen am Namen: Ohne das gälte die Nachtruhe des Kinderzimmers nach dem
+        Umbenennen nicht mehr - still, und nachts. Die persönlichen Sätze je Zimmer
+        folgen nicht (sie stehen in den Einstellungen jeder Person und gehen bei einem
+        neuen Namen schlicht leer aus)."""
+        ruhen = self.durchsage_ruhe_lesen()
+        geaendert = False
+        for alt, neu in umbenannt.items():
+            if alt in ruhen and neu not in ruhen:
+                ruhen[neu] = ruhen.pop(alt)
+                geaendert = True
+        if geaendert:
+            self.hub.data.set(self.DURCHSAGE_RUHE, haus3ddurchsage.ruhe_zu_zeilen(ruhen))
 
     # ── Plan ───────────────────────────────────────────────────────────
 
@@ -1023,6 +1114,7 @@ class Haus3dDienst:
         if not faellig:
             return None
         bereiche = {haus3d.bereich_id(alt): haus3d.bereich_id(neu) for alt, neu in faellig.items()}
+        self._durchsage_raeume_umziehen(faellig)
         revision = await self._umziehen({}, bereiche, "raum")
         self._raeume_offen = {
             alt: neu for alt, neu in self._raeume_offen.items() if alt not in faellig

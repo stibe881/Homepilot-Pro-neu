@@ -2687,3 +2687,84 @@ async def test_nach_einem_neustart_gilt_die_einstellung_und_wird_beim_lesen_wied
     datei.write_text(json.dumps(gespeichert), "utf-8")
     async with laufend(tmp_path) as hub:
         assert hub.haus3d.bildschirme_lesen() == {"tv1": {"quelle": {"art": "aus"}, "regeln": []}}
+
+
+# ── Durchsage (Punkt 788): Ablage in der Datendatei ──────────────────────
+
+RUHE = {"an": True, "von": "22:00", "bis": "07:00"}
+
+
+async def test_die_ruhezeit_je_zimmer_ueberlebt_einen_neustart_und_wird_beim_lesen_geprueft(tmp_path):
+    async with laufend(tmp_path) as hub:
+        assert hub.haus3d.durchsage_ruhe_lesen() == {}
+        hub.haus3d.durchsage_ruhe_setzen("Küche", RUHE)
+        hub.haus3d.durchsage_ruhe_setzen("Bad", {**RUHE, "an": False})
+    async with laufend(tmp_path) as hub:
+        assert hub.haus3d.durchsage_ruhe_lesen() == {"Küche": RUHE, "Bad": {**RUHE, "an": False}}
+        hub.haus3d.durchsage_ruhe_setzen("Bad", None)
+        assert list(hub.haus3d.durchsage_ruhe_lesen()) == ["Küche"]
+
+
+async def test_eine_ruhezeit_aus_einer_alten_sicherung_mit_unlesbarer_zeit_gilt_nicht(tmp_path):
+    async with laufend(tmp_path) as hub:
+        hub.data.set(hub.haus3d.DURCHSAGE_RUHE, [{"raum": "Küche", "an": True, "von": "x", "bis": "07:00"}])
+        assert hub.haus3d.durchsage_ruhe_lesen() == {}
+
+
+async def test_der_kinderschalter_ist_ohne_eintrag_aus_und_ueberlebt_einen_neustart(tmp_path):
+    async with laufend(tmp_path) as hub:
+        assert hub.haus3d.durchsage_kinder_erlaubt() is False
+        hub.haus3d.durchsage_kinder_setzen(True)
+    async with laufend(tmp_path) as hub:
+        assert hub.haus3d.durchsage_kinder_erlaubt() is True
+        hub.haus3d.durchsage_kinder_setzen(False)
+        assert hub.haus3d.durchsage_kinder_erlaubt() is False
+
+
+async def test_ein_kaputter_schalter_in_der_datei_gilt_als_aus(tmp_path):
+    """Ein Wert, der nicht ausdrücklich ``True`` ist, schaltet die Kinder nie frei."""
+    async with laufend(tmp_path) as hub:
+        for roh in ([{"kinder": "ja"}], [{"kinder": 1}], ["quatsch"], []):
+            hub.data.set(hub.haus3d.DURCHSAGE_EINSTELLUNG, roh)
+            assert hub.haus3d.durchsage_kinder_erlaubt() is False
+
+
+async def test_der_verlauf_gehoert_der_person_und_loeschen_raeumt_nur_ihre_zeilen_weg(zuhause):
+    dienst = zuhause.haus3d
+    dienst.uhr = lambda: 1_700_000_000.0
+    dienst.durchsage_verlauf_anfuegen("anna", "Küche")
+    dienst.durchsage_verlauf_anfuegen("ben", "Alle Zimmer")
+    assert [z["ziel_text"] for z in dienst.durchsage_verlauf_lesen("anna")] == ["Küche"]
+    dienst.durchsage_verlauf_loeschen("anna")
+    assert dienst.durchsage_verlauf_lesen("anna") == []
+    assert [z["ziel_text"] for z in dienst.durchsage_verlauf_lesen("ben")] == ["Alle Zimmer"]
+
+
+async def test_der_verlauf_in_der_datei_traegt_keinen_text(tmp_path):
+    async with laufend(tmp_path) as hub:
+        hub.haus3d.durchsage_verlauf_anfuegen("anna", "Küche")
+        zeilen = hub.data.get(hub.haus3d.DURCHSAGE_VERLAUF)
+        assert len(zeilen) == 1 and set(zeilen[0]) == {"user", "ziel_text", "at"}
+
+
+async def test_ruhende_boxen_sind_ohne_eingerichtete_ruhezeit_leer_und_sonst_die_im_ruhenden_zimmer(tmp_path):
+    async with laufend(tmp_path, rooms={"Küche": ["demo.speaker_kitchen"]}) as hub:
+        dienst = hub.haus3d
+        boxen = [e for e in hub.registry.all() if e.id == "demo.speaker_kitchen"]
+        assert boxen
+        dienst.uhr = lambda: time.mktime((2025, 1, 1, 23, 0, 0, 0, 0, -1))
+        assert dienst.durchsage_ruhende(boxen) == set()
+        dienst.durchsage_ruhe_setzen("Küche", RUHE)
+        assert dienst.durchsage_ruhende(boxen) == {"demo.speaker_kitchen"}
+        dienst.uhr = lambda: time.mktime((2025, 1, 1, 12, 0, 0, 0, 0, -1))
+        assert dienst.durchsage_ruhende(boxen) == set()
+
+
+async def test_die_ruhezeit_zieht_mit_einem_umbenannten_zimmer_um(tmp_path):
+    """Sie hängt am Namen. Ohne das gälte die Nachtruhe des Kinderzimmers nach dem
+    Umbenennen nicht mehr - still, und nachts."""
+    async with laufend(tmp_path, rooms={"Küche": ["demo.light_livingroom"]}) as hub:
+        hub.haus3d.durchsage_ruhe_setzen("Küche", RUHE)
+        await hub.haus3d.raum_umbenannt("Küche", "Kochen")
+    async with laufend(tmp_path, rooms={"Kochen": ["demo.light_livingroom"]}) as hub:
+        assert hub.haus3d.durchsage_ruhe_lesen() == {"Kochen": RUHE}

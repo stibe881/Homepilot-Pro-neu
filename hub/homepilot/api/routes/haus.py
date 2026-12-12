@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import secrets
 import time
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,7 @@ from ... import qr as qr_module
 from ...core import giessen as giessen_module
 from ...core import goodnight as goodnight_module
 from ...core import (
+    haus3ddurchsage,
     heimgruss,
     rueckgriff,
     say,
@@ -292,23 +294,60 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         ]
 
     def durchsage_urteil(
-        request: Request, user: Any, speakers: list[str] | None
+        request: Request,
+        user: Any,
+        speakers: list[str] | None,
+        text: str | None = None,
     ) -> zugriff.Durchsageurteil:
-        """Darf diese Person durchsagen - und wohin? (Punkt 783)
+        """Darf diese Person durchsagen - und wohin? (Punkt 783, 788)
 
         Dieselbe Frage für die getippte, die gesprochene und die
         hinterlegte Durchsage: Wer sie hier nicht bekommt, bekommt sie
         auch dort nicht. Die Entscheidung selbst steht rein in
         `core/zugriff.py`; hier nur die Übersetzung in Statuscodes, das
-        Zugriffsprotokoll und der Testmodus. Der Schalter «Kinder dürfen
-        Durchsagen machen» steht beim Besitzer, sobald das Durchsagen-Blatt
-        des 3D-Hauses ihn anbietet - bis dahin gilt: Kinder nicht."""
+        Zugriffsprotokoll und der Testmodus.
+
+        Der Schalter «Kinder dürfen Durchsagen machen» (beim Besitzer, im
+        Durchsage-Blatt des 3D-Hauses) gilt nur dort, wo der Text zum Prüfen
+        da ist: Die getippte Durchsage reicht ihn als `text` herein, und ein
+        Kind kommt dann nur mit einem der festen Sätze durch. Sprachnotiz,
+        Heimgruss, Timer und Jarvis haben keine feste Liste - dort bleibt es
+        bei «Kinder nicht», Schalter hin oder her."""
         urteil = zugriff.urteil_durchsage(
-            user, hub.registry.all(), speakers, kinder_erlaubt=False
+            user,
+            hub.registry.all(),
+            speakers,
+            kinder_erlaubt=hub.haus3d.durchsage_kinder_erlaubt(),
+            kind_text=text,
         )
         if urteil.art in (zugriff.VERBOTEN, zugriff.UNSICHTBAR, zugriff.KEINE_ZIELE):
             raise HTTPException(status_code=urteil.status, detail=urteil.satz)
         return urteil
+
+    def ruhe_filtern(
+        user: Any, urteil: zugriff.Durchsageurteil, uebergehen: bool = False
+    ) -> tuple[list[str] | None, list[str]]:
+        """Die Ruhezeit je Zimmer auf den alten Wegen (Punkt 788).
+
+        Gibt die Boxen zurück, die jetzt sprechen dürfen, und die Namen der
+        ruhenden. Ist nirgends eine Ruhezeit eingerichtet, bleibt alles wie es
+        war (`urteil.ziele` unverändert, auch `None` für «alle»). Wer übergehen
+        darf, steht in `haus3ddurchsage.darf_ruhe_uebergehen`. Sind **alle**
+        gemeinten Boxen in Ruhe, spricht niemand - die Antwort ist dann 409 mit
+        einem Satz, kein stilles Nichts.
+
+        Brand und Alarm laufen hier nicht durch: Sie rufen `say.speak` selbst."""
+        if urteil.art == zugriff.TESTMODUS:
+            return urteil.ziele, []
+        boxen = say.lautsprecher(hub, urteil.ziele)
+        ruhend = hub.haus3d.durchsage_ruhende(boxen)
+        if not ruhend or (uebergehen and haus3ddurchsage.darf_ruhe_uebergehen(user)):
+            return urteil.ziele, []
+        frei = [box.id for box in boxen if box.id not in ruhend]
+        namen = [box.name for box in boxen if box.id in ruhend]
+        if not frei:
+            raise HTTPException(status_code=409, detail=haus3ddurchsage.SATZ_RUHE)
+        return frei, namen
 
     def durchsage_protokoll(
         request: Request, user: Any, urteil: zugriff.Durchsageurteil, art: str
@@ -360,25 +399,26 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         Ton.
         """
         user = require(request, Capability.CONTROL)
-        urteil = durchsage_urteil(request, user, body.speakers)
+        urteil = durchsage_urteil(request, user, body.speakers, text=body.text)
         if urteil.art == zugriff.TESTMODUS:
             durchsage_protokoll(request, user, urteil, "durchsage")
             return probe_antwort(urteil)
+        ziele, geruht = ruhe_filtern(user, urteil, body.ruhe_uebergehen)
         # Die Adresse merken - Abläufe brauchen sie für ihre Durchsagen.
         say.adresse_lernen(hub, user, str(request.base_url))
         try:
             antwort = await say.speak(
                 hub,
                 body.text,
-                speakers=urteil.ziele,
+                speakers=ziele,
                 volume=body.volume,
                 base=say.adresse_der_anfrage(hub, str(request.base_url)),
                 source=user_source(user.name),
             )
         except HomePilotError as err:
             raise HTTPException(status_code=400, detail=str(err)) from err
-        durchsage_protokoll(request, user, urteil, "durchsage")
-        return antwort
+        durchsage_protokoll(request, user, replace(urteil, ziele=ziele), "durchsage")
+        return {**antwort, "geruht": geruht} if geruht else antwort
 
     @app.get("/api/broadcast/{token}.mp3")
     async def broadcast_audio(token: str) -> Response:
@@ -417,6 +457,9 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         if urteil.art == zugriff.TESTMODUS:
             durchsage_protokoll(request, user, urteil, "durchsage (Sprachnotiz)")
             return probe_antwort(urteil)
+        ziele, geruht = ruhe_filtern(
+            user, urteil, request.query_params.get("ruhe_uebergehen") == "1"
+        )
         say.adresse_lernen(hub, user, str(request.base_url))
         audio = await request.body()
         try:
@@ -428,14 +471,14 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
                 hub,
                 audio,
                 adresse,
-                speakers=urteil.ziele,
+                speakers=ziele,
                 volume=_lautstaerke(request.query_params.get("volume")),
                 source=user_source(user.name),
             )
         except HomePilotError as err:
             raise HTTPException(status_code=400, detail=str(err)) from err
-        durchsage_protokoll(request, user, urteil, "durchsage (Sprachnotiz)")
-        return antwort
+        durchsage_protokoll(request, user, replace(urteil, ziele=ziele), "durchsage (Sprachnotiz)")
+        return {**antwort, "geruht": geruht} if geruht else antwort
 
     # ── Der Anrufbeantworter des Hauses (Punkt 259 der Werkbank) ───────────
     #

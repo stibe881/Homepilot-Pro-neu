@@ -125,3 +125,89 @@ def test_synthesize_piper_returns_stdout(tmp_path):
     lautes_piper.write_text("#!/bin/sh\nprintf 'WAV-DATEN'\n")
     lautes_piper.chmod(0o755)
     assert say.synthesize_piper("Hallo", "/stimme", bin_path=str(lautes_piper)) == b"WAV-DATEN"
+
+
+# ── audio_fuer (Punkt 788): der Ton zu einem Satz, ohne ihn abzuspielen ──────
+
+
+def _hub_mit_ablage(tmp_path, speech=None):
+    hub = Hub(make_config(data_file=str(tmp_path / "homepilot-data.json")))
+    hub.config.speech = speech
+    return hub
+
+
+async def test_audio_fuer_nimmt_einen_gesprochenen_satz_aus_dem_vorrat_ohne_netz_und_ohne_stimme(tmp_path, monkeypatch):
+    hub = _hub_mit_ablage(tmp_path)
+    say.store_audio(say.cache_dir(hub), "Essen ist fertig!", b"VORRAT")
+
+    def nie(*_a, **_k):
+        raise AssertionError("gTTS darf für einen Satz im Vorrat nicht gefragt werden")
+
+    monkeypatch.setattr(say, "synthesize", nie)
+    assert await say.audio_fuer(hub, "  Essen ist fertig!  ") == b"VORRAT"
+    assert await say.audio_fuer(hub, "Essen ist fertig!", nur_lokal=True) == b"VORRAT"
+
+
+async def test_audio_fuer_spricht_mit_piper_wenn_eingerichtet_und_legt_den_ton_in_den_vorrat(tmp_path, monkeypatch):
+    hub = _hub_mit_ablage(tmp_path, {"engine": "piper", "voice": "/de.onnx"})
+    monkeypatch.setattr(say, "synthesize_piper", lambda text, stimme, bin_path="piper": b"PIPER:" + text.encode())
+    monkeypatch.setattr(say, "synthesize", lambda _t: (_ for _ in ()).throw(AssertionError("gTTS gefragt")))
+    assert await say.audio_fuer(hub, "Hallo") == b"PIPER:Hallo"
+    assert say.cached_audio(say.cache_dir(hub), "Hallo") == b"PIPER:Hallo"
+
+
+async def test_audio_fuer_weicht_ohne_nur_lokal_auf_gtts_aus_wenn_piper_scheitert(tmp_path, monkeypatch):
+    import sys
+    import types
+
+    hub = _hub_mit_ablage(tmp_path, {"engine": "piper", "voice": "/de.onnx"})
+
+    def kaputt(*_a, **_k):
+        raise RuntimeError("Piper tot")
+
+    monkeypatch.setattr(say, "synthesize_piper", kaputt)
+    monkeypatch.setattr(say, "synthesize", lambda _t: b"GTTS")
+    monkeypatch.setitem(sys.modules, "gtts", types.ModuleType("gtts"))
+    assert await say.audio_fuer(hub, "Hallo") == b"GTTS"
+
+
+async def test_audio_fuer_nur_lokal_geht_nie_an_gtts_auch_nicht_wenn_piper_scheitert(tmp_path, monkeypatch):
+    import sys
+    import types
+
+    import pytest
+
+    from homepilot.core.errors import HomePilotError
+
+    hub = _hub_mit_ablage(tmp_path, {"engine": "piper", "voice": "/de.onnx"})
+    monkeypatch.setitem(sys.modules, "gtts", types.ModuleType("gtts"))
+    monkeypatch.setattr(say, "synthesize", lambda _t: (_ for _ in ()).throw(AssertionError("Text an Google")))
+
+    def kaputt(*_a, **_k):
+        raise RuntimeError("Piper tot")
+
+    monkeypatch.setattr(say, "synthesize_piper", kaputt)
+    with pytest.raises(HomePilotError, match="geht nicht an Google"):
+        await say.audio_fuer(hub, "Pizza ist da", nur_lokal=True)
+
+
+async def test_audio_fuer_nur_lokal_ohne_stimme_lehnt_mit_dem_satz_ab_und_fragt_google_nie(tmp_path, monkeypatch):
+    import sys
+    import types
+
+    import pytest
+
+    from homepilot.core.errors import HomePilotError
+
+    hub = _hub_mit_ablage(tmp_path)
+    monkeypatch.setitem(sys.modules, "gtts", types.ModuleType("gtts"))
+    monkeypatch.setattr(say, "synthesize", lambda _t: (_ for _ in ()).throw(AssertionError("Text an Google")))
+    with pytest.raises(HomePilotError, match="lokale Stimme"):
+        await say.audio_fuer(hub, "Pizza ist da", nur_lokal=True)
+
+
+async def test_speak_und_audio_fuer_geben_denselben_ton(tmp_path, monkeypatch):
+    """``speak`` ruft ``audio_fuer``: Die Durchsage im 3D-Haus hat keine eigene Sprachausgabe."""
+    import inspect
+
+    assert "audio_fuer(" in inspect.getsource(say.speak)

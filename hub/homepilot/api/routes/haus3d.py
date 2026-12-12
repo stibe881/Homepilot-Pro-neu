@@ -90,6 +90,7 @@ from ...core.haus3dplan import HAUPTPLAN, PlanFehler
 from ...core.users import Role, User
 from ..context import ApiContext
 from ..models import CommandRequest
+from . import haus3ddurchsage as routen_durchsage
 
 log = logging.getLogger(__name__)
 
@@ -105,7 +106,7 @@ ORDNER = Path(__file__).resolve().parents[2] / "haus3d"
 # herausholen. Dieselbe Liste steht in bruecke.js (``ERWEITERUNGEN``); ein Test
 # hält beide und die Dateien im Ordner gegeneinander. Offen, ohne Anmeldung, wie
 # die Brücke selbst: Im Skript steht kein Geheimnis und nichts Persönliches.
-EIGENE_SKRIPTE = ("buehne.js", "wetter.js", "kamera.js", "bildschirm.js")
+EIGENE_SKRIPTE = ("buehne.js", "wetter.js", "kamera.js", "bildschirm.js", "durchsage.js")
 
 # So viel nimmt ``ruf`` höchstens an. Ein Bild kommt als Data-URL und darf
 # acht Megabyte haben (haus3dplan.MAX_BILD_ZEICHEN), eine Sicherung trägt
@@ -1215,6 +1216,18 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         if blattpause.faellig(user.name, kennung, "blatt", time.monotonic()):
             log.info("haus3d ereignis=bildschirm_blatt wer=%s", user.name)
         return JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
+
+    # Die Durchsage (Punkt 788) hat eine eigene Datei; sie bekommt dieselbe Anmeldung, dieselbe
+    # Sicht und denselben Weg zur Befehlsroute wie alles hier - und baut keinen eigenen.
+    routen_durchsage.registrieren(
+        app,
+        ctx,
+        bewohner=bewohner,
+        sichtbar=sichtbar,
+        endpunkt=endpunkt,
+        koerper=_koerper,
+        objekt=_objekt,
+    )
 
     @app.post("/api/haus3d/uebergabe")
     async def haus3d_uebergabe(request: Request) -> JSONResponse:

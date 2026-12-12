@@ -435,6 +435,9 @@ class BroadcastRequest(BaseModel):
     speakers: list[str] = []
     # Lautstärke in Prozent für die Durchsage (None = so lassen).
     volume: int | None = None
+    # «Trotzdem senden»: die Ruhezeit eines Zimmers übergehen (Punkt 788).
+    # Nur Besitzer und Bewohner dürfen; für alle anderen gilt sie weiter.
+    ruhe_uebergehen: bool = False
 
 
 class SpeakerRequest(BaseModel):

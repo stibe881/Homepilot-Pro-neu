@@ -351,6 +351,11 @@ ERLAUBTE_STELLEN = [
     # Das Einrichten der Bildschirme (Punkt 787): die Berechtigung, die der Plan auch verlangt. Die
     # Seite bietet es nur dem an, der es darf (``darf_einrichten`` der Antwort).
     ("haus3d_bildschirme_setzen", 403),
+    # Die Durchsage (Punkt 788): ein Recht, kein Anwendungsfehler - Kind ohne Schalter, Ruhezeit
+    # übergehen ohne Recht, Ruhezeit einrichten ohne Berechtigung. Die Seite bietet nichts davon an,
+    # was ``darf`` der Antwort verneint. Doppeltipp und zu viele Sendungen sind 409, nie 429: Die
+    # Brücke liest 429 hausweit als «gebremst» und pausierte das ganze Haus.
+    ("durchsage_recht_fehlt", 403),
 ]
 
 

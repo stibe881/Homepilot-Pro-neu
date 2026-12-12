@@ -27,6 +27,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
+from .haus3ddurchsage import STANDARDSAETZE
 from .users import Role, User, kid_rooms, kind_darf_schalten
 
 # Die Antworten. Die Route macht daraus den Statuscode; hier steht nur, was
@@ -46,6 +47,7 @@ KEINE_ZIELE = "keine_ziele"
 SATZ_SCHLOSS_KIND = "Türschloss und Alarmanlage schalten die Erwachsenen."
 SATZ_DURCHSAGE_GAST = "Durchsagen machen die Hausbewohner."
 SATZ_DURCHSAGE_KIND = "Durchsagen machen die Erwachsenen."
+SATZ_DURCHSAGE_KIND_LISTE = "Kinder sagen nur die fertigen Sätze aus der Liste."
 SATZ_DURCHSAGE_TESTMODUS = "Testmodus: Die Durchsage wurde nicht gemacht."
 SATZ_KEINE_BOX = "Kein Lautsprecher erreichbar, der Durchsagen kann."
 SATZ_EINSTELLUNG_GAST = "Die Einstellungen der Musik ändern die Hausbewohner."
@@ -124,6 +126,15 @@ def urteil_steuern(
     if user.sandbox:
         return Urteil(TESTMODUS)
     return Urteil(FREI)
+
+
+def ist_standardsatz(text: str) -> bool:
+    """Ist das einer der festen Sätze, die ein Kind sagen darf? (rein, testbar)
+
+    Gross- und Kleinschreibung und Leerraum zählen nicht. Die Liste steht in
+    ``haus3ddurchsage.STANDARDSAETZE`` (ein Test hält sie der der App gleich)."""
+    gesucht = " ".join(str(text).split()).casefold()
+    return any(" ".join(satz.split()).casefold() == gesucht for satz in STANDARDSAETZE)
 
 
 def hat_ganzes_haus(user: User) -> bool:
@@ -264,13 +275,17 @@ def urteil_durchsage(
     entities: Iterable[Any],
     gewuenscht: Iterable[str] | None,
     kinder_erlaubt: bool = False,
+    kind_text: str | None = None,
 ) -> Durchsageurteil:
     """Darf diese Person durchsagen - und auf welche Boxen? (rein, testbar)
 
     - **Gast: nein.** Ein Gast schaltet das Licht, das er sieht; er ruft
       nicht durchs Haus.
     - **Kind: nein**, ausser der Besitzer hat es erlaubt (`kinder_erlaubt`);
-      dann nur in die Räume seiner Schranke.
+      dann nur in die Räume seiner Schranke und **nur mit einem Satz aus der
+      festen Liste** (`kind_text`, Punkt 788): Ein Weg ohne Text zum Prüfen
+      (Sprachnotiz, Band, Timer, Jarvis) gibt `kind_text=None` - dort kommt ein
+      Kind nie durch, auch nicht bei eingeschaltetem Schalter.
     - **Probierkonto: kein Ton.** Wie bei Jarvis: angenommen, nicht
       gemacht, und die Box wird nie angerufen.
     - Wer die Boxen nennt, bekommt genau die, die er sehen darf; eine
@@ -281,8 +296,10 @@ def urteil_durchsage(
     Brand und Alarm kommen hier nicht vorbei (siehe Kopf der Datei)."""
     if user.role == Role.GUEST:
         return Durchsageurteil(VERBOTEN, SATZ_DURCHSAGE_GAST)
-    if user.role == Role.KID and not kinder_erlaubt:
+    if user.role == Role.KID and not (kinder_erlaubt and kind_text is not None):
         return Durchsageurteil(VERBOTEN, SATZ_DURCHSAGE_KIND)
+    if user.role == Role.KID and not ist_standardsatz(kind_text or ""):
+        return Durchsageurteil(VERBOTEN, SATZ_DURCHSAGE_KIND_LISTE)
     if user.role == Role.KID and not kid_rooms(user.role, user.rooms, user.simple_rooms):
         # Erlaubt, aber ohne eigene Zimmer: «nur in die eigenen Räume»
         # heisst dann nirgends - nicht «überall», wie es bei einem Kind ohne

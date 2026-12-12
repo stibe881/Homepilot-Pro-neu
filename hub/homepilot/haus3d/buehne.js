@@ -122,8 +122,9 @@ export const PROBE_FELDER = Object.freeze([
  *   homepilot.haus3d.wetter   Stufe und Blitze der Wetterlage, je Gerät (Punkt 785)
  *   homepilot.haus3d.kamera   Marker, Sichtfeld, Zuletzt bewegt und Bilder des Kamerablicks, je Gerät (Punkt 786)
  *   homepilot.haus3d.bildschirme   Ob das Bildschirmbild im Haus gezeigt wird, je Gerät (Punkt 787)
+ *   homepilot.haus3d.durchsage   Lautstärke und «Blatt bleibt offen» der Durchsage, je Gerät (Punkt 788)
  */
-export const SPEICHER_SCHLUESSEL = Object.freeze(['homepilot.haus3d.wetter', 'homepilot.haus3d.kamera', 'homepilot.haus3d.bildschirme']);
+export const SPEICHER_SCHLUESSEL = Object.freeze(['homepilot.haus3d.wetter', 'homepilot.haus3d.kamera', 'homepilot.haus3d.bildschirme', 'homepilot.haus3d.durchsage']);
 
 // ── Zustand der Hilfe ────────────────────────────────────────────────────
 

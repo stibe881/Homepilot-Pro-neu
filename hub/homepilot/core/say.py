@@ -347,6 +347,69 @@ def spricht_piper(hub: Hub) -> str | None:
     return str(speech.get("voice") or "") or None
 
 
+async def audio_fuer(hub: Hub, text: str, *, nur_lokal: bool = False) -> bytes:
+    """Den Ton zu einem Satz: Vorrat, sonst Piper, sonst gTTS. Wirft HomePilotError.
+
+    Herausgelöst aus ``speak`` (Punkt 788), damit die Durchsage im 3D-Haus denselben Ton
+    bekommt wie die der App und nicht ihre eigene Sprachausgabe baut: ein schon
+    gesprochener Satz kommt aus dem Vorrat, mit oder ohne Netz.
+
+    ``nur_lokal`` ist für Sätze, die nicht aus der Liste stammen: Der Text geht dann nie an
+    Google. Der Vorrat und Piper sind erlaubt, gTTS nicht - und scheitert Piper, gibt es
+    keinen Ausweg über die Wolke, sondern einen Fehler. ``speak`` ruft ohne dieses Wort
+    und bleibt, wie es war."""
+    cleaned = (text or "").strip()
+    folder = cache_dir(hub)
+    audio = cached_audio(folder, cleaned) if folder else None
+    if audio is not None:
+        return audio
+    piper_voice = spricht_piper(hub)
+    if piper_voice:
+        try:
+            audio = await asyncio.to_thread(
+                synthesize_piper,
+                cleaned,
+                piper_voice,
+                str((getattr(hub.config, "speech", None) or {}).get("bin") or "piper"),
+            )
+            if folder:
+                store_audio(folder, cleaned, audio)
+            return audio
+        except Exception as err:
+            if nur_lokal:
+                log.warning("Piper scheiterte (%s) - ein eigener Satz geht nicht an gTTS", err)
+                raise HomePilotError(
+                    "Die lokale Stimme hat nichts geliefert - ein eigener Satz geht nicht an Google."
+                ) from err
+            # Zurück auf gTTS statt stumm: Eine Durchsage, die wegen
+            # einer fehlenden Stimme ausfällt, wäre die schlechtere
+            # Antwort. Einmal im Log reicht.
+            log.warning("Piper scheiterte (%s) - weiche auf gTTS aus", err)
+    if nur_lokal:
+        raise HomePilotError(
+            "Für eigene Sätze braucht der Hub eine lokale Stimme - sonst ginge der Text an Google."
+        )
+    # Erst hier nach gTTS fragen: Ein Satz aus dem Vorrat braucht
+    # weder die Bibliothek noch Internet.
+    try:
+        import gtts  # noqa: F401
+    except ImportError as err:
+        raise HomePilotError(
+            "Sprachausgabe nicht installiert - das Abbild braucht das "
+            "Extra 'speech' (gTTS)."
+        ) from err
+    try:
+        audio = await asyncio.to_thread(synthesize, cleaned)
+    except Exception as err:
+        raise HomePilotError(
+            f"Sprachausgabe fehlgeschlagen (braucht Internet, und dieser "
+            f"Satz liegt noch nicht im Vorrat): {err}"
+        ) from err
+    if folder:
+        store_audio(folder, cleaned, audio)
+    return audio
+
+
 async def speak(
     hub: Hub,
     text: str,
@@ -381,45 +444,7 @@ async def speak(
     if not address:
         raise HomePilotError(ADRESSE_UNBEKANNT)
 
-    # Erst der Vorrat, dann das Netz: Ein schon einmal gesprochener Satz
-    # kommt sofort und auch ohne Internet.
-    folder = cache_dir(hub)
-    audio = cached_audio(folder, cleaned) if folder else None
-    piper_voice = spricht_piper(hub)
-    if audio is None and piper_voice:
-        try:
-            audio = await asyncio.to_thread(
-                synthesize_piper,
-                cleaned,
-                piper_voice,
-                str((getattr(hub.config, "speech", None) or {}).get("bin") or "piper"),
-            )
-            if folder:
-                store_audio(folder, cleaned, audio)
-        except Exception as err:
-            # Zurück auf gTTS statt stumm: Eine Durchsage, die wegen
-            # einer fehlenden Stimme ausfällt, wäre die schlechtere
-            # Antwort. Einmal im Log reicht.
-            log.warning("Piper scheiterte (%s) - weiche auf gTTS aus", err)
-    if audio is None:
-        # Erst hier nach gTTS fragen: Ein Satz aus dem Vorrat braucht
-        # weder die Bibliothek noch Internet.
-        try:
-            import gtts  # noqa: F401
-        except ImportError as err:
-            raise HomePilotError(
-                "Sprachausgabe nicht installiert - das Abbild braucht das "
-                "Extra 'speech' (gTTS)."
-            ) from err
-        try:
-            audio = await asyncio.to_thread(synthesize, cleaned)
-        except Exception as err:
-            raise HomePilotError(
-                f"Sprachausgabe fehlgeschlagen (braucht Internet, und dieser "
-                f"Satz liegt noch nicht im Vorrat): {err}"
-            ) from err
-        if folder:
-            store_audio(folder, cleaned, audio)
+    audio = await audio_fuer(hub, cleaned)
 
     return await play_audio(
         hub, audio, address, speakers=speakers, volume=volume, source=source

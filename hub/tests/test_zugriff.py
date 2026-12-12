@@ -310,13 +310,38 @@ def test_durchsagen_darf_ein_kind_nur_wenn_der_besitzer_es_erlaubt_und_nur_in_se
         _entity("demo.fremd", EntityKind.MEDIA_PLAYER, raum="Küche", commands=["play_url"]),
     ]
     kind = _user("kind", rooms=["Kinderzimmer"])
-    alle = zugriff.urteil_durchsage(kind, boxen, None, kinder_erlaubt=True)
+    satz = "Essen ist fertig!"
+    alle = zugriff.urteil_durchsage(kind, boxen, None, kinder_erlaubt=True, kind_text=satz)
     assert alle.frei and alle.ziele == ["demo.eigen"]
-    fremd = zugriff.urteil_durchsage(kind, boxen, ["demo.fremd"], kinder_erlaubt=True)
+    fremd = zugriff.urteil_durchsage(
+        kind, boxen, ["demo.fremd"], kinder_erlaubt=True, kind_text=satz
+    )
     assert fremd.art == zugriff.UNSICHTBAR
     # Ein Kind ohne eigene Zimmer hat keine, in die es rufen dürfte - nicht «überall».
-    ohne = zugriff.urteil_durchsage(_user("kind"), boxen, None, kinder_erlaubt=True)
+    ohne = zugriff.urteil_durchsage(
+        _user("kind"), boxen, None, kinder_erlaubt=True, kind_text=satz
+    )
     assert ohne.art == zugriff.KEINE_ZIELE
+
+
+def test_ein_kind_sagt_auch_mit_schalter_nur_die_festen_saetze_und_nie_ohne_text():
+    """Punkt 788: «Kinder dürfen Durchsagen machen» heisst: aus der Liste. Ein freier
+    Satz wäre eine Durchsage in fremdem Namen, und Wege ohne Text zum Prüfen
+    (Sprachnotiz, Timer, Jarvis) kennen die Liste gar nicht."""
+    boxen = [_entity("demo.a", EntityKind.MEDIA_PLAYER, raum="Kinderzimmer", commands=["play_url"])]
+    kind = _user("kind", rooms=["Kinderzimmer"])
+    frei = zugriff.urteil_durchsage(
+        kind, boxen, None, kinder_erlaubt=True, kind_text="Alle sofort herkommen"
+    )
+    assert frei.art == zugriff.VERBOTEN
+    ohne_text = zugriff.urteil_durchsage(kind, boxen, None, kinder_erlaubt=True)
+    assert ohne_text.art == zugriff.VERBOTEN
+    gross = zugriff.urteil_durchsage(
+        kind, boxen, None, kinder_erlaubt=True, kind_text="  gute   NACHT! "
+    )
+    assert gross.frei
+    aus = zugriff.urteil_durchsage(kind, boxen, None, kind_text="Gute Nacht!")
+    assert aus.art == zugriff.VERBOTEN
 
 
 def test_eine_leere_zielliste_heisst_bei_raumschranke_nie_alle_boxen():

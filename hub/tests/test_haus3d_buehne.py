@@ -480,9 +480,9 @@ def test_fenster_am_selben_platz_schliessen_sich_gegenseitig_und_ein_haengendes_
 @braucht_node
 def test_der_browser_speicher_steht_nur_fuer_schluessel_aus_der_festen_liste_offen():
     r = szene("der_speicher_kennt_nur_schluessel_aus_der_festen_liste")
-    # Zurzeit gibt es drei Schlüssel: Stufe und Blitze der Wetterlage (Punkt 785), die Schalter
-    # des Kamerablicks (Punkt 786) und der Schalter des Bildschirmbilds (Punkt 787).
-    assert r["liste"] == ["homepilot.haus3d.wetter", "homepilot.haus3d.kamera", "homepilot.haus3d.bildschirme"]
+    # Zurzeit gibt es vier Schlüssel: Stufe und Blitze der Wetterlage (Punkt 785), die Schalter
+    # des Kamerablicks (Punkt 786), der Schalter des Bildschirmbilds (Punkt 787) und die Einstellung der Durchsage (Punkt 788).
+    assert r["liste"] == ["homepilot.haus3d.wetter", "homepilot.haus3d.kamera", "homepilot.haus3d.bildschirme", "homepilot.haus3d.durchsage"]
     assert "SPEICHER_SCHLUESSEL" in r["lesen"] and "SPEICHER_SCHLUESSEL" in r["speichern"]
 
 
