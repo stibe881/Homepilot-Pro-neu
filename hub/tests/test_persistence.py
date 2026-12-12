@@ -451,3 +451,42 @@ def test_ein_wert_der_sich_nicht_als_json_schreiben_laesst_wirft_nicht_und_laess
     store.flush()
     assert list(tmp_path.glob("*.tmp")) == []
     assert json.loads(path.read_text(encoding="utf-8"))["gut"] == [{"x": 1}]
+
+
+def test_ein_wert_der_sich_nicht_in_text_wandeln_laesst_legt_das_schreiben_nicht_lahm(tmp_path, caplog):
+    """Ein Kreis in den Daten wirft beim Umwandeln einen ``ValueError`` («Circular reference»), keinen
+    ``TypeError``: ``_write`` muss beide fangen, sonst scheitert jeder weitere Schreibvorgang und der
+    Takt des Hubs, der ihn ruft, mit."""
+    path = tmp_path / "daten.json"
+    store = DataStore(path)
+    kreis: list = []
+    kreis.append(kreis)
+    store.set("kreis", kreis)
+    store.flush()  # darf nicht werfen
+    assert "Konnte" in caplog.text
+    store.set("kreis", [])
+    store.set("nachher", [{"x": 1}])
+    store.flush()
+    assert json.loads(path.read_text(encoding="utf-8"))["nachher"] == [{"x": 1}]
+
+
+def test_die_sicherung_traegt_das_giftzeichen_nicht_weiter(tmp_path):
+    """Das Archiv wird aus dem Speicher geschrieben, nicht von der Platte: Ohne dieselbe Sicherung
+    gegen Surrogate wie die Datendatei bräche die Sicherung am ``UnicodeEncodeError`` ab - oder
+    trüge das Zeichen ins Archiv, und ein Zurückspielen brächte die 500 zurück."""
+    import tarfile
+
+    from homepilot.core.persistence import ARCHIV_DATENDATEI
+
+    path = tmp_path / "daten.json"
+    store = DataStore(path)
+    store.set("gift", [{"text": "a\ud83d"}])
+    eintrag = store.backup()
+    assert eintrag is not None
+    archive = sorted((tmp_path / "backups").glob("homepilot-data-*.tar.gz")) or sorted(
+        tmp_path.rglob("homepilot-data-*.tar.gz")
+    )
+    assert archive, "Die Sicherung liegt als Archiv vor"
+    with tarfile.open(archive[0], mode="r:gz") as tar:
+        inhalt = tar.extractfile(ARCHIV_DATENDATEI).read().decode("utf-8")  # type: ignore[union-attr]
+    assert json.loads(inhalt)["gift"][0]["text"] == "a\ufffd"

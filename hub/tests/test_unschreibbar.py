@@ -28,6 +28,9 @@ def test_ein_einzelnes_surrogat_im_koerper_wird_erkannt_ein_paar_und_normaler_te
     # Ein Paar ist ein Zeichen wie jedes andere (ein Tropfen), Umlaute und Escapes sowieso.
     assert not hat_unschreibbares(b'{"name": "Pool \\ud83d\\udca7 K\\u00fcche"}')
     assert not hat_unschreibbares('{"name": "Küche 💧"}'.encode())
+    # Das Escape darf gross geschrieben sein (``\\uD83D``): Es ist dasselbe Zeichen.
+    assert hat_unschreibbares(b'{"name": "a\\uD83D"}')
+    assert hat_unschreibbares(b'{"name": "a\\uDC00"}')
     # Ein maskierter Backslash vor «ud83d» ist kein Escape, sondern Text.
     assert not hat_unschreibbares(b'{"name": "\\\\ud83d"}')
     # Was kein JSON ist, ist nicht Sache dieser Prüfung.
@@ -120,3 +123,65 @@ def test_die_abweisung_traegt_die_cors_kopfzeilen_damit_der_browser_den_satz_les
     assert antwort.status_code == 422
     assert antwort.headers.get("access-control-allow-origin") in ("*", "https://app.example")
     assert json.loads(antwort.content)["detail"] == SATZ_UNSCHREIBBAR
+
+
+@pytest.mark.parametrize("kodierung", ["utf-16", "utf-16-le", "utf-32"])
+def test_ein_koerper_in_utf16_oder_utf32_entkommt_der_suche_im_rohtext_nicht(kodierung):
+    """``json.loads`` und FastAPI erkennen UTF-16/32 selbst: Dort steht das Escape zwischen NUL-Bytes, und
+    die Suche nach «\\ud83d» im Rohtext fand nichts - das Surrogat kam bis zur Route durch."""
+    assert hat_unschreibbares(GIFT.encode(kodierung))
+    # Ein Paar und normaler Text bleiben auch in dieser Schreibweise unbeanstandet.
+    assert not hat_unschreibbares('{"name": "Pool \\ud83d\\udca7 Küche"}'.encode(kodierung))
+
+
+def test_ein_giftkoerper_in_utf16_ist_ein_422_und_der_hub_bleibt_heil(haus):
+    hub, client = haus
+    antwort = client.request(
+        "PUT",
+        "/api/entities/demo.light_livingroom/meta",
+        content=GIFT.encode("utf-16"),
+        headers={**auth(BESITZER), "Content-Type": "application/json"},
+    )
+    assert antwort.status_code == 422 and antwort.json()["detail"] == SATZ_UNSCHREIBBAR
+    hub_heil(hub, client)
+
+
+def test_tief_verschachteltes_json_ist_nicht_sache_der_schicht_und_keine_500():
+    """Eine Rekursionsgrenze ist ein ``RecursionError``, kein ``ValueError``: Ohne Fang wäre das vor
+    der Anmeldung eine 500 mit Traceback. Die Route antwortet wie bisher (400/401)."""
+    tief = ("[" * 100_000 + '"\\ud83d"' + "]" * 100_000).encode()
+    assert hat_unschreibbares(tief) is False
+
+
+@pytest.mark.parametrize("methode", ["POST", "PUT", "PATCH", "DELETE"])
+def test_jede_schreibende_methode_laeuft_durch_die_schicht(methode):
+    """Eine Route mit PATCH (``/api/beamer``) oder DELETE mit Körper ist so gefährdet wie ein PUT -
+    die Schicht darf keine Methode auslassen. Eine kleine Gegenstelle ohne Routen prüft sie einzeln."""
+    import asyncio
+
+    angekommen: list[bytes] = []
+    antworten: list[int] = []
+
+    async def app(scope, receive, send):
+        angekommen.append((await receive()).get("body", b""))
+        await send({"type": "http.response.start", "status": 204, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+
+    async def lauf(koerper: bytes) -> None:
+        nachrichten = [{"type": "http.request", "body": koerper, "more_body": False}]
+
+        async def receive():
+            return nachrichten.pop(0)
+
+        async def send(nachricht):
+            if nachricht["type"] == "http.response.start":
+                antworten.append(nachricht["status"])
+
+        await unschreibbar.UnschreibbarWaechter(app)({"type": "http", "method": methode}, receive, send)
+
+    asyncio.run(lauf(GIFT.encode()))
+    assert antworten == [422] and angekommen == []
+    antworten.clear()
+    gut = '{"name": "Küche"}'.encode()
+    asyncio.run(lauf(gut))
+    assert antworten == [204] and angekommen == [gut]

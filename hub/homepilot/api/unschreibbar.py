@@ -10,8 +10,9 @@ auch nicht, solange sie es selbst wissen muss. Darum steht die Prüfung **einmal
 Routen: Wer so einen Körper schickt, bekommt eine 422 mit einem deutschen Satz, und der
 Hub bleibt heil.
 
-Gemessen wird der Rohtext des Körpers: Ohne ``\\u`` + ``d8``…``df`` darin (der Normalfall)
-kostet das einen Blick durch den Text und sonst nichts.
+Gemessen wird der Rohtext des Körpers: Ohne ``\\u`` + ``d8``…``df`` darin und ohne NUL-Byte
+(der Normalfall) kostet das einen Blick durch den Text und sonst nichts. Körper über
+``MAX_GEPRUEFT`` gehen ungeprüft durch (siehe dort).
 """
 
 from __future__ import annotations
@@ -41,15 +42,20 @@ def hat_unschreibbares(roh: bytes) -> bool:
 
     Kein JSON ist **nicht** Sache dieser Prüfung (die Route antwortet dann wie bisher),
     und ein Paar (``\\ud83d\\udca7``) ist ein Zeichen wie jedes andere."""
-    if not _SURROGAT.search(roh):
+    # Ein JSON-Text darf auch UTF-16 oder UTF-32 sein (``json.loads`` und FastAPI erkennen das
+    # selbst): Dort steht «\\ud83d» zwischen NUL-Bytes und fällt durch die Suche im Rohtext.
+    # NUL-Bytes im Körper heissen darum «genau lesen», nicht «sauber».
+    if b"\x00" not in roh and not _SURROGAT.search(roh):
         return False
     try:
         wert: Any = json.loads(roh)
-    except ValueError:
+    except (ValueError, RecursionError):
+        # Tief verschachtelt ist kein Zeichenproblem, sondern Sache der Route (400 wie bisher);
+        # ohne diesen Fang wäre es vor der Anmeldung eine 500 mit Traceback.
         return False
     try:
         json.dumps(wert, ensure_ascii=False).encode("utf-8")
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         return True
     return False
 

@@ -10609,8 +10609,8 @@ Satz («Durchsagen machen die Erwachsenen im Haus.»), nie als Knopf.
   dem Dock, auf dem Telefon als Bodenblatt; die Höhe endet über dem Dock
   (`dockOben`). Das Zimmer kommt aus `viewer.roomId` über die Zuordnung des Hubs
   (`etagen[].plan` mit der `area_id`), nie über den Namen im Plan. Schliesst 5 s
-  nach gelungenem Senden, wenn nicht getippt wird; auf einem geteilten Wandtablet
-  nie von selbst offen (60 s). Ereignis `homepilot:durchsage-oeffnen { raum }` als
+  nach gelungenem Senden, wenn nicht getippt wird; auf einem Wandgerät (Einstellung
+  «Wandpanel» der App, nicht das Konto) nie von selbst offen (60 s). Ereignis `homepilot:durchsage-oeffnen { raum }` als
   Vertrag für die Lautsprecher-Karte (Stufe 6); es hängt noch nichts daran.
 - **Hub** (`core/haus3ddurchsage.py`, rein, in `mypy-sauber.txt`; Ablage in
   `core/haus3ddienst.py`; Routen `api/routes/haus3ddurchsage.py`): `GET`, `POST`
@@ -10653,7 +10653,8 @@ Satz («Durchsagen machen die Erwachsenen im Haus.»), nie als Knopf.
   ein einzelnes Surrogat in einem Satz (`"a\ud83d"`) legte den Hub lahm (jeder
   weitere Schreibvorgang scheiterte) - jetzt 422 (`kodierbar`, `schreibbar` auch an
   `PUT /api/prefs` und `/api/houseprefs`, `/api/broadcast`), und `DataStore._write`
-  fällt notfalls auf `\uXXXX`-Schreibweise zurück; eigene Sätze (Zimmer, persönlich)
+  ersetzt ein einzelnes Surrogat beim Schreiben durch U+FFFD (nicht durch die `\uXXXX`-Schreibweise,
+  die den Giftwert nach einem Neustart zurückgebracht hätte); eigene Sätze (Zimmer, persönlich)
   sind **Freitext** und brauchen ohne Piper den Vorrat (nur die sechs festen Sätze
   gehen ohne); kein vorgewähltes «Alle Zimmer» mehr (kein Ziel, Sätze gesperrt);
   Doppeltipp-Platz wird freigegeben, wenn nichts hinausging; ein Kind spricht auch auf
@@ -10672,8 +10673,17 @@ Satz («Durchsagen machen die Erwachsenen im Haus.»), nie als Knopf.
   Leerlauf-Schliessen hängt am Wandpanel der App, nicht am Konto.
   Ausserdem Tests für Lücken: «fester Satz plus Anhang» (Kind), die Grössenprüfung der
   Sätze, `ohne_zimmer` nur der sichtbaren Boxen, `no-store` an der Sende-Antwort,
-  Kameras sind nie dringend. Die Tests sind am alten Stand rot und die Lückentests
+  eine Kamera ist dringend, wenn sie Rauch hört (`detected_smoke_alarm` an), sonst nie. Die Tests sind am alten Stand rot und die Lückentests
   gegen je eine Mutation (22 Mutationen, alle rot).
+- **Dritte Runde.** Die Zwischenschicht `api/unschreibbar.py` erkennt auch einen JSON-Körper
+  in UTF-16/32 (NUL-Bytes im Körper heissen «genau lesen») und fängt eine zu tiefe
+  Verschachtelung ab (`RecursionError`, vorher eine 500 vor der Anmeldung). Körper über
+  4 MiB gehen ungeprüft durch - ein Bild oder eine Sicherung ist kein Name; wer dort
+  ein Surrogat einschleust, trifft nur den Speicher bis zum Neustart, nie die Platte.
+  Das Blatt legt sich neu, wenn NeonPlans Einstellungsleiste erst nach dem Öffnen aufgeht.
+  Neue Tests für sechs Lücken (Grossschreibung des Escapes, PATCH/DELETE, Kreis in den
+  Daten, Sicherung ohne Giftzeichen, Kind ohne Zimmer, Hinweis nur bei offenem Schalter),
+  je an einer Mutation rot belegt.
 - **Tests.** `test_haus3ddurchsage.py` (reines Modul), `test_haus3d_durchsagerouten.py`
   (alle Konten als Rollenmatrix, Piper-Regel mit und ohne Stimme, Verlauf ohne
   Text, Ruhezeit je Weg, parallel statt nacheinander, Zustand vor der

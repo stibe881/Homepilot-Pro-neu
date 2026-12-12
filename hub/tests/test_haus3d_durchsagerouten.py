@@ -1591,3 +1591,24 @@ def test_der_verlauf_nennt_die_erreichten_zimmer_nicht_alle_zimmer_wenn_eines_ru
     melder(hub, client, an=True)
     belegt = senden(client, BESITZER, "Wir gehen los.", {"art": "belegt"}).json()
     assert belegt["ziel_text"] == "Wo sich etwas bewegt (Küche)"
+
+
+def test_ein_kind_ohne_raumliste_sieht_auch_die_boxen_ohne_zimmer_nicht(haus):
+    """Ohne Zimmer keine Geräte: Die Zahl «Dazu n Lautsprecher ohne Zimmer» wäre sonst eine Auskunft über
+    das Haus, die ein Kind ohne Zimmer nichts angeht - und das Blatt böte «An alle» an, das es nie sendet."""
+    hub, client, _box = haus
+    zimmerlose_box(hub, client)
+    einschalten(client)
+    assert lesen(client).json()["ohne_zimmer"] == 1  # der Besitzer sieht sie
+    assert lesen(client, KIND).json()["ohne_zimmer"] == 0
+
+
+def test_der_hinweis_zum_fehlenden_zimmer_steht_nur_wenn_der_kinderschalter_an_ist(haus):
+    """Ist der Schalter aus, gilt für das Kind der Satz «Kinder dürfen keine Durchsagen machen» - der
+    Hinweis «Dir ist noch kein Zimmer zugeteilt» wäre dann eine Zusage, die nicht gilt."""
+    _hub, client, _box = haus
+    assert "hinweis" not in lesen(client, KIND).json()
+    einschalten(client)
+    assert lesen(client, KIND).json()["hinweis"] == routen.SATZ_KIND_OHNE_ZIMMER
+    einschalten(client, an=False)
+    assert "hinweis" not in lesen(client, KIND).json()

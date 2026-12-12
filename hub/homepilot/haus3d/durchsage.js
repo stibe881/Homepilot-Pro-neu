@@ -991,6 +991,10 @@ function beobachten() {
     beobachterUhr = setTimeout(() => {
       beobachterUhr = 0;
       if (offen && !sichtbar()) zu();
+      // Geht die Einstellungsleiste von NeonPlan erst auf, wenn das Blatt schon offen ist, schiebt
+      // sie die Chips nach unten - ohne dass ein ``resize`` käme. Das Blatt legt sich dann neu,
+      // sonst deckte es die zweite Chip-Reihe («Wichtige», «Normal», …).
+      else if (offen) lageLegen();
     }, 120);
   });
   beobachter.observe(panel.shadowRoot, { childList: true, subtree: true });
