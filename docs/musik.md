@@ -222,7 +222,9 @@ Zahlen, im Haus abzustimmen; nur im Speicher). Der Umzug stellt den Zuspieler mi
 `play_on` um, über dieselbe Schrittfolge wie die Befehlsroute (Protokoll
 «play_on (folgt der Bewegung)»), und achtet die Ruhezeit. Seither wählt auch
 `ton.traeger_fuer` den Träger nach der Regel von `haus3dklang.traeger_waehlen`
-(nur spielende Zuspieler; zwei oder keiner = keiner). Regel, Rechte und Grenzen:
+(nur spielende Zuspieler; zwei oder keiner = keiner): **Eine pausierte Wiedergabe
+lässt sich darum nicht von Hand auf eine andere Box umziehen**, und bei zwei
+spielenden Zuspielern merkt sich die Durchsage keinen Träger. Regel, Rechte und Grenzen:
 `docs/haus3d.md`, Abschnitt «Musik folgt der Bewegung im 3D-Haus».
 
 ## Wo es im Code steht

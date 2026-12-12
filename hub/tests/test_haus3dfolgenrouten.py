@@ -125,6 +125,13 @@ def test_ein_falscher_koerper_ist_422_und_legt_nichts_an(w, koerper):
     assert w.dienst().anzahl() == 0
 
 
+def test_der_satz_zum_falschen_koerper_nennt_box_und_an_nicht_sender_oder_playlist(w):
+    """Die Folgenroute sprach den Satz der Start-Route («Box, station oder playlist und einen Namen»)."""
+    satz = w.client.post(URL, json={}, headers=auth(BESITZER)).json()["detail"]
+    assert "Box" in satz and "an" in satz
+    assert "station" not in satz and "playlist" not in satz and "Namen" not in satz
+
+
 def test_ein_unbekanntes_feld_im_koerper_stoert_nicht(w):
     antwort = w.client.post(URL, json={"box": HA[KUECHE], "an": True, "extra": [1]}, headers=auth(BESITZER))
     assert antwort.status_code == 200

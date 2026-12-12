@@ -54,6 +54,8 @@ class Attrappe(Integration):
         self.befehle: list[tuple[str, str, dict]] = []
         #: Ein Zuspieler, der beim Umstellen eine Ausnahme wirft (Fehler eines einzelnen Auftrags).
         self.wirft: set[str] = set()
+        #: Wie ``wirft``, aber mit der Ausnahme, die ein echter Zuspieler wirft (``HomePilotError`` und seine Arten).
+        self.fehler: dict[str, Exception] = {}
         #: Wird gerufen, wenn ``play_on`` fertig ist - mitten im Sprung, bevor der Dienst den Auftrag umsetzt.
         self.haken: Any = None
 
@@ -64,6 +66,8 @@ class Attrappe(Integration):
         self.befehle.append((entity.id, command, dict(data)))
         if command != "play_on":
             return
+        if entity.id in self.fehler:
+            raise self.fehler[entity.id]
         if entity.id in self.wirft:
             raise RuntimeError("Der Zuspieler spinnt (Zimmer Küche)")
         ziel = str(data.get("device"))

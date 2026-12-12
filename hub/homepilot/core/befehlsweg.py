@@ -44,6 +44,10 @@ class Ausgang:
     satz: str = ""
     entity: Any = None
     testmodus: bool = False
+    #: ``True``, wenn das **Urteil** über Sicht und Rechte den Befehl abwies (404/403), ``False`` bei jeder Absage, die
+    #: erst das Gerät gab. Ein 404 hat beide Herkünfte: «die Box sieht das Konto nicht» und «der Zuspieler kennt die
+    #: Kennung nicht». Wer nur den Statuscode liest (der Dienst tat es), nennt den zweiten Fall falsch «Konto».
+    abgewiesen: bool = False
 
     @property
     def ok(self) -> bool:
@@ -109,10 +113,10 @@ async def befehl_ausfuehren(
     for pruef, kennung in urteile:
         urteil = zugriff.urteil_steuern(user, pruef, kennung)
         if pruef is None or urteil.art in (zugriff.UNSICHTBAR, zugriff.VERBOTEN):
-            return Ausgang(status=urteil.status, satz=urteil.satz)
+            return Ausgang(status=urteil.status, satz=urteil.satz, abgewiesen=True)
         testmodus = testmodus or urteil.art == zugriff.TESTMODUS
     if entity is None:  # pragma: no cover - oben schon als unsichtbar abgewiesen
-        return Ausgang(status=404, satz=zugriff.unbekannt_satz(entity_id))
+        return Ausgang(status=404, satz=zugriff.unbekannt_satz(entity_id), abgewiesen=True)
     hub.audit.record(user.name, entity, protokollbefehl(command, user.sandbox, zusatz), adresse)
     if testmodus:
         # Punkt 665 der Werkbank: Der Befehl kommt an - Rückmeldung,

@@ -10886,7 +10886,7 @@ gesperrter Menüpunkt (der Wächter sperrt jetzt auch «Kino»).
   gegen NeonPlans Hinweisfenster «Neu fürs Handy» (es überdeckt sie, bis man es
   wegtippt).
 - **Offen** (siehe `docs/haus3d.md`, «Klang im 3D-Haus» und «Am Gerät zu
-  prüfen»): Punkt 790 «Musik folgt dir»; das Verhalten an echten Gruppen; ein
+  prüfen»): Punkt 790 «Musik folgt dir» *(inzwischen gebaut: Punkt 790, «Musik folgt der Bewegung»)*; das Verhalten an echten Gruppen; ein
   Zimmer ohne spielende Box hat auf dem Telefon weiter keinen Weg zur Durchsage
   bei offenem Zimmer.
 
@@ -10993,6 +10993,19 @@ Schalter, mit einem Satz warum.
   **Nicht gemessen:** echte Melder und ihre Nachlaufzeiten, echtes Spotify und
   TuneIn, eine echte Cast-Box nach dem Umzug, die geschätzten Zahlen im Haus,
   Safari/WebKit, ein Wandtablet im Leerlauf.
+- **Nachbesserung nach der ersten Prüfung** (Befunde niedrig, alle behoben):
+  der Dienst nannte jede Absage mit 404 «Konto» - jetzt trägt `Ausgang.abgewiesen`,
+  ob das **Urteil** den Befehl abwies (Konto) oder erst der Zuspieler (`HomePilotError`,
+  unbekannter Befehl, unbekannte Kennung: «fehlgeschlagen»); der Szenen-Sonderfall
+  (`hub.scenes.fremde_szene`) steht jetzt in der Gleichheitstabelle und hat einen
+  eigenen Test; die Folgenroute sagt bei falschem Körper ihren eigenen Satz
+  («braucht eine Box und «an»»); beendete Aufträge werden am Token-Fingerabdruck
+  zugeordnet, nicht nur am Namen; ein Test hält fest, dass der Dienst die Zielbox in
+  `gegen` mitgibt; zwei Zeilen des Schutzes für den verborgenen Rahmen
+  (`pausiert`-Guard, `hubSeit` in `ruhen()`) haben Tests. In Doku und Blatt gesagt:
+  Eine Pause (auch eine Durchsage) beendet den Auftrag; eine Kamera im Kinder- oder
+  Schlafzimmer zählt als Melder, die Ruhezeit schützt; pausierte Wiedergabe lässt
+  sich nicht mehr von Hand umziehen.
 - **Offen** (siehe `docs/haus3d.md`, «Musik folgt der Bewegung im 3D-Haus» und «Am
   Gerät zu prüfen»): die Zahlen im Haus abstimmen; Verhalten an echten Meldern und
   Zuspielern. Die App-Fassung auf iPhone und iPad zeigt das 3D-Haus nur als Karte,

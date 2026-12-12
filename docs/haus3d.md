@@ -2368,6 +2368,27 @@ Zeile, 15 pt je Zeile).
   Kamera zählt nur mit einer Bewegungsangabe, höchstens 180 s alt.
 - **Nur im Speicher.** Ein Neustart des Hubs beendet jeden Auftrag, die Seite sagt
   es einmal.
+- **Eine Pause beendet den Auftrag - auch die einer Durchsage.** Spielt die Musik
+  beim nächsten Takt (15 s) nicht mehr, endet der Auftrag mit «Die Musik hat
+  angehalten.» und wird nicht wieder aufgenommen, auch wenn die Musik danach
+  weiterläuft (die Durchsage nimmt sie auf der Quellbox wieder auf). Geschützt sind
+  nur die 60 s nach einem Sprung. Wer weiter folgen lassen will, schaltet neu ein;
+  gemessen am Wegwerf-Hub (Zuspieler und Box pausiert, Auftrag nach 2 s beendet,
+  Grund `musik_haelt_an`); die Durchsage selbst am Gerät nicht.
+- **Eine Kamera zählt als Melder - auch im Kinder- und im Schlafzimmer.** Das
+  Zielzimmer muss nur «genau ein anderes belegtes Zimmer mit genau einer Box» sein.
+  Geht jemand in ein Zimmer ohne Box (Bad) und bewegt sich nur das Kind vor der
+  Kamera im Kinderzimmer, zieht die Musik dorthin. Geschützt ist nur, wer die
+  **Ruhezeit der Durchsage** für dieses Zimmer eingestellt hat (der Standard ist
+  keine Ruhezeit); der Satz im Blatt sagt es. Gemessen ist das nicht am Gerät,
+  aber es folgt zwingend aus dem Code (`raumbelegung.ist_melder`).
+- **Von Hand lässt sich nur umziehen, was gerade spielt.** `ton.traeger_fuer`
+  zählt nur spielende Zuspieler (die Folge des behobenen Fehlers oben): Eine
+  **pausierte** Spotify-Playlist lässt sich über `/api/media/{id}/move` nicht mehr
+  auf eine andere Box umstellen (ein deutscher Satz sagt es), und bei **zwei**
+  spielenden Zuspielern merkt sich die Durchsage keinen Träger (sie spielt dann
+  an der Box selbst weiter). Spotify wird alle 30 s abgeglichen: In diesem Fenster
+  nach einem Start gibt es kurz keinen Träger.
 - **Das Zielzimmer braucht genau eine Box**, die die Person sieht; zwei Boxen im
   Zimmer (Stereopaar ohne Gruppe) heissen «mehrdeutig» - der Dienst rät nicht.
 - **Die Zahlen sind geschätzt** (siehe oben) und im Haus abzustimmen.

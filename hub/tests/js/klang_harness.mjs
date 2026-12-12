@@ -1471,6 +1471,29 @@ Object.assign(SZENEN, {
     return r;
   },
 
+  async folgen_nach_ruhen_ist_der_schalter_stumm_und_der_hubstand_vergessen() {
+    // Ein verborgener Rahmen (``ruhen``) darf keinen Aufruf auslösen - auch nicht über einen Schalter, den ein
+    // früheres Blatt noch in der Hand hält - und behält keinen Stand des Hubs im Speicher.
+    let stand = FOLGEN();
+    const a = await starten({}, () => MIT_FOLGEN(stand), undefined, undefined, () => ANTWORT(200, { ok: true, folgen: stand }));
+    stand = FOLGEN({ auftraege: [EIGENER()], hub_seit: 1000 });
+    await abfragen(a);
+    let { wurzel } = await oeffneEbene(a);
+    klick(kartenKnoten(wurzel, KUECHE_ID));
+    ({ wurzel } = await oeffneEbene(a));
+    const sch = schalterVon(kartenKnoten(wurzel, KUECHE_ID))[0];
+    const r = { hubSeitVorher: a.m.diagnose().hubSeit };
+    a.m.ruhen();
+    r.hubSeitNachher = a.m.diagnose().hubSeit;
+    const vorher = a.spur.anfragen.length;
+    klick(sch);
+    await a.leer();
+    r.anfragenImRuhen = a.spur.anfragen.length - vorher;
+    r.posts = a.spur.anfragen.filter((x) => x.pfad === 'klang/folgen').length;
+    a.aufraeumen();
+    return r;
+  },
+
   async folgen_absage_des_hubs_steht_als_satz_und_der_schalter_bleibt() {
     const a = await starten({}, MIT_FOLGEN(FOLGEN()), undefined, undefined, () => ANTWORT(409, { ok: false, detail: 'Gerade spielt nichts.', grund: 'spielt_nichts' }));
     await abfragen(a);

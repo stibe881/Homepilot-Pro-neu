@@ -31,6 +31,7 @@ from .test_haus3d_api import BESITZER, BEWOHNER, GAST, KIND, KIND_ZIMMER, PROBE,
 SCHLOSS = "nuki.tuer"
 ALARM = "alarm.anlage"
 SZENE = "hue.szene_abend"
+SZENE_LAMPEN = "hue.szene_lampen"
 LICHT = "probefolgen.lampe"
 PIN = "t-pin"
 
@@ -70,7 +71,12 @@ async def alter_weg(hub, user, entity_id, command, data, adresse):
         daten = {**(data or {}), "require_pin": True}
     try:
         with as_source(user_source(user.name)):
-            entity = await hub.integrations.dispatch_command(entity_id, command, daten)
+            # Der Sonderfall der Hue-Szenen mit Lampen: Sie gehen über die Szenen-Verwaltung der Route.
+            if command == "activate" and str(getattr(entity.kind, "value", entity.kind)) == "scene" and entity.state.get("lights"):
+                await hub.scenes.fremde_szene(entity)
+                entity = hub.registry.get(entity_id) or entity
+            else:
+                entity = await hub.integrations.dispatch_command(entity_id, command, daten)
     except UnknownEntityError as err:
         return 404, str(err)
     except UnsupportedCommandError as err:
@@ -92,12 +98,17 @@ def haus(tmp_path):
             (SCHLOSS, EntityKind.LOCK, "nuki", "Haustür", "Flur", ["lock", "unlock"]),
             (ALARM, EntityKind.ALARM, "alarm", "Alarmanlage", None, ["arm", "disarm"]),
             (SZENE, EntityKind.SCENE, "hue", "Abend", "Wohnzimmer", ["activate"]),
+            (SZENE_LAMPEN, EntityKind.SCENE, "hue", "Lampenabend", "Wohnzimmer", ["activate"]),
             (LICHT, EntityKind.LIGHT, "probefolgen", "Lampe", "Küche", ["turn_on", "turn_off"]),
         ):
+            zustand: dict = {"state": "off"}
+            if kennung == SZENE_LAMPEN:
+                # Eine Hue-Szene, die ihre Lampen kennt: Nur sie geht über ``hub.scenes.fremde_szene``.
+                zustand["lights"] = [{"id": LICHT, "on": True}]
             w.aufruf(
                 w.hub.registry.add,
                 Entity(id=kennung, kind=art, name=name, integration=integ, room=raum, rooms=[raum] if raum else [],
-                       state={"state": "off"}, commands=befehle),
+                       state=zustand, commands=befehle),
             )
         yield w
 
@@ -132,6 +143,7 @@ FAELLE = [
     ("Wandtablet-Alarmanlage-ohne-Daten", WAND, ALARM, "disarm", {}),
     ("Besitzer-Alarmanlage", BESITZER, ALARM, "disarm", {"pin": "1234"}),
     ("Besitzer-Szene", BESITZER, SZENE, "activate", {}),
+    ("Besitzer-Hue-Szene-mit-Lampen", BESITZER, SZENE_LAMPEN, "activate", {}),
     ("Besitzer-unbekanntes-Geraet", BESITZER, "gibt.es_nicht", "turn_on", {}),
     ("Gast", GAST, LICHT, "turn_on", {}),
 ]
@@ -188,6 +200,28 @@ def test_ein_fehler_der_integration_wird_wie_vorher_zu_404_400_und_500(haus, feh
     w.fremd["nuki"].fehler = fehler
     antwort = w.client.post(f"/api/entities/{SCHLOSS}/command", json={"command": "unlock", "data": {}}, headers=auth(BESITZER))
     assert antwort.status_code == status and antwort.json() == {"detail": str(fehler)}
+
+
+def test_eine_hue_szene_mit_lampen_geht_ueber_die_szenenverwaltung_und_eine_ohne_lampen_direkt_an_die_integration(haus, monkeypatch):
+    """Der Sonderfall wanderte mit der Schrittfolge in ``befehlsweg``; ohne diesen Test hielt ihn nichts fest (die
+    Mutation «and entity.state.get('lights')» → «and False» blieb grün - schon vor dem Umbau)."""
+    w = haus
+    ueber_verwaltung: list[str] = []
+    echt = w.hub.scenes.fremde_szene
+
+    async def merken(entity):
+        ueber_verwaltung.append(entity.id)
+        return await echt(entity)
+
+    monkeypatch.setattr(w.hub.scenes, "fremde_szene", merken)
+    for kennung in (SZENE_LAMPEN, SZENE):
+        antwort = w.client.post(
+            f"/api/entities/{kennung}/command", json={"command": "activate", "data": {}}, headers=auth(BESITZER)
+        )
+        assert antwort.status_code == 200
+    assert ueber_verwaltung == [SZENE_LAMPEN]
+    # Beide Szenen erreichen die Hue-Integration, und zwar mit ``activate``.
+    assert [(b[0], b[1]) for b in w.fremd["hue"].befehle] == [(SZENE_LAMPEN, "activate"), (SZENE, "activate")]
 
 
 def test_am_wandtablet_geht_die_alarmanlage_nur_mit_pflicht_pin_an_die_integration(haus):

@@ -185,7 +185,7 @@ def registrieren(
         roh = objekt(await koerper(request, MAX_KOERPER))
         box, an = (roh or {}).get("box"), (roh or {}).get("an")
         if roh is None or not isinstance(box, str) or not box or len(box) > haus3dklang.MAX_NAME or not isinstance(an, bool):
-            return ungueltig(haus3dklang.SATZ_FORM)
+            return ungueltig(haus3dfolgen.SATZ_FORM)
 
         geraete = sichtbar(user, hub.registry.all())
         ha_ids = kennungen(geraete)
@@ -202,7 +202,7 @@ def registrieren(
                     return nicht_gefunden(anlage.satz, "keine_box")
                 if anlage.grund == "konto":
                     raise klang_recht_fehlt(anlage.satz)
-                return absage(anlage.satz or haus3dklang.SATZ_FORM, anlage.grund)
+                return absage(anlage.satz or "Das geht gerade nicht.", anlage.grund)
         else:
             ergebnis = dienst.beenden(user, box_id, darf_alle_beenden(user))
             if ergebnis == "fremd":

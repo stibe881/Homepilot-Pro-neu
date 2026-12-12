@@ -22,6 +22,10 @@ Alles hier ist rein und testbar: ``jetzt`` kommt von aussen (keine Uhr), kein Hu
 * Zwischen zwei Sprüngen liegen ``SPERRE_S`` - kein Hin und Her (Küche → Wohnzimmer → Küche).
 * Nach ``MAX_SPRUENGE`` Sprüngen oder ``MAX_DAUER_S`` endet der Auftrag. Spielt die Musik nicht mehr
   oder trägt kein Zuspieler sie mehr, endet er auch: Was nichts zu tragen hat, soll keine Box besetzen.
+  **Das gilt auch für eine Pause von Hand und für eine Durchsage auf die Quellbox:** Hält die Musik an und läuft sie
+  beim nächsten Takt nicht wieder, ist der Auftrag zu Ende - auch wenn die Durchsage sie danach wieder aufnimmt (nur
+  die ``ANLAUF_S`` nach einem Sprung sind geschützt). Wer weiter folgen lassen will, schaltet neu ein; eine
+  Gnadenfrist für «spielt nicht» würde Boxen besetzen, die nichts tragen.
 
 **Die Zahlen sind geschätzt** und im Haus abzustimmen: Melder haben eigene Nachlaufzeiten (ein Gerät fällt nach
 einer, ein anderes nach fünf Minuten auf «aus»), und ob 45 Sekunden Stille «der Mensch ist weg» heissen, weiss
@@ -277,6 +281,9 @@ def ruhezeit_grund(
 SATZ_RECHT_KIND = "Die Musik der Bewegung folgen lassen die Erwachsenen im Haus."
 SATZ_RECHT_PROBE = "Im Testmodus bewegt sich die Musik echter Boxen nicht - das gibt es hier nicht."
 SATZ_RECHT_KONTO = "Das darf dieses Konto nicht."
+#: Der Satz zu einem falschen Körper der Folgenroute. Er darf **nicht** der der Start-Route sein («braucht eine Box,
+#: «station» oder «playlist» …»): Der führte jemanden, der die Folgen-Route falsch ruft, zu den falschen Feldern.
+SATZ_FORM = "Die Anfrage passt nicht - sie braucht eine Box und «an»: wahr oder falsch."
 
 
 def folgen_recht(user: User) -> tuple[bool, str]:

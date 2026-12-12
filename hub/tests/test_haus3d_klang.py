@@ -658,7 +658,10 @@ def test_nach_drei_fehlern_in_folge_stehen_keine_karten_mehr_nach_zwei_noch():
 def test_die_rechnungen_zu_musik_folgt_der_bewegung_sagen_nur_was_der_hub_sagt():
     r = szene("folgen_rechnungen")
     assert r["titel"] == "Musik folgt der Bewegung"
-    assert r["hinweis"] == "Der Hub erkennt Bewegung, nicht Personen: Ein Kind oder ein Haustier im Nachbarzimmer kann die Musik mitnehmen."
+    assert r["hinweis"] == (
+        "Der Hub erkennt Bewegung, nicht Personen: Ein Kind oder ein Haustier im Nachbarzimmer kann die Musik mitnehmen. "
+        "Für Kinder- und Schlafzimmer die Ruhezeit der Durchsage setzen, sonst kann die Musik dorthin ziehen."
+    )
     # Ohne Block, ohne Recht, ohne Box: gar nichts anbieten - auch keinen Satz.
     assert r["verborgen"] == ["verborgen"] * 5
     assert r["aus"] == "aus" and r["an"] == "an"
@@ -749,6 +752,15 @@ def test_das_blatt_zeigt_schalter_den_offenen_satz_den_grund_nach_dem_ende_und_d
     assert r["neustart"] == 1
     # Ohne eigenen Auftrag davor ist ein Wechsel von ``hub_seit`` kein Grund für ein Wort.
     assert r["neustartOhneAuftrag"] == 0
+
+
+@braucht_node
+def test_nach_ruhen_loest_der_schalter_keinen_aufruf_aus_und_der_hubstand_ist_vergessen():
+    """Ein verborgener Rahmen macht null Anfragen: auch nicht über einen Schalter, den ein früheres Blatt hielt
+    (der Guard «pausiert» in ``folgenSetzen``), und der Stand des Hubs bleibt nicht im Speicher (``hubSeit``)."""
+    r = szene("folgen_nach_ruhen_ist_der_schalter_stumm_und_der_hubstand_vergessen")
+    assert r["hubSeitVorher"] == 1000 and r["hubSeitNachher"] is None
+    assert r["anfragenImRuhen"] == 0 and r["posts"] == 0
 
 
 @braucht_node

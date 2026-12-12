@@ -477,7 +477,8 @@ export function startMeldung(status, koerper, name) {
 export const FOLGEN_TITEL = 'Musik folgt der Bewegung';
 /** Der Satz im Blatt, der es offen sagt. */
 export const FOLGEN_HINWEIS =
-  'Der Hub erkennt Bewegung, nicht Personen: Ein Kind oder ein Haustier im Nachbarzimmer kann die Musik mitnehmen.';
+  'Der Hub erkennt Bewegung, nicht Personen: Ein Kind oder ein Haustier im Nachbarzimmer kann die Musik mitnehmen. ' +
+  'Für Kinder- und Schlafzimmer die Ruhezeit der Durchsage setzen, sonst kann die Musik dorthin ziehen.';
 export const FOLGEN_NEUSTART = 'Der Hub wurde neu gestartet - die Musik folgt der Bewegung nicht mehr.';
 /** So lange nach der Erkennung steht der Satz zum Neustart da (ms): wie lange der Hub einen beendeten Auftrag zeigt. */
 export const FOLGEN_NEUSTART_MS = 10 * 60 * 1000;
@@ -1957,6 +1958,8 @@ export function diagnose() {
     ringe: ringKnoten.size,
     ringeBewegt: [...ringKnoten.values()].filter((r) => r.anim.length > 0).length,
     pausiert,
+    // Der Stand des Hubs, den die Seite zuletzt sah: Nach ``ruhen()`` darf er nicht überleben (Neustart-Erkennung).
+    hubSeit,
     zaehler: { ...zaehl },
   };
 }

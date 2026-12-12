@@ -15,6 +15,11 @@ import pytest
 
 from homepilot.core import haus3dfolgendienst as dienst_modul
 from homepilot.core.entity import Entity, EntityKind
+from homepilot.core.errors import (
+    HomePilotError,
+    UnknownEntityError,
+    UnsupportedCommandError,
+)
 from homepilot.core.haus3dfolgen import MAX_DAUER_S
 
 from .folgenwelt import (
@@ -359,6 +364,38 @@ def test_ein_gleichnamig_neu_angelegtes_konto_erbt_den_auftrag_nicht(w):
     assert w.dienst()._beendet[-1].grund == "konto"
 
 
+def test_ein_gleichnamig_neu_angelegtes_konto_sieht_den_beendeten_auftrag_des_alten_nicht(w):
+    """Die Anzeige verglich nach Namen: Das neue Konto las bis zu zehn Minuten die Endezeile des alten."""
+    from homepilot.core.users import Role, User
+
+    anlegen(w, "Livia")
+    w.zustand(RADIO, state="paused")
+    w.zustand(KUECHE, state="paused")
+    w.lauf()
+    alt = w.hub.users.by_name("Livia")
+    assert w.dienst().ansicht(alt, kennungen(w, KUECHE), False)["beendet"] != []
+    alt.editable = True
+    w.hub.users.remove("Livia")
+    w.hub.users.add(User(name="Livia", role=Role.RESIDENT, token="t-ganz-anders"))
+    neu = w.hub.users.by_name("Livia")
+    assert w.dienst().ansicht(neu, kennungen(w, KUECHE), False)["beendet"] == []
+
+
+def test_der_dienst_gibt_dem_befehl_auch_die_zielbox_mit_damit_eine_unsichtbare_zielbox_nie_bewegt_wird(w):
+    """Heute filtert ``ziel_boxen`` auf sichtbare Boxen. Würde das je geweitet, müsste der Befehlsweg das Ziel selbst
+    noch einmal prüfen: ``gegen`` nennt Quelle **und** Ziel. Hier wird dem Dienst ein Ziel untergeschoben, das das Konto
+    nicht sieht (der Flur gehört Karin nicht)."""
+    anlegen(w, "Karin", KUECHE)
+    karin = w.hub.users.by_name("Karin")
+    eintrag = auftrag(w, KUECHE)
+    alle = [e.as_dict() for e in w.hub.registry.all()]
+    traeger = w.hub.registry.get(RADIO)
+    w.aufruf(lambda: w.dienst()._umziehen(eintrag, karin, alle, traeger, FLUR, "Flur", w.jetzt(), set()))
+    assert w.attrappe.play_on() == []
+    assert auftrag(w, KUECHE) is None and auftrag(w, FLUR) is None
+    assert w.dienst()._beendet[-1].grund == "konto"
+
+
 def test_wird_der_auftrag_waehrend_des_sprungs_beendet_bleibt_er_beendet(w):
     anlegen(w, "Stefan")
     stefan = w.hub.users.by_name("Stefan")
@@ -523,6 +560,31 @@ def test_ein_fehler_im_ersten_auftrag_laesst_den_zweiten_weiterlaufen(w):
     assert [b[0] for b in w.attrappe.play_on()] == [RADIO, "probefolgen.zs_wohnen"]
     assert auftrag(w, FLUR) is not None and auftrag(w, FLUR).spruenge == 1
     assert w.dienst().durchlaeufe == 1
+
+
+@pytest.mark.parametrize(
+    "fehler",
+    [HomePilotError("Spotify sagt nein"), UnsupportedCommandError("probefolgen.radio", "play_on"), UnknownEntityError("probefolgen.radio")],
+    ids=["homepilot_error", "befehl_unbekannt", "kennung_unbekannt"],
+)
+def test_ein_zuspieler_der_einen_homepilot_fehler_wirft_beendet_den_auftrag_als_fehlgeschlagen_nie_als_konto(w, fehler):
+    """Der Normalfall echter Integrationen: ein ``HomePilotError``, nicht ein ``RuntimeError``. Er läuft über die
+    Absage des Befehlsweges (500, 400, 404), nicht über den ``except`` des Durchlaufs - und der 404 des Zuspielers
+    wurde als «das Konto darf das nicht mehr» gemeldet, weil die Zuordnung nur den Statuscode las."""
+    w.zustand(WOHNEN, state="playing")
+    w.aufruf(w.hub.registry.add, Entity(
+        id="probefolgen.zs_wohnen", kind=EntityKind.MEDIA_PLAYER, name="Zuspieler Wohnen", integration="probefolgen",
+        room=None, state={"state": "playing", "device": NAME[WOHNEN]}, commands=["play_on"]))
+    anlegen(w, "Stefan", KUECHE)
+    anlegen(w, "Livia", WOHNEN)
+    w.attrappe.fehler = {RADIO: fehler}
+    w.bewegung("Flur")
+    w.weiter(100)
+    w.lauf()
+    assert auftrag(w, KUECHE) is None
+    assert [(b.box, b.grund) for b in w.dienst()._beendet] == [(KUECHE, "fehlgeschlagen")]
+    # Der zweite Auftrag wurde trotzdem bedient.
+    assert auftrag(w, FLUR) is not None and auftrag(w, FLUR).spruenge == 1
 
 
 def test_ein_fehler_des_zuspielers_beendet_nur_diesen_auftrag_und_nennt_im_log_weder_zimmer_noch_person(w, caplog):

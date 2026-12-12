@@ -105,6 +105,9 @@ class Beendet:
     box: str
     grund: str
     um: float
+    #: Das Token des Anlegers (wie bei ``Eintrag``): Nach Namen allein sähe ein gelöschtes und gleichnamig neu angelegtes
+    #: Konto zehn Minuten lang den Grund des alten - ein Auftrag, der nie seiner war.
+    schluessel: str = ""
 
 
 @dataclass(frozen=True)
@@ -205,7 +208,7 @@ class Folgendienst:
         if self._auftraege.get(eintrag.box) is eintrag:
             del self._auftraege[eintrag.box]
         if grund is not None:
-            self._beendet.append(Beendet(eintrag.anleger, eintrag.box, grund, self.uhr()))
+            self._beendet.append(Beendet(eintrag.anleger, eintrag.box, grund, self.uhr(), eintrag.schluessel))
             self._beendet = self._beendet[-MAX_BEENDET:]
             log.info(
                 "haus3d_folgen ereignis=ende grund=%s spruenge=%d auftraege=%d", grund, eintrag.spruenge, len(self._auftraege)
@@ -251,7 +254,7 @@ class Folgendienst:
         beendet = [
             {"box": kennungen[b.box], "grund": b.grund, "satz": SAETZE.get(b.grund, ""), "um": b.um}
             for b in self._beendet
-            if b.anleger == user.name and kennungen.get(b.box) and 0 <= jetzt - b.um <= ENDE_BLEIBT_S
+            if b.anleger == user.name and b.schluessel == user.token and kennungen.get(b.box) and 0 <= jetzt - b.um <= ENDE_BLEIBT_S
         ]
         auftraege.sort(key=lambda a: str(a["box"]))
         return {"auftraege": auftraege, "beendet": beendet}
@@ -378,9 +381,11 @@ class Folgendienst:
             gegen=[eintrag.box, ziel_box],
         )
         if not ausgang.ok or ausgang.testmodus:
-            # Ein Fehler des Zuspielers (500) oder des Befehls (400) ist ein misslungener Umzug; alles andere heisst,
-            # dass das Konto die Boxen nicht mehr schalten darf.
-            grund = "fehlgeschlagen" if ausgang.status in (400, 500) else "konto"
+            # Nur das **Urteil** (Sicht, Rechte, Testmodus) heisst «das Konto darf das nicht mehr». Jede Absage, die
+            # erst das Gerät gab - der Zuspieler wirft einen ``HomePilotError`` (500), kennt den Befehl nicht (400)
+            # oder die Kennung nicht (404) -, ist ein misslungener Umzug: Mit dem Statuscode allein wurde der
+            # 404 des Zuspielers dem Konto angelastet («Das Konto darf das nicht mehr.»).
+            grund = "konto" if ausgang.abgewiesen or ausgang.testmodus else "fehlgeschlagen"
             self._entfernen(eintrag, grund)
             return
         # Während der Befehl lief, ging der Takt nicht weiter, die Anfragen aber schon: Wurde der Auftrag eben beendet,
