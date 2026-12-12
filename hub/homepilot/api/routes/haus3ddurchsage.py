@@ -140,8 +140,12 @@ def registrieren(
             # Ein Kind darf nur, wenn der Besitzer es erlaubt hat: Das Blatt bietet sonst gar nichts
             # an, statt es anzubieten und mit einer 403 abzuweisen (die die Brücke als verlorenen
             # Zutritt liest).
-            "senden": user.can(Capability.CONTROL)
-            and (not ist_kind(user) or (hub.haus3d.durchsage_kinder_erlaubt() and not kind_ohne_zimmer(user))),
+            "senden": haus3ddurchsage.darf_durchsagen(
+                user.can(Capability.CONTROL),
+                ist_kind(user),
+                hub.haus3d.durchsage_kinder_erlaubt(),
+                not kind_ohne_zimmer(user),
+            ),
             "ruhe_einrichten": darf_einrichten(user),
             "ruhe_uebergehen": haus3ddurchsage.darf_ruhe_uebergehen(user),
             "kinder_schalter": user.can(Capability.MANAGE_USERS) and not user.sandbox,

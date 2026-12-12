@@ -10815,6 +10815,25 @@ gesperrter Menüpunkt (der Wächter sperrt jetzt auch «Kino»).
   Tasten, aufgeklappt der ganze Titel); die offene Karte schnitt bei langen
   Titeln 15 pt ab (Untertitel einzeilig); die zweite Chip-Hälfte lag unter
   «Rundgang» (`LEISTE_RECHTS`, `leistenChips`).
+- **Nachbesserung nach der ersten Prüfung** (zwei unabhängige Prüfer, Rechte und
+  Bild; je Befund ein Test, der am alten Stand rot ist): ein `art` als Liste oder
+  Objekt war ein 500 statt eines 422; eine Absage der Befehlsroute ging mit ihrem
+  Text (Kennung, Adresse) ins Blatt, und eine Ausnahme des Zuspielers schrieb
+  ihren Text samt Traceback ins Log - jetzt ein fester Satz je Statuscode und im
+  Log nur die Art; Konten mit Raumschranke starten nichts, auch wenn ein
+  Zuspieler in ihrem Zimmer steht (`darf_quellen`); die Nintendo Switch und der
+  Plex-Server sind keine Lautsprecher mehr (`LAUTSPRECHER_BEFEHLE`); «Durchsage
+  hierher» nur mit `darf.durchsage` (dieselbe Rechnung wie das Durchsage-Blatt,
+  `darf_durchsagen`) und `kann.durchsage`; Buchstabe und Farbe der Kachel rechnet
+  die Seite aus dem Live-Titel (FNV-1a, Hub und Seite gleich), ein Buchstabe ist
+  ein Zeichen; die Karten weichen NeonPlans Etagenleiste und Raumblatt aus; der
+  Knopf «+ n weitere» steht links vom «Rundgang» und ist **einer** (jede
+  Zeichnung hängte einen an); Gruppenlinien nach 4 s statt 30 s (höchstens drei
+  Nachfragen); im Modus «aus» keine Abfrage; das Probierkonto erfährt den
+  Testmodus an den Tasten; das Blatt beginnt mit der angetippten Box. Dazu
+  Testlücken, die Mutationen grün liessen (Körpergrenze, Name gestrippt,
+  `allow_nan=False`, 401/429, Fehler in Folge, Wandleerlauf, Dienst-Stopp,
+  `FEHLER_PAUSE_S`, Leiste mit offenem Zimmer, «+ n weitere»).
 - **Nicht gebaut, mit Absicht:** «Musik folgt dir» (Punkt 790, Stufe 7): kein
   Schalter, keine Route, kein Auftragsdienst. `traeger_waehlen` (welcher
   Zuspieler eine Box trägt: nur spielende, keiner oder mehrere = keiner) ist

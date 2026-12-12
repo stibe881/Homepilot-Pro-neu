@@ -266,12 +266,83 @@ def test_kinder_starten_nie_einen_sender_auch_nicht_in_ihrem_eigenen_zimmer_403_
     assert attrappe.starts() == []
 
 
-def test_eine_person_mit_raumschranke_sieht_die_zuspieler_nicht_und_startet_nichts_403_mit_eigenem_satz(haus):
-    _h, client, attrappe = haus
+def test_eine_person_mit_raumschranke_startet_nichts_403_mit_eigenem_satz_auch_wenn_sie_den_zuspieler_sieht(haus):
+    """Entscheid: Zimmer-beschränkte Konten (Teilzeit) bekommen 403. Das hing nur daran, dass Radio und Spotify in
+    keinem Zimmer stehen; dieser Test stellt eines in ihre Küche - dann sieht sie es, und es bleibt beim 403."""
+    hub, client, attrappe = haus
     antwort = spielen(client, TEILZEIT, HA[KUECHE], "station", "Radio SRF 3")
-    assert antwort.status_code == 403 and antwort.json()["detail"] == haus3dklang.SATZ_KEIN_ZUSPIELER
+    assert antwort.status_code == 403 and antwort.json()["detail"] == haus3dklang.SATZ_RAUMSCHRANKE
     assert attrappe.starts() == []
-    assert lesen(client, TEILZEIT).json()["darf"] == {"steuern": True, "quellen": False}
+    assert lesen(client, TEILZEIT).json()["darf"] == {
+        "steuern": True, "quellen": False, "durchsage": True, "testmodus": False,
+    }
+    # Das Radio im Zimmer der Teilzeit: Sie sieht es jetzt - und darf trotzdem nichts starten.
+    client.portal.call(
+        hub.registry.add,
+        Entity(id="probeklang.radio_kueche", kind=EntityKind.MEDIA_PLAYER, name="Küchenradio", integration="probeklang",
+               room="Küche", rooms=["Küche"], state={"state": "idle", "stations": ["Radio Pilatus"]},
+               commands=["play_radio", "play_on"]),
+    )
+    daten = lesen(client, TEILZEIT).json()
+    assert daten["darf"]["quellen"] is False and daten["sender"] == daten["boxen"] == []
+    assert daten["hinweis"] == haus3dklang.SATZ_RAUMSCHRANKE
+    nochmal = spielen(client, TEILZEIT, HA[KUECHE], "station", "Radio Pilatus")
+    assert nochmal.status_code == 403 and attrappe.starts() == []
+    # Der Besitzer sieht dasselbe Radio und startet darüber.
+    assert spielen(client, BESITZER, HA[KUECHE], "station", "Radio Pilatus").status_code == 200
+    assert len(attrappe.starts()) == 1
+
+
+def test_der_knopf_durchsage_hierher_wird_nur_angeboten_wo_das_durchsage_blatt_senden_laesst(haus):
+    """``darf.durchsage`` ist dieselbe Rechnung wie ``darf.senden`` des Durchsage-Blatts. Ein Kind sah den Knopf und bekam
+    danach «Durchsagen machen die Erwachsenen im Haus» (Befund); ein Kind ohne Zimmer darf auch bei erlaubtem Schalter nicht."""
+    hub, client, _a = haus
+
+    def durchsage(konto):
+        return lesen(client, konto).json()["darf"]["durchsage"]
+
+    assert [durchsage(t) for t in (BESITZER, BEWOHNER, TEILZEIT, WAND, PROBE)] == [True] * 5
+    assert durchsage(KIND) is False and durchsage(KIND_ZIMMER) is False
+    hub.haus3d.durchsage_kinder_setzen(True)
+    assert durchsage(KIND_ZIMMER) is True
+    assert durchsage(KIND) is False  # ohne eigene Zimmer heisst «nur in die eigenen» nirgends
+    # Und das Durchsage-Blatt sagt dasselbe.
+    for konto in (KIND, KIND_ZIMMER, BEWOHNER):
+        blatt = client.get("/api/haus3d/durchsage", headers=auth(konto)).json()
+        assert blatt["darf"]["senden"] is durchsage(konto), konto
+
+
+def test_nur_boxen_mit_play_url_bieten_die_durchsage_an(haus):
+    _h, client, _a = haus
+    # Die Boxen des Messstands können (noch) kein play_url: kein Knopf. Eine, die es kann, bekommt ihn.
+    assert all(k["kann"]["durchsage"] is False for k in lesen(client).json()["karten"])
+
+
+def test_das_probierkonto_wird_der_seite_als_testmodus_gemeldet_alle_anderen_nicht(haus):
+    _h, client, _a = haus
+    assert lesen(client, PROBE).json()["darf"]["testmodus"] is True
+    assert all(lesen(client, t).json()["darf"]["testmodus"] is False for t in (BESITZER, BEWOHNER, TEILZEIT, KIND_ZIMMER, WAND))
+
+
+def test_die_switch_und_der_plex_server_stehen_weder_unter_den_boxen_noch_nehmen_sie_einen_start_an(haus):
+    """Beide sind ``media_player`` ohne Lautstärke und Adresse: Ein Start auf «Nintendo Switch» fiel beim Zuspieler still auf
+    eine andere Box zurück, und die Seite meldete trotzdem «wird gestartet» (Befund)."""
+    hub, client, attrappe = haus
+    for kennung, name, befehle in (
+        ("probeklang.switch", "Nintendo Switch", ["set_limit"]),
+        ("probeklang.plex", "Plex", ["play", "pause", "next"]),
+    ):
+        client.portal.call(
+            hub.registry.add,
+            Entity(id=kennung, kind=EntityKind.MEDIA_PLAYER, name=name, integration="probeklang", room="Küche",
+                   rooms=["Küche"], state=spiel("Etwas"), commands=befehle),
+        )
+    daten = lesen(client).json()
+    assert {"Nintendo Switch", "Plex"}.isdisjoint({b["name"] for b in daten["boxen"]})
+    assert {"Nintendo Switch", "Plex"}.isdisjoint({k["name"] for k in daten["karten"]})
+    antwort = spielen(client, BESITZER, "media_player.probeklang_switch", "station", "Radio SRF 3")
+    assert antwort.status_code == 404 and antwort.json()["detail"] == haus3dklang.SATZ_KEINE_BOX
+    assert attrappe.starts() == []
 
 
 def test_der_bereich_ist_im_blatt_gar_nicht_angeboten_wenn_darf_quellen_verneint(haus):
@@ -324,6 +395,11 @@ def test_ein_favorit_nennt_nie_die_box_auf_die_er_zeigt(haus):
     {"box": HA[KUECHE], "art": "station", "name": ""}, {"box": HA[KUECHE], "art": "station", "name": "   "},
     {"box": 5, "art": "station", "name": "x"}, {"box": HA[KUECHE], "art": None, "name": "x"},
     {"box": HA[KUECHE], "art": "station", "name": "x" * 500}, [], "text", 7,
+    # Der Typ von ``art`` kommt vor der Suche in der Liste der Arten: Eine Liste oder ein Objekt ist nicht hashbar
+    # und endete als 500 mit Traceback (gemessen).
+    {"box": HA[KUECHE], "art": ["station"], "name": "x"}, {"box": HA[KUECHE], "art": {"a": 1}, "name": "x"},
+    {"box": HA[KUECHE], "art": 5, "name": "x"}, {"box": HA[KUECHE], "art": True, "name": "x"},
+    {"box": HA[KUECHE] + "x" * 200, "art": "station", "name": "Radio SRF 3"},
 ])
 def test_eine_unpassende_anfrage_ist_422_mit_satz_und_nie_401_403_oder_429(haus, koerper):
     _h, client, attrappe = haus
@@ -339,6 +415,38 @@ def test_ein_koerper_der_kein_json_ist_oder_zu_gross_ist_geht_nicht_durch(haus):
     gross = client.post("/api/haus3d/klang/spielen", content=b" " * 5000 + b"{}", headers={**auth(), "Content-Type": "application/json"})
     assert gross.status_code in (400, 413, 422)
     assert attrappe.starts() == []
+
+
+def test_ein_gueltiger_start_der_ueber_zwei_kilobyte_gross_ist_wird_abgewiesen_und_startet_nichts(haus):
+    """Die Körpergrenze zählt für sich: Ein gültiger Start mit einem langen Zusatzfeld ging früher nur deshalb nicht
+    durch, weil das Leerzeichen-Polster kein JSON ist (die Mutation auf 2 MB blieb grün)."""
+    _h, client, attrappe = haus
+    assert routen.MAX_KOERPER == 2048  # fest, nicht gegen sich selbst gemessen: Die Grenze ist die Zusage
+    koerper = json.dumps({"box": HA[KUECHE], "art": "station", "name": "Radio SRF 3", "zusatz": "x" * 2100})
+    antwort = client.post("/api/haus3d/klang/spielen", content=koerper.encode(), headers={**auth(), "Content-Type": "application/json"})
+    assert antwort.status_code in (400, 413, 422) and attrappe.starts() == []
+    knapp = json.dumps({"box": HA[KUECHE], "art": "station", "name": "Radio SRF 3"})
+    assert len(knapp) < routen.MAX_KOERPER
+    assert client.post("/api/haus3d/klang/spielen", content=knapp.encode(), headers={**auth(), "Content-Type": "application/json"}).status_code == 200
+
+
+def test_ein_gepolsterter_name_startet_den_sender_ohne_polster(haus):
+    _h, client, attrappe = haus
+    assert spielen(client, BESITZER, HA[KUECHE], "station", "  Radio SRF 3 \t").status_code == 200
+    assert [b[2].get("station") for b in attrappe.starts()] == ["Radio SRF 3"]
+
+
+def test_jede_antwort_der_startroute_traegt_no_store_auch_die_absagen(haus):
+    """Die Antwort kann «gestartet», einen Fehlersatz oder ein Recht enthalten: Kein Zwischenspeicher behält sie."""
+    _h, client, _a = haus
+    antworten = [
+        spielen(client, BESITZER, HA[KUECHE], "station", "Radio SRF 3"),  # 200
+        spielen(client, BESITZER, HA[KUECHE], "station", "Radio SRF 3"),  # 409 Doppeltipp
+        spielen(client, BESITZER, HA[KUECHE], "station", "Gibt es nicht"),  # 404
+        client.post("/api/haus3d/klang/spielen", json={}, headers=auth()),  # 422
+    ]
+    assert [a.status_code for a in antworten] == [200, 409, 404, 422]
+    assert all(a.headers.get("cache-control") == "no-store" for a in antworten)
 
 
 def test_eine_box_die_es_nicht_gibt_oder_kein_ziel_ist_ist_404(haus):
@@ -398,6 +506,77 @@ def test_eine_absage_der_befehlsroute_kommt_als_satz_409_zurueck_und_gibt_den_pl
     assert antwort.json()["grund"] == "verschluckt"
     # Der Platz im Doppeltipp-Schutz war frei: derselbe Start gleich noch einmal ist kein Doppeltipp.
     assert spielen(client, BESITZER, HA[KUECHE], "playlist", "Kochen").json()["grund"] == "verschluckt"
+
+
+@pytest.mark.parametrize("status", [401, 429])
+def test_ist_die_anmeldung_selbst_weg_geht_der_code_unveraendert_durch_und_wird_kein_satz(haus, monkeypatch, status):
+    """401 und 429 gelten für die ganze Anfrage (die Brücke liest sie als «Zutritt verloren» und «gebremst»), nicht für
+    diese Box: Sie dürfen nicht als Satz mit 409 im Blatt landen - und der Platz im Doppeltipp-Schutz wird frei."""
+    from fastapi import HTTPException
+
+    _h, client, attrappe = haus
+
+    async def weg(entity, command, data):
+        raise HTTPException(status_code=status, detail="Anmeldung weg")
+
+    monkeypatch.setattr(attrappe, "handle_command", weg)
+    antwort = spielen(client, BESITZER, HA[KUECHE], "playlist", "Kochen")
+    assert antwort.status_code == status
+    monkeypatch.undo()
+    assert spielen(client, BESITZER, HA[KUECHE], "playlist", "Kochen").status_code == 200
+
+
+def test_der_satz_zu_einer_absage_der_befehlsroute_ist_ein_fester_und_traegt_weder_adresse_noch_boxnamen(haus, monkeypatch):
+    """Der Text eines ``HomePilotError`` der Integration (oft mit Adresse) ging früher ungefiltert ins Blatt."""
+    from homepilot.core.errors import HomePilotError
+
+    _h, client, attrappe = haus
+
+    async def kaputt(entity, command, data):
+        raise HomePilotError("Keine der 2 Adressen ... for url 'http://10.1.2.3:8009/stream' (Küche Box)")
+
+    monkeypatch.setattr(attrappe, "handle_command", kaputt)
+    antwort = spielen(client, BESITZER, HA[KUECHE], "playlist", "Kochen")
+    assert antwort.status_code == 409 and antwort.json()["grund"] == "box"
+    assert antwort.json()["detail"] == haus3dklang.SATZ_BEFEHL_GESCHEITERT
+    for verboten in ("10.1.2.3", "http", "Küche", "media_player", "Adressen"):
+        assert verboten not in antwort.text
+
+
+def test_eine_ausnahme_des_zuspielers_steht_im_log_nur_als_art_ohne_text_und_ohne_traceback(haus, monkeypatch, caplog):
+    """Der Text einer ValueError des Zuspielers nennt alle Boxen («Sichtbar sind: …»); ``log.exception`` schrieb ihn samt
+    Traceback ins Log, obwohl die Doku sagt, das Log nenne nie einen Boxnamen (gemessen: zwei Zeilen mit den Namen)."""
+    _h, client, attrappe = haus
+
+    async def kaputt(entity, command, data):
+        raise ValueError("'Küche Box' liess sich nicht erreichen. Sichtbar sind: Kinderzimmer Box, Küche Box")
+
+    monkeypatch.setattr(attrappe, "handle_command", kaputt)
+    with caplog.at_level(logging.DEBUG):
+        antwort = spielen(client, BESITZER, HA[KUECHE], "playlist", "Kochen")
+    assert antwort.json()["grund"] == "verschluckt" and antwort.json()["detail"] == routen.SATZ_VERSCHLUCKT
+    zeilen = [z for z in caplog.text.splitlines() if "haus3d_klang" in z]
+    assert zeilen and any("fehler=ValueError" in z for z in zeilen)
+    assert "Traceback" not in caplog.text
+    for verboten in ("Küche", "Kinderzimmer", "Sichtbar", "Kochen", "liess sich"):
+        assert verboten not in caplog.text, verboten
+
+
+def test_eine_absage_mit_status_steht_im_log_nur_als_zahl(haus, monkeypatch, caplog):
+    from fastapi import HTTPException
+
+    _h, client, attrappe = haus
+
+    async def abgelehnt(entity, command, data):
+        raise HTTPException(status_code=409, detail="Die Box 'Küche Box' unter 10.1.2.3 ist nicht bereit.")
+
+    monkeypatch.setattr(attrappe, "handle_command", abgelehnt)
+    with caplog.at_level(logging.DEBUG):
+        spielen(client, BESITZER, HA[KUECHE], "playlist", "Kochen")
+    text = "\n".join(z for z in caplog.text.splitlines() if "haus3d_klang" in z)
+    assert "ok=0 status=409" in text
+    for verboten in ("Küche", "10.1.2.3", "Kochen"):
+        assert verboten not in text
 
 
 def test_das_log_nennt_nur_zahlen_nie_titel_box_oder_sender(haus, caplog):

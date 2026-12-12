@@ -88,15 +88,37 @@ export function farbeFuer(index) {
   return PALETTE[n % PALETTE.length];
 }
 
-/** Der Anfangsbuchstabe für die Kachel (rein, testbar): erster Buchstabe oder Ziffer des ersten brauchbaren Textes, sonst ♪. */
+/**
+ * Der Anfangsbuchstabe für die Kachel (rein, testbar): erster Buchstabe oder Ziffer des ersten brauchbaren
+ * Textes, sonst ♪. Immer **ein** Zeichen: «ß» wird gross «SS» und gäbe zwei; der Hub kürzt ebenso
+ * (``upper()[:1]`` in core/haus3dklang.py).
+ */
 export function buchstabeFuer(...texte) {
   for (const text of texte) {
     if (typeof text !== 'string') continue;
     for (const zeichen of text.trim()) {
-      if (/[\p{L}\p{N}]/u.test(zeichen)) return zeichen.toLocaleUpperCase('de-CH');
+      if (/[\p{L}\p{N}]/u.test(zeichen)) return Array.from(zeichen.toLocaleUpperCase('de-CH'))[0];
     }
   }
   return '♪';
+}
+
+/**
+ * Der Farbindex zu den Texten (rein, testbar): FNV-1a über die UTF-8-Bytes des ersten Textes, der etwas
+ * sagt (Titel vor Box), kleingeschrieben und mit einfachen Leerzeichen - **dieselbe Rechnung** wie
+ * ``farbindex`` im Hub (core/haus3dklang.py; ein Test hält beide gegeneinander). Die Seite rechnet
+ * Buchstabe und Farbe aus dem Titel, den sie live hat: Sonst trüge die Kachel nach einem Titelwechsel bis
+ * zur nächsten Abfrage (bis 30 s) den Buchstaben des alten Titels.
+ */
+export function farbindexFuer(...texte) {
+  for (const text of texte) {
+    const wort = typeof text === 'string' ? text.split(/\s+/).filter(Boolean).join(' ').toLowerCase() : '';
+    if (!wort) continue;
+    let stand = 0x811c9dc5;
+    for (const byte of new TextEncoder().encode(wort)) stand = Math.imul(stand ^ byte, 0x01000193) >>> 0;
+    return stand % PALETTE.length;
+  }
+  return 0;
 }
 
 /** Die gespeicherte Stufe (rein, testbar): ungültig oder leer heisst «ruhig». */
@@ -176,7 +198,9 @@ export function kartenModell(karten, states) {
       lautstaerke: pegel,
       stumm: typeof attribute.is_volume_muted === 'boolean' ? attribute.is_volume_muted : karte.stumm ?? null,
       mit: Array.isArray(karte.mit) ? karte.mit.filter((m) => typeof m === 'string') : [],
-      buchstabe: karte.buchstabe || buchstabeFuer(titel, karte.name),
+      // Aus dem Titel, den die Seite jetzt hat - nicht aus dem, den der Hub vor Sekunden meldete.
+      buchstabe: buchstabeFuer(titel, karte.name),
+      farbe: farbindexFuer(titel, karte.name),
     });
   }
   return modelle;
@@ -223,6 +247,46 @@ export const LEISTE_RECHTS = 124;
 /** Wie viele Chips die Leiste zeigt (rein, testbar): zwei nur, wenn beide neben dem «Rundgang» Platz haben. */
 export function leistenChips(breite) {
   return Number.isFinite(breite) && breite - 8 - LEISTE_RECHTS >= 340 ? 2 : 1;
+}
+
+/**
+ * Bietet die Karte «Durchsage hierher» an? (rein, testbar) Nur, wo das Durchsage-Blatt gleich darauf senden
+ * liesse (``darf.durchsage``, vom Hub aus derselben Rechnung wie ``darf.senden``: ein Kind erst, wenn der
+ * Besitzer es erlaubt hat) **und** die Box eine Adresse abspielen kann (``kann.durchsage``) - sonst führte
+ * der Tipp in einen Satz, der nur sagt, dass es nicht geht. Die Seite bietet nie an, was ihr ``darf`` verneint.
+ */
+export function durchsageAnbieten(daten, modell) {
+  return Boolean(
+    daten && daten.darf && daten.darf.durchsage === true && modell && modell.raum && modell.kann && modell.kann.durchsage === true,
+  );
+}
+
+/**
+ * Die Reihenfolge von «Jetzt läuft» im Blatt (rein, testbar): die angetippte Box zuerst, danach die des offenen
+ * Zimmers, dann der Rest. Auf dem Telefon öffnet ein Tipp auf den Chip «Küche» das Blatt; es soll mit der
+ * Küche beginnen und nicht mit dem Kinderzimmer, das alphabetisch vorn steht.
+ */
+export function blattReihenfolge(liste, fokus, planRaum, geraete) {
+  const alle = imRaumZuerst(liste, planRaum, geraete);
+  if (!fokus) return alle;
+  const gemeint = (m) => m.id === fokus || (m.mit || []).includes(fokus);
+  return [...alle.filter(gemeint), ...alle.filter((m) => !gemeint(m))];
+}
+
+/** So oft fragt die Seite nach einer spielenden Gruppe nach, deren Mitglieder der Hub noch liest, und nach so vielen ms. */
+export const GRUPPE_NACHFRAGEN = 3;
+export const GRUPPE_NACHFRAGE_MS = 4000;
+
+/**
+ * Soll die Seite bald noch einmal fragen? (rein, testbar) Der Hub liest die Mitglieder einer Gruppe im
+ * Hintergrund; die erste Antwort sagt «unbekannt». Ohne Nachfrage erschienen die Linien erst nach dem
+ * Ruhetakt (30 s), nach jedem Neustart des Hubs aufs Neue. Nur bei einer **spielenden** Gruppe, und nur
+ * wenige Male: Eine Box, die nie antwortet, fragt der Hub erst nach zwei Minuten wieder - bis dahin hilft
+ * kein Nachfragen.
+ */
+export function gruppenNachfragen(gruppen, versuche) {
+  if (!Number.isFinite(versuche) || versuche >= GRUPPE_NACHFRAGEN) return false;
+  return (Array.isArray(gruppen) ? gruppen : []).some((g) => g && g.spielt === true && g.stand !== 'gelesen');
 }
 
 /** Wie hoch die Karte steht (rein, testbar): zu, oder aufgeklappt mit Regler, Balken und Knöpfen. */
@@ -420,10 +484,14 @@ let schliessenUhr = 0;
 let beobachter = null;
 let beobachterUhr = 0;
 let regler = null; // { id, wert } - ein Regler, der gerade gezogen wird
+let blattFokus = null; // die Box, deren Chip das Blatt geöffnet hat: Sie steht in «Jetzt läuft» zuerst
+let gruppenVersuche = 0; // wie oft schon nachgefragt wurde, weil der Hub die Mitglieder einer Gruppe noch las
+let gruppenUhr = 0;
 
 // Die Knoten der Ebene (leer nach jedem Aufräumen).
 let gerueste = null; // { svg, ringeG, linienG, fuehrungG, karten, leiste }
 const kartenKnoten = new Map(); // Kennung → Element
+let weitereKnopf = null; // der eine Knopf «+ n weitere»
 const ringKnoten = new Map(); // Kennung → { g, a, b, art, anim }
 
 const zaehl = { anfragen: 0, befehle: 0, gestartet: 0, zeichnungen: 0 };
@@ -462,6 +530,11 @@ function darfSteuern() {
   return Boolean(daten && daten.darf && daten.darf.steuern === true);
 }
 
+/** Das Probierkonto: Der Hub nimmt die Tasten an und schaltet nichts (``darf.testmodus``). */
+function imTestmodus() {
+  return Boolean(daten && daten.darf && daten.darf.testmodus === true);
+}
+
 // ═════════════════════════════════════════════════════════════════════════
 // 3. Anfragen
 // ═════════════════════════════════════════════════════════════════════════
@@ -485,6 +558,8 @@ async function frage(pfad, inhalt, frist = 15000) {
 
 async function abfragen() {
   if (pausiert || laedt || !werkzeug) return;
+  // «Aus» heisst: nichts zeigen und nichts fragen. Nur ein offenes Blatt (Sender starten) will Daten.
+  if (modus === 'aus' && !blattOffen) return;
   laedt = true;
   letzteFrage = Date.now();
   const meine = generation;
@@ -500,7 +575,27 @@ async function abfragen() {
     // Ein Hub, der nicht antwortet, soll keine Karten stehen lassen, die längst nicht mehr stimmen.
     if (fehlerInFolge >= 3) daten = null;
   }
+  gruppenNachlesen();
   neuZeichnen();
+}
+
+/**
+ * Die erste Antwort sagt zu einer spielenden Gruppe «unbekannt»: Der Hub liest ihre Mitglieder erst jetzt, im
+ * Hintergrund. Ein paar Sekunden später noch einmal fragen, statt bis zum Ruhetakt (30 s) ohne Linien zu stehen -
+ * nach jedem Neustart des Hubs wäre es sonst wieder so. Höchstens ``GRUPPE_NACHFRAGEN`` Mal.
+ */
+function gruppenNachlesen() {
+  const gruppen = daten ? daten.gruppen : null;
+  if (!(Array.isArray(gruppen) && gruppen.some((g) => g && g.spielt === true && g.stand !== 'gelesen'))) {
+    gruppenVersuche = 0;
+    return;
+  }
+  if (gruppenUhr || !gruppenNachfragen(gruppen, gruppenVersuche)) return;
+  gruppenUhr = setTimeout(() => {
+    gruppenUhr = 0;
+    gruppenVersuche += 1;
+    if (!pausiert && sichtbar()) abfragen();
+  }, GRUPPE_NACHFRAGE_MS);
 }
 
 /** Einen Befehl an eine Box: immer durch ``dienst``, die Befehlsroute der Kachel (rein ein Weg). */
@@ -517,6 +612,8 @@ async function dienst(service, data) {
     melden('Das hat nicht geklappt.', 'fehler');
     return false;
   }
+  // Das Probierkonto drückt die Taste, und nichts geschieht: Ohne diesen Satz sähe es nach einer toten Taste aus.
+  if (imTestmodus()) melden('Testmodus: Es wurde nichts geschaltet.', 'hinweis');
   bald();
   return true;
 }
@@ -898,7 +995,18 @@ function kartenZeichnen(g, z, rechteck, liste, hier) {
     orte.push({ id: m.id, x: ort.x, y: ort.y, spielt: m.spielt, hoehe: kartenHoehe(offen, mitBalken), eigene: [m.id, ...m.mit] });
     hat.set(m.id, m);
   }
-  const { platziert, weitere } = kartenSetzen(orte, rechteck.width, rechteck.height, { hindernisse: pinRechtecke(z, rechteck) });
+  // Hindernisse: die Pins der anderen Geräte und NeonPlans eigene Flächen über dem Haus - die Etagenleiste links
+  // und das offene Raumblatt rechts. Darunter lägen die Tasten der Karte, und ein Tipp träfe die Fläche (gemessen:
+  // «Zurück» unter der Etagenleiste, die Karte der Wohnzimmerbox ganz unter dem Raumblatt).
+  const hindernisse = [...pinRechtecke(z, rechteck), ...oberflaechenRechtecke(z, rechteck)];
+  let { platziert, weitere } = kartenSetzen(orte, rechteck.width, rechteck.height, { hindernisse });
+  if (weitere > 0) {
+    // Der Knopf «+ n weitere» steht oben links neben «Rundgang»; eine Karte soll nicht darunter liegen.
+    // Erst jetzt reserviert, weil es ihn nur gibt, wenn etwas übrig bleibt.
+    ({ platziert, weitere } = kartenSetzen(orte, rechteck.width, rechteck.height, {
+      hindernisse: [...hindernisse, weitereFlaeche(rechteck.width)],
+    }));
+  }
   const stehen = new Set(platziert.map((p) => p.id));
   for (const [id, knoten] of [...kartenKnoten]) {
     if (!stehen.has(id) || knoten.parentNode !== g.karten) {
@@ -927,18 +1035,37 @@ function kartenZeichnen(g, z, rechteck, liste, hier) {
       );
     }
   }
-  if (weitere > 0) {
+  weitereKnopfSetzen(g, weitere);
+}
+
+/**
+ * Der Knopf «+ n weitere»: **einer**, an Ort und Stelle fortgeschrieben. Früher hing jede Zeichnung einen neuen an,
+ * ohne den alten zu entfernen (gemessen: 19 Knöpfe übereinander nach einer Minute) - und ein Tipp, der zwischen
+ * Drücken und Loslassen auf einen frisch gebauten Knopf fiele, ginge verloren, wie bei den Tasten der Karten.
+ */
+function weitereKnopfSetzen(g, weitere) {
+  if (weitere <= 0) {
+    if (weitereKnopf) weitereKnopf.remove();
+    weitereKnopf = null;
+    return;
+  }
+  if (!weitereKnopf || weitereKnopf.parentNode !== g.karten) {
+    if (weitereKnopf) weitereKnopf.remove();
     const mehr = el(
       'button',
-      `${CHIP};position:absolute;right:8px;top:8px;pointer-events:auto;min-height:30px;padding:4px 10px;background:rgba(14,21,38,.93)`,
-      `+ ${weitere} weitere`,
+      // Links von NeonPlans «Rundgang» (oben rechts in der Bühne), nicht darunter: Dort lag er ganz unter dem
+      // Rundgang, und ein Tipp öffnete den Rundgang statt des Blatts (gemessen, drei Bühnengrössen).
+      `${CHIP};position:absolute;right:${LEISTE_RECHTS}px;top:8px;pointer-events:auto;min-height:30px;padding:4px 10px;background:rgba(14,21,38,.93)`,
     );
     mehr.type = 'button';
-    mehr.setAttribute('data-hp-klang-weitere', String(weitere));
     stoppen(mehr);
     mehr.addEventListener('click', () => blattAuf());
     g.karten.append(mehr);
+    weitereKnopf = mehr;
   }
+  const text = `+ ${weitere} weitere`;
+  if (weitereKnopf.textContent !== text) weitereKnopf.textContent = text;
+  weitereKnopf.setAttribute('data-hp-klang-weitere', String(weitere));
 }
 
 /** Die Pins der Oberfläche als Rechtecke der Bühne (nur die, die zu sehen sind); lesend und fehlertolerant. */
@@ -952,6 +1079,52 @@ function pinRechtecke(z, rechteck) {
     }
   } catch {
     // Ohne Pins gilt die Anordnung ohne Rücksicht auf sie.
+  }
+  return aus;
+}
+
+/** Wo der Knopf «+ n weitere» steht (Pixel der Bühne), als Hindernis für die Karten. */
+function weitereFlaeche(breite) {
+  const b = 150;
+  return { id: 'weitere', links: Math.max(0, breite - LEISTE_RECHTS - b), oben: 4, breite: b, hoehe: 42 };
+}
+
+/**
+ * NeonPlans eigene Flächen über dem Haus als Rechtecke der Bühne (lesend, fehlertolerant): die Etagenleiste
+ * (``nav.fp3d-thumbs``) und das Raumblatt (``fp3d-room-panel``, nur sein sichtbarer Inhalt - die Hülle steht
+ * ohne Mausfang über die ganze Höhe). Fehlt eine, weil eine aufgefrischte Fassung sie umbenannt hat, gilt die
+ * Anordnung ohne sie, wie früher.
+ */
+function oberflaechenRechtecke(z, rechteck) {
+  const aus = [];
+  const nimm = (id, r) => {
+    if (r && r.width > 0 && r.height > 0) {
+      aus.push({ id, links: r.left - rechteck.left - 4, oben: r.top - rechteck.top - 4, breite: r.width + 8, hoehe: r.height + 8 });
+    }
+  };
+  try {
+    const leiste = z.buehne && typeof z.buehne.querySelector === 'function' ? z.buehne.querySelector('nav.fp3d-thumbs') : null;
+    if (leiste) nimm('etagen', leiste.getBoundingClientRect());
+  } catch {
+    // Ohne die Etagenleiste gilt die Anordnung ohne sie.
+  }
+  try {
+    const panel = werkzeug && typeof werkzeug.panel === 'function' ? werkzeug.panel() : null;
+    const blattHuelle = panel && panel.shadowRoot ? panel.shadowRoot.querySelector('fp3d-room-panel') : null;
+    if (blattHuelle) {
+      const innen = blattHuelle.shadowRoot ? [...blattHuelle.shadowRoot.children].filter((k) => k.tagName !== 'STYLE') : [];
+      const rects = innen.map((k) => k.getBoundingClientRect()).filter((r) => r && r.width > 0 && r.height > 0);
+      if (rects.length) {
+        nimm('raumblatt', {
+          left: Math.min(...rects.map((r) => r.left)),
+          top: Math.min(...rects.map((r) => r.top)),
+          width: Math.max(...rects.map((r) => r.right)) - Math.min(...rects.map((r) => r.left)),
+          height: Math.max(...rects.map((r) => r.bottom)) - Math.min(...rects.map((r) => r.top)),
+        });
+      }
+    }
+  } catch {
+    // Ohne das Raumblatt gilt die Anordnung ohne es.
   }
   return aus;
 }
@@ -977,7 +1150,7 @@ function karteFuellen(knoten, m, offen) {
   // Nur neu bauen, wenn sich etwas zeigt: Ein Tipp, der zwischen Drücken und Loslassen auf einen
   // frisch gebauten Knopf fiele, ginge sonst verloren.
   const stelle = offen ? Math.floor((stelleJetzt(m, geholt, Date.now()) ?? -2) / 2) : '';
-  const stempel = [m.id, m.spielt, m.titel, m.interpret, m.app, m.name, m.mit.length, m.lautstaerke, m.stumm, m.farbe, m.buchstabe, offen, stelle, darfSteuern(), JSON.stringify(m.kann || {})].join('|');
+  const stempel = [m.id, m.spielt, m.titel, m.interpret, m.app, m.name, m.mit.length, m.lautstaerke, m.stumm, m.farbe, m.buchstabe, offen, stelle, darfSteuern(), durchsageAnbieten(daten, m), JSON.stringify(m.kann || {})].join('|');
   if (knoten.getAttribute('data-hp-stempel') === stempel) return;
   knoten.setAttribute('data-hp-stempel', stempel);
   knoten.replaceChildren();
@@ -1014,7 +1187,7 @@ function karteFuellen(knoten, m, offen) {
   const fortschritt = balken(m);
   if (fortschritt) unten.append(fortschritt);
   const aktionen = el('div', 'display:flex;gap:6px;justify-content:flex-end');
-  if (m.raum && darfSteuern()) aktionen.append(durchsageKnopf(m));
+  if (durchsageAnbieten(daten, m)) aktionen.append(durchsageKnopf(m));
   aktionen.append(
     chipKlein('Zu', () => {
       offeneKarte = null;
@@ -1054,6 +1227,7 @@ function leisteZeichnen(g, liste, breite) {
 function aufraeumenEbene() {
   ringeAbraeumen();
   kartenKnoten.clear();
+  weitereKnopf = null;
   gerueste = null;
   letzteZ = null;
 }
@@ -1154,7 +1328,7 @@ function blattInhalt(wurzel) {
 
 function jetztLaeuft(wurzel) {
   wurzel.append(el('div', UEBERSCHRIFT, 'Jetzt läuft'));
-  const liste = modelle();
+  const liste = blattReihenfolge(modelle(), blattFokus, letzteZ ? letzteZ.raum : null, planRaumKennungen());
   if (!liste.length) {
     wurzel.append(el('div', KLEIN, 'Gerade spielt nichts.'));
     return;
@@ -1179,7 +1353,7 @@ function jetztLaeuft(wurzel) {
     if (b) zeile.append(b);
     // Auf dem Telefon blendet NeonPlan sein Dock aus, sobald ein Zimmer offen ist - und damit den
     // Knopf «Durchsage». Das Klang-Blatt ist dort über die Chips der Leiste erreichbar.
-    if (m.raum && darfSteuern()) {
+    if (durchsageAnbieten(daten, m)) {
       const unten = el('div', 'display:flex;justify-content:flex-end');
       unten.append(durchsageKnopf(m));
       zeile.append(unten);
@@ -1244,6 +1418,8 @@ function modusSetzen(neu) {
   modus = modusLesen(neu);
   speichern(SPEICHER_KEY, modus);
   ringeNeuEinstellen();
+  // Aus «aus» heraus fehlen die Daten: gleich holen, nicht erst im nächsten Takt.
+  if (modus !== 'aus') abfragen();
   neuZeichnen();
 }
 
@@ -1277,6 +1453,7 @@ function blattBeruehrt() {
 function blattAuf(box) {
   if (pausiert || !werkzeug) return;
   if (box) gewaehlteBox = box;
+  blattFokus = box || null;
   if (blattOffen) {
     blattZeichnen();
     return;
@@ -1321,6 +1498,7 @@ function blattZu() {
   meldung = null;
   startet = false;
   regler = null;
+  blattFokus = null;
 }
 
 function blattUmschalten() {
@@ -1461,6 +1639,9 @@ export function ruhen() {
   laedt = false;
   clearTimeout(nachlesenUhr);
   nachlesenUhr = 0;
+  clearTimeout(gruppenUhr);
+  gruppenUhr = 0;
+  gruppenVersuche = 0;
   hoererAbbauen();
 }
 

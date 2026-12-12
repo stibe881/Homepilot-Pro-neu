@@ -14,11 +14,15 @@ Fünf Dinge, die man der Datei nicht ansieht:
 * **Zuspieler sind keine Lautsprecher.** Radio und Spotify sind ``media_player`` ohne
   Bild und ohne Gruppe; ohne diese Ausnahme erschienen sie als Lautsprecher mit Karte
   (am Messstand der Fall). Erkannt werden sie an ihren Befehlen (``ist_traeger``).
+  Ebenso wenig sind es die ``media_player`` der Nintendo Switch und von Plex: Eine Box ist,
+  was Ton ausgeben kann (``LAUTSPRECHER_BEFEHLE``), sonst stünde die Switch unter «Wo soll es
+  spielen?», und ein Start dorthin fiele beim Zuspieler still auf eine andere Box zurück.
 * **Bilder gehören dem Bildschirmbild.** Fernseher und Beamer (Geräte mit Bild) bekommen
   keine Karte.
 * **Wer etwas starten darf**, steht hier als Frage mit Antwort (``darf_quellen``): Nur
-  Erwachsene, die den Zuspieler **sehen**. Kinder nie, und eine Person mit Raumschranke
-  nicht, weil Radio und Spotify in keinem Zimmer stehen.
+  Erwachsene ohne Raumschranke, die den Zuspieler **sehen**. Kinder nie. Die Raumschranke
+  zählt für sich und nicht erst, weil Radio und Spotify meist in keinem Zimmer stehen: Stünde
+  einer in einem Zimmer der Teilzeit, dürfte sie sonst starten, was ihr der Entscheid verbietet.
 * **Titel, Interpret und Zimmer stehen nie im Log.** Das Log nennt Zahlen
   (``haus3d_klang user=… art=… ok=…``); der Doppeltipp-Schutz hält Schlüssel aus Konto,
   Box und Name nur im Speicher und nur Sekunden.
@@ -26,7 +30,6 @@ Fünf Dinge, die man der Datei nicht ansieht:
 
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Iterable, Mapping
 from typing import Any
 
@@ -50,6 +53,11 @@ PALETTE_GROESSE = 8
 #: und steht selbst in keinem Zimmer.
 TRAEGER_BEFEHLE = frozenset({"play_radio", "play_playlist", "play_on"})
 
+#: Was eine Box können muss, damit sie ein Lautsprecher ist: Lautstärke stellen oder eine Adresse
+#: abspielen - dieselben Befehle wie ``core/ton.LAUT_BEFEHLE`` (ein Test hält beide gleich). Die
+#: Switch (``set_limit``) und der Plex-Server sind ``media_player`` ohne beides.
+LAUTSPRECHER_BEFEHLE = frozenset({"set_volume", "volume_up", "play_url"})
+
 #: Art → (Befehl des Zuspielers, Feld mit dem Namen), wie ``core/musik.FAVORIT_ARTEN``.
 ARTEN: Mapping[str, tuple[str, str]] = {
     "station": ("play_radio", "station"),
@@ -64,11 +72,16 @@ JE_MINUTE = 10
 SATZ_DOPPELT = "Eben schon gestartet."
 SATZ_ZU_OFT = "Zu viele Starts hintereinander - einen Moment."
 SATZ_KEIN_RECHT = "Sender und Playlists starten die Erwachsenen im Haus."
+SATZ_RAUMSCHRANKE = "Sender und Playlists starten die Erwachsenen, die das ganze Haus sehen - dieses Konto sieht nur einzelne Zimmer."
 SATZ_KEIN_ZUSPIELER = "Dieses Konto sieht das Radio und Spotify nicht - Sender und Playlists starten die Erwachsenen im ganzen Haus."
 SATZ_KEINE_BOX = "Diese Box gibt es nicht."
 SATZ_NICHT_ERREICHBAR = "Die Box ist gerade nicht erreichbar."
 SATZ_UNBEKANNT = "Das kennt der Hub nicht - vielleicht wurde die Liste geändert."
 SATZ_FORM = "Die Anfrage passt nicht - sie braucht eine Box, «station» oder «playlist» und einen Namen."
+SATZ_BEFEHL_UNMOEGLICH = "Der Zuspieler kann das nicht."
+SATZ_BEFEHL_VERBOTEN = "Das darf dieses Konto nicht."
+SATZ_BEFEHL_WEG = "Der Zuspieler ist nicht mehr da."
+SATZ_BEFEHL_GESCHEITERT = "Der Zuspieler hat den Start nicht angenommen - Näheres steht im Log des Hubs."
 
 
 # ── Wer ist ein Lautsprecher? ────────────────────────────────────────────
@@ -94,11 +107,17 @@ def ist_traeger(g: Mapping[str, Any]) -> bool:
     return ist_abspieler(g) and bool(TRAEGER_BEFEHLE & set(g.get("commands") or ()))
 
 
+def kann_ton(g: Mapping[str, Any]) -> bool:
+    """Kann dieses Gerät Ton ausgeben - Lautstärke stellen oder eine Adresse abspielen? (rein, testbar)"""
+    return bool(LAUTSPRECHER_BEFEHLE & set(g.get("commands") or ()))
+
+
 def ist_lautsprecher(g: Mapping[str, Any]) -> bool:
-    """Eine einzelne Box: kein Bild, keine Gruppe, kein Zuspieler (rein, testbar)."""
+    """Eine einzelne Box: kein Bild, keine Gruppe, kein Zuspieler, und sie kann Ton (rein, testbar)."""
     roh = _roh(g)
     return (
         ist_abspieler(g)
+        and kann_ton(g)
         and not roh.get("has_screen")
         and not roh.get("is_group")
         and not ist_traeger(g)
@@ -108,7 +127,13 @@ def ist_lautsprecher(g: Mapping[str, Any]) -> bool:
 def ist_gruppe(g: Mapping[str, Any]) -> bool:
     """Eine Multiroom-Gruppe von Google Cast ohne Bild (rein, testbar)."""
     roh = _roh(g)
-    return ist_abspieler(g) and bool(roh.get("is_group")) and not roh.get("has_screen") and not ist_traeger(g)
+    return (
+        ist_abspieler(g)
+        and kann_ton(g)
+        and bool(roh.get("is_group"))
+        and not roh.get("has_screen")
+        and not ist_traeger(g)
+    )
 
 
 def ist_ziel(g: Mapping[str, Any]) -> bool:
@@ -144,11 +169,18 @@ def farbindex(*texte: Any) -> int:
     """Eine Zahl von 0 bis ``PALETTE_GROESSE`` - 1, stabil für denselben Text (rein, testbar).
 
     Nicht ``hash()``: Der ändert sich mit jedem Start des Hubs, und dieselbe Box wechselte mit
-    jedem Neustart die Farbe. Gerechnet wird über den ersten Text, der etwas sagt (Titel vor Box)."""
+    jedem Neustart die Farbe. Gerechnet wird über den ersten Text, der etwas sagt (Titel vor Box),
+    mit FNV-1a über die UTF-8-Bytes - und **genau so** auf der Seite (``farbindexFuer`` in ``klang.js``):
+    Die Seite rechnet Buchstabe und Farbe aus dem Titel, den sie live hat, damit die Kachel beim
+    Titelwechsel nicht bis zur nächsten Abfrage den alten Buchstaben trägt. Ein Test hält beide
+    Rechnungen gegeneinander. Kleingeschrieben statt ``casefold``: Das kann JavaScript auch."""
     for text in texte:
-        wort = " ".join(str(text or "").split()).casefold()
+        wort = " ".join(str(text or "").split()).lower()
         if wort:
-            return hashlib.sha1(wort.encode("utf-8"), usedforsecurity=False).digest()[0] % PALETTE_GROESSE
+            stand = 0x811C9DC5
+            for byte in wort.encode("utf-8"):
+                stand = ((stand ^ byte) * 0x01000193) & 0xFFFFFFFF
+            return stand % PALETTE_GROESSE
     return 0
 
 
@@ -175,6 +207,8 @@ def faehigkeiten(befehle: Iterable[str]) -> dict[str, bool]:
         "weiter": "next" in b,
         "lautstaerke": "set_volume" in b,
         "stumm": "mute" in b,
+        # «Durchsage hierher» führt in die Durchsage, und die spricht nur über ``play_url``.
+        "durchsage": "play_url" in b,
     }
 
 
@@ -415,18 +449,37 @@ def quelle_finden(
     return sorted(treffer)[0], befehl, feld
 
 
-def darf_quellen(ist_kind: bool, darf_steuern: bool, zuspieler_sichtbar: bool) -> tuple[bool, str]:
+def darf_quellen(
+    ist_kind: bool, darf_steuern: bool, zuspieler_sichtbar: bool, hat_raumschranke: bool = False
+) -> tuple[bool, str]:
     """Darf diese Person Sender, Playlists und Favoriten starten? (rein, testbar)
 
-    Ergibt ``(ja, Satz)``. Nur Erwachsene, die steuern dürfen **und** das Radio oder Spotify sehen. Kinder
-    nie (Entscheid des Nutzers); wer eine Raumschranke hat, sieht die Zuspieler nicht (sie stehen in keinem
-    Zimmer) und bekommt den zweiten Satz. Das Probierkonto sieht alles und darf alles - dass dabei nichts
-    startet, entscheidet die Befehlsroute (Testmodus), nicht diese Frage."""
+    Ergibt ``(ja, Satz)``. Nur Erwachsene, die steuern dürfen, **keine Raumschranke** haben und das Radio
+    oder Spotify sehen. Kinder nie (Entscheid des Nutzers). Eine Person mit Raumschranke (Teilzeit)
+    ebenso nicht - und zwar aus eigenem Grund, nicht erst, weil die Zuspieler in keinem Zimmer stehen:
+    Stünde einer in einem ihrer Zimmer, sähe sie ihn, und die Antwort wäre sonst ein Ja. Das Probierkonto
+    sieht alles und darf alles - dass dabei nichts startet, entscheidet die Befehlsroute (Testmodus),
+    nicht diese Frage."""
     if ist_kind or not darf_steuern:
         return False, SATZ_KEIN_RECHT
+    if hat_raumschranke:
+        return False, SATZ_RAUMSCHRANKE
     if not zuspieler_sichtbar:
         return False, SATZ_KEIN_ZUSPIELER
     return True, ""
+
+
+def satz_zum_status(status: int) -> str:
+    """Der feste Satz zu einer Absage der Befehlsroute (rein, testbar).
+
+    Die Befehlsroute antwortet mit dem Text der Integration (``HomePilotError``) und der Kennung des
+    Geräts - darin stehen Adressen und Boxnamen. Ins Blatt und ins Log gehört das nicht: Das Blatt
+    bekommt je Statuscode einen Satz, der nichts verrät."""
+    return {
+        400: SATZ_BEFEHL_UNMOEGLICH,
+        403: SATZ_BEFEHL_VERBOTEN,
+        404: SATZ_BEFEHL_WEG,
+    }.get(status, SATZ_BEFEHL_GESCHEITERT)
 
 
 def traeger_waehlen(box_name: str, kandidaten: Iterable[Mapping[str, Any]]) -> tuple[str | None, str]:

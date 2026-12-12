@@ -382,6 +382,19 @@ def ruhende_boxen(
     return ergebnis
 
 
+def darf_durchsagen(
+    kann_steuern: bool, ist_kind: bool, kinder_erlaubt: bool, kind_hat_zimmer: bool
+) -> bool:
+    """Darf diese Person Durchsagen senden? (rein, testbar)
+
+    Wer steuern darf - und ein Kind nur, wenn der Besitzer es erlaubt hat **und** das Kind eigene
+    Zimmer hat («nur in die eigenen» heisst sonst nirgends). Die eine Antwort für das Durchsage-Blatt
+    (``darf.senden``) und für den Knopf «Durchsage hierher» auf der Karte des Klangs
+    (``darf.durchsage``): Zwei Rechnungen derselben Frage gingen früher oder später auseinander, und
+    die Seite böte dann an, was das Blatt gleich darauf verneint."""
+    return kann_steuern and (not ist_kind or (kinder_erlaubt and kind_hat_zimmer))
+
+
 def darf_ruhe_uebergehen(user: Any) -> bool:
     """Darf diese Person «Trotzdem senden» sagen? (rein, testbar)
 

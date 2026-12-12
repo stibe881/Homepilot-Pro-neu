@@ -197,6 +197,22 @@ async def test_der_hub_weg_fragt_die_integration_der_gruppe_und_gibt_kennungen_d
 
 
 @pytest.mark.asyncio
+async def test_die_zwei_minuten_nach_einem_fehler_sind_wirklich_zwei_und_nicht_null():
+    """Wie bei den zehn Minuten: Die Tests oben rechnen mit ``FEHLER_PAUSE_S`` selbst. Mit 0 fragte jeder Abruf einer Box, die
+    schweigt, sofort wieder - und der Hub hielte eine Cast-Gruppe im Dauerfeuer."""
+    assert dienst.FEHLER_PAUSE_S == 120.0
+    stand, uhr, aufrufe = gebaut(antwort=[])
+    stand.anfordern("g", True)
+    await fertig(stand)
+    uhr.jetzt += 119
+    assert stand.anfordern("g", True) is False
+    uhr.jetzt += 2
+    assert stand.anfordern("g", True) is True
+    await fertig(stand)
+    assert len(aufrufe) == 2
+
+
+@pytest.mark.asyncio
 async def test_die_zehn_minuten_sind_wirklich_zehn_und_nicht_eine_zahl_aus_dem_modul():
     """Die anderen Tests rechnen mit ``ERNEUERN_S`` selbst und merkten nicht, wenn der Wert schrumpft."""
     assert dienst.ERNEUERN_S == 600.0

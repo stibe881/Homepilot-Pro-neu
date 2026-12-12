@@ -29,8 +29,8 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from ...core import haus3d, haus3dklang
-from ...core.users import Capability, Role, User
+from ...core import haus3d, haus3ddurchsage, haus3dklang
+from ...core.users import Capability, Role, User, kid_rooms
 from ..context import ApiContext
 from ..models import CommandRequest
 
@@ -80,11 +80,37 @@ def registrieren(
             if haus3dklang.ist_traeger(g) and ha_ids.get(str(g["id"]))
         ]
 
+    def quellen_recht(user: User, traeger: list[tuple[str, dict[str, Any]]]) -> tuple[bool, str]:
+        """Darf diese Person Sender und Playlists starten? Die eine Frage für Lesen und Starten."""
+        return haus3dklang.darf_quellen(
+            user.role == Role.KID,
+            user.can(Capability.CONTROL),
+            bool(traeger),
+            bool(kid_rooms(user.role, user.rooms, user.simple_rooms)),
+        )
+
     def rechte(user: User, traeger: list[tuple[str, dict[str, Any]]]) -> tuple[dict[str, Any], str]:
-        """Was diese Person im Blatt darf - und, wenn nicht, der Satz dazu."""
-        darf_steuern = user.can(Capability.CONTROL)
-        ja, satz = haus3dklang.darf_quellen(user.role == Role.KID, darf_steuern, bool(traeger))
-        return {"steuern": darf_steuern, "quellen": ja}, satz
+        """Was diese Person im Blatt darf - und, wenn nicht, der Satz dazu.
+
+        ``steuern``: Zurück, Pause, Weiter, Lautstärke (jede Rolle ausser Gast, sonst kommt sie gar nicht
+        bis hierher). ``durchsage``: dieselbe Antwort wie ``darf.senden`` des Durchsage-Blatts
+        (``haus3ddurchsage.darf_durchsagen``) - der Knopf «Durchsage hierher» erscheint nur, wo das Blatt
+        gleich darauf senden liesse; ein Kind sieht ihn nicht, solange der Besitzer es nicht erlaubt hat."""
+        ja, satz = quellen_recht(user, traeger)
+        kind = user.role == Role.KID
+        durchsage = haus3ddurchsage.darf_durchsagen(
+            user.can(Capability.CONTROL),
+            kind,
+            hub.haus3d.durchsage_kinder_erlaubt(),
+            bool(kid_rooms(user.role, user.rooms, user.simple_rooms)),
+        )
+        return {
+            "steuern": user.can(Capability.CONTROL),
+            "quellen": ja,
+            "durchsage": durchsage,
+            # Das Probierkonto drückt Tasten, und die Befehlsroute schaltet nichts: Die Seite sagt es dazu.
+            "testmodus": bool(user.sandbox),
+        }, satz
 
     # ── Lesen ──────────────────────────────────────────────────────────
 
@@ -169,9 +195,7 @@ def registrieren(
         geraete = sichtbar(user, hub.registry.all())
         ha_ids = kennungen(geraete)
         traeger = traeger_von(geraete, ha_ids)
-        ja, satz = haus3dklang.darf_quellen(
-            user.role == Role.KID, user.can(Capability.CONTROL), bool(traeger)
-        )
+        ja, satz = quellen_recht(user, traeger)
         if not ja:
             raise klang_recht_fehlt(satz)
 
@@ -180,7 +204,7 @@ def registrieren(
         if (
             roh is None
             or not isinstance(box, str) or not box or len(box) > haus3dklang.MAX_NAME
-            or art not in haus3dklang.ARTEN
+            or not isinstance(art, str) or art not in haus3dklang.ARTEN
             or not isinstance(name, str) or not name.strip() or len(name) > haus3dklang.MAX_NAME
         ):
             return ungueltig(haus3dklang.SATZ_FORM)
@@ -193,7 +217,7 @@ def registrieren(
             return nicht_gefunden(haus3dklang.SATZ_KEINE_BOX, "keine_box")
         if ziel.get("available") is False:
             return absage(haus3dklang.SATZ_NICHT_ERREICHBAR, "nicht_erreichbar")
-        gefunden = haus3dklang.quelle_finden(str(art), name, traeger, [ha for ha, _g in traeger])
+        gefunden = haus3dklang.quelle_finden(art, name, traeger, [ha for ha, _g in traeger])
         if gefunden is None:
             return nicht_gefunden(haus3dklang.SATZ_UNBEKANNT, "unbekannt")
         zuspieler, befehl, feld = gefunden
@@ -212,13 +236,17 @@ def registrieren(
         except HTTPException as fehler:
             schutz.freigeben(user.name, schluessel)
             # Die Anmeldung selbst ist weg (abgemeldet, Zeitfenster zu, gebremst): Das gilt für die ganze
-            # Anfrage, nicht für diese Box. Alles andere ist ein Satz für das Blatt.
+            # Anfrage, nicht für diese Box. Alles andere ist ein Satz für das Blatt - ein fester je
+            # Statuscode: Der Text der Befehlsroute trägt die Kennung der Box oder die Adresse der Integration.
             if fehler.status_code in (401, 429) or isinstance(fehler.detail, dict):
                 raise
-            return absage(str(fehler.detail), "box")
-        except Exception:
+            log.warning("haus3d_klang user=%s art=%s ok=0 status=%d", user.name, art, fehler.status_code)
+            return absage(haus3dklang.satz_zum_status(fehler.status_code), "box")
+        except Exception as fehler:
             schutz.freigeben(user.name, schluessel)
-            log.exception("haus3d_klang start_gescheitert user=%s", user.name)
+            # Nur die Art des Fehlers, nicht sein Text und kein Traceback: Der Text einer ValueError des
+            # Zuspielers nennt alle Boxen («Sichtbar sind: …»).
+            log.error("haus3d_klang user=%s art=%s ok=0 fehler=%s", user.name, art, type(fehler).__name__)
             return absage(SATZ_VERSCHLUCKT, "verschluckt")
 
         testmodus = bool(isinstance(antwort, dict) and antwort.get("sandbox"))

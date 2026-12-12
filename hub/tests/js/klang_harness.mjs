@@ -121,7 +121,15 @@ async function mitAttrappe(wahl = {}) {
   const werkzeug = {
     wandgeraet: () => wahl.wand === true,
     beiMehrInfo: (h) => { haken.push(h); return () => { haken.splice(haken.indexOf(h), 1); }; },
-    panel: () => ({ shadowRoot: {}, hass: { states } }),
+    panel: () => ({
+      shadowRoot: {
+        // Das offene Raumblatt von NeonPlan: ``fp3d-room-panel`` mit einem Inhalt im eigenen Schatten (nur wenn die Szene es will).
+        querySelector: (wahl_) => (wahl_ === 'fp3d-room-panel' && wahl.raumblatt
+          ? { shadowRoot: { children: [{ tagName: 'STYLE', getBoundingClientRect: () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }) }, { tagName: 'DIV', getBoundingClientRect: () => wahl.raumblatt }] } }
+          : null),
+      },
+      hass: { states },
+    }),
   };
   const blatt = () => globalThis.document.body.kinder[0] || null;
   const knopf = (text, wurzel = null) => finde(wurzel || globalThis.document.body, (k) => k.tag === 'button' && k.textContent === text);
@@ -157,13 +165,13 @@ const klick = (k) => (k.hoerer.click || []).forEach((f) => f({ stopPropagation()
 const KARTE = (id, extra = {}) => ({
   id, name: `Box ${id.split('.')[1]}`, raum: 'Küche', spielt: true, pausiert: false, titel: 'Sonntagmorgen', interpret: 'Die Beispielband',
   app: 'Spotify', buchstabe: 'S', farbe: 2, lautstaerke: 35, stumm: false, dauer: 200, stelle: 10, stand: 1_700_000_000,
-  kann: { zurueck: true, pause: true, weiter: true, lautstaerke: true, stumm: true }, mit: [], ...extra,
+  kann: { zurueck: true, pause: true, weiter: true, lautstaerke: true, stumm: true, durchsage: true }, mit: [], ...extra,
 });
 
 const LAGE = (extra = {}) => ({
   ok: true,
   jetzt: 1_700_000_000,
-  darf: { steuern: true, quellen: true },
+  darf: { steuern: true, quellen: true, durchsage: true, testmodus: false },
   karten: [KARTE('media_player.kueche'), KARTE('media_player.wohnen', { raum: 'Wohnzimmer', titel: 'SRF 3 Live', buchstabe: 'S', mit: ['media_player.wohnen2'] })],
   gruppen: [{ id: 'media_player.alle', name: 'Ganze Wohnung', spielt: true, mitglieder: ['media_player.kueche', 'media_player.wohnen', 'media_player.wohnen2'], stand: 'gelesen' }],
   boxen: [
@@ -208,9 +216,14 @@ function zustand(a, wahl = {}) {
     { id: 'media_player.oben', x: 1, y: 0.5, z: 1, floorId: 'og', roomId: 'r_k' },
   ];
   // Pins: je 100 pt Abstand, 24 pt gross, auf der Höhe 300.
+  for (let i = 0; i < (wahl.viele ?? 0); i += 1) geraete.push({ id: `media_player.v${i}`, x: 1 + i * 0.5, y: 0.5, z: 2, floorId: 'eg', roomId: `r_v${i}` });
   geraete.forEach((d, i) => pins.set(d.id, { el: { getBoundingClientRect: () => ({ left: 100 + i * (wahl.pinAbstand ?? 200), top: 300, width: 24, height: 24, right: 124, bottom: 324 }) } }));
   return {
-    buehne: { getBoundingClientRect: () => ({ width: breite, height: wahl.hoehe ?? 700, left: 0, top: 0, right: breite, bottom: wahl.hoehe ?? 700 }) },
+    buehne: {
+      getBoundingClientRect: () => ({ width: breite, height: wahl.hoehe ?? 700, left: 0, top: 0, right: breite, bottom: wahl.hoehe ?? 700 }),
+      // Die Etagenleiste von NeonPlan (``nav.fp3d-thumbs``), nur wenn die Szene sie will.
+      querySelector: (wahl_) => (wahl_ === 'nav.fp3d-thumbs' && wahl.etagenleiste ? { getBoundingClientRect: () => wahl.etagenleiste } : null),
+    },
     breite, hoehe: wahl.hoehe ?? 700, dpr: 1, etage: 'etage' in wahl ? wahl.etage : 'eg', raum: wahl.raum ?? null, ruhig: true,
     basis: () => 0, etageSichtbar: () => true,
     projiziere: (x, y, z) => ({ x: 100 + x * 100, y: 400 - y * 100 + z * 10, vor: true }),
@@ -465,7 +478,8 @@ const SZENEN = {
       knopfAnzahl: alle(kartenKn, (k) => k.tag === 'button').length,
       ringe: alle(svg, (k) => k.attr['data-hp-klang-ring']).map((k) => k.attr['data-hp-klang-ring']).sort(),
       linien: alle(svg, (k) => k.tag === 'line' && k.attr['stroke-dasharray']).length,
-      kachelFarbe: alle(kartenKn, (k) => (k.style.cssText || '').includes('#5b8def')).length,
+      // Die Farbe rechnet die Seite aus dem Titel (FNV-1a): «Sonntagmorgen» 5, «SRF 3 Live» 7 - der Index des Hubs (2) zählt nicht.
+      kachelFarben: ['#3cc1c8', '#9aa8bd', '#5b8def'].map((f) => alle(kartenKn, (k) => (k.style.cssText || '').includes(f)).length),
     };
     a.aufraeumen();
     return r;
@@ -578,7 +592,7 @@ const SZENEN = {
   },
 
   async ohne_steuerrecht_keine_knoepfe() {
-    const a = await starten({}, LAGE({ darf: { steuern: false, quellen: false }, boxen: [], sender: [], playlists: [], favoriten: [], hinweis: 'Sender und Playlists starten die Erwachsenen im Haus.' }));
+    const a = await starten({}, LAGE({ darf: { steuern: false, quellen: false, durchsage: false, testmodus: false }, boxen: [], sender: [], playlists: [], favoriten: [], hinweis: 'Sender und Playlists starten die Erwachsenen im Haus.' }));
     await abfragen(a);
     const { wurzel } = await oeffneEbene(a);
     const knoepfe = alle(wurzel.kinder[1], (k) => k.tag === 'button').length;
@@ -630,7 +644,7 @@ const SZENEN = {
       anzahl: knoepfe.length, offenVorher, blattDanach: Boolean(a.blatt()),
       ereignis: a.spur.ereignisse.map((e) => [e.type, e.detail]),
     };
-    const b = await starten({}, LAGE({ darf: { steuern: false, quellen: false }, boxen: [], sender: [], playlists: [], favoriten: [] }));
+    const b = await starten({}, LAGE({ darf: { steuern: false, quellen: false, durchsage: false, testmodus: false }, boxen: [], sender: [], playlists: [], favoriten: [] }));
     b.spur.knopfTipp();
     await b.leer();
     r.ohneRecht = alle(b.blatt(), (k) => k.tag === 'button' && k.textContent === 'Durchsage hierher').length;
@@ -818,6 +832,310 @@ const SZENEN = {
       stile: false,
     };
     a.aufraeumen();
+    return r;
+  },
+
+  // ── Nachbesserung nach der ersten Prüfung ──────────────────────────
+
+  async farbindex_wie_der_hub() {
+    const m = await lade();
+    const texte = ['Sonntagmorgen', 'SRF 3 Live', 'Küche Box', '  Gute   Nacht ', 'ÄÖÜ', 'Straße', 'Radio Pilatus', 'Ünderstand', '', '   ', 'x', 'Ωmega ΣΑΣ'];
+    return {
+      farben: texte.map((t) => m.farbindexFuer(t)),
+      ersterBrauchbarer: [m.farbindexFuer(null, 'Küche Box'), m.farbindexFuer('', '  ', 'x'), m.farbindexFuer(null, undefined), m.farbindexFuer(12, 'x')],
+      buchstaben: [m.buchstabeFuer('ßtrasse'), m.buchstabeFuer('ǆ'), m.buchstabeFuer('élan')],
+      laenge: [m.buchstabeFuer('ßtrasse').length, Array.from(m.buchstabeFuer('ßtrasse')).length],
+    };
+  },
+
+  async titelwechsel_aendert_buchstabe_und_farbe() {
+    const m = await lade();
+    const karten = [KARTE('media_player.a', { titel: 'Sonntagmorgen', buchstabe: 'S', farbe: 5 })];
+    const live = { 'media_player.a': { state: 'playing', attributes: { media_title: 'Zugfahrt' } } };
+    const neu = m.kartenModell(karten, live)[0];
+    const alt = m.kartenModell(karten, null)[0];
+    return {
+      neu: [neu.buchstabe, neu.farbe, m.farbindexFuer('Zugfahrt')],
+      alt: [alt.buchstabe, alt.farbe],
+      ohneTitelNimmtDieBox: m.kartenModell([KARTE('media_player.b', { titel: null, name: 'Küche Box' })], { 'media_player.b': { state: 'playing', attributes: { media_title: '' } } })[0].buchstabe,
+    };
+  },
+
+  async durchsage_nur_wo_erlaubt() {
+    const kuehle = (darf, kann) => LAGE({ darf: { steuern: true, quellen: true, testmodus: false, ...darf }, karten: [KARTE('media_player.kueche', { kann: { zurueck: true, pause: true, weiter: true, lautstaerke: true, stumm: true, ...kann } })], gruppen: [] });
+    const durch = async (lage) => {
+      const a = await starten({}, lage);
+      await abfragen(a);
+      const { wurzel } = await oeffneEbene(a);
+      const karte = () => wurzel.kinder[1].kinder.find((k) => k.attr['data-hp-karte'] === 'media_player.kueche');
+      klick(karte());
+      await oeffneEbene(a);
+      const inKarte = alle(karte(), (k) => k.tag === 'button' && k.textContent === 'Durchsage hierher').length;
+      a.spur.knopfTipp();
+      await a.leer();
+      const imBlatt = alle(a.blatt(), (k) => k.tag === 'button' && k.textContent === 'Durchsage hierher').length;
+      a.aufraeumen();
+      return [inKarte, imBlatt];
+    };
+    const m = await lade();
+    return {
+      erlaubt: await durch(kuehle({ durchsage: true }, { durchsage: true })),
+      kindOhneErlaubnis: await durch(kuehle({ durchsage: false }, { durchsage: true })),
+      boxOhnePlayUrl: await durch(kuehle({ durchsage: true }, { durchsage: false })),
+      feldFehlt: await durch(kuehle({}, {})),
+      rein: [
+        m.durchsageAnbieten({ darf: { durchsage: true } }, { raum: 'Küche', kann: { durchsage: true } }),
+        m.durchsageAnbieten({ darf: { durchsage: true } }, { raum: null, kann: { durchsage: true } }),
+        m.durchsageAnbieten({ darf: { durchsage: 'ja' } }, { raum: 'Küche', kann: { durchsage: true } }),
+        m.durchsageAnbieten({ darf: { durchsage: true } }, { raum: 'Küche', kann: { durchsage: 1 } }),
+        m.durchsageAnbieten(null, null),
+      ],
+    };
+  },
+
+  async karten_weichen_der_oberflaeche() {
+    // NeonPlans Etagenleiste links (12 bis 100) und das offene Raumblatt rechts (820 bis 1170): Darunter lägen die Tasten.
+    const leiste = { left: 12, top: 150, right: 100, bottom: 550, width: 88, height: 400 };
+    const blatt = { left: 820, top: 58, right: 1170, bottom: 640, width: 350, height: 582 };
+    const lage = LAGE({ karten: [KARTE('media_player.kueche'), KARTE('media_player.wohnen', { raum: 'Wohnzimmer' })], gruppen: [] });
+    const messen = async (wahl, zustandWahl) => {
+      const a = await starten(wahl, lage);
+      await abfragen(a);
+      const { wurzel } = await oeffneEbene(a, { breite: 1180, ...zustandWahl });
+      const karten = wurzel.kinder[1].kinder.filter((k) => k.attr['data-hp-karte']).map((k) => ({ id: k.attr['data-hp-karte'], links: parseFloat(k.style.left), oben: parseFloat(k.style.top), hoehe: parseFloat(k.style.height) }));
+      a.aufraeumen();
+      return karten;
+    };
+    const trifft = (k, r) => k.links < r.left + r.width && k.links + 256 > r.left && k.oben < r.top + r.height && k.oben + k.hoehe > r.top;
+    const ohne = await messen({}, {});
+    const mit = await messen({ raumblatt: blatt }, { etagenleiste: leiste });
+    return {
+      ohneOberflaeche: ohne.map((k) => [k.links, k.oben]),
+      treffer: { leiste: mit.filter((k) => trifft(k, leiste)).length, blatt: mit.filter((k) => trifft(k, blatt)).length },
+      ohneTrifftLeiste: ohne.filter((k) => trifft(k, leiste)).length,
+      anzahl: mit.length,
+      karten: mit,
+    };
+  },
+
+  async weitere_steht_neben_dem_rundgang_und_oeffnet_das_blatt() {
+    const karten = Array.from({ length: 9 }, (_, i) => KARTE(`media_player.v${i}`, { name: `Box v${i}`, raum: `Raum ${i}`, titel: `Titel ${i}` }));
+    const a = await starten({}, LAGE({ karten, gruppen: [] }));
+    await abfragen(a);
+    const { wurzel } = await oeffneEbene(a, { breite: 1180, viele: 9, pinAbstand: 100 });
+    const knoepfe = alle(wurzel.kinder[1], (k) => k.attr['data-hp-klang-weitere']);
+    const r = {
+      karten: wurzel.kinder[1].kinder.filter((k) => k.attr['data-hp-karte']).length,
+      weitere: knoepfe.map((k) => k.attr['data-hp-klang-weitere']),
+      stil: knoepfe.map((k) => k.style.cssText),
+      leisteRechts: a.m.LEISTE_RECHTS,
+    };
+    // Keine Karte liegt unter dem Knopf.
+    const kn = knoepfe[0];
+    const links = 1180 - a.m.LEISTE_RECHTS - 150;
+    r.kartenUnterKnopf = wurzel.kinder[1].kinder.filter((k) => k.attr['data-hp-karte']).filter((k) => parseFloat(k.style.left) < 1180 - a.m.LEISTE_RECHTS && parseFloat(k.style.left) + 256 > links && parseFloat(k.style.top) < 46).length;
+    // Jede Zeichnung schreibt den einen Knopf fort - sie hängt keinen weiteren an (gemessen: 19 übereinander).
+    const vorher = kn;
+    await oeffneEbene(a, { breite: 1180, viele: 9, pinAbstand: 100 });
+    await oeffneEbene(a, { breite: 1180, viele: 9, pinAbstand: 100 });
+    await oeffneEbene(a, { breite: 1180, viele: 9, pinAbstand: 100 });
+    const nachher = alle(wurzel.kinder[1], (k) => k.attr['data-hp-klang-weitere']);
+    r.knoepfeNachDreiZeichnungen = nachher.length;
+    r.derselbeKnopf = nachher[0] === vorher;
+    klick(kn);
+    await a.leer();
+    r.blattOffen = Boolean(a.blatt());
+    a.aufraeumen();
+    return r;
+  },
+
+  async gruppe_wird_nachgefragt_bis_sie_gelesen_ist() {
+    const antworten = [];
+    const lageMit = (stand) => LAGE({ gruppen: [{ id: 'media_player.alle', name: 'Ganze Wohnung', spielt: true, mitglieder: stand === 'gelesen' ? ['media_player.kueche', 'media_player.wohnen'] : [], stand }] });
+    const a = await starten({}, lageMit('unbekannt'));
+    a.spur.antwort = (pfad) => ANTWORT(200, lageMit(antworten.length >= 1 ? 'gelesen' : 'unbekannt'));
+    await abfragen(a);
+    const nachfrage = () => a.uhren.filter((u) => !u.aus && u.ms === a.m.GRUPPE_NACHFRAGE_MS);
+    const r = { nachErsterAntwort: nachfrage().length, anfragen1: pfade(a.spur).length };
+    antworten.push(1);
+    nachfrage()[0].fn();
+    await a.leer();
+    r.nachNachfrage = { anfragen: pfade(a.spur).length, stand: a.m.diagnose().gruppen };
+    // Eine Box, die nie antwortet: höchstens drei Nachfragen, dann gilt der Ruhetakt.
+    const b = await starten({}, lageMit('unbekannt'));
+    b.spur.antwort = () => ANTWORT(200, lageMit('unbekannt'));
+    await abfragen(b);
+    let n = 0;
+    for (let i = 0; i < 6; i += 1) {
+      const u = b.uhren.filter((x) => !x.aus && x.ms === b.m.GRUPPE_NACHFRAGE_MS && !x.gefeuert).pop();
+      if (!u) break;
+      u.gefeuert = true;
+      u.fn();
+      n += 1;
+      await b.leer();
+    }
+    r.versuche = { nachfragen: n, anfragen: pfade(b.spur).length, max: b.m.GRUPPE_NACHFRAGEN };
+    // Eine stille Gruppe oder eine gelesene fragt nie nach.
+    const c = await starten({}, LAGE({ gruppen: [{ id: 'g', name: 'G', spielt: false, mitglieder: [], stand: 'unbekannt' }] }));
+    await abfragen(c);
+    const d = await starten({}, lageMit('gelesen'));
+    await abfragen(d);
+    r.still = c.uhren.filter((u) => u.ms === c.m.GRUPPE_NACHFRAGE_MS).length;
+    r.gelesen = d.uhren.filter((u) => u.ms === d.m.GRUPPE_NACHFRAGE_MS).length;
+    r.rein = [
+      a.m.gruppenNachfragen([{ spielt: true, stand: 'unbekannt' }], 0), a.m.gruppenNachfragen([{ spielt: true, stand: 'unbekannt' }], 3),
+      a.m.gruppenNachfragen([{ spielt: false, stand: 'unbekannt' }], 0), a.m.gruppenNachfragen([{ spielt: true, stand: 'gelesen' }], 0),
+      a.m.gruppenNachfragen(null, 0), a.m.gruppenNachfragen([{ spielt: true, stand: 'unbekannt' }], NaN),
+    ];
+    for (const x of [a, b, c, d]) x.aufraeumen();
+    return r;
+  },
+
+  async aus_fragt_nichts_und_ruhig_holt_gleich_nach() {
+    const a = await starten({ speicher: 'aus' });
+    await abfragen(a);
+    await abfragen(a);
+    const r = { imAus: pfade(a.spur).length };
+    // Das offene Blatt will Daten, auch im Modus «aus» (Sender starten).
+    a.spur.knopfTipp();
+    await a.leer();
+    r.mitBlatt = pfade(a.spur).length;
+    // Wieder «ruhig»: gleich nachfragen, nicht erst im nächsten Takt.
+    const vorher = pfade(a.spur).length;
+    klick(a.knopf('Ruhig'));
+    await a.leer();
+    r.nachRuhig = pfade(a.spur).length - vorher;
+    a.aufraeumen();
+    // Nur «aus» und zu: auch nach dem Schliessen kein Takt-Treffer.
+    const b = await starten({ speicher: 'aus' });
+    b.spur.knopfTipp();
+    await b.leer();
+    b.spur.knopfTipp();
+    await b.leer();
+    const nachZu = pfade(b.spur).length;
+    await abfragen(b);
+    r.nachZu = pfade(b.spur).length - nachZu;
+    b.aufraeumen();
+    return r;
+  },
+
+  async probekonto_tasten_sagen_testmodus() {
+    const taste = async (testmodus) => {
+      const a = await starten({}, LAGE({ darf: { steuern: true, quellen: true, durchsage: true, testmodus } }));
+      await abfragen(a);
+      const { wurzel } = await oeffneEbene(a);
+      const karte = wurzel.kinder[1].kinder.find((k) => k.attr['data-hp-karte'] === 'media_player.kueche');
+      klick(finde(karte, (k) => k.attr['aria-label'] === 'Pause'));
+      await a.leer();
+      const meldungen = a.spur.meldungen.map((x) => x[0]);
+      a.aufraeumen();
+      return meldungen;
+    };
+    return { probe: await taste(true), normal: await taste(false) };
+  },
+
+  async blatt_beginnt_mit_der_angetippten_box() {
+    // 600 pt: Zwei Chips nebeneinander. Das Kinderzimmer steht vorn (sortiert), die Küche ist der zweite Chip.
+    const lage = LAGE({
+      karten: [KARTE('media_player.kinder', { raum: 'Kinderzimmer', name: 'Box Kinder', titel: 'Gutenachtgeschichte' }), KARTE('media_player.kueche')],
+      gruppen: [],
+    });
+    const zeilen = (a) => alle(a.blatt(), (k) => k.attr['data-hp-klang-zeile']).map((k) => k.attr['data-hp-klang-zeile']);
+    const a = await starten({ breite: 600 }, lage);
+    await abfragen(a);
+    const { wurzel } = await oeffneEbene(a, { breite: 600 });
+    const chips = wurzel.kinder[2].kinder.map((k) => k.attr['data-hp-klang-chip'] || 'mehr');
+    klick(wurzel.kinder[2].kinder[1]);
+    await a.leer();
+    const nachTipp = zeilen(a);
+    // Ein zweiter Tipp auf den ersten Chip bei offenem Blatt stellt diese Box voran.
+    klick(wurzel.kinder[2].kinder[0]);
+    await a.leer();
+    const nachZweitem = zeilen(a);
+    // Schliessen vergisst die Wahl: Der Knopf im Dock öffnet wieder mit der Reihenfolge der Leiste.
+    a.spur.knopfTipp();
+    await a.leer();
+    a.spur.knopfTipp();
+    await a.leer();
+    const ueberKnopf = zeilen(a);
+    const m = await lade();
+    a.aufraeumen();
+    return {
+      chips, nachTipp, nachZweitem, ueberKnopf,
+      rein: [
+        m.blattReihenfolge([{ id: 'a', mit: [] }, { id: 'b', mit: ['c'] }, { id: 'd', mit: [] }], 'd', null, null).map((x) => x.id),
+        m.blattReihenfolge([{ id: 'a', mit: [] }, { id: 'b', mit: ['c'] }, { id: 'd', mit: [] }], 'c', null, null).map((x) => x.id),
+        m.blattReihenfolge([{ id: 'a', mit: [] }, { id: 'b', mit: [] }, { id: 'd', mit: [] }], null, 'r2', { d: 'r2' }).map((x) => x.id),
+        m.blattReihenfolge([{ id: 'a', mit: [] }, { id: 'b', mit: [] }], 'x', null, null).map((x) => x.id),
+        m.blattReihenfolge(null, 'a', null, null),
+      ],
+    };
+  },
+
+  async leiste_stellt_das_offene_zimmer_voran() {
+    const lage = LAGE({
+      karten: [KARTE('media_player.kueche', { raum: 'Küche' }), KARTE('media_player.wohnen', { raum: 'Wohnzimmer', titel: 'SRF 3 Live', mit: ['media_player.wohnen2'] })],
+      gruppen: [],
+    });
+    const erste = async (raum) => {
+      const a = await starten({ breite: 390 }, lage);
+      await abfragen(a);
+      const { wurzel } = await oeffneEbene(a, { breite: 390, raum });
+      const ids = wurzel.kinder[2].kinder.map((k) => k.attr['data-hp-klang-chip'] || 'mehr');
+      a.aufraeumen();
+      return ids;
+    };
+    return { ohneRaum: await erste(null), wohnzimmer: await erste('r_wz'), kueche: await erste('r_kue') };
+  },
+
+  async wandgeraet_schliesst_das_blatt_nach_einer_minute() {
+    const a = await starten({ wand: true });
+    await abfragen(a);
+    a.spur.knopfTipp();
+    await a.leer();
+    const m = await lade();
+    const uhr = a.uhren.filter((u) => !u.aus && u.ms === m.WAND_LEERLAUF_MS).pop();
+    const r = { konstante: m.WAND_LEERLAUF_MS, uhr: Boolean(uhr), offenVorher: Boolean(a.blatt()) };
+    if (uhr) uhr.fn();
+    r.nachMinute = Boolean(a.blatt());
+    const b = await starten({ wand: false });
+    await abfragen(b);
+    b.spur.knopfTipp();
+    await b.leer();
+    r.keineUhrAmTelefon = b.uhren.filter((u) => u.ms === m.WAND_LEERLAUF_MS).length;
+    a.aufraeumen();
+    b.aufraeumen();
+    return r;
+  },
+
+  async ein_stummer_hub_laesst_die_karten_nach_drei_fehlern_fallen() {
+    const a = await starten();
+    await abfragen(a);
+    const r = { erst: a.m.diagnose().hatDaten };
+    a.spur.antwort = () => ANTWORT(503, {});
+    await abfragen(a);
+    await abfragen(a);
+    r.nachZwei = a.m.diagnose().hatDaten;
+    await abfragen(a);
+    r.nachDrei = a.m.diagnose().hatDaten;
+    // Eine gute Antwort setzt die Zählung zurück.
+    a.spur.antwort = hub();
+    await abfragen(a);
+    r.wieder = a.m.diagnose().hatDaten;
+    a.spur.antwort = () => ANTWORT(503, {});
+    await abfragen(a);
+    await abfragen(a);
+    r.nachZweiNeuen = a.m.diagnose().hatDaten;
+    // Auch ein Gast (403) oder ein kaputter Körper zählt als Fehler.
+    const b = await starten();
+    await abfragen(b);
+    b.spur.antwort = () => ANTWORT(403, { detail: 'nein' });
+    await abfragen(b);
+    await abfragen(b);
+    await abfragen(b);
+    r.gast = b.m.diagnose().hatDaten;
+    a.aufraeumen();
+    b.aufraeumen();
     return r;
   },
 

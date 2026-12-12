@@ -1742,6 +1742,21 @@ async def test_eine_abgebrochene_speicherung_schreibt_zu_ende_und_haelt_die_sper
     assert lesen(ordner / "plan-main.json") == {"revision": 1, "building": haus(raeume=1)}
 
 
+async def test_stop_des_dienstes_stoppt_auch_die_abfragen_der_gruppen_des_klangs(zuhause):
+    """Eine Abfrage der Mitglieder einer Cast-Gruppe läuft im Hintergrund (Punkt 789); ohne ``stop`` hinge sie nach dem
+    Halt des Hubs weiter an der Box (die Mutation, den Aufruf zu streichen, blieb grün)."""
+    gerufen: list[int] = []
+    echt = zuhause.haus3d.klang.stop
+
+    async def beobachtet() -> None:
+        gerufen.append(1)
+        await echt()
+
+    zuhause.haus3d.klang.stop = beobachtet
+    await zuhause.haus3d.stop()
+    assert gerufen == [1]
+
+
 async def test_stop_wartet_auf_eine_laufende_speicherung(zuhause, ordner):
     ablage = zuhause.haus3d._ablage
     echt = ablage.plan_schreiben

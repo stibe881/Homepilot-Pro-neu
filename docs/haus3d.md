@@ -1912,9 +1912,16 @@ und in `klang.js`). Ein Cover ist eine Adresse bei Spotify, TuneIn oder einem
 Cast-Gerät im Haus: Sie zu laden hiesse, dass der Hub fremde Server für das Bild
 anfragt oder die Seite es täte - beides bräche «nichts verlässt das Haus». Statt
 des Covers zeigt die Karte eine **Kachel mit dem Anfangsbuchstaben** des Titels
-(sonst der Box) in einer von acht Farben, die der Hub aus dem Namen rechnet
-(`farbindex`; die Palette steht in `klang.js`, ein Test hält beide Grössen
-gleich). Die Content-Security-Policy der Seite bleibt, wie sie war.
+(sonst der Box) in einer von acht Farben. Die Seite rechnet Buchstabe und Farbe
+**aus dem Titel, den sie live hat** (`buchstabeFuer`, `farbindexFuer`: FNV-1a
+über die UTF-8-Bytes des kleingeschriebenen Titels), damit die Kachel nach
+einem Titelwechsel nicht bis zur nächsten Abfrage (bis 30 s) den Buchstaben des
+alten Titels trägt. Der Hub rechnet dieselbe Zahl (`farbindex`), und ein Test
+hält beide Rechnungen gegeneinander, samt Umlauten, «ß», geschütztem
+Leerzeichen und griechischen Buchstaben; ein Buchstabe ist immer **ein**
+Zeichen (aus «ß» wird «S», nicht «SS»). Die Palette steht in `klang.js`, ein
+Test hält die Grösse gleich. Die Content-Security-Policy der Seite bleibt, wie
+sie war.
 
 **Was die Karte zeigt und kann.** Titel, Interpret und Lautstärke liest die Seite
 **live aus `hass.states`**; die Route liefert nur, was NeonPlan nicht bekommt:
@@ -1928,17 +1935,34 @@ Pixel) und «Durchsage hierher». Zwei Boxen im selben Zimmer mit derselben Musi
 teilen **eine** Karte («+ 1»); höchstens **sechs** Karten stehen im Bild, der
 Rest hinter «+ n weitere». Eine Karte steht mittig über dem Pin (8 pt Luft);
 stösst sie an eine andere Karte **oder an den Pin eines anderen Geräts** (NeonPlans
-Pins liegen über der Ebene und machten eine Taste unbedienbar), rückt sie
-**zuerst seitwärts**, dann nach oben, zuletzt unter den Pin - immer mit einer
-Führungslinie. Fernseher und Beamer (Geräte mit Bild) bekommen **keine**
-Klang-Karte; sie gehören dem Bildschirmbild. Eine Gruppe (Cast-Multiroom) hat
+Pins liegen über der Ebene und machten eine Taste unbedienbar **oder an
+NeonPlans eigene Flächen** - die Etagenleiste links und das offene Raumblatt
+rechts, gelesen aus dem Dokument von NeonPlan, lesend und fehlertolerant -),
+rückt sie **zuerst seitwärts**, dann nach oben, zuletzt unter den Pin - immer
+mit einer Führungslinie. Gemessen stand vorher «Zurück» unter der Etagenleiste
+und die Karte einer Box ganz unter dem Raumblatt: Ein Tipp traf NeonPlans
+Fläche statt der Taste. Der Knopf «+ n weitere» steht **links von NeonPlans
+«Rundgang»** (er lag vorher darunter und öffnete bei einem Tipp den Rundgang),
+und es gibt **einen** davon, an Ort und Stelle fortgeschrieben - früher hängte
+jede Zeichnung einen neuen an (19 übereinander nach einer Minute). Eine Box,
+deren Pin im Bild nicht zu sehen ist (etwa hinter dem Raumblatt), bekommt keine
+Karte, sondern zählt unter «+ n weitere». Fernseher und Beamer (Geräte mit Bild) bekommen **keine**
+Klang-Karte; sie gehören dem Bildschirmbild. Auch ein `media_player` ohne Ton ist
+keine Box: Als Lautsprecher gilt, wer Lautstärke stellen oder eine Adresse
+abspielen kann (`set_volume`, `volume_up`, `play_url`, dieselben Befehle wie
+`core/ton.LAUT_BEFEHLE`, ein Test hält sie gleich). Die Nintendo Switch
+(`set_limit`) und der Plex-Server standen sonst unter «Wo soll es spielen?», und
+ein Start dorthin fiel beim Zuspieler still auf eine andere Box zurück, während
+die Seite «wird gestartet» meldete. Eine Gruppe (Cast-Multiroom) hat
 keine Karte, sondern Linien und einen Eintrag im Blatt.
 
 **Schmale Bühne (unter 700 pt).** Keine Karten im Bild, sondern eine **Leiste**
 oben links (ein Chip «Küche · Titel», ab 472 pt Breite zwei, dahinter «+ n»;
 rechts bleibt Platz für NeonPlans «Rundgang»; ist ein Zimmer offen, stehen
-dessen Boxen vorn). Ein Tipp öffnet das Klang-Blatt. Das Blatt ist die ganze
-Bedienung: Jetzt läuft (je Box Tasten, Regler, Balken, «Durchsage hierher»),
+dessen Boxen vorn). Ein Tipp öffnet das Klang-Blatt, **mit der angetippten Box
+zuoberst** (bei einem Tipp auf «+ n» oder den Dock-Knopf: die des offenen
+Zimmers, dann der Rest). Das Blatt ist die ganze Bedienung: Jetzt läuft (je Box
+Tasten, Regler, Balken, «Durchsage hierher»),
 Wo soll es spielen? (vorgewählt die Box des Zimmers in NeonPlan), Favoriten,
 Sender, Playlists, Gruppen, und die Einstellung «Karten und Ringe im Haus».
 
@@ -1957,7 +1981,7 @@ der Klang **nicht** (ein Test sucht sie im Quelltext, ebenso `ton.verschieben`).
 | Konto | Karten und Leiste | Zurück, Pause, Weiter, Lautstärke, Stumm | Sender, Playlists, Favoriten |
 | --- | --- | --- | --- |
 | Besitzer, Bewohner | alle spielenden sichtbaren Boxen | ja, sichtbare Boxen | ja |
-| Bewohner mit Raumschranke («Teilzeit») | nur Boxen der eigenen Zimmer | ja, nur dort | **403** mit Satz, im Blatt nicht angeboten |
+| Bewohner mit Raumschranke («Teilzeit») | nur Boxen der eigenen Zimmer | ja, nur dort | **403** mit Satz, im Blatt nicht angeboten - **auch wenn ein Zuspieler in einem ihrer Zimmer steht** (die Raumschranke zählt für sich, `darf_quellen`; vorher hing das nur daran, dass Radio und Spotify in keinem Zimmer stehen) |
 | Geteiltes Wandtablet | wie ein Bewohner | ja | ja (wie ein Bewohner) |
 | Kind | nur die eigenen Zimmer | ja, nur dort | **403** mit Satz, im Blatt nicht angeboten |
 | Kind ohne Raumliste | wie die Kacheln: alles Sichtbare | ja | **403** |
@@ -1965,14 +1989,34 @@ der Klang **nicht** (ein Test sucht sie im Quelltext, ebenso `ton.verschieben`).
 | Gast | **403** am ganzen 3D-Haus | - | - |
 | ohne Token / `?token=` | 401 | - | - |
 
+**«Durchsage hierher»** erscheint nur, wo das Durchsage-Blatt gleich darauf
+senden liesse: `darf.durchsage` ist dieselbe Rechnung wie `darf.senden` der
+Durchsage (`haus3ddurchsage.darf_durchsagen`, von beiden Routen benutzt: ein
+Kind erst, wenn der Besitzer es erlaubt hat und das Kind eigene Zimmer hat), und
+die Box muss `play_url` können (`kann.durchsage`). Vorher sah jedes Konto ausser
+dem Gast den Knopf, und ein Kind bekam danach «Durchsagen machen die
+Erwachsenen im Haus». `darf.steuern` (jede Rolle ausser Gast) bleibt für die
+Tasten; `darf.testmodus` sagt dem Probierkonto, dass seine Tasten nichts
+schalten («Testmodus: Es wurde nichts geschaltet.») - sonst sähen sie tot aus.
+
 Die Tasten gehen **nur** über `POST /api/haus3d/dienst` - die Befehlsroute der
 Kachel mit Kindersperre, Raumschranke, Probierkonto und Protokoll; kein eigener
 Weg zu `dispatch_command`, und der Quelltext-Wächter für `haus3d*` hält das fest.
 Der einzige 403 der neuen Routen ist der mit dem Satz «Sender und Playlists
 starten die Erwachsenen im Haus.» (`klang_recht_fehlt`, im Status-Wächter
 namentlich erlaubt); jeder Anwendungsfehler ist ein 404, 409 oder 422, nie ein
-401 oder 429, weil die Brücke diese hausweit deutet. Das **Log** nennt nur Zahlen,
-nie einen Titel, ein Zimmer oder einen Boxnamen.
+401 oder 429, weil die Brücke diese hausweit deutet (kommt 401 oder 429 aus der
+Befehlsroute, geht der Code unverändert durch - er gilt für die Anmeldung, nicht
+für diese Box). Eine Absage der Befehlsroute erreicht das Blatt als **fester
+Satz je Statuscode** (`satz_zum_status`): Der Text der Befehlsroute trägt die
+Kennung der Box oder die Adresse der Integration. Ein Körper mit einem `art`, das
+keine Zeichenkette ist (Liste, Objekt, Zahl), ist ein 422 und kein 500. Das
+**Log** nennt nur Zahlen, nie einen Titel, ein Zimmer oder einen Boxnamen - auch
+im Fehlerfall: `ok=0 status=409` oder `ok=0 fehler=ValueError`, ohne den Text
+der Ausnahme und ohne Traceback (der Text einer `ValueError` des Zuspielers nennt
+alle Boxen). Dasselbe Muster steht in der Durchsage (`log.exception` in
+`an_eine_box`) und beim Ablauf-Weg der Brücke (`schritt_gescheitert`); beide
+sind unverändert geblieben.
 
 **Ringe.** Ein Ring am Boden um jede spielende Box. Die Einstellung «Klang im
 3D-Haus» (**aus / ruhig / bewegt**, ab Werk **ruhig**) liegt je Gerät im
@@ -1989,12 +2033,19 @@ Mitglieder holt ein **Hintergrunddienst** (`haus3dklangdienst.py`), nie die
 Anfrage: höchstens eine Abfrage je Gruppe zugleich, erneuert nach 10 Minuten
 (gemessen: Abfragen bei 5, 634 und 1243 s), nur solange die Gruppe spielt; eine
 leere Antwort gilt als ungelesen und wird nach zwei Minuten wiederholt. Die
-Route meldet `stand: unbekannt | gelesen`. Gibt es keine Gruppe im Haus,
+Route meldet `stand: unbekannt | gelesen`. Die erste Antwort nach einem Start des
+Hubs sagt für eine spielende Gruppe «unbekannt» (die Mitglieder werden erst jetzt
+gelesen): Die Seite fragt dann nach **4 s** noch einmal, höchstens **dreimal**
+(`gruppenNachfragen`); gemessen standen die Linien nach 6 s statt nach 33 s. Eine
+Box, die nie antwortet, wird vom Hub erst nach zwei Minuten wieder gefragt - bis
+dahin gilt der Ruhetakt. Gibt es keine Gruppe im Haus,
 entfallen Linien und Gruppeneintrag ohne Meldung. Gruppen bauen, ändern oder
 Mitglieder verschieben kann der Klang **nicht**.
 
 **Takt und Verborgenes.** Der Hub wird alle 30 s gefragt, bei offener Karte oder
-offenem Blatt alle 5 s; ein Vergleich im Speicher alle 2 s (ohne Anfrage) bemerkt
+offenem Blatt alle 5 s; im Modus **«aus» gar nicht**, solange kein Blatt offen ist
+(vorher lief die Abfrage ohne etwas zu zeigen weiter; bei «ruhig» holt die Seite
+sofort nach); ein Vergleich im Speicher alle 2 s (ohne Anfrage) bemerkt
 eine Box, die neu spielt, und holt dann höchstens alle 5 s nach. Ein **verborgener
 Rahmen** macht null Anfragen und null Zeichnungen.
 
@@ -2012,7 +2063,12 @@ Rahmen** macht null Anfragen und null Zeichnungen.
 - Die Karte folgt nur **NeonPlan 4.1.2**: Sie liest `viewer.devicePins` (nur
   lesend, fehlertolerant; ein Test je Auffrischung hält die benutzten Felder
   fest). Fehlt das Feld, steht die Karte nach der Projektion aus der Lage des
-  Geräts, nicht am Pin.
+  Geräts, nicht am Pin. Dazu liest sie **zwei Flächen aus dem Dokument von
+  NeonPlan**, um ihnen auszuweichen: `nav.fp3d-thumbs` (Etagenleiste) und
+  `fp3d-room-panel` (Raumblatt, der sichtbare Inhalt in seinem Schatten). Heisst
+  eines in einer aufgefrischten Fassung anders, gilt die Anordnung ohne diese
+  Fläche - die Karten liegen dann wieder darunter, wie vor dieser Nachbesserung;
+  die Wächtertests für `buehne.js` prüfen diese beiden Namen nicht.
 - **Ziehen, das auf einer Karte beginnt,** dreht die Ansicht wie eines, das auf
   einem Pin beginnt (gemessen: -28,2 Grad bei 120 pt, mit NeonPlans eigenem Pin
   derselbe Wert); ein Zug ausserhalb: ±82 Grad bei 150 pt. Das ist NeonPlans
@@ -2060,6 +2116,17 @@ Etagen; Chromium, Software-GL; 1180 × 820, 390 × 844, 1024 × 600):
   seither bleibt rechts Platz.
 - **0** Verstösse gegen die Content-Security-Policy, **0** Seitenfehler, **0**
   Anfragen nach aussen (kein Cover!), **0** Anfragen mit `token=` in der Adresse.
+
+**Nach der ersten Prüfung nachgemessen** (Chromium, Wegwerf-Hub, 1180 × 820,
+1024 × 600, 820 × 1180): Mit Hit-Test (`elementFromPoint` durch alle Schatten) ist
+jede Taste jeder Karte erreichbar, auch bei offenem Zimmer, und der Knopf «+ n
+weitere» trifft an drei Punkten sich selbst und nicht den «Rundgang». Es steht
+genau **ein** solcher Knopf im Dokument (vorher bis 19). Die Linien der Gruppe
+erscheinen nach einem Neustart des Hubs bei 6 s (vorher 33 s). Als Kind (Raumliste)
+steht «Durchsage hierher» nicht an der Karte; als Besitzer, Teilzeit und
+Probierkonto steht er (die Boxen des Messhubs können `play_url`); das Probierkonto
+bekommt beim Tipp auf «Pause» den Satz «Testmodus: Es wurde nichts geschaltet.».
+Auf dem Telefon öffnet der Chip das Blatt mit seiner Box zuoberst.
 
 **Nicht gemessen:** Safari/WebKit (nur Chromium), **echte Cast-Boxen und -Gruppen**
 (`gruppen_mitglieder` an einer echten Gruppe, die Zeiten), **echtes Spotify und

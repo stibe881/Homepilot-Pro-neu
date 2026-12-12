@@ -46,6 +46,36 @@ def test_ein_fernseher_mit_bild_bekommt_keine_karte_er_gehoert_dem_bildschirmbil
     assert k.sichtbare_karten([tv], {"m.tv": "media_player.tv"}, 0) == []
 
 
+def test_die_switch_und_der_plex_server_sind_keine_lautsprecher_und_kein_ziel():
+    """Beide legen einen ``media_player`` an (Befehle ``set_limit`` bzw. nur Wiedergabe): Sie standen unter «Wo soll es
+    spielen?», und ein Start dorthin fiel beim Zuspieler still auf eine andere Box zurück."""
+    switch = {"id": "n.s", "kind": "media_player", "name": "Nintendo Switch", "room": "Büro", "available": True,
+              "commands": ["set_limit"], "state": {"state": "playing", "track": "Mario"}}
+    plex = {"id": "p.s", "kind": "media_player", "name": "Plex", "room": None, "available": True,
+            "commands": ["play", "pause", "next"], "state": {"state": "playing", "track": "Film"}}
+    for g in (switch, plex):
+        assert not k.ist_lautsprecher(g) and not k.ist_gruppe(g) and not k.ist_ziel(g)
+    assert k.sichtbare_karten([switch, plex], {"n.s": "media_player.s", "p.s": "media_player.p"}, 0) == []
+    assert k.boxen_liste([switch, plex], {"n.s": "media_player.s", "p.s": "media_player.p"}) == []
+    assert k.ist_ziel(box())
+
+
+@pytest.mark.parametrize("befehl", ["set_volume", "volume_up", "play_url"])
+def test_jeder_der_drei_laut_befehle_macht_ein_geraet_zum_lautsprecher(befehl):
+    g = box()
+    g["commands"] = [befehl]
+    assert k.ist_lautsprecher(g) and k.ist_ziel(g)
+    g["state"]["is_group"] = True
+    assert k.ist_gruppe(g) and not k.ist_lautsprecher(g)
+
+
+def test_die_laut_befehle_sind_dieselben_wie_die_des_tondienstes():
+    """Ein dritter Weg, einen Lautsprecher zu erkennen, ginge irgendwann auseinander."""
+    from homepilot.core import ton
+
+    assert frozenset(ton.LAUT_BEFEHLE) == k.LAUTSPRECHER_BEFEHLE
+
+
 def test_eine_gruppe_ist_keine_einzelbox_aber_ein_ziel():
     g = box("m.g", "Ganze Wohnung", raum=None, is_group=True)
     assert k.ist_gruppe(g) and not k.ist_lautsprecher(g) and k.ist_ziel(g)
@@ -54,6 +84,28 @@ def test_eine_gruppe_ist_keine_einzelbox_aber_ein_ziel():
 
 def test_eine_gruppe_mit_bild_ist_keine_gruppe_dieser_stufe():
     assert not k.ist_gruppe(box(is_group=True, has_screen=True))
+
+
+def test_eine_nicht_erreichbare_box_ist_auch_nicht_pausiert():
+    g = box()
+    g["state"]["state"] = "paused"
+    assert k.pausiert(g) is True
+    assert k.pausiert({**g, "available": False}) is False
+    assert k.sichtbare_karten([{**g, "available": False}], {"m.k": "media_player.k"}, 0) == []
+
+
+def test_stumm_ist_ja_nein_oder_unbekannt_und_nie_ein_anderer_wert():
+    """Die Seite zeigt nur bei ``True`` «Ton wieder an»; ein erfundenes ``None`` machte jede Box zur gerade stummen."""
+    assert k.karte(box(muted=True), "x", 0)["stumm"] is True
+    assert k.karte(box(muted=False), "x", 0)["stumm"] is False
+    assert k.karte(box(), "x", 0)["stumm"] is None
+    assert k.karte(box(muted="ja"), "x", 0)["stumm"] is None
+
+
+def test_ein_buchstabe_ist_immer_ein_zeichen_auch_bei_ss():
+    """Grossgeschrieben wird «ß» zu «SS»: zwei Zeichen auf einer Kachel für eines."""
+    assert k.anfangsbuchstabe("ßtrasse") == "S"
+    assert len(k.anfangsbuchstabe("ǆ")) == 1
 
 
 def test_eine_nicht_erreichbare_box_spielt_nicht():
@@ -96,11 +148,21 @@ def test_die_farbe_ist_stabil_und_liegt_in_der_festen_palette():
 
 
 def test_die_farbe_stammt_nicht_von_hash_und_aendert_sich_nicht_mit_dem_neustart():
-    """``hash()`` ist je Start anders: dieselbe Box wechselte mit jedem Neustart die Farbe."""
-    import hashlib
+    """``hash()`` ist je Start anders: dieselbe Box wechselte mit jedem Neustart die Farbe. Gerechnet wird
+    FNV-1a über die UTF-8-Bytes - von Hand nachgerechnet, damit die Seite (``farbindexFuer``) dieselbe
+    Rechnung machen kann; ein Test in ``test_haus3d_klang.py`` hält beide gegeneinander."""
+    stand = 0x811C9DC5
+    for byte in b"sonntagmorgen":
+        stand = ((stand ^ byte) * 0x01000193) & 0xFFFFFFFF
+    assert k.farbindex("Sonntagmorgen") == stand % k.PALETTE_GROESSE == 5
+    assert k.farbindex("  SONNTAG \t morgen ") == k.farbindex("sonntag morgen")
 
-    erwartet = hashlib.sha1(b"sonntagmorgen").digest()[0] % k.PALETTE_GROESSE
-    assert k.farbindex("Sonntagmorgen") == erwartet
+
+def test_die_farbe_rechnet_ueber_den_titel_und_nur_ohne_titel_ueber_die_box():
+    """Eine Karte, deren Farbe vom Boxnamen kam, wechselte sie nicht mit dem Titel (Mutation blieb grün)."""
+    titel, box_name = "Sonntagmorgen", "SRF 3 Live"
+    assert k.farbindex(titel) != k.farbindex(box_name)
+    assert k.farbindex(titel, box_name) == k.farbindex(titel) != k.farbindex(box_name, titel)
 
 
 def test_die_farbe_kommt_vom_titel_und_ohne_titel_von_der_box():
@@ -150,9 +212,14 @@ def test_ohne_position_gibt_es_keine_stelle_und_ohne_dauer_keine_dauer():
 @pytest.mark.parametrize("wert", [float("nan"), float("inf"), True, "7", -3])
 def test_unsinnige_zahlen_der_box_machen_keine_karte_kaputt(wert):
     karte = k.karte(box(duration=wert, position=wert, volume=wert), "x", 1010.0)
-    json.dumps(karte)  # nan und inf wären kein gültiges JSON
+    # ``allow_nan=False``: Das gewöhnliche ``json.dumps`` lässt NaN durch, die Antwort der Route (starlette) nicht -
+    # ohne den Schutz in ``_zahl`` beantwortete sie die ganze Abfrage mit einem 500.
+    json.dumps(karte, allow_nan=False)
     assert karte["dauer"] is None or karte["dauer"] > 0
     assert karte["lautstaerke"] is None or 0 <= karte["lautstaerke"] <= 100
+    if wert is True or wert == "7" or wert != wert or wert == float("inf"):
+        # Ein Wahrheitswert, ein Text und NaN/inf sind keine Zahl: lieber nichts als eine erfundene «1».
+        assert karte["lautstaerke"] is None and karte["dauer"] is None and karte["stelle"] is None
 
 
 def test_die_lautstaerke_wird_auf_null_bis_hundert_gehalten():
@@ -168,10 +235,18 @@ def test_titel_und_interpret_werden_gesaeubert_und_leere_gelten_als_nichts():
 
 def test_regler_gibt_es_nur_mit_set_volume_und_zurueck_nur_mit_previous():
     assert k.faehigkeiten(["pause", "next"]) == {
-        "zurueck": False, "pause": True, "weiter": True, "lautstaerke": False, "stumm": False,
+        "zurueck": False, "pause": True, "weiter": True, "lautstaerke": False, "stumm": False, "durchsage": False,
     }
     assert k.faehigkeiten(BEFEHLE)["lautstaerke"] and k.faehigkeiten(BEFEHLE)["zurueck"]
-    assert k.faehigkeiten([]) == {"zurueck": False, "pause": False, "weiter": False, "lautstaerke": False, "stumm": False}
+    assert k.faehigkeiten([]) == {
+        "zurueck": False, "pause": False, "weiter": False, "lautstaerke": False, "stumm": False, "durchsage": False,
+    }
+
+
+def test_eine_box_kann_nur_durchsagen_wenn_sie_eine_adresse_abspielen_kann():
+    """Der Knopf «Durchsage hierher» bot sich auch Boxen an, die in die Sackgasse «steht kein Lautsprecher» führten."""
+    assert k.faehigkeiten(["play_url"])["durchsage"] is True
+    assert k.faehigkeiten(BEFEHLE)["durchsage"] is False
 
 
 def test_zwei_boxen_im_selben_zimmer_mit_derselben_musik_teilen_eine_karte():
@@ -384,8 +459,30 @@ def test_ein_erwachsener_der_den_zuspieler_sieht_darf():
     assert k.darf_quellen(False, True, True) == (True, "")
 
 
+def test_eine_raumschranke_verneint_auch_wenn_sie_den_zuspieler_sieht():
+    """Entscheid: Zimmer-beschränkte Konten (Teilzeit) starten nichts. Das hing nur daran, dass Radio und Spotify in
+    keinem Zimmer stehen - stünde einer in ihrem Zimmer, dürfte sie sonst starten (gemessen)."""
+    ja, satz = k.darf_quellen(False, True, True, True)
+    assert not ja and satz == k.SATZ_RAUMSCHRANKE
+    assert k.SATZ_RAUMSCHRANKE not in (k.SATZ_KEIN_RECHT, k.SATZ_KEIN_ZUSPIELER)
+    # Ein Kind bekommt den Satz der Kinder, auch mit Schranke: Der Entscheid «Kinder nie» steht vorn.
+    assert k.darf_quellen(True, True, True, True) == (False, k.SATZ_KEIN_RECHT)
+
+
+def test_die_befehlsroute_antwortet_je_statuscode_mit_einem_festen_satz_der_nichts_verraet():
+    """Der Text der Befehlsroute trägt die Kennung der Box oder die Adresse der Integration."""
+    saetze = {k.satz_zum_status(s) for s in (400, 403, 404, 500, 502, 409, 418)}
+    assert saetze == {k.SATZ_BEFEHL_UNMOEGLICH, k.SATZ_BEFEHL_VERBOTEN, k.SATZ_BEFEHL_WEG, k.SATZ_BEFEHL_GESCHEITERT}
+    assert k.satz_zum_status(400) == k.SATZ_BEFEHL_UNMOEGLICH
+    assert k.satz_zum_status(403) == k.SATZ_BEFEHL_VERBOTEN
+    assert k.satz_zum_status(404) == k.SATZ_BEFEHL_WEG
+    assert k.satz_zum_status(500) == k.satz_zum_status(409) == k.SATZ_BEFEHL_GESCHEITERT
+    for satz in saetze:
+        assert "media_player" not in satz and "http" not in satz and "_" not in satz
+
+
 def test_die_saetze_nennen_keine_kennung_und_kein_zimmer():
-    for satz in (k.SATZ_KEIN_RECHT, k.SATZ_KEIN_ZUSPIELER, k.SATZ_KEINE_BOX, k.SATZ_UNBEKANNT, k.SATZ_FORM):
+    for satz in (k.SATZ_KEIN_RECHT, k.SATZ_RAUMSCHRANKE, k.SATZ_KEIN_ZUSPIELER, k.SATZ_KEINE_BOX, k.SATZ_UNBEKANNT, k.SATZ_FORM):
         assert "media_player" not in satz and "_" not in satz
 
 

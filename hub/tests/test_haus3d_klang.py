@@ -123,7 +123,7 @@ def test_titel_interpret_und_pegel_kommen_live_aus_dem_zustand_und_eine_stille_b
     assert r["ids"] == ["media_player.a", "media_player.b", "media_player.d"]
     assert r["a"] == {"titel": "Neuer Titel", "interpret": "Neue Band", "pegel": 50, "stumm": True, "app": "TuneIn", "spielt": True}
     assert r["b"]["pausiert"] is True and r["b"]["spielt"] is False
-    assert r["b"]["titel"] is None and r["b"]["buchstabe"] == "S"
+    assert r["b"]["titel"] is None and r["b"]["buchstabe"] == "B"
     # Ohne Live-Zustand gilt, was der Hub sagte.
     assert r["d"] == {"spielt": False, "pausiert": True}
     assert r["ohneLive"] == ["media_player.a", "media_player.b", "media_player.c", "media_player.d"]
@@ -226,7 +226,7 @@ def test_auf_der_breiten_buehne_stehen_karten_ringe_und_linien_ohne_bild_nur_mit
     assert r["linien"] == 2
     # Die Kachel mit dem Anfangsbuchstaben statt eines Covers: Es entsteht nie ein Bildelement.
     assert "img" not in r["tags"] and "canvas" not in r["tags"]
-    assert r["kachelFarbe"] == 2 and r["texte"][0] == "S"
+    assert r["kachelFarben"] == [1, 1, 0] and r["texte"][0] == "S"
     assert r["knopfAnzahl"] == 6
 
 
@@ -429,10 +429,11 @@ def test_der_klang_kennt_keine_adresse_ausser_dem_namensraum_von_svg_und_holt_ni
 
 def test_der_klang_hat_keine_eigene_schleife_und_nur_zeitgeber_fuer_beruehrung_und_blatt():
     """Die Schleife und der Taktgeber gehören der Bühnenhilfe. Hier laufen ``setTimeout`` nur für das
-    Schliessen eines Wandblatts, das Entprellen des Beobachters, das Nachlesen nach einem Befehl und das
-    Ende der zehn Sekunden Bewegung - nie ein ``setInterval`` und nie ein Bildtakt."""
+    Schliessen eines Wandblatts, das Entprellen des Beobachters, das Nachlesen nach einem Befehl, die
+    Nachfrage nach den Mitgliedern einer Gruppe und das Ende der zehn Sekunden Bewegung - nie ein
+    ``setInterval`` und nie ein Bildtakt."""
     assert "setInterval" not in KLANG and "requestAnimationFrame" not in KLANG
-    assert len(re.findall(r"setTimeout\(", KLANG)) == 4
+    assert len(re.findall(r"setTimeout\(", KLANG)) == 5
 
 
 def test_der_klang_liest_nur_felder_die_in_der_probe_der_buehnenhilfe_stehen():
@@ -467,3 +468,126 @@ def test_der_klang_fragt_nie_die_bestandswege_der_musik_und_baut_kein_folgen():
 def test_der_klang_hat_einen_eintrag_in_der_doku_der_3d_seite():
     text = (DOKU / "haus3d.md").read_text(encoding="utf-8")
     assert "Klang im 3D-Haus" in text and "klang.js" in text
+
+
+# ── Nachbesserung nach der ersten Prüfung ───────────────────────────────
+
+
+@braucht_node
+def test_die_seite_rechnet_die_farbe_wie_der_hub_und_der_buchstabe_ist_immer_ein_zeichen():
+    """Die Seite rechnet Buchstabe und Farbe aus dem Titel, den sie live hat; wich ihre Rechnung von der des Hubs ab,
+    wechselte die Kachel bei der nächsten Abfrage plötzlich die Farbe. Texte mit Umlauten, «ß», geschütztem Leerzeichen
+    und griechischen Buchstaben, bei denen sich ``lower()`` und ``toLowerCase()`` leicht unterscheiden könnten."""
+    from homepilot.core import haus3dklang
+
+    r = szene("farbindex_wie_der_hub")
+    texte = ["Sonntagmorgen", "SRF 3 Live", "Küche Box", "  Gute   Nacht ", "ÄÖÜ", "Straße", "Radio Pilatus",
+             "Ünderstand", "", "   ", "x", "Ωmega ΣΑΣ"]
+    assert r["farben"] == [haus3dklang.farbindex(t) for t in texte]
+    # Nur Texte zählen: Eine Zahl überspringt die Seite (kommt nie vor), der Hub ist hier nicht massgeblich.
+    assert r["ersterBrauchbarer"] == [
+        haus3dklang.farbindex(None, "Küche Box"), haus3dklang.farbindex("", "  ", "x"), 0, haus3dklang.farbindex("x"),
+    ]
+    # Nicht jede Farbe ist dieselbe: eine Rechnung, die immer 0 gäbe, bestünde den Vergleich oben sonst auch.
+    assert len(set(r["farben"])) >= 4
+    assert r["buchstaben"] == [haus3dklang.anfangsbuchstabe("ßtrasse"), "Ǆ", "É"]
+    assert r["laenge"] == [1, 1]
+
+
+@braucht_node
+def test_nach_einem_titelwechsel_traegt_die_kachel_sofort_den_buchstaben_und_die_farbe_des_neuen_titels():
+    """Der Titel kam live aus ``hass.states``, Buchstabe und Farbe blieben aus der letzten Antwort des Hubs stehen (bis 30 s)."""
+    r = szene("titelwechsel_aendert_buchstabe_und_farbe")
+    assert r["neu"][0] == "Z" and r["neu"][1] == r["neu"][2]
+    assert r["alt"] == ["S", 5]
+    assert r["ohneTitelNimmtDieBox"] == "K"
+
+
+@braucht_node
+def test_der_knopf_durchsage_hierher_steht_nur_wo_der_hub_es_erlaubt_und_die_box_es_kann():
+    """Ein Kind sah ihn und bekam danach «Durchsagen machen die Erwachsenen»; eine Box ohne ``play_url`` führte in eine Sackgasse."""
+    r = szene("durchsage_nur_wo_erlaubt")
+    assert r["erlaubt"] == [1, 1]  # in der aufgeklappten Karte und im Blatt
+    assert r["kindOhneErlaubnis"] == [0, 0] and r["boxOhnePlayUrl"] == [0, 0] and r["feldFehlt"] == [0, 0]
+    assert r["rein"] == [True, False, False, False, False]
+
+
+@braucht_node
+def test_die_karten_weichen_der_etagenleiste_und_dem_raumblatt_von_neonplan_aus():
+    """Gemessen: «Zurück» lag unter der Etagenleiste, die Karte der Wohnzimmerbox ganz unter dem Raumblatt - ein Tipp
+    traf die Fläche von NeonPlan statt der Taste."""
+    r = szene("karten_weichen_der_oberflaeche")
+    assert r["ohneTrifftLeiste"] == 1, "ohne die Fläche sässe die Karte darunter - der Fall ist wirklich da"
+    assert r["treffer"] == {"leiste": 0, "blatt": 0}
+    assert r["anzahl"] == 2
+
+
+@braucht_node
+def test_der_weitere_knopf_steht_links_vom_rundgang_nie_darunter_und_keine_karte_liegt_unter_ihm():
+    """Er lag auf der breiten Bühne ganz unter NeonPlans «Rundgang» (``right: 8px``); ein Tipp öffnete den Rundgang."""
+    r = szene("weitere_steht_neben_dem_rundgang_und_oeffnet_das_blatt")
+    assert r["karten"] == 6 and r["weitere"] == ["3"]
+    assert f"right:{r['leisteRechts']}px" in r["stil"][0] and "top:8px" in r["stil"][0]
+    assert r["kartenUnterKnopf"] == 0
+    assert r["knoepfeNachDreiZeichnungen"] == 1 and r["derselbeKnopf"] is True, "ein Knopf, an Ort und Stelle fortgeschrieben"
+    assert r["blattOffen"] is True
+
+
+@braucht_node
+def test_bei_einer_spielenden_gruppe_ohne_gelesene_mitglieder_fragt_die_seite_nach_vier_sekunden_noch_einmal():
+    """Die Linien der Gruppe erschienen erst nach dem Ruhetakt (30 s), nach jedem Neustart des Hubs aufs Neue."""
+    r = szene("gruppe_wird_nachgefragt_bis_sie_gelesen_ist")
+    assert r["nachErsterAntwort"] == 1 and r["anfragen1"] == 1
+    assert r["nachNachfrage"] == {"anfragen": 2, "stand": 1}
+    assert r["versuche"] == {"nachfragen": 3, "anfragen": 4, "max": 3}, "höchstens drei Nachfragen, dann gilt der Ruhetakt"
+    assert r["still"] == 0 and r["gelesen"] == 0
+    assert r["rein"] == [True, False, False, False, False, False]
+
+
+@braucht_node
+def test_im_modus_aus_fragt_die_seite_nichts_solange_kein_blatt_offen_ist():
+    """Der Takt lief auch bei «aus» alle 30 s weiter: jede Anfrage ohne etwas zu zeigen."""
+    r = szene("aus_fragt_nichts_und_ruhig_holt_gleich_nach")
+    assert r["imAus"] == 0 and r["nachZu"] == 0
+    assert r["mitBlatt"] == 1 and r["nachRuhig"] == 1
+
+
+@braucht_node
+def test_das_probekonto_erfaehrt_dass_seine_tasten_nichts_schalten_alle_anderen_nicht():
+    r = szene("probekonto_tasten_sagen_testmodus")
+    assert r["probe"] == ["Testmodus: Es wurde nichts geschaltet."] and r["normal"] == []
+
+
+@braucht_node
+def test_ein_tipp_auf_den_chip_oeffnet_das_blatt_mit_dieser_box_zuoberst():
+    """Der Chip «Küche» öffnete das Blatt mit dem Kinderzimmer zuoberst (alphabetisch vorn)."""
+    r = szene("blatt_beginnt_mit_der_angetippten_box")
+    assert r["chips"] == ["media_player.kinder", "media_player.kueche"]
+    assert r["nachTipp"] == ["media_player.kueche", "media_player.kinder"]
+    assert r["nachZweitem"][0] == "media_player.kinder"
+    assert r["ueberKnopf"] == ["media_player.kinder", "media_player.kueche"]
+    assert r["rein"] == [["d", "a", "b"], ["b", "a", "d"], ["d", "a", "b"], ["a", "b"], []]
+
+
+@braucht_node
+def test_die_leiste_stellt_die_box_des_offenen_zimmers_voran():
+    """Nur die reine Funktion war geprüft; der Zeichner rief sie nicht mehr (Mutation blieb grün)."""
+    r = szene("leiste_stellt_das_offene_zimmer_voran")
+    assert r["ohneRaum"][0] == "media_player.kueche" and r["wohnzimmer"][0] == "media_player.wohnen"
+    assert r["kueche"][0] == "media_player.kueche"
+
+
+@braucht_node
+def test_ein_wandgeraet_schliesst_das_blatt_nach_genau_einer_minute_ein_telefon_nie():
+    r = szene("wandgeraet_schliesst_das_blatt_nach_einer_minute")
+    assert r["konstante"] == 60_000 and r["uhr"] is True and r["offenVorher"] is True
+    assert r["nachMinute"] is False and r["keineUhrAmTelefon"] == 0
+
+
+@braucht_node
+def test_nach_drei_fehlern_in_folge_stehen_keine_karten_mehr_nach_zwei_noch():
+    """Ein Hub, der nicht antwortet, soll keine Karten stehen lassen, die längst nicht mehr stimmen (Mutation blieb grün)."""
+    r = szene("ein_stummer_hub_laesst_die_karten_nach_drei_fehlern_fallen")
+    assert r["erst"] is True and r["nachZwei"] is True and r["nachDrei"] is False
+    assert r["wieder"] is True and r["nachZweiNeuen"] is True, "eine gute Antwort setzt die Zählung zurück"
+    assert r["gast"] is False
