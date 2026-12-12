@@ -43,6 +43,7 @@ homepilot/api/routes/radio.py
 homepilot/api/routes/raeume.py
 homepilot/api/routes/rueckblick.py
 homepilot/api/server.py
+homepilot/api/unschreibbar.py
 homepilot/core/__init__.py
 homepilot/core/ablaufsimulation.py
 homepilot/core/abschaltung.py

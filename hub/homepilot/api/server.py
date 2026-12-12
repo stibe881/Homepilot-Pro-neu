@@ -149,6 +149,7 @@ from .routes import (
 from .routes import (
     verbindungen as routes_verbindungen,
 )
+from .unschreibbar import UnschreibbarWaechter
 
 log = logging.getLogger(__name__)
 
@@ -201,6 +202,10 @@ def create_app(hub: Hub) -> FastAPI:
         await hub.stop()
 
     app = FastAPI(title="HomePilot", lifespan=lifespan)
+
+    # Zuerst hinzugefügt heisst innerste Schicht: Die Abweisung (422) läuft so noch durch
+    # die CORS-Schicht darüber, und der Browser darf den Satz lesen.
+    app.add_middleware(UnschreibbarWaechter)
 
     # Ohne das blockiert der Browser jeden REST-Aufruf der Web-Fassung der
     # App, weil sie unter einer anderen Adresse läuft als der Hub. Die App

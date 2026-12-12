@@ -33,7 +33,7 @@ from fastapi.responses import JSONResponse
 from ...core import haus3ddienst, haus3ddurchsage, say, zugriff
 from ...core.einstellungen import verschmelzen
 from ...core.errors import HomePilotError
-from ...core.users import Capability, Role, User
+from ...core.users import Capability, Role, User, kid_rooms
 from ..context import ApiContext
 from ..models import PREFS_BYTES, CommandRequest
 
@@ -63,6 +63,7 @@ SATZ_KEIN_RECHT_SCHALTER = "Diesen Schalter stellt nur der Besitzer."
 SATZ_KEIN_RECHT_SAETZE = "Eigene Sätze haben nur die Erwachsenen."
 SATZ_VERSCHLUCKT = "Der Hub hat sich dabei verschluckt - Näheres steht in seinem Log."
 SATZ_FRIST = "Die Box hat nicht rechtzeitig geantwortet."
+SATZ_KIND_OHNE_ZIMMER = "Dir ist noch kein Zimmer zugeteilt - die Erwachsenen im Haus können das einstellen."
 
 
 def durchsage_recht_fehlt(satz: str) -> HTTPException:
@@ -99,8 +100,18 @@ def registrieren(
     # ohne Halter sammelt der Speicherbereiniger mitten im Lauf ein.
     zurueck_aufgaben: set[asyncio.Task[None]] = set()
 
+    def kind_ohne_zimmer(user: User) -> bool:
+        """Ein Kind ohne eigene Zimmer: «nur in die eigenen» heisst bei ihm nirgends.
+
+        ``darf_raum`` gibt ihm das ganze Haus (ohne Schranke gilt alles), das Senden aber lehnt es
+        ab (``urteil_durchsage``): Das Blatt zeigte sonst alle Zimmer samt «Geht an: …» und
+        scheiterte bei jedem Satz mit «Kein Lautsprecher erreichbar»."""
+        return ist_kind(user) and not kid_rooms(user.role, user.rooms, user.simple_rooms)
+
     def sichtbare_zimmer(user: User) -> list[str]:
         """Die Zimmer, die dieses Konto sehen darf - was es nicht sieht, kommt nirgends vor."""
+        if kind_ohne_zimmer(user):
+            return []
         return [raum for raum in hub.known_rooms() if user.darf_raum(raum)]
 
     def eigene_prefs(user: User) -> dict[str, Any]:
@@ -130,7 +141,7 @@ def registrieren(
             # an, statt es anzubieten und mit einer 403 abzuweisen (die die Brücke als verlorenen
             # Zutritt liest).
             "senden": user.can(Capability.CONTROL)
-            and (not ist_kind(user) or hub.haus3d.durchsage_kinder_erlaubt()),
+            and (not ist_kind(user) or (hub.haus3d.durchsage_kinder_erlaubt() and not kind_ohne_zimmer(user))),
             "ruhe_einrichten": darf_einrichten(user),
             "ruhe_uebergehen": haus3ddurchsage.darf_ruhe_uebergehen(user),
             "kinder_schalter": user.can(Capability.MANAGE_USERS) and not user.sandbox,
@@ -142,8 +153,10 @@ def registrieren(
     def lage(user: User) -> dict[str, Any]:
         """Alles, was das Blatt zum Zeichnen braucht - nur, was dieses Konto sieht."""
         jetzt = hub.haus3d.uhr()
-        geraete = sichtbar(user, hub.registry.all())
         zimmer = sichtbare_zimmer(user)
+        # Ohne Zimmer keine Geräte: Auch die Lautsprecher ohne Zimmer (``ohne_zimmer``) gehen ein
+        # Kind ohne eigene Zimmer nichts an.
+        geraete = [] if kind_ohne_zimmer(user) else sichtbar(user, hub.registry.all())
         ruhen = hub.haus3d.durchsage_ruhe_lesen()
         minute = haus3ddurchsage.minute_von(jetzt)
         je_raum = haus3ddurchsage.boxen_je_raum(geraete)
@@ -165,6 +178,7 @@ def registrieren(
                     "ruht": haus3ddurchsage.ruhe_gilt(eintrag, minute),
                 }
             )
+        saetze = haus3ddurchsage.saetze_fuer(eigene_prefs(user), ist_kind(user))
         antwort: dict[str, Any] = {
             "ok": True,
             "jetzt": jetzt,
@@ -173,7 +187,12 @@ def registrieren(
             "raeume": raeume,
             "etagen": hub.haus3d.etagen_lesen(zimmer),
             "ohne_zimmer": len(je_raum.get("", [])),
-            "saetze": haus3ddurchsage.saetze_fuer(eigene_prefs(user), ist_kind(user)),
+            "saetze": saetze,
+            # Was der Hub ohne lokale Stimme ablehnen würde: Das Blatt graut diese Sätze aus, statt sie
+            # anzubieten und mit «keine Stimme» scheitern zu lassen.
+            "saetze_gesperrt": haus3ddurchsage.gesperrte_saetze(
+                saetze, bool(say.spricht_piper(hub)), im_vorrat
+            ),
             "verlauf": hub.haus3d.durchsage_verlauf_lesen(user.name),
             "lautstaerken": list(haus3ddurchsage.LAUTSTAERKEN),
             "standard_lautstaerke": haus3ddurchsage.STANDARD_LAUTSTAERKE,
@@ -185,6 +204,8 @@ def registrieren(
         # eine Auskunft über die Hausregeln, die sie nichts angeht.
         if antwort["darf"]["kinder_schalter"]:
             antwort["kinder_erlaubt"] = hub.haus3d.durchsage_kinder_erlaubt()
+        if kind_ohne_zimmer(user) and hub.haus3d.durchsage_kinder_erlaubt():
+            antwort["hinweis"] = SATZ_KIND_OHNE_ZIMMER
         return antwort
 
     @app.get("/api/haus3d/durchsage")
@@ -373,7 +394,7 @@ def registrieren(
                 zurueck()
                 return absage(SATZ_ADRESSE, grund="adresse")
             try:
-                audio = await say.audio_fuer(hub, text, nur_lokal=freitext)
+                audio = await say.audio_fuer(hub, text, nur_lokal=freitext, merken=not freitext)
             except HomePilotError as stimmfehler:
                 zurueck()
                 return absage(str(stimmfehler), grund="keine_stimme" if freitext else "ton")

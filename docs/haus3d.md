@@ -1648,8 +1648,12 @@ Lautstärken (30, 50, 70, 90; 70 vorgewählt), unten die Rückmeldung («Gesende
 an Küche.», mit der Uhrzeit im Verlauf). Das Zahnrad ⚙ gibt es nur für
 Berechtigte: Ruhezeit je Zimmer, Sätze je Zimmer, und nur beim Besitzer der
 Schalter «Kinder dürfen Durchsagen machen». Das Blatt schliesst 5 s nach einem
-gelungenen Senden, solange nicht getippt wird; auf einem **geteilten Wandtablet**
-hält es sich nie von selbst offen (60 s Leerlauf). Das Ereignis
+gelungenen Senden, solange nicht getippt wird; auf einem **Wandgerät** (die
+Einstellung «Wandpanel» der App, nicht das Konto) hält es sich nie von selbst offen
+(60 s Leerlauf). Die Brücke kennt das Konto nicht - sie sieht nur, ob die App das
+Gerät als Wandpanel führt; ein geteiltes Konto im gewöhnlichen Browser (gemessen:
+nach 70 s noch offen) schliesst deshalb nicht von selbst. Die **Rechte** des
+geteilten Kontos (`user.shared`) dagegen entscheidet der Hub, siehe die Tabelle. Das Ereignis
 `homepilot:durchsage-oeffnen` mit `{ raum }` öffnet das Blatt von aussen - der
 Vertrag für die Lautsprecher-Karte (Stufe 6); gebaut ist nur das Ereignis,
 nichts hängt daran.
@@ -1661,11 +1665,18 @@ nichts hängt daran.
 | Besitzer, Bewohner | ja | ja, alle Zimmer | mit Piper | ja | ja |
 | Bewohner mit Raumschranke | ja | nur die eigenen Zimmer | mit Piper | ja | ja |
 | Kind, Schalter **aus** (Standard) | Hinweis «Durchsagen machen die Erwachsenen im Haus.» | 403 | 403 | 403 | 403 |
-| Kind, Schalter an | ja | nur eigene Zimmer, **nur feste Sätze** (genau gleich, nie mit Anhang), höchstens 70 - im 3D-Weg **und** auf dem alten `/api/broadcast` | **nie** | 403 | **nie** |
+| Kind, Schalter an | ja (ohne eigene Zimmer: nur der Satz «Dir ist noch kein Zimmer zugeteilt …», keine Zimmerliste) | nur eigene Zimmer, **nur feste Sätze** (genau gleich, nie mit Anhang), höchstens 70 - im 3D-Weg **und** auf dem alten `/api/broadcast` | **nie** | 403 | **nie** |
 | Gast | 403 (kein 3D-Haus) | 403 | 403 | 403 | 403 |
 | Probierkonto | ja | angenommen, **kein Ton, keine Box** («(Testmodus)») | mit Piper, ebenso ohne Ton | 403 | nein |
 | Geteiltes Wandtablet | ja | wie ein Bewohner, mit Ruhezeit | mit Piper | **nein** (403: Wer sie einfach ausschalten könnte, hätte sie nur umständlicher übergangen) | **nein** |
 | ohne Token / `?token=` | 401 | 401 | 401 | 401 | 401 |
+
+Ein **Kind ohne eigene Zimmer** (keine Raumliste, keine Kinder-Ansicht) darf auch bei
+eingeschaltetem Schalter nirgends hin: «nur in die eigenen» heisst bei ihm nirgends,
+nicht «überall». Das Blatt rechnet dasselbe wie das Senden (`kind_ohne_zimmer`): `darf.senden`
+ist falsch, keine Zimmer, keine Etagen, `hinweis` «Dir ist noch kein Zimmer zugeteilt - die
+Erwachsenen im Haus können das einstellen.» (Gemessen vorher: alle Zimmer, «Geht an: Küche
+Lautsprecher», und jeder Satz scheiterte mit «Kein Lautsprecher erreichbar».)
 
 Der Kinderschalter steht in `hub.data` (Haushaltsschalter, Standard **aus**),
 den stellt nur der Besitzer (`manage_users`), und er gilt für den 3D-Weg **und**
@@ -1677,7 +1688,10 @@ nicht in den Einstellungen der App: Das hält die App unberührt, und eine Zeile
 dort wäre keine Notwendigkeit, nur Bequemlichkeit.
 
 **Ruhezeit je Zimmer** (von-bis, über Mitternacht möglich, je Zimmer an/aus):
-Sie gilt auf **jedem** Weg, der Boxen anspricht, ausser bei Brand und Alarm.
+Sie gilt auf **drei** Wegen - 3D-Blatt, Durchsage-Kachel der App, Abläufe - und
+auf diesen bei Brand und Alarm nicht. Auf neun weitere Stellen, die selbst sprechen,
+gilt sie **nicht** (siehe «Nicht erfasst»); die Doku sagt es nicht grösser, als der
+Code ist, und ein Wächter-Test hält die Liste fest.
 - *3D-Blatt:* Ruhende Zimmer fallen aus der Zeile «Geht an» aus und werden mit
   Grund genannt; sind alle ruhend, ist es ein 409 mit dem Satz, nichts geht.
   «Trotzdem senden» gibt es nur für Besitzer und Bewohner.
@@ -1689,7 +1703,12 @@ Sie gilt auf **jedem** Weg, der Boxen anspricht, ausser bei Brand und Alarm.
   Auslöser ist **dringend** (`ist_dringend`): ein Rauch- oder Gasmelder, der **an**
   ist, oder die Alarmanlage **im Alarm** (`ausgeloest`, `brand`). Es zählt der
   Zustand, nicht die Art: Ein Ablauf auf «Anlage wird scharf» um 22:30 oder auf
-  «Rauchmelder wieder aus» ist kein Notfall, eine Kamera mit Bewegung auch nicht.
+  «Rauchmelder wieder aus» ist kein Notfall, eine Kamera mit blosser Bewegung auch
+  nicht. Was als Melder zählt, fragt `ist_dringend` bei der Brandmeldeanlage
+  (`brandmelder.ist_melder`/`meldet`) - **dieselbe** Frage, keine zweite Liste: Auch
+  eine Kamera, die einen piependen Melder *hört* (`detected_smoke_alarm`,
+  `detected_co_alarm` auf «an»), ist ein Rauchmelder, und ein Ablauf auf sie spricht
+  in der Ruhezeit (vorher schwieg er, während die Anlage selbst Alarm gab).
   Das Wort gab es vorher nicht; Brand und Alarm selbst rufen die Sprachausgabe
   weiter direkt und kennen die Ruhezeit nicht.
 - **Gruppen und Boxen ohne Zimmer:** Sobald **irgendwo** eine Ruhezeit gilt, sind
@@ -1703,10 +1722,16 @@ Sie gilt auf **jedem** Weg, der Boxen anspricht, ausser bei Brand und Alarm.
   sich nichts.
 - **Nicht erfasst** (Grenze, kein Versehen): die übrigen Stellen, die selbst
   sprechen - die Durchsage-Schritte von **Szenen** (`scenes._announce`), Timer-
-  Ansagen, Heimgruss, die Klingelton-Ansage, Jarvis, Konsolenwache, Watchdog. Bei
-  Szenen ist das Absicht: Eine Szene kann aus einem Alarm-Ablauf kommen, und die
-  Ausnahme für Brand und Alarm ginge auf dem Weg dorthin verloren. Die Ruhezeit
-  gilt also auf **drei** Wegen: 3D-Blatt, Durchsage-Kachel, Abläufe.
+  Ansagen, Heimgruss, die Klingelton-Ansage (`ton.py`), Jarvis, Konsolenwache, der
+  Ofen-Wächter (`watchdog.py`), und natürlich Alarmanlage und Brandmeldeanlage
+  selbst. Bei Szenen ist das Absicht: Eine Szene kann aus einem Alarm-Ablauf
+  kommen, und die Ausnahme für Brand und Alarm ginge auf dem Weg dorthin verloren.
+  Die Ruhezeit gilt also auf **drei** Wegen: 3D-Blatt, Durchsage-Kachel, Abläufe.
+  **Wächter:** `test_jede_stelle_die_spricht_ist_entweder_in_der_ruhezeit_oder_mit_grund_ausgenommen`
+  (`test_haus3ddurchsage.py`) sucht jeden Aufruf von `say.speak` und `say.play_audio`
+  im Quelltext und verlangt für jede Datei eine Einordnung mit Grund; wer eine neue
+  sprechende Datei anlegt - oder eine der neun die Ruhezeit fragen lässt -, fällt
+  dort durch und führt diesen Absatz nach.
 - Die Ruhezeit richtet nur ein, wer Geräte bearbeiten darf (`edit_devices`), nie
   das Probierkonto und **nie ein geteiltes Wandtablet** (403).
 
@@ -1721,7 +1746,15 @@ sonst ginge der Text an Google. Die fertigen Sätze gehen auch ohne.»), und
 **nichts** geht nach aussen; das Blatt blendet das Feld dann mit diesem Hinweis
 aus (`freitext_moeglich` in der Antwort). Die festen Sätze laufen wie in der App
 heute (Vorrat, dann Piper, dann gTTS - nichts daran geändert); liegt ein Satz
-schon im Vorrat (einmal gesprochen), geht er ohne Piper durch. **Grenze:** Auf
+schon im Vorrat (einmal gesprochen), geht er ohne Piper durch. **Freitext kommt nie in
+den Vorrat** (`say.audio_fuer(…, merken=False)`): Der Vorrat liegt bis zu 40 Sätze lang
+auf der Platte (`say-cache`), überdauert den Neustart und wird von «Verlauf löschen»
+nicht berührt - ein «Verlauf ohne Text», dessen Ton daneben im Vorrat läge, wäre keiner.
+Die festen Sätze bleiben drin, wie die App es seit je tut; Piper ist lokal, das erneute
+Sprechen kostet nichts. Das Blatt **graut** Zimmer- und persönliche Sätze aus, die der
+Hub ohne lokale Stimme ablehnen würde (`saetze_gesperrt` der Antwort, vom Hub gerechnet:
+Freitext, nicht im Vorrat), und nennt den Grund unter der Gruppe; ein Satz aus dem Vorrat
+bleibt anklickbar. **Grenze:** Auf
 dem alten Weg (`/api/broadcast`, die Durchsage-Kachel) gilt diese Regel nicht -
 dort geht jeder Text über gTTS, wie schon vor Punkt 788; die Kachel gehört
 nicht zu diesem Blatt. `say.audio_fuer(hub, text, nur_lokal)` ist die herausgelöste
@@ -1737,13 +1770,25 @@ den Text, nie Zimmer- oder Kameranamen; im Testmodus kommt kein Verlauf dazu.
 Surrogat tragen (`"a\ud83d"`); Python liest es, schreiben lässt es sich nicht.
 In der ersten Fassung kam so ein Satz in die Ablage, und danach scheiterte jeder
 Schreibvorgang des Hubs und der Takt, der ihn ruft, bis zum Neustart (jede
-Antwort mit dem Satz war eine 500). Jetzt: ein Satz oder Text mit einem solchen
-Zeichen ist ein **422** mit deutschem Satz (`kodierbar` in
-`core/haus3ddurchsage.py`; auch an `/api/broadcast`), `PUT /api/prefs` und
-`/api/houseprefs` weisen ihn ab (`schreibbar` in `core/einstellungen.py`), das
-Blatt liest solche Zeilen nie, und `DataStore._write` schreibt notfalls mit
-`\uXXXX`-Ersatz (gültiges JSON, kommt unverändert zurück) statt zu scheitern -
-die letzte Sicherung, nicht der Weg.
+Antwort mit dem Satz war eine 500). Dieselbe Falle stand an jeder Route, die einen
+Namen oder Text annimmt: `PUT /api/entities/{id}/meta` (der Name eines Geräts) und
+die Umbenennung eines Zimmers kannten sie nicht (gemessen: 500 auf jede Liste der
+Geräte, und der Wert stand danach in der Datendatei). Darum steht die Prüfung **einmal
+vor allen Routen**: Eine Zwischenschicht (`api/unschreibbar.py`, `UnschreibbarWaechter`)
+liest jeden schreibenden Körper bis 4 MiB - ohne Rücksicht auf den Inhaltstyp, denn die
+Durchsage-Routen lesen jeden Körper als JSON, und eine fremde Seite kann `text/plain`
+senden - und antwortet auf ein einzelnes Surrogat mit **422** und einem deutschen Satz;
+sie liegt innerhalb der CORS-Schicht, damit die Web-Fassung den Satz lesen darf. Der
+Normalfall kostet eine Suche nach `\u` + `d8`…`df` und sonst nichts. Dahinter bleiben die
+Prüfungen der Routen die zweite Linie (für Körper über 4 MiB): `kodierbar` in
+`core/haus3ddurchsage.py` (auch an `/api/broadcast`), `schreibbar` in
+`core/einstellungen.py` (`PUT /api/prefs`, `/api/houseprefs`). Das Blatt liest solche
+Zeilen nie. Die letzte Sicherung ist `DataStore._write`: Es **ersetzt** das Zeichen durch
+U+FFFD, im Speicher und auf der Platte. (Die erste Fassung schrieb es als `\uXXXX`-Escape,
+gültiges JSON, das beim Laden unverändert zurückkam: Der Giftwert blieb auf der Platte,
+und nach jedem Neustart scheiterte dieselbe Antwort wieder.) **Grenze:** Nachrichten am
+WebSocket gehen nicht durch die Schicht; was sie speichern, tun sie nicht mit Namen oder
+Texten aus der Nachricht.
 
 **Wohin es geht.** Nur Boxen, die `media_player` sind, `play_url` können,
 erreichbar sind, **keine Gruppe** und **kein Bildschirm** (`has_screen`: ein
@@ -1794,15 +1839,20 @@ Lautstärke, Ziel-Vorwahl); eigene Sätze je Zimmer sind **persönlich**
 - **Musik wird unterbrochen und danach wiederhergestellt**, nicht leiser
   gestellt («leiser statt unterbrochen» ist nicht gebaut: Cast gibt es nicht her,
   ohne Zustand zu verlieren).
-- **Fenstergrössen** (Chromium, gemessen): Auf Fenstern ab 700 pt Breite liegt das
-  Blatt neben dem Dock und überdeckt es nicht - auch **844 × 390** (Telefon quer)
-  und **700 × 350** nicht: Bleibt zwischen Raumblatt und Dock weniger als 200 pt,
-  rückt das Blatt nach oben (es überdeckte dort «Anzeige», «Zeitreise» und
-  «Wetterlage»). Unter 700 pt Breite ist es ein **Bodenblatt** und deckt den Dock
-  samt Gruppe (390 × 844, 320 × 568, 600 × 400) - das × schliesst. Die
-  Zeitfelder der Ruhezeit stehen in einer eigenen Zeile (Haken, Name und
-  «Speichern» oben, von und bis darunter) und sind auch mit **AM/PM**-Anzeige
-  (`10:00 PM`) nicht abgeschnitten; die 24-Stunden-Anzeige ist ungemessen.
+- **Fenstergrössen** (Chromium, gemessen, mit und ohne die eigene
+  Einstellungsleiste von NeonPlan, die die Chips um 85 pt nach unten schiebt): Das
+  Blatt beginnt **unter dem Chip-Streifen** (die Oberkante der Bühne, nicht ein fester
+  Zuschlag - der deckte bei offener Leiste «Obergeschoss», «Erdgeschoss» und «Küche»)
+  und hört **über dem Dock** auf. Frei von Überdeckung: 1180 × 820, 1024 × 600,
+  820 × 1180 und 844 × 390 (ohne Leiste), mit und ohne Leiste. **Grenze:** Bleiben
+  zwischen Chips und Dock weniger als 200 pt (700 × 350; 844 × 390 **mit** geöffneter
+  Leiste), rückt das Blatt nach oben und deckt die Chips - lieber sie als den Dock;
+  dort schliesst das ×. Unter 700 pt Breite ist es ein **Bodenblatt** und deckt den
+  Dock samt Gruppe (390 × 844, 320 × 568, 600 × 400) - auch hier schliesst das ×.
+  Die Zeitfelder der Ruhezeit stehen in einer eigenen Zeile (Haken, Name und
+  «Speichern» oben, von und bis darunter) und sind mit **AM/PM** (`10:00 PM`) und mit
+  der **24-Stunden**-Anzeige (`22:00`, Chromium mit `--lang=de-DE`) bei 1180 × 820 und
+  320 × 568 nicht abgeschnitten.
 - **Telefon:** NeonPlan blendet sein Dock (`.fp3d-overlay`) aus, sobald ein Raum
   offen ist; der Knopf «Durchsage» ist dort nur **vor** der Raumwahl
   erreichbar, danach folgt das offene Blatt der Raumwahl. Die Lautsprecher-Karte

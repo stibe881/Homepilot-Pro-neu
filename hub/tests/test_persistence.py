@@ -412,8 +412,8 @@ def test_ein_einzelnes_surrogat_im_bestand_legt_das_schreiben_nicht_lahm(tmp_pat
     store = DataStore(path)
     store.set("gift", [{"text": "a\ud83d"}])
     store.flush()
-    # Die Datei steht, ist gültiges JSON und gibt den Wert unverändert zurück (Ersatzschreibweise).
-    assert json.loads(path.read_text(encoding="utf-8"))["gift"][0]["text"] == "a\ud83d"
+    # Die Datei steht und ist gültiges JSON; das Zeichen ist ersetzt, nicht verewigt.
+    assert json.loads(path.read_text(encoding="utf-8"))["gift"][0]["text"] == "a\ufffd"
     assert list(tmp_path.glob("*.tmp")) == []
     # Alles Weitere schreibt wie gewohnt.
     store.set("nachher", [{"x": "Grüsse"}])
@@ -422,7 +422,24 @@ def test_ein_einzelnes_surrogat_im_bestand_legt_das_schreiben_nicht_lahm(tmp_pat
     assert gelesen["nachher"] == [{"x": "Grüsse"}] and "gift" in gelesen
     # Und eine Sicherung bricht daran nicht ab.
     assert store.backup() is not None
-    assert DataStore(path).load()["gift"][0]["text"] == "a\ud83d"
+    assert DataStore(path).load()["gift"][0]["text"] == "a\ufffd"
+
+
+def test_das_giftzeichen_steht_nach_dem_schreiben_weder_auf_der_platte_noch_im_speicher(tmp_path):
+    """Die Ersatzschreibweise ``\\ud83d`` verewigte den Giftwert: Nach einem Neustart las der Hub ihn
+    wieder ein, und dieselbe Antwort (zum Beispiel die Liste der Geräte) war wieder eine 500. Jetzt ist
+    das Zeichen ersetzt - in der Datei und im Bestand, den die Leser in der Hand halten."""
+    path = tmp_path / "daten.json"
+    store = DataStore(path)
+    zeilen = [{"name": "a\ud83d", "tief": {"liste": ["\udc00x"]}, "k\ud800": 1}]
+    store.set("gift", zeilen)
+    store.flush()
+    roh = path.read_text(encoding="utf-8")
+    assert "\\ud83d" not in roh.lower() and "\\udc00" not in roh.lower() and "\\ud800" not in roh.lower()
+    # Dieselbe Liste, die der Leser in der Hand hält: heil und ohne Surrogat.
+    json.dumps(zeilen, ensure_ascii=False).encode("utf-8")
+    assert zeilen[0]["tief"]["liste"] == ["\ufffdx"]
+    assert "k\ufffd" in zeilen[0]
 
 
 def test_ein_wert_der_sich_nicht_als_json_schreiben_laesst_wirft_nicht_und_laesst_nichts_liegen(tmp_path):

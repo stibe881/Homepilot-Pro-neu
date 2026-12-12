@@ -133,14 +133,11 @@ def test_die_zeile_geht_an_sagt_vor_dem_senden_wer_drankommt_und_wer_ausfaellt()
     r = szene("vorschau")
     assert r["raum"]["boxen"] == ["Box Wohnzimmer"]
     assert r["raumRuhe"] == {"boxen": [], "uebersprungen": [{"raum": "Küche", "grund": "ruhe"}], "niemand": False}
-    # «Trotzdem senden» hebt die Ruhezeit für diese eine Durchsage auf.
-    assert r["raumRuheUebergehen"]["boxen"] == ["Box Küche"]
     assert r["raumOhneBox"]["uebersprungen"] == [{"raum": "Flur", "grund": "keine_box"}]
     # «Alle Zimmer» nennt Zimmer ohne Lautsprecher nicht (sonst eine lange Liste von Lärm), ein Etagenziel schon.
     assert r["alle"]["boxen"] == ["Box Wohnzimmer", "Box Keller"]
     assert r["alle"]["uebersprungen"] == [{"raum": "Küche", "grund": "ruhe"}]
     assert {"raum": "Flur", "grund": "keine_box"} in r["etage"]["uebersprungen"]
-    assert r["etageUebergehen"]["boxen"] == ["Box Wohnzimmer", "Box Küche"]
     assert r["belegt"]["boxen"] == ["Box Wohnzimmer"]
     assert r["niemand"] == {"boxen": [], "uebersprungen": [{"raum": "", "grund": "niemand"}], "niemand": True}
     assert r["nurOhneBox"] == r["niemand"]
@@ -149,9 +146,8 @@ def test_die_zeile_geht_an_sagt_vor_dem_senden_wer_drankommt_und_wer_ausfaellt()
     assert r["keineWahlOhneRaum"]["keineWahl"] is True
     assert r["texte"]["keineWahl"] == "In Flur steht kein Lautsprecher - wähle ein Ziel."
     assert r["texte"]["keineWahlOhneRaum"] == "Tippe ein Zimmer im Haus an oder wähle ein Ziel."
-    # Zimmerlose Lautsprecher: still, solange irgendwo Ruhezeit gilt; mit «Trotzdem senden» oder ohne Ruhezeit nicht.
+    # Zimmerlose Lautsprecher: still, solange irgendwo Ruhezeit gilt; ohne Ruhezeit nicht.
     assert {"raum": "", "grund": "ruhe"} in r["alleMitZimmerlosen"]["uebersprungen"]
-    assert {"raum": "", "grund": "ruhe"} not in r["alleMitZimmerlosenUebergehen"]["uebersprungen"]
     assert r["alleMitZimmerlosenOhneRuhe"]["uebersprungen"] == []
     assert r["texte"]["raum"] == "Geht an: Box Wohnzimmer."
     assert r["texte"]["ruhe"] == "Geht an: niemanden. Fällt aus: Küche (Ruhezeit)."
@@ -533,3 +529,63 @@ def test_das_blatt_liegt_an_body_unter_den_meldungen_der_bruecke():
     assert "z-index:800" in DURCHSAGE
     meldungen = re.search(r"#meldungen[^{]*\{[^}]*z-index:\s*(\d+)", (PAKET / "bruecke.css").read_text(encoding="utf-8"))
     assert meldungen and int(meldungen.group(1)) > 800
+
+
+# ── Nachbesserung der zweiten Prüfung: Lage, gesperrte Sätze, Kind ohne Zimmer ──
+
+
+@braucht_node
+def test_das_blatt_liegt_unter_den_chips_und_ueber_dem_dock_auch_mit_der_einstellungsleiste_von_neonplan():
+    """Früher: Chips plus fester Zuschlag von 62 pt. Bei offener Einstellungsleiste (Chips 85 pt tiefer) deckte
+    das Blatt «Obergeschoss», «Erdgeschoss» und «Küche» (1180 × 820)."""
+    r = szene("blatt_lage")
+    assert r["min"] == 200
+    assert r["gross"] == {"von": 121, "bis": 762}
+    assert r["grossMitLeiste"] == {"von": 206, "bis": 762}, "Die Einstellungsleiste schiebt die Chips, das Blatt folgt"
+    assert r["niedrig"] == {"von": 121, "bis": 500}, "10 pt über dem Dock (1024 × 600)"
+    assert r["telefonQuer"]["bis"] == 328 and r["telefonQuer"]["von"] == 121
+    # Zu wenig Platz: nach oben über die Chips, nie über den Dock (die gemessene Grenze von 700 × 350).
+    assert r["winzig"] == {"von": 112, "bis": 312}
+    assert r["ohneDock"] == {"von": 121, "bis": 750}
+    assert r["eng"]["von"] == 8 and r["eng"]["bis"] - r["eng"]["von"] >= 120
+
+
+@braucht_node
+def test_das_blatt_beginnt_direkt_unter_der_buehne_nicht_62_pt_tiefer():
+    """Die Bühne beginnt unter dem Chip-Streifen von NeonPlan; das Blatt liegt 8 pt darunter. Der feste Zuschlag von
+    62 pt (Chips plus 62) deckte bei offener Einstellungsleiste die Chips zu."""
+    assert szene("blatt_im_fenster") == {"top": "8px", "left": "174px", "width": "340px", "maxHeight": "742px"}
+
+
+@braucht_node
+def test_ohne_lokale_stimme_sind_zimmer_und_persoenliche_saetze_grau_mit_grund_und_senden_nichts():
+    """Gemessen: Sie standen als gewöhnliche Knöpfe da und endeten in 409 ``keine_stimme``."""
+    r = szene("saetze_ohne_stimme")
+    assert r["meine"]["gesperrt"] is True and r["zimmer"]["gesperrt"] is True
+    assert "lokalen Stimme" in r["meine"]["titel"]
+    assert r["fest"]["gesperrt"] is False, "Die fertigen Sätze gehen auch ohne Stimme"
+    assert r["hinweis"] == 2, "Der Hinweis steht unter jeder Gruppe mit einem grauen Satz"
+    assert r["eigener"] == 1, "Der Hinweis beim eigenen Satz sagt nicht mehr «Die Sätze oben gehen weiter»"
+    assert r["postsNachGesperrtemTipp"] == 0
+    assert r["postsNachFestemTipp"] == 1
+    assert r["pur"] == {"treffer": True, "fest": False, "leer": False, "ohneDaten": False, "keineListe": False}
+
+
+@braucht_node
+def test_mit_stimme_ist_kein_satz_grau():
+    assert szene("mit_stimme_ist_nichts_grau") == {"grau": 0, "kommt": False}
+
+
+@braucht_node
+def test_ein_kind_ohne_zimmer_liest_den_satz_des_hubs_sonst_gilt_der_allgemeine():
+    r = szene("kind_ohne_zimmer_bekommt_den_satz_des_hubs")
+    assert "Dir ist noch kein Zimmer zugeteilt." in r["mit"] and "Durchsagen machen die Erwachsenen im Haus." not in r["mit"]
+    assert "Durchsagen machen die Erwachsenen im Haus." in r["ohne"]
+
+
+def test_die_seite_kennt_die_felder_die_der_hub_fuer_die_sperre_schickt():
+    """Seite und Hub benennen dasselbe Feld gleich: Ein umbenanntes Feld liesse alle Sätze wieder anklickbar."""
+    assert "saetze_gesperrt" in DURCHSAGE
+    assert "saetze_gesperrt" in (PAKET.parent / "api" / "routes" / "haus3ddurchsage.py").read_text(encoding="utf-8")
+    assert "daten.hinweis" in DURCHSAGE
+    assert '"hinweis"' in (PAKET.parent / "api" / "routes" / "haus3ddurchsage.py").read_text(encoding="utf-8")

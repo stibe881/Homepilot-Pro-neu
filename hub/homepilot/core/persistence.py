@@ -309,6 +309,31 @@ def archivname_erlaubt(name: str) -> bool:
 FLUSH_DELAY = 1.0
 
 
+_EINZELNES_SURROGAT = re.compile("[\ud800-\udfff]")
+
+
+def _surrogate_ersetzen(wert: Any) -> None:
+    """Ersetzt einzelne Surrogate in allen Texten durch U+FFFD - an Ort und Stelle. (testbar)
+
+    An Ort und Stelle, weil Leser Listen und Wörterbücher des Bestands in der Hand halten:
+    Ein neuer Baum liesse sie das alte Gift weiter sehen."""
+    if isinstance(wert, dict):
+        for schluessel in list(wert):
+            inhalt = wert[schluessel]
+            if isinstance(inhalt, str):
+                wert[schluessel] = _EINZELNES_SURROGAT.sub("\ufffd", inhalt)
+            else:
+                _surrogate_ersetzen(inhalt)
+            if isinstance(schluessel, str) and _EINZELNES_SURROGAT.search(schluessel):
+                wert[_EINZELNES_SURROGAT.sub("\ufffd", schluessel)] = wert.pop(schluessel)
+    elif isinstance(wert, list):
+        for position, inhalt in enumerate(wert):
+            if isinstance(inhalt, str):
+                wert[position] = _EINZELNES_SURROGAT.sub("\ufffd", inhalt)
+            else:
+                _surrogate_ersetzen(inhalt)
+
+
 class DataStore:
     def __init__(self, path: str | Path | None) -> None:
         # Ohne Pfad läuft alles nur im Speicher – so legen Tests und
@@ -409,15 +434,18 @@ class DataStore:
 
         Gültiges JSON darf ein einzelnes Surrogat tragen (``"\\ud83d"``), und Python nimmt es
         beim Lesen einer Anfrage an - als UTF-8 schreiben lässt es sich nicht. Gleich dort
-        abzuweisen ist Sache der Routen; hier die letzte Sicherung: Dann wird mit
-        ``\\uXXXX``-Ersatz geschrieben (gültiges JSON, kommt beim Laden unverändert zurück),
-        statt dass ab da nichts mehr gespeichert würde."""
+        abzuweisen ist Sache der Zwischenschicht vor den Routen (``api/unschreibbar.py``); hier die
+        letzte Sicherung: Das Zeichen wird durch U+FFFD ersetzt, im Speicher **und** auf der
+        Platte. Als ``\\uXXXX`` zu schreiben, wie es die erste Fassung tat, hätte den Giftwert
+        verewigt: Er stünde in der Datei, und nach jedem Neustart scheiterte dieselbe Antwort
+        wieder."""
         text = json.dumps(self._data, ensure_ascii=False, indent=2)
         try:
             text.encode("utf-8")
         except UnicodeEncodeError:
-            log.error("Ein Wert im Datenbestand lässt sich nicht als UTF-8 schreiben - Ersatzschreibweise")
-            return json.dumps(self._data, ensure_ascii=True, indent=2)
+            log.error("Ein Wert im Datenbestand lässt sich nicht als UTF-8 schreiben - das Zeichen wird ersetzt")
+            _surrogate_ersetzen(self._data)
+            text = json.dumps(self._data, ensure_ascii=False, indent=2)
         return text
 
     def _backup_dir(self) -> Path | None:

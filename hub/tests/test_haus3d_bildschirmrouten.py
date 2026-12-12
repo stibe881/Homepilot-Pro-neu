@@ -11,6 +11,7 @@ import logging
 
 import pytest
 
+from homepilot.api import unschreibbar
 from homepilot.core import haus3d
 from homepilot.core.entity import Entity, EntityKind
 from homepilot.core.haus3dplan import leerer_plan
@@ -521,14 +522,20 @@ def test_ueber_mit_nicht_endlicher_zahl_ist_eine_422_wie_auf_der_seite(bild, wer
     assert antwort.status_code == 422 and "Zahl" in antwort.json()["detail"]
 
 
-def test_ein_einzelnes_surrogat_ist_eine_422_in_deutsch_und_nicht_pythons_meldung(bild):
+@pytest.mark.parametrize("schicht", [True, False])
+def test_ein_einzelnes_surrogat_ist_eine_422_in_deutsch_und_nicht_pythons_meldung(bild, monkeypatch, schicht):
+    """Zwei Linien: die Zwischenschicht vor allen Routen (``api/unschreibbar.py``, Satz «… lässt sich nicht
+    speichern») und, wo sie zur Seite tritt (Körper über ``MAX_GEPRUEFT``), die Prüfung der Route selbst."""
+    if not schicht:
+        monkeypatch.setattr(unschreibbar, "MAX_GEPRUEFT", 1)
     _hub, client, _a = bild
     roh = json.dumps({"bildschirme": {"m_pult": {"quelle": {"art": "fuehler"}, "regeln": [
         {"fuehler": KONTAKT_HA, "vergleich": "gleich", "wert": "XX", "tafel": TAFEL}]}}}).replace("XX", "\\ud800")
     assert "\\ud800" in roh
     antwort = client.put("/api/haus3d/bildschirme", content=roh.encode(), headers={**auth(), "content-type": "application/json"})
     assert antwort.status_code == 422
-    assert "codec" not in antwort.json()["detail"] and "ungültiges Zeichen" in antwort.json()["detail"]
+    satz = antwort.json()["detail"]
+    assert "codec" not in satz and ("nicht speichern" if schicht else "ungültiges Zeichen") in satz
 
 
 @pytest.mark.parametrize(
@@ -542,12 +549,17 @@ def test_ein_einzelnes_surrogat_ist_eine_422_in_deutsch_und_nicht_pythons_meldun
     ],
     ids=["einstellung", "bildschirm", "quelle", "regel", "tafel"],
 )
-def test_ein_surrogat_im_namen_eines_unbekannten_feldes_ist_eine_422_und_keine_500(bild, koerper):
+@pytest.mark.parametrize("schicht", [True, False])
+def test_ein_surrogat_im_namen_eines_unbekannten_feldes_ist_eine_422_und_keine_500(bild, monkeypatch, koerper, schicht):
+    """Zwei Linien (siehe oben): mit der Zwischenschicht vor den Routen, und ohne sie die der Route selbst."""
+    if not schicht:
+        monkeypatch.setattr(unschreibbar, "MAX_GEPRUEFT", 1)
     _hub, client, _a = bild
     koerper = koerper.replace("@FUEHLER@", KONTAKT_HA)  # ein Fühler, den es gibt: die Regel kommt bis zur Tafel
     antwort = client.put("/api/haus3d/bildschirme", content=koerper.encode(), headers={**auth(), "content-type": "application/json"})
     assert antwort.status_code == 422, antwort.text
-    assert "unbekanntes Feld" in antwort.json()["detail"] and "codec" not in antwort.json()["detail"]
+    satz = antwort.json()["detail"]
+    assert ("nicht speichern" if schicht else "unbekanntes Feld") in satz and "codec" not in satz
 
 
 def test_ein_sehr_langer_feldname_steht_nicht_im_satz(bild):

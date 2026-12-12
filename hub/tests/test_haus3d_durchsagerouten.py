@@ -18,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
+from homepilot.api import unschreibbar
 from homepilot.api.routes import haus3ddurchsage as routen
 from homepilot.core import haus3d, haus3ddurchsage, say
 from homepilot.core.entity import Entity, EntityKind
@@ -305,6 +306,30 @@ def test_ein_kind_sieht_nur_die_festen_saetze_nie_listen_die_es_selbst_schreiben
     saetze = lesen(client, KIND_ZIMMER).json()["saetze"]
     assert saetze["standard"] == list(haus3ddurchsage.STANDARDSAETZE)
     assert saetze["meine"] == [] and saetze["raeume"] == {}
+
+
+def test_ohne_lokale_stimme_meldet_das_blatt_die_saetze_die_der_hub_ablehnen_wuerde(haus, stimme):
+    """Zimmersätze und persönliche Sätze sind Freitext und enden ohne Piper in 409 ``keine_stimme``. Das Blatt
+    bekommt sie als gesperrt gemeldet (und graut sie aus), statt sie als gewöhnliche Knöpfe anzubieten."""
+    hub, client, box = haus
+    client.post(
+        "/api/haus3d/durchsage/saetze", json={"raum": "Küche", "saetze": ["Der Kaffee ist fertig"]}, headers=auth()
+    )
+    client.put(
+        "/api/prefs", json={"prefs": {"durchsage": {"texte": ["Wir gehen los.", "Pizza ist da"]}}}, headers=auth()
+    )
+    antwort = lesen(client).json()
+    assert antwort["saetze_gesperrt"] == ["Pizza ist da", "Der Kaffee ist fertig"]
+    # Genau diese lehnt der Hub ab - und kein anderer.
+    for satz in antwort["saetze_gesperrt"]:
+        assert senden(client, BESITZER, satz, raum("Küche")).json()["grund"] == "keine_stimme"
+    assert senden(client, BESITZER, "Wir gehen los.", raum("Küche")).status_code == 200
+    # Was schon einmal gesprochen wurde (Vorrat), geht auch ohne Stimme - das Blatt sperrt es nicht.
+    say.store_audio(say.cache_dir(hub), "Pizza ist da", b"VORRAT")
+    assert lesen(client).json()["saetze_gesperrt"] == ["Der Kaffee ist fertig"]
+    # Mit lokaler Stimme ist nichts gesperrt.
+    hub.config.speech = {"engine": "piper", "voice": "de-x"}
+    assert lesen(client).json()["saetze_gesperrt"] == []
 
 
 def test_freitext_moeglich_nur_mit_lokaler_stimme(haus):
@@ -988,6 +1013,29 @@ def test_ein_satz_aus_dem_vorrat_braucht_keine_stimme_auch_wenn_er_nicht_in_der_
     assert stimme == {"gtts": [], "piper": []}
 
 
+def test_freitext_landet_nicht_im_vorrat_auf_der_platte_ein_fester_satz_schon(haus, stimme):
+    """Der Verlauf hat keinen Text - aber der Ton des Satzes lag im Vorrat (bis zu 40 Dateien, überlebt
+    den Neustart, «Verlauf löschen» räumt ihn nicht). Freitext bleibt jetzt dort, wo er hingehört: nirgends."""
+    hub, client, _box = haus
+    hub.config.speech = {"engine": "piper", "voice": "de-x"}
+    ordner = say.cache_dir(hub)
+    assert senden(client, BESITZER, FREITEXT, raum("Küche")).json()["gesendet"] == 1
+    assert stimme["piper"] == [FREITEXT]
+    assert say.cached_audio(ordner, FREITEXT) is None
+    assert not (ordner.exists() and list(ordner.glob("*.mp3")))
+    # Die festen Sätze sind für jeden da und bleiben im Vorrat (so wie die App es seit je tut).
+    assert senden(client, BESITZER, LISTENSATZ, raum("Küche")).json()["gesendet"] == 1
+    assert say.cached_audio(ordner, LISTENSATZ) is not None
+    # Ein Zimmersatz ist Freitext, auch wenn er in einer Liste steht.
+    client.post(
+        "/api/haus3d/durchsage/saetze",
+        json={"raum": "Küche", "saetze": ["Der Kaffee ist fertig"]},
+        headers=auth(BESITZER),
+    )
+    assert senden(client, BESITZER, "Der Kaffee ist fertig", raum("Küche")).json()["gesendet"] == 1
+    assert say.cached_audio(ordner, "Der Kaffee ist fertig") is None
+
+
 @pytest.mark.parametrize("text", ["", "   ", None, 7, ["x"], "x" * 201])
 def test_ein_leerer_oder_zu_langer_text_ist_ein_422(haus, text):
     _hub, client, box = haus
@@ -1047,6 +1095,43 @@ def test_ein_kind_ohne_raumliste_hat_kein_zimmer_zu_dem_es_sprechen_darf(haus):
     einschalten(client)
     antwort = senden(client, KIND, "Gute Nacht!", alle())
     assert antwort.status_code == 409 and box.befehle == []
+
+
+def test_das_blatt_eines_kindes_ohne_raumliste_bietet_nichts_an_was_der_hub_ablehnt(haus):
+    """Gemessen: Das Blatt listete alle Zimmer samt «Geht an: Küche Lautsprecher» und ``senden: true`` -
+    und jeder Satz scheiterte mit «Kein Lautsprecher erreichbar». Es gilt dieselbe Rechnung wie beim Senden."""
+    _hub, client, box = haus
+    einschalten(client)
+    for token in (KIND, KIND_ZIMMER):
+        antwort = lesen(client, token).json()
+        senden_erlaubt = antwort["darf"]["senden"]
+        if token == KIND:
+            assert senden_erlaubt is False
+            assert antwort["raeume"] == [] and antwort["ohne_zimmer"] == 0
+            assert all(not e["raeume"] and not e["plan"] for e in antwort["etagen"])
+            assert antwort["hinweis"] == routen.SATZ_KIND_OHNE_ZIMMER
+        else:
+            # Ein Kind mit Zimmerliste bleibt, wie es war: nur das eigene Zimmer, senden erlaubt.
+            assert senden_erlaubt is True
+            assert [r["name"] for r in antwort["raeume"]] == ["Kinderzimmer"] and "hinweis" not in antwort
+    assert box.befehle == []
+
+
+def test_was_das_blatt_anbietet_geht_auch_beim_senden_fuer_jedes_konto(haus):
+    """Die Probe gegen eine zweite Rechnung: ``darf.senden`` und das Senden an das erste angebotene Zimmer
+    sind für jedes Konto, das Zimmer sieht, dieselbe Antwort."""
+    _hub, client, box = haus
+    einschalten(client)
+    for token in (BESITZER, BEWOHNER, BEWOHNER_KUECHE, WAND, KIND, KIND_ZIMMER):
+        antwort = lesen(client, token).json()
+        if not antwort["darf"]["senden"] or not antwort["raeume"]:
+            continue
+        ziel = next(r["name"] for r in antwort["raeume"] if r["boxen"])
+        box.befehle.clear()
+        # Ein fester Satz, damit kein Konto an der Stimme scheitert; das Zimmer ist dem Konto sichtbar.
+        gesendet = senden(client, token, "Gute Nacht!", raum(ziel))
+        assert gesendet.status_code in (200, 409), (token, gesendet.text)
+        assert gesendet.json().get("grund") != "keine_box", token
 
 
 def test_die_lautstaerke_eines_kindes_ist_hoechstens_siebzig(haus):
@@ -1295,6 +1380,15 @@ def roh(client, pfad: str, koerper: str, token: str = BESITZER, methode: str = "
     )
 
 
+@pytest.fixture
+def ohne_schicht(monkeypatch):
+    """Die Zwischenschicht vor den Routen (``api/unschreibbar.py``) tritt zur Seite.
+
+    Sie fängt ein Giftzeichen schon vor der Route ab - die Prüfungen **in** den Routen bleiben
+    die zweite Linie (für Körper über ``MAX_GEPRUEFT``), und diese Tests halten sie fest."""
+    monkeypatch.setattr(unschreibbar, "MAX_GEPRUEFT", 1)
+
+
 def hub_schreibt_noch(hub, client) -> None:
     """Nach einem Giftkörper: Der Hub schreibt, antwortet und liest noch - für jedes Konto."""
     hub.data.flush()
@@ -1307,7 +1401,7 @@ def hub_schreibt_noch(hub, client) -> None:
 
 
 @pytest.mark.parametrize("token", [BESITZER, BEWOHNER, WAND, PROBE])
-def test_ein_satz_mit_einzelnem_surrogat_ist_ein_422_und_legt_den_hub_nicht_lahm(haus, token):
+def test_ein_satz_mit_einzelnem_surrogat_ist_ein_422_und_legt_den_hub_nicht_lahm(haus, ohne_schicht, token):
     """Gültiges JSON (``"a\\ud83d"``): In der Ablage liess es jeden späteren Schreibvorgang und jede Antwort
     mit diesem Satz zur 500 werden, bis zum Neustart - für jedes Konto, das Sätze schreiben darf."""
     hub, client, _a = haus
@@ -1321,7 +1415,7 @@ def test_ein_satz_mit_einzelnem_surrogat_ist_ein_422_und_legt_den_hub_nicht_lahm
     hub_schreibt_noch(hub, client)
 
 
-def test_ein_text_mit_surrogat_ist_ein_422_mit_satz_nie_eine_500(haus, stimme):
+def test_ein_text_mit_surrogat_ist_ein_422_mit_satz_nie_eine_500(haus, stimme, ohne_schicht):
     hub, client, box = haus
     for piper in (False, True):
         if piper:
@@ -1332,19 +1426,38 @@ def test_ein_text_mit_surrogat_ist_ein_422_mit_satz_nie_eine_500(haus, stimme):
     assert box.befehle == [] and stimme == {"gtts": [], "piper": []}
 
 
-def test_ein_text_mit_surrogat_ist_auch_auf_dem_alten_weg_ein_422(haus):
+def test_ein_text_mit_surrogat_ist_auch_auf_dem_alten_weg_ein_422(haus, ohne_schicht):
     _hub, client, box = haus
     antwort = roh(client, "/api/broadcast", '{"text": "Hallo \\ud800 Welt"}')
     assert antwort.status_code == 422 and box.befehle == []
 
 
 @pytest.mark.parametrize("pfad", ["/api/prefs", "/api/houseprefs"])
-def test_ein_einzelnes_surrogat_in_den_einstellungen_wird_abgewiesen_der_hub_bleibt_heil(haus, pfad):
+def test_ein_einzelnes_surrogat_in_den_einstellungen_wird_abgewiesen_der_hub_bleibt_heil(haus, ohne_schicht, pfad):
     """Dieselbe Fehlerklasse an der Nachbartür: PUT /api/prefs und /api/houseprefs."""
     hub, client, _a = haus
     antwort = roh(client, pfad, '{"prefs": {"x": "a\\ud83d"}}', methode="put")
     assert antwort.status_code == 422
     assert "x" not in client.get(pfad, headers=auth()).json()["prefs"]
+    hub_schreibt_noch(hub, client)
+
+
+@pytest.mark.parametrize(
+    ("methode", "pfad", "koerper"),
+    [
+        ("post", "/api/haus3d/durchsage/saetze", '{"raum": "Küche", "saetze": ["a\\ud83d"]}'),
+        ("post", "/api/haus3d/durchsage", '{"text": "a\\ud83d", "ziel": {"art": "alle"}}'),
+        ("post", "/api/broadcast", '{"text": "a\\ud83d"}'),
+        ("put", "/api/prefs", '{"prefs": {"x": "a\\ud83d"}}'),
+        ("put", "/api/houseprefs", '{"prefs": {"x": "a\\ud83d"}}'),
+    ],
+)
+def test_die_schicht_vor_den_routen_weist_das_giftzeichen_auf_jedem_dieser_wege_ab(haus, methode, pfad, koerper):
+    """Die erste Linie: Der Körper kommt gar nicht erst zur Route (eine für alle, auch die künftigen)."""
+    hub, client, box = haus
+    antwort = roh(client, pfad, koerper, methode=methode)
+    assert antwort.status_code == 422 and antwort.json()["detail"] == unschreibbar.SATZ_UNSCHREIBBAR
+    assert box.befehle == []
     hub_schreibt_noch(hub, client)
 
 

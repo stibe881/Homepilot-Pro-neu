@@ -10635,7 +10635,7 @@ Satz («Durchsagen machen die Erwachsenen im Haus.»), nie als Knopf.
   (`has_screen`) und Gruppen nie Ziel. Eigene Sätze je Zimmer persönlich
   (`durchsageRaeume`, 8 je Zimmer, 200 Zeichen). Verlauf **ohne Text**: «gesendet
   an <Ziel> um <Zeit>», 10 Zeilen, 7 Tage, löschbar, nur die eigenen.
-- **Ruhezeit je Zimmer** gilt auf allen Wegen, ausser bei Brand und Alarm:
+- **Ruhezeit je Zimmer** gilt auf **drei** Wegen, ausser bei Brand und Alarm:
   Blatt, Durchsage-Kachel der App (`geruht` in der Antwort, 409 wenn alle Boxen
   ruhen, `ruhe_uebergehen` nur als Feld, **kein Knopf in der App**) und Abläufe
   (Aktion `broadcast`, ausgenommen Auslöser Rauch- oder Gasmelder **an** und
@@ -10644,7 +10644,9 @@ Satz («Durchsagen machen die Erwachsenen im Haus.»), nie als Knopf.
   `edit_devices`, nie das Probierkonto, nie ein Wandtablet. Gilt auf **drei** Wegen;
   Szenen, Timer-Ansagen, Heimgruss, Klingelton-Ansage, Jarvis, Konsolenwache und
   Watchdog sprechen weiter direkt (bei Szenen Absicht: eine Szene kann aus einem
-  Alarm-Ablauf kommen). Sobald **irgendwo** Ruhezeit gilt, schweigen auf den alten
+  Alarm-Ablauf kommen; ein Wächter-Test ordnet jede sprechende Datei mit Grund ein).
+  Eine Kamera, die Rauch *hört* (`detected_smoke_alarm` an), ist dringend wie ein
+  Rauchmelder (`ist_dringend` fragt die Brandmeldeanlage). Sobald **irgendwo** Ruhezeit gilt, schweigen auf den alten
   Wegen auch Gruppen und Boxen ohne Zimmer, und «Alle Zimmer» nimmt zimmerlose
   Boxen nicht mit (`irgendwo_ruhe`).
 - **Nachbesserung nach der Prüfung** (zwei unabhängige Prüfer, Recht und Bild):
@@ -10658,6 +10660,16 @@ Satz («Durchsagen machen die Erwachsenen im Haus.»), nie als Knopf.
   dem alten Weg höchstens mit 70; der Verlauf nennt die erreichten Zimmer; das Blatt
   rückt auf niedrigen Fenstern (844 × 390) nach oben statt den Dock zu überdecken; die
   Zeitfelder der Ruhezeit stehen in einer eigenen Zeile (AM/PM nicht abgeschnitten).
+- **Zweite Nachbesserung** (die Prüfer der zweiten Runde): Die Falle mit dem einzelnen
+  Surrogat stand an jeder Route, die einen Namen annimmt (`PUT /api/entities/{id}/meta`,
+  Zimmer umbenennen) - jetzt eine **Zwischenschicht vor allen Routen**
+  (`api/unschreibbar.py`, 422), und `DataStore` ersetzt das Zeichen durch U+FFFD statt es
+  als `\uXXXX` zu verewigen; Freitext kommt nicht mehr in den Vorrat (`say-cache`);
+  Zimmer- und persönliche Sätze sind ohne lokale Stimme grau (`saetze_gesperrt`) und der
+  Hinweis stimmt; ein Kind ohne eigene Zimmer bekommt keine Zimmerliste und `senden: false`;
+  das Blatt beginnt unter dem Chip-Streifen statt 62 pt darunter (offene Einstellungsleiste
+  von NeonPlan); die tote Vorschau-Flagge ist weg; die Doku sagt «drei Wege» und das
+  Leerlauf-Schliessen hängt am Wandpanel der App, nicht am Konto.
   Ausserdem Tests für Lücken: «fester Satz plus Anhang» (Kind), die Grössenprüfung der
   Sätze, `ohne_zimmer` nur der sichtbaren Boxen, `no-store` an der Sende-Antwort,
   Kameras sind nie dringend. Die Tests sind am alten Stand rot und die Lückentests

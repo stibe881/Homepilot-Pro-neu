@@ -282,10 +282,24 @@ def test_brand_und_alarm_sind_dringend_alles_andere_nicht():
     assert not d.ist_dringend(None)
 
 
-def test_eine_kamera_mit_bewegung_ist_nie_dringend_auch_nicht_mit_erkanntem_rauch_melderfeld():
-    """Der Docstring sagt «Kameras zählen bewusst nicht»; ohne diesen Test hielte das nichts fest."""
+def test_eine_kamera_mit_bewegung_ist_nicht_dringend_eine_kamera_die_rauch_hoert_schon():
+    """Die Brandmeldeanlage zählt eine Kamera mit ``detected_smoke_alarm`` als Rauchmelder; ein Ablauf auf
+    diesen Auslöser durfte in der Ruhezeit trotzdem schweigen, während die Anlage selbst Alarm gab."""
     assert not d.ist_dringend(SimpleNamespace(kind="camera", state={"motion": "on", "state": "on"}))
-    assert not d.ist_dringend(SimpleNamespace(kind="camera", state={"detected_smoke_alarm": "on"}))
+    # Das Feld da, aber nichts erkannt: kein Notfall, auch wenn sich etwas bewegt.
+    assert not d.ist_dringend(SimpleNamespace(kind="camera", state={"detected_smoke_alarm": "off", "motion": "on"}))
+    assert d.ist_dringend(SimpleNamespace(kind="camera", state={"detected_smoke_alarm": "on"}))
+    assert d.ist_dringend(SimpleNamespace(kind="camera", state={"detected_co_alarm": "on", "detected_smoke_alarm": "off"}))
+
+
+def test_dringend_fragt_die_brandmeldeanlage_nicht_eine_zweite_liste():
+    """Ein neues Melderfeld der Anlage (oder eine neue Klasse) gilt hier ohne weiteres Zutun."""
+    from homepilot.core import brandmelder
+
+    for feld in brandmelder.KAMERA_FELDER:
+        assert d.ist_dringend(SimpleNamespace(kind="camera", state={feld: "on"}))
+    for klasse in brandmelder.KLASSEN:
+        assert d.ist_dringend(SimpleNamespace(kind="binary_sensor", state={"device_class": klasse, "state": "on"}))
 
 
 def test_nur_der_zustand_im_alarm_ist_dringend_nicht_die_art_des_geraets():
@@ -623,3 +637,77 @@ def test_die_absagen_sind_saetze_und_keine_statuszahlen():
     for satz in (d.SATZ_DOPPELT, d.SATZ_ZU_OFT, d.SATZ_RUHE, d.SATZ_NIEMAND, d.SATZ_KEINE_STIMME):
         assert re.search(r"[A-Za-zäöü]{4,}", satz)
         assert not re.search(r"\b(401|403|429)\b", satz)
+
+
+# ── Wo die Ruhezeit gilt: ein Wächter, damit die Doku nicht lügt ────────────
+
+
+def _stellen_die_sprechen() -> set[str]:
+    """Alle Dateien unter ``homepilot/``, die ``say.speak(...)`` oder ``say.play_audio(...)`` aufrufen (AST)."""
+    import ast
+    from pathlib import Path
+
+    wurzel = Path(__file__).resolve().parents[1] / "homepilot"
+    gefunden = set()
+    for datei in wurzel.rglob("*.py"):
+        baum = ast.parse(datei.read_text(encoding="utf-8"))
+        for knoten in ast.walk(baum):
+            if (
+                isinstance(knoten, ast.Call)
+                and isinstance(knoten.func, ast.Attribute)
+                and knoten.func.attr in ("speak", "play_audio")
+                and isinstance(knoten.func.value, ast.Name)
+                and knoten.func.value.id == "say"
+            ):
+                gefunden.add(datei.relative_to(wurzel).as_posix())
+    return gefunden
+
+
+#: Die zwei Stellen von ``say``, die die Ruhezeit fragen (die dritte, das 3D-Blatt, spricht nicht über ``say``).
+FRAGEN_DIE_RUHEZEIT = {"api/routes/haus.py", "core/automation.py"}
+
+#: Wer spricht, ohne zu fragen - und warum. Wer hier eine Datei einträgt, entscheidet es mit Absicht und
+#: führt «Nicht erfasst» in docs/haus3d.md nach; wer eine neue sprechende Datei anlegt, fällt hier durch.
+FRAGEN_NICHT = {
+    "integrations/alarm.py": "Alarmanlage - die Ausnahme der Ruhezeit",
+    "integrations/brand.py": "Brandmeldeanlage - die Ausnahme der Ruhezeit",
+    "api/routes/jarvis.py": "Jarvis: eigene Regeln, noch ohne Raumschranke (Punkt 783)",
+    "core/konsolenwache.py": "Konsolenzeit: Ansage auf den Boxen im Raum der Konsole, eine Regel der Eltern",
+    "core/watchdog.py": "Ofen-Wächter: Der Ofen läuft, auch nachts",
+    "core/heimgruss.py": "Heimgruss beim Nachhausekommen: kennt seine eigene Nachtruhe (core/nachtruhe.py)",
+    "core/scenes.py": "Durchsage-Schritt einer Szene: eine Szene kann aus einem Alarm-Ablauf kommen",
+    "core/timers.py": "Küchen-Timer: der Ablauf der Zeit, die jemand selbst gestellt hat",
+    "core/ton.py": "Klingelton samt Ansage: hat den Nachtruhe-Deckel des Tonmeisters, nicht die Ruhezeit",
+}
+
+
+def test_jede_stelle_die_spricht_ist_entweder_in_der_ruhezeit_oder_mit_grund_ausgenommen():
+    """Die Doku nannte die Ruhezeit zuerst «auf jedem Weg» - und neun Stellen sprechen, ohne zu fragen. Eine
+    neue sprechende Datei muss sich hier einordnen, sonst liest sich die Doku wieder grösser, als der Code ist."""
+    stellen = _stellen_die_sprechen()
+    assert stellen == FRAGEN_DIE_RUHEZEIT | set(FRAGEN_NICHT), (
+        "neu:", sorted(stellen - FRAGEN_DIE_RUHEZEIT - set(FRAGEN_NICHT)),
+        "weg:", sorted((FRAGEN_DIE_RUHEZEIT | set(FRAGEN_NICHT)) - stellen),
+    )
+    assert not FRAGEN_DIE_RUHEZEIT & set(FRAGEN_NICHT)
+
+
+def test_die_stellen_die_die_ruhezeit_fragen_tun_es_wirklich():
+    from pathlib import Path
+
+    wurzel = Path(__file__).resolve().parents[1] / "homepilot"
+    for datei in FRAGEN_DIE_RUHEZEIT:
+        assert "durchsage_ruhende" in (wurzel / datei).read_text(encoding="utf-8"), datei
+    for datei in FRAGEN_NICHT:
+        assert "durchsage_ruhende" not in (wurzel / datei).read_text(encoding="utf-8"), (
+            datei, "fragt jetzt die Ruhezeit: aus FRAGEN_NICHT nehmen und die Doku nachführen",
+        )
+
+
+def test_gesperrte_saetze_ohne_stimme_sind_nur_freitext_ohne_vorrat():
+    saetze = {"standard": list(d.STANDARDSAETZE), "meine": ["Wir gehen los.", "Pizza  ist da", "pizza ist da"],
+              "raeume": {"Küche": ["Kaffee!", "Essen ist fertig!"], "Büro": ["Kaffee!"]}}
+    assert d.gesperrte_saetze(saetze, True, lambda _t: False) == []
+    assert d.gesperrte_saetze(saetze, False, lambda _t: False) == ["Pizza  ist da", "Kaffee!"]
+    assert d.gesperrte_saetze(saetze, False, lambda t: t == "Kaffee!") == ["Pizza  ist da"]
+    assert d.gesperrte_saetze({}, False, lambda _t: False) == []

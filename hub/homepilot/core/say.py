@@ -347,7 +347,7 @@ def spricht_piper(hub: Hub) -> str | None:
     return str(speech.get("voice") or "") or None
 
 
-async def audio_fuer(hub: Hub, text: str, *, nur_lokal: bool = False) -> bytes:
+async def audio_fuer(hub: Hub, text: str, *, nur_lokal: bool = False, merken: bool = True) -> bytes:
     """Den Ton zu einem Satz: Vorrat, sonst Piper, sonst gTTS. Wirft HomePilotError.
 
     Herausgelöst aus ``speak`` (Punkt 788), damit die Durchsage im 3D-Haus denselben Ton
@@ -357,7 +357,12 @@ async def audio_fuer(hub: Hub, text: str, *, nur_lokal: bool = False) -> bytes:
     ``nur_lokal`` ist für Sätze, die nicht aus der Liste stammen: Der Text geht dann nie an
     Google. Der Vorrat und Piper sind erlaubt, gTTS nicht - und scheitert Piper, gibt es
     keinen Ausweg über die Wolke, sondern einen Fehler. ``speak`` ruft ohne dieses Wort
-    und bleibt, wie es war."""
+    und bleibt, wie es war.
+
+    ``merken=False`` legt den Ton **nicht** in den Vorrat. Der 3D-Weg setzt es für Freitext: Der
+    Vorrat liegt bis zu 40 Sätze lang auf der Platte, überdauert den Neustart und wird von
+    «Verlauf löschen» nicht berührt - ein Verlauf «ohne Text», dessen Ton daneben im Vorrat
+    läge, wäre keiner. Piper ist lokal und schnell; das Nachsprechen kostet nichts."""
     cleaned = (text or "").strip()
     folder = cache_dir(hub)
     audio = cached_audio(folder, cleaned) if folder else None
@@ -372,7 +377,7 @@ async def audio_fuer(hub: Hub, text: str, *, nur_lokal: bool = False) -> bytes:
                 piper_voice,
                 str((getattr(hub.config, "speech", None) or {}).get("bin") or "piper"),
             )
-            if folder:
+            if folder and merken:
                 store_audio(folder, cleaned, audio)
             return audio
         except Exception as err:
@@ -405,7 +410,7 @@ async def audio_fuer(hub: Hub, text: str, *, nur_lokal: bool = False) -> bytes:
             f"Sprachausgabe fehlgeschlagen (braucht Internet, und dieser "
             f"Satz liegt noch nicht im Vorrat): {err}"
         ) from err
-    if folder:
+    if folder and merken:
         store_audio(folder, cleaned, audio)
     return audio
 

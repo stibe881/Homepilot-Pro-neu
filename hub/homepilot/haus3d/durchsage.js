@@ -174,10 +174,10 @@ export function zielKoerper(wahl, raumName) {
  * Was die Zeile «Geht an: …» zeigt (rein, testbar): die Lautsprecher und die Zimmer, die
  * ausfallen. Eine **Nachrechnung** der Entscheidung des Hubs aus dem, was er geliefert hat -
  * sie darf sich irren (zwischen Öffnen und Senden kann sich etwas ändern), und gesendet
- * wird, was der Hub gerade entscheidet. ``uebergehen``: die Ruhezeit gilt für diese
- * Durchsage nicht («Trotzdem senden»).
+ * wird, was der Hub gerade entscheidet. «Trotzdem senden» (die Ruhezeit übergehen) ist eine
+ * einzelne Antwort auf eine Absage und verändert diese Vorschau nie.
  */
-export function vorschau(daten, wahl, raumName, uebergehen = false) {
+export function vorschau(daten, wahl, raumName) {
   const leer = { boxen: [], uebersprungen: [], niemand: false };
   if (!daten) return leer;
   if (!wahl) return { ...leer, keineWahl: true, raum: raumName || '' };
@@ -203,7 +203,7 @@ export function vorschau(daten, wahl, raumName, uebergehen = false) {
       if (wahl !== 'alle') uebersprungen.push({ raum: name, grund: 'keine_box' });
       continue;
     }
-    if (raum.ruht && !uebergehen) {
+    if (raum.ruht) {
       uebersprungen.push({ raum: name, grund: 'ruhe' });
       continue;
     }
@@ -212,10 +212,25 @@ export function vorschau(daten, wahl, raumName, uebergehen = false) {
   const niemand = wahl === 'belegt' && namen.length === 0;
   if (niemand) uebersprungen.push({ raum: '', grund: 'niemand' });
   // Wie der Hub: Lautsprecher ohne Zimmer bleiben bei «Alle Zimmer» still, solange irgendwo Ruhezeit gilt.
-  if (wahl === 'alle' && daten.ohne_zimmer && !uebergehen && (daten.raeume || []).some((r) => r && r.ruht)) {
+  if (wahl === 'alle' && daten.ohne_zimmer && (daten.raeume || []).some((r) => r && r.ruht)) {
     uebersprungen.push({ raum: '', grund: 'ruhe' });
   }
   return { boxen, uebersprungen, niemand };
+}
+
+/** Warum ein Satz grau ist: Der Hub hat keine lokale Stimme, und dieser Satz ist keiner der fertigen. */
+export const SATZ_OHNE_STIMME = 'Grau: Diesen Satz spricht der Hub nur mit einer lokalen Stimme - sonst ginge der Text an Google.';
+
+/**
+ * Lehnt der Hub diesen Satz gerade ab, weil ihm die lokale Stimme fehlt? (rein, testbar)
+ * Die Liste ``saetze_gesperrt`` kommt vom Hub (er kennt die Stimme und den Vorrat); die Seite
+ * rechnet nichts nach, sie vergleicht nur - ohne auf Gross- und Kleinschreibung und Leerzeichen zu achten,
+ * wie er.
+ */
+export function satzGesperrt(daten, satz) {
+  const liste = daten && Array.isArray(daten.saetze_gesperrt) ? daten.saetze_gesperrt : [];
+  const k = schluessel(satz);
+  return Boolean(k) && liste.some((x) => schluessel(x) === k);
 }
 
 /** Eine Zeile aus Zimmer und Grund, wie das Blatt sie nennt (rein, testbar). */
@@ -366,7 +381,6 @@ let letzterText = ''; // nur im Arbeitsspeicher, nur bis das Blatt zu ist
 let feldText = '';
 let sendet = false;
 let laedt = false;
-let uebergehen = false;
 let schliessenUhr = 0;
 let leerlaufUhr = 0;
 let beobachterUhr = 0;
@@ -457,7 +471,6 @@ async function senden(text, mehr = {}) {
     zaehl.gesendet += 1;
     feldText = '';
     letzterText = '';
-    uebergehen = false;
     if (antwort.koerper.verlauf && daten) daten.verlauf = antwort.koerper.verlauf;
   } else if (antwort.status === 409 && antwort.koerper && antwort.koerper.grund === 'zu_schnell') {
     // «Eben schon gesendet»: Der Text bleibt nicht stehen, sonst sendet der nächste Tipp ihn doppelt.
@@ -603,6 +616,28 @@ function dockOben(hoehe) {
   return oben;
 }
 
+/** So hoch ist das Blatt mindestens, bevor es über die Chips ausweicht (pt). */
+export const BLATT_MIN_HOEHE = 200;
+
+/**
+ * Wo das Blatt senkrecht liegt (rein, testbar): ``{ von, bis }`` in Pixeln.
+ *
+ * ``oben`` ist die Unterkante des Streifens mit den Etagen- und Zimmer-Chips von NeonPlan,
+ * ``dock`` die Oberkante des Docks (0, wenn nicht zu sehen), ``hoehe`` die Fensterhöhe. Das Blatt
+ * liegt dazwischen und hört **über dem Dock** auf: Auf einem niedrigen Fenster (1024 × 600,
+ * 844 × 390) deckte es sonst «Anzeige», «Zeitreise» und «Wetterlage» zu (gemessen). Bleiben
+ * zwischen Chips und Dock weniger als ``BLATT_MIN_HOEHE``, rückt es nach oben und deckt die Chips -
+ * auch das gemessen: auf 700 × 350, und auf 844 × 390 mit der eigenen Einstellungsleiste von
+ * NeonPlan, die die Chips um 85 pt nach unten schiebt. Mehr lässt sich dort nicht retten; das ×
+ * schliesst das Blatt. Früher schob ein fester Zuschlag («Chips plus 62») das Blatt bei offener
+ * Einstellungsleiste über «Obergeschoss», «Erdgeschoss» und «Küche» (gemessen, 1180 × 820).
+ */
+export function blattLage(oben, dock, hoehe) {
+  const grenze = dock > oben ? dock - 10 : hoehe - 70;
+  const von = Math.max(8, grenze - oben < BLATT_MIN_HOEHE ? Math.min(oben, grenze - BLATT_MIN_HOEHE) : oben);
+  return { von, bis: Math.max(von + 120, grenze) };
+}
+
 /** Wo das Blatt liegt: links neben dem Dock-Bereich auf grossen Fenstern, unten auf dem Telefon. */
 function lageLegen() {
   if (!blatt || !blatt.isConnected) return;
@@ -610,9 +645,11 @@ function lageLegen() {
   const breite = window.innerWidth;
   let oben = 60;
   try {
+    // Die Ebene hängt in der Bühne, und die beginnt unter dem Chip-Streifen von NeonPlan: Ihre
+    // Oberkante ist die Unterkante der Chips, mit oder ohne offene Einstellungsleiste.
     if (ebene && ebene.wurzel && ebene.wurzel.isConnected) {
       const r = ebene.wurzel.getBoundingClientRect();
-      if (r.height > 0) oben = r.top + 62;
+      if (r.height > 0) oben = r.top + 8;
     }
   } catch {
     oben = 60;
@@ -623,13 +660,9 @@ function lageLegen() {
     s.right = 'auto';
     s.bottom = 'auto';
     s.width = '340px';
-    const dock = dockOben(hoehe);
-    const grenze = dock > oben ? dock - 10 : hoehe - 70;
-    // Bleibt zwischen Raumblatt und Dock weniger als 200 Pixel (Telefon quer, 844 × 390: 141), rückt das
-    // Blatt nach oben statt über das Dock zu ragen - es deckte dort «Anzeige», «Zeitreise» und «Wetterlage» zu.
-    const von = Math.max(8, grenze - oben < 200 ? Math.min(oben, grenze - 200) : oben);
+    const { von, bis } = blattLage(oben, dockOben(hoehe), hoehe);
     s.top = `${von}px`;
-    s.maxHeight = `${Math.max(120, grenze - von)}px`;
+    s.maxHeight = `${bis - von}px`;
   } else {
     s.left = '8px';
     s.right = '8px';
@@ -700,7 +733,9 @@ function blattInhalt(wurzel) {
   }
   const darf = daten.darf || {};
   if (!darf.senden) {
-    wurzel.append(el('div', 'margin:6px 0', 'Durchsagen machen die Erwachsenen im Haus.'));
+    // Ein Kind ohne eigene Zimmer bekommt vom Hub den genaueren Satz mit («Dir ist noch kein Zimmer
+    // zugeteilt»); sonst gilt der allgemeine.
+    wurzel.append(el('div', 'margin:6px 0', typeof daten.hinweis === 'string' && daten.hinweis ? daten.hinweis : 'Durchsagen machen die Erwachsenen im Haus.'));
     return;
   }
   // Das Ziel.
@@ -715,12 +750,12 @@ function blattInhalt(wurzel) {
     );
   }
   wurzel.append(reihe);
-  const v = vorschau(daten, wahl, raum, uebergehen);
+  const v = vorschau(daten, wahl, raum);
   const geht = el('div', `${KLEIN};margin:2px 0 4px`, gehtAnText(v));
   geht.setAttribute('data-hp-durchsage-geht-an', '1');
   wurzel.append(geht);
   if (daten.ohne_zimmer && wahl === 'alle') {
-    const still = !uebergehen && (daten.raeume || []).some((r) => r && r.ruht);
+    const still = (daten.raeume || []).some((r) => r && r.ruht);
     wurzel.append(
       el(
         'div',
@@ -735,13 +770,19 @@ function blattInhalt(wurzel) {
   for (const g of saetzeGruppen(daten, raum, wahl)) {
     wurzel.append(el('div', UEBERSCHRIFT, g.titel));
     const liste = el('div', 'display:flex;flex-wrap:wrap');
+    let mitSperre = false;
     for (const satz of g.saetze) {
       // Ohne Ziel bleibt der Satz gesperrt: Er ginge sonst nirgends hin (oder, früher, ins ganze Haus).
-      const b = chip(satz, () => senden(satz), false, sendet || !wahl);
+      // Ebenso einer, den der Hub ohne lokale Stimme ablehnen würde (Freitext, nicht im Vorrat).
+      const ohneStimme = satzGesperrt(daten, satz);
+      mitSperre = mitSperre || ohneStimme;
+      const b = chip(satz, () => senden(satz), false, sendet || !wahl || ohneStimme);
       b.setAttribute('data-hp-durchsage-satz', '1');
+      if (ohneStimme) b.title = SATZ_OHNE_STIMME;
       liste.append(b);
     }
     wurzel.append(liste);
+    if (mitSperre) wurzel.append(el('div', `${KLEIN};margin:0 0 4px`, SATZ_OHNE_STIMME));
   }
   // Ein eigener Satz: nur mit lokaler Stimme, und nie für ein Kind (der Hub lehnt ihn ab).
   if (darf.saetze_bearbeiten) {
@@ -769,7 +810,7 @@ function blattInhalt(wurzel) {
       zeile.append(feld, sagen);
       wurzel.append(zeile);
     } else {
-      wurzel.append(el('div', KLEIN, 'Für eigene Sätze braucht der Hub eine lokale Stimme - sonst ginge der Text an Google. Die Sätze oben gehen weiter.'));
+      wurzel.append(el('div', KLEIN, 'Für eigene Sätze braucht der Hub eine lokale Stimme - sonst ginge der Text an Google. Die fertigen Sätze oben gehen auch ohne.'));
     }
   }
   // Die Lautstärke.
@@ -975,7 +1016,6 @@ function auf(wunschRaum) {
   ansicht = 'blatt';
   meldung = null;
   sendet = false;
-  uebergehen = false;
   // Jedes Öffnen beginnt beim Zimmer: Ein früher gewähltes «Alle Zimmer» bliebe sonst stehen,
   // und der nächste Tipp auf einen Satz ginge ins ganze Haus.
   wahl = 'raum';

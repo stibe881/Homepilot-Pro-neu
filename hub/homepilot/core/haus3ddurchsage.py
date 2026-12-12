@@ -36,11 +36,11 @@ Sechs Dinge, die man der Datei nicht ansieht:
 from __future__ import annotations
 
 import time
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime
 from typing import Any
 
-from . import ton
+from . import brandmelder, ton
 from .haus3d import bereich_id
 from .users import Role
 
@@ -409,14 +409,19 @@ def ist_dringend(ausloeser: Any) -> bool:
     auf «Rauchmelder wieder aus» antwortet, auch nicht. Ein Wort «dringend» für Durchsagen
     gab es bisher nicht - Brand und Alarm rufen ``say.speak`` selbst und kennen die
     Ruhezeit nicht; Abläufe dagegen laufen auf *irgendein* Gerät und brauchen die
-    Unterscheidung. Kameras mit Melderfeld zählen bewusst nicht: Sie melden auch Bewegung."""
+    Unterscheidung.
+
+    Was als Rauch- oder Gasmelder zählt, bestimmt die Brandmeldeanlage (``brandmelder``) -
+    **dieselbe** Frage, nicht eine zweite Liste: Auch eine Kamera, die einen piependen Melder
+    *hört* (``detected_smoke_alarm``, ``detected_co_alarm`` auf «an»), ist dort ein Melder, und
+    ein Ablauf, den sie auslöst, schwiege sonst in der Ruhezeit. Eine Kamera mit blosser
+    Bewegung ist keiner (ohne diese Felder ist sie kein Melder, und mit ihnen auf «aus» auch
+    nicht)."""
     kind = str(getattr(getattr(ausloeser, "kind", ""), "value", getattr(ausloeser, "kind", "")))
     zustand = getattr(ausloeser, "state", None) or {}
     if kind == "alarm":
         return str(zustand.get("state") or "") in ALARM_ZUSTAENDE
-    if kind != "binary_sensor":
-        return False
-    return str(zustand.get("device_class") or "") in ("smoke", "gas") and str(zustand.get("state")) == "on"
+    return brandmelder.ist_melder(ausloeser) and brandmelder.meldet(ausloeser)
 
 
 # ── Ziel ────────────────────────────────────────────────────────────────────
@@ -623,6 +628,34 @@ def ist_fester_satz(text: str) -> bool:
     braucht auch ohne Stimme nichts (das prüft die Route)."""
     gesucht = _schluessel(text)
     return any(_schluessel(satz) == gesucht for satz in STANDARDSAETZE)
+
+
+def gesperrte_saetze(
+    saetze: Mapping[str, Any], hat_stimme: bool, im_vorrat: Callable[[str], bool]
+) -> list[str]:
+    """Welche Sätze des Blatts der Hub gerade ablehnen würde (rein, testbar).
+
+    Ohne lokale Stimme gehen nur die festen Sätze und, was schon einmal gesprochen wurde (der
+    Vorrat); Zimmersätze und persönliche Sätze sind Freitext. Das Blatt graut sie aus und nennt
+    den Grund, statt sie als gewöhnliche Knöpfe zu zeigen, die mit «keine Stimme» scheitern. Mit
+    Stimme ist nichts gesperrt. Jeder Satz höchstens einmal."""
+    if hat_stimme:
+        return []
+    gesperrt: list[str] = []
+    gesehen: set[str] = set()
+    listen: list[Any] = [saetze.get("meine")]
+    raeume = saetze.get("raeume")
+    if isinstance(raeume, Mapping):
+        listen.extend(raeume.values())
+    for liste in listen:
+        for satz in liste if isinstance(liste, list) else []:
+            schluessel = _schluessel(satz)
+            if not schluessel or schluessel in gesehen:
+                continue
+            gesehen.add(schluessel)
+            if not ist_fester_satz(satz) and not im_vorrat(satz):
+                gesperrt.append(satz)
+    return gesperrt
 
 
 # ── Verlauf ─────────────────────────────────────────────────────────────────

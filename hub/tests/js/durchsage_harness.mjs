@@ -275,16 +275,14 @@ const SZENEN = {
   async vorschau() {
     const m = await lade();
     const d = LAGE();
-    const v = (w, r, u) => m.vorschau(d, w, r, u);
+    const v = (w, r) => m.vorschau(d, w, r);
     const keinerBewegt = LAGE({ raeume: LAGE().raeume.map((r) => ({ ...r, belegt: null })) });
     return {
       raum: v('raum', 'Wohnzimmer'),
       raumRuhe: v('raum', 'Küche'),
-      raumRuheUebergehen: v('raum', 'Küche', true),
       raumOhneBox: v('raum', 'Flur'),
       alle: v('alle', null),
       etage: v('etage:eg', null),
-      etageUebergehen: v('etage:eg', null, true),
       belegt: v('belegt', null),
       niemand: m.vorschau(keinerBewegt, 'belegt', null),
       // Bewegung nur dort, wo kein Lautsprecher steht: für den Hub ist das «niemand».
@@ -293,9 +291,8 @@ const SZENEN = {
       // Ohne Ziel (Zimmer ohne Lautsprecher, Zimmer ohne Zuordnung): nichts gewählt, nie stillschweigend «alle».
       keineWahl: m.vorschau(d, '', 'Flur'),
       keineWahlOhneRaum: m.vorschau(d, '', null),
-      // Lautsprecher ohne Zimmer bleiben still, solange irgendwo Ruhezeit gilt - ausser bei «Trotzdem senden».
+      // Lautsprecher ohne Zimmer bleiben still, solange irgendwo Ruhezeit gilt.
       alleMitZimmerlosen: m.vorschau(LAGE({ ohne_zimmer: 2 }), 'alle', null),
-      alleMitZimmerlosenUebergehen: m.vorschau(LAGE({ ohne_zimmer: 2 }), 'alle', null, true),
       alleMitZimmerlosenOhneRuhe: m.vorschau(LAGE({ ohne_zimmer: 2, raeume: LAGE().raeume.map((r) => ({ ...r, ruht: false })) }), 'alle', null),
       texte: {
         keineWahl: m.gehtAnText(m.vorschau(d, '', 'Flur')),
@@ -860,6 +857,90 @@ const SZENEN = {
     const r = { texte: a.texte(), hatDaten: a.m.diagnose().hatDaten };
     a.aufraeumen();
     return r;
+  },
+
+  async blatt_lage() {
+    const m = await lade();
+    return {
+      min: m.BLATT_MIN_HOEHE,
+      // 1180 x 820: Chips enden bei 113, Dock bei 772 - das Blatt beginnt unter den Chips, nicht 62 pt tiefer.
+      gross: m.blattLage(121, 772, 820),
+      // Mit der eigenen Einstellungsleiste von NeonPlan: Chips enden bei 198 - das Blatt folgt, deckt keine Chips.
+      grossMitLeiste: m.blattLage(206, 772, 820),
+      // 1024 x 600: Dock bei 510 - das Blatt hört 10 pt darüber auf.
+      niedrig: m.blattLage(121, 510, 600),
+      // 844 x 390: gerade genug zwischen Chips und Dock.
+      telefonQuer: m.blattLage(121, 338, 390),
+      // 700 x 350: zu wenig Platz - nach oben (über die Chips), nie über den Dock.
+      winzig: m.blattLage(153, 322, 350),
+      // Kein Dock zu sehen: Das Blatt endet 70 pt über dem Fensterrand.
+      ohneDock: m.blattLage(121, 0, 820),
+      // Nie unter 8 und nie weniger als 120 hoch.
+      eng: m.blattLage(0, 60, 100),
+    };
+  },
+
+  async blatt_im_fenster() {
+    // Die Bühne der Attrappe beginnt bei 0: Das Blatt liegt 8 pt darunter - nicht 62 (der alte Zuschlag).
+    const a = await starten();
+    await oeffnen(a);
+    const s = a.blatt().style;
+    const r = { top: s.top, left: s.left, width: s.width, maxHeight: s.maxHeight };
+    a.aufraeumen();
+    return r;
+  },
+
+  async saetze_ohne_stimme() {
+    const lage = LAGE({
+      freitext_moeglich: false,
+      saetze_gesperrt: ['Kommt bitte.', 'Der Film beginnt.'],
+    });
+    const a = await starten({}, lage);
+    await oeffnen(a);
+    const b = (t) => a.knopf(t);
+    const r = {
+      meine: { gesperrt: b('Kommt bitte.').disabled === true, titel: b('Kommt bitte.').title || '' },
+      zimmer: { gesperrt: b('Der Film beginnt.').disabled === true },
+      fest: { gesperrt: b('Gute Nacht!').disabled === true },
+      hinweis: a.texte().filter((t) => t.startsWith('Grau:')).length,
+      eigener: a.texte().filter((t) => t.includes('Die fertigen Sätze oben gehen auch ohne.')).length,
+    };
+    const vorher = POSTS(a.spur).length;
+    klick(b('Kommt bitte.'));
+    await a.leer();
+    r.postsNachGesperrtemTipp = POSTS(a.spur).length - vorher;
+    klick(b('Gute Nacht!'));
+    await a.leer();
+    r.postsNachFestemTipp = POSTS(a.spur).length - vorher;
+    r.pur = {
+      treffer: a.m.satzGesperrt(lage, '  kommt   BITTE. '),
+      fest: a.m.satzGesperrt(lage, 'Gute Nacht!'),
+      leer: a.m.satzGesperrt(lage, ''),
+      ohneDaten: a.m.satzGesperrt(null, 'x'),
+      keineListe: a.m.satzGesperrt({ saetze_gesperrt: 'x' }, 'x'),
+    };
+    a.aufraeumen();
+    return r;
+  },
+
+  async mit_stimme_ist_nichts_grau() {
+    const a = await starten({}, LAGE({ saetze_gesperrt: [] }));
+    await oeffnen(a);
+    const r = { grau: [...a.texte()].filter((t) => t.startsWith('Grau:')).length, kommt: a.knopf('Kommt bitte.').disabled === true };
+    a.aufraeumen();
+    return r;
+  },
+
+  async kind_ohne_zimmer_bekommt_den_satz_des_hubs() {
+    const a = await starten({}, LAGE({ darf: { senden: false }, hinweis: 'Dir ist noch kein Zimmer zugeteilt.', raeume: [], etagen: [] }));
+    await oeffnen(a);
+    const mit = a.texte();
+    a.aufraeumen();
+    const b = await starten({}, LAGE({ darf: { senden: false } }));
+    await oeffnen(b);
+    const ohne = b.texte();
+    b.aufraeumen();
+    return { mit, ohne };
   },
 
   async bei_jeder_beschriftung_sind_nur_eigene_namen() {
