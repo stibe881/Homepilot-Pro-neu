@@ -366,6 +366,8 @@ def test_wird_der_auftrag_waehrend_des_sprungs_beendet_bleibt_er_beendet(w):
     lauf_bis_sprung(w)
     assert len(w.attrappe.play_on()) == 1
     assert w.dienst().anzahl() == 0
+    # Von Hand beendet ist beendet - nicht «fehlgeschlagen»: Der Dienst fasst den Auftrag danach nicht mehr an.
+    assert w.dienst()._beendet == []
 
 
 def test_legt_ein_anderes_konto_waehrend_des_sprungs_einen_auftrag_auf_der_zielbox_an_endet_der_aeltere_und_ueberschreibt_nichts(w):
@@ -453,6 +455,33 @@ def test_der_takt_laeuft_nur_solange_es_einen_auftrag_gibt_und_haelt_danach_an(w
     gezaehlt = d.durchlaeufe
     w.aufruf(asyncio.sleep, 0.1)
     assert d.durchlaeufe == gezaehlt
+
+
+def test_nach_dem_sprung_hat_die_neue_box_zeit_anzulaufen_statt_dass_der_auftrag_gleich_endet(w):
+    # Eine Cast-Box meldet erst nach ein paar Sekunden, dass sie spielt: Der nächste Takt sieht sie noch still. Ohne
+    # die Gnadenfrist (``ANLAUF_S``) endete der Auftrag gerade dann, wenn der Sprung gelungen ist.
+    anlegen(w)
+    lauf_bis_sprung(w)
+    w.zustand(WOHNEN, state="idle")
+    w.weiter(15)
+    w.lauf()
+    assert auftrag(w, WOHNEN) is not None and grund(w, WOHNEN) == "sperre"
+    w.weiter(60)  # die Gnadenfrist ist um, und die Box spielt immer noch nichts
+    w.lauf()
+    assert auftrag(w, WOHNEN) is None and w.dienst()._beendet[-1].grund == "musik_haelt_an"
+
+
+def test_eine_box_mit_dem_auftrag_eines_anderen_kontos_ist_kein_ziel_auch_wenn_sie_gerade_nicht_spielt(w):
+    # Der Auftrag des anderen Kontos endet erst im nächsten Durchgang (seine Box ist still). Bis dahin darf der
+    # erste nicht dorthin ziehen: Sonst bewegte der Dienst Musik, um sie gleich wieder zu beenden.
+    w.zustand(WOHNEN, state="playing")
+    w.zustand(SPOTIFY, state="playing", device=NAME[WOHNEN])
+    anlegen(w, "Stefan")  # zuerst: Der Takt kommt an seinem Auftrag vor dem von Livia vorbei
+    assert anlegen(w, "Livia", WOHNEN).art == "ok"
+    w.zustand(WOHNEN, state="paused")
+    lauf_bis_sprung(w, "Wohnzimmer")
+    assert w.attrappe.play_on() == []
+    assert auftrag(w, KUECHE) is not None and grund(w, KUECHE) == "ziel_besetzt"
 
 
 def test_der_takt_macht_den_sprung_von_allein_ohne_dass_jemand_einen_durchlauf_anstoesst(w):
@@ -574,6 +603,17 @@ def test_der_eigene_auftrag_zeigt_zimmer_weg_und_ende_ein_fremder_nur_dass_er_la
 def test_ein_auftrag_auf_einer_box_die_die_person_nicht_sieht_steht_nirgends(w):
     anlegen(w, "Stefan")
     assert w.dienst().ansicht(w.hub.users.by_name("Karin"), {}, False) == {"auftraege": [], "beendet": []}
+
+
+def test_auch_das_zimmer_der_box_selbst_nennt_die_ansicht_nicht_wenn_die_person_es_nicht_mehr_sieht(w):
+    # Die Raumschranke wurde eben geändert, der nächste Takt hat den Auftrag noch nicht beendet: Bis dahin darf die
+    # Antwort das Zimmer nicht verraten, in dem die Musik jetzt gerade läuft.
+    anlegen(w, "Karin")
+    lauf_bis_sprung(w, "Wohnzimmer")
+    karin = w.hub.users.by_name("Karin")
+    karin.rooms = ["Küche"]  # das Wohnzimmer (raum) gehört nicht mehr zu ihr
+    a = w.dienst().ansicht(karin, kennungen(w, WOHNEN), False)["auftraege"][0]
+    assert a["raum"] is None and a["von"] == "Küche"
 
 
 def test_ein_zimmer_das_die_person_nicht_sieht_wird_in_der_ansicht_nie_genannt(w):

@@ -10858,7 +10858,7 @@ gesperrter Menüpunkt (der Wächter sperrt jetzt auch «Kino»).
   Schalter, keine Route, kein Auftragsdienst. `traeger_waehlen` (welcher
   Zuspieler eine Box trägt: nur spielende, keiner oder mehrere = keiner) ist
   gebaut und getestet, aber an keine Route gehängt; `ton._umzugsfaehig` bleibt
-  unberührt.
+  unberührt. *(Inzwischen gebaut: Punkt 790, «Musik folgt der Bewegung».)*
 - **Tests.** `test_haus3dklang.py` (rein), `test_haus3dklangdienst.py`
   (Gruppenstand), `test_haus3d_klangrouten.py` (Rollenmatrix mit allen Konten,
   kein Weg am Befehlsweg vorbei, die drei Bestandswege nicht benutzt, kein «http»
@@ -10891,3 +10891,111 @@ gesperrter Menüpunkt (der Wächter sperrt jetzt auch «Kino»).
   bei offenem Zimmer.
 
 Stellen: `hub/homepilot/core/haus3dklang.py`, `hub/homepilot/core/haus3dklangdienst.py`, `hub/homepilot/core/haus3ddienst.py` (`klang`), `hub/homepilot/api/routes/haus3dklang.py`, `hub/homepilot/api/routes/haus3d.py` (`EIGENE_SKRIPTE`), `hub/homepilot/haus3d/klang.js`, `hub/homepilot/haus3d/buehne.js` (`SPEICHER_SCHLUESSEL`), `hub/homepilot/haus3d/bruecke.js` (`ERWEITERUNGEN`), `hub/tests/test_haus3dklang.py`, `hub/tests/test_haus3dklangdienst.py`, `hub/tests/test_haus3d_klangrouten.py`, `hub/tests/test_haus3d_klang.py`, `hub/tests/js/klang_harness.mjs`; Übersicht in `docs/haus3d.md` («Klang im 3D-Haus»)
+
+### 790. Musik folgt der Bewegung im 3D-Haus (eigene Fassung) ✓ erledigt
+
+Der Rest des Klangs (Punkt 789): Wer eine Playlist oder einen Sender über den Hub
+gestartet hat und das Zimmer wechselt, lässt die Musik mit einem Schalter an der
+aufgeklappten Klang-Karte und im Klang-Blatt auf die Box im Nachbarzimmer
+umziehen. Eigene Fassung, kein Name und keine Schnittstelle eines Bezahl-Packs.
+Es heisst **«Musik folgt der Bewegung»**, nie «folgt dir»: Der Hub kennt Melder
+und Kameras je Zimmer, nicht Personen; ein Satz im Blatt sagt es («Ein Kind oder
+ein Haustier im Nachbarzimmer kann die Musik mitnehmen.»). Entscheid des
+Nutzers: Er startet Musik über den Hub (Spotify, TuneIn), darum wird genau diese
+mitgenommen; direkt gecastete Musik lässt sich nicht umziehen, dort fehlt der
+Schalter, mit einem Satz warum.
+
+- **Vorab-Fehler behoben:** `ton._umzugsfaehig` nahm den **ersten** Zuspieler,
+  dessen Ziel so hiess wie die Box, auch einen, der längst etwas anderes tat. Am
+  Messstand zog das Radio um, das noch auf die Box eingetragen war, während die
+  Playlist stehen blieb. Jetzt wählt `ton.traeger_fuer` nach derselben reinen
+  Regel wie die Musik der Bewegung (`haus3dklang.traeger_waehlen`: nur spielende
+  Zuspieler, keiner oder zwei = kein Träger); beim Verschieben von Hand kommt ein
+  deutscher Satz statt dem falschen Zuspieler, die Durchsage verhält sich ohne
+  Träger wie zuvor. Eine Quelle der Wahrheit, nicht zwei Kopien.
+- **Weg A, eine Schrittfolge für Befehle** (`core/befehlsweg.py`): Die Schritte
+  der Befehlsroute nach dem Urteil (Protokoll mit Zusatz, Testmodus, PIN am
+  Wandtablet, Quelle, `dispatch_command`, Statuscodes) stehen in **einer**
+  Funktion, die die Route **und** der Dienst rufen; die Route verhält sich
+  byte-identisch (Gleichheitstests gegen eine Abschrift der alten Route für
+  Besitzer, Kind, Gast, Probierkonto, unsichtbares Gerät, Schloss und
+  Alarmanlage mit PIN). Ein Quelltext-Wächter hält fest, dass der Dienst nie
+  `dispatch_command` ruft, und dass die Bestandswege `/api/media/{id}/move`,
+  `/members`, `/favorites/{id}/play` und `ton.verschieben` nicht benutzt werden.
+- **Regel** (`core/haus3dfolgen.py`, rein, in `mypy-sauber.txt`; `core/raumbelegung.py`
+  trägt die Belegung gemeinsam mit der Durchsage, die sich dabei nicht ändert):
+  bleibt / zieht um / endet mit Grund als Schlüsselwort. Das Quellzimmer braucht
+  einen Melder und muss 45 s still sein, genau ein anderes Zimmer mit Box darf
+  belegt sein, im Zielzimmer muss genau eine Lautsprecher-Box stehen (Gruppen,
+  Fernseher, Beamer, Zuspieler nie), zwischen zwei Sprüngen 120 s, nach 8 Sprüngen
+  oder 3 Stunden Ende, dazu Ende bei Pause oder wenn kein Zuspieler mehr trägt.
+  **Geschätzt, im Haus abzustimmen** (benannte Konstanten mit Begründung).
+- **Dienst** (`core/haus3dfolgendienst.py`, in `mypy-sauber.txt`): Aufträge nur
+  im Speicher (ein Neustart beendet jeden), ein Auftrag je Box (der zweite 409),
+  höchstens 4 im Haus und 2 je Konto, Takt 15 s nur solange es einen Auftrag gibt,
+  jeder Auftrag im eigenen `try` (ein Fehler endet nur ihn: `fehlgeschlagen`). Je
+  Takt wird der **Anleger neu geprüft** (besteht das Konto, derselbe Token, nicht
+  Kind, Gast, Probe, darf es steuern, sieht es Quell- und Zielbox): sonst endet
+  der Auftrag. Der Sprung geht nur durch die gemeinsame Schrittfolge, mit Zusatz
+  im Protokoll («play_on (folgt der Bewegung)») und `gegen=[Quelle, Ziel]` (der
+  Zuspieler steht in keinem Zimmer), und die **Ruhezeit** (Zimmer und Nachtruhe
+  des Tonmeisters) gilt: Der Auftrag wartet, der Stand sagt es. Gefunden und
+  behoben beim Bauen: ein neu angelegtes gleichnamiges Konto erbte den Auftrag
+  (jetzt Token verglichen); zwei Rennen beim Sprung (Auftrag währenddessen
+  beendet; Zielbox währenddessen belegt).
+- **Route** (`api/routes/haus3dklang.py`): `POST /api/haus3d/klang/folgen`
+  `{box, an}` und das Feld `folgen` im `GET`. Kind und Probierkonto 403
+  `klang_recht_fehlt` mit Satz, Gast 403 am ganzen Haus, Teilzeit nur auf
+  sichtbaren Boxen (sonst 404), das Wandtablet wie ein Bewohner (beendet aber nur
+  den eigenen Auftrag); ein fremder Auftrag erscheint als «läuft schon» ohne
+  Namen, Zimmer und Sprünge; Doppeltipp idempotent; nie 401/429.
+- **Seite** (`haus3d/klang.js`, kein neues Skript, kein neuer Zeitgeber): Schalter
+  (`role=switch`), Zeilen («folgt der Bewegung: Küche → Flur», «wartet auf die
+  Ruhezeit», «endet in 2 h 10 min»), Satz zum Ende und zum Neustart des Hubs
+  (erkannt an `hub_seit`), `folgenHoehe` rechnet den Bereich in die feste Höhe der
+  aufgeklappten Karte.
+- **Gefunden am Bild:** Die feste Kartenhöhe schnitt die Zeile «endet in …» und
+  den Knopf «Zu» unten ab (die Platzierung rechnet vor dem Zeichnen) - der
+  Bereich wird jetzt mitgerechnet. Ein Melder, der seit dem Start des Hubs nie
+  gewechselt hat, hat keine Stille (`still_unbekannt`): ehrlich statt geraten.
+- **Tests.** `test_haus3dfolgen.py` (Regel mit allen Grenzwerten 44/45 s,
+  119/120 s, 7/8 Sprünge, 2:59/3:00 h; ein/zwei belegte Zimmer; Quellzimmer ohne
+  Melder; Zielzimmer mit 0/1/2 Boxen; Gruppe und Fernseher als Ziel; Hin und Her;
+  Weg durch drei Zimmer), `test_haus3dfolgendienst.py`, `test_haus3dfolgenrouten.py`
+  (Rollenmatrix), `test_befehlsweg.py`, `test_raumbelegung.py`, `test_ton.py`
+  (der Fall «Radio steht noch auf der Box, Playlist spielt»), `test_haus3d_klang.py`
+  mit dem JS-Prüfstand, `tests/folgenwelt.py` (ein erfundenes Haus). Die Zahlen
+  stehen hier nicht (`pytest --collect-only` zählt sie). **Mutationen:**
+  65 Mutationen im
+  Wegwerf-Worktree (Regel, Dienst, gemeinsame Schrittfolge, `ton`, Route, Seite;
+  darunter die Pflichten `traeger_fuer`, Anleger-Neuprüfung, Ruhezeit und «ein
+  Auftrag je Box»); 54 waren auf Anhieb rot, elf nicht. Für zehn davon gibt es
+  seither einen Test (Kind und Probierkonto hören je ihren Satz; der Takt hält ohne
+  Auftrag an; das Zimmer des laufenden Auftrags steht nicht in der Antwort, wenn
+  die Person es eben nicht mehr sieht; ein von Hand beendeter Auftrag gilt nicht als
+  «fehlgeschlagen»; die Gnadenfrist nach dem Sprung; eine Box mit dem Auftrag eines
+  anderen Kontos ist kein Ziel; das Konto ist als Quelle am Befehl; der Träger wird
+  auch über den Anzeigennamen gefunden; der Deckel gilt genau an seiner Zahl) - die
+  zehn sind nachgemessen rot. Die elfte ist gleichwertig: In der Route ist der Zweig
+  «Konto → 403» ein zweiter Riegel hinter `folgen_recht`, der dieselbe Frage
+  (`konto_grund`) schon vorher stellt; er ist von aussen nicht erreichbar.
+- **Gemessen** (Chromium, Software-GL, Wegwerf-Hub mit drei Cast-Boxen, Radio,
+  Spotify als Attrappen, die ihren Zustand wirklich umstellen; Zeiten nur in der
+  Messung über eine Startdatei ausserhalb des Repos verkürzt): Rollenmatrix am Hub
+  und am Bild; Umzug Küche → Flur nach einem Takt mit einem einzigen `play_on`,
+  Karte folgt; zwei belegte Zimmer und Zielzimmer mit zwei Boxen: bleibt;
+  Spotify und Radio auf einer Box: endet statt das Falsche zu bewegen; Ruhezeit
+  wartet und zieht danach um; Teilzeit sieht das Zimmer ohne Rechte nie; Fehler
+  im Zuspieler lässt den anderen Auftrag und den Takt weiterlaufen; Takt hält ohne
+  Auftrag an; Neustart des Hubs beendet den Auftrag, die Seite sagt es; Telefon
+  390 × 844; verborgener Rahmen 60 s null Anfragen, null Zeichnungen; CSP 0
+  Verstösse, 0 Anfragen nach aussen, 0 mit `token=`.
+  **Nicht gemessen:** echte Melder und ihre Nachlaufzeiten, echtes Spotify und
+  TuneIn, eine echte Cast-Box nach dem Umzug, die geschätzten Zahlen im Haus,
+  Safari/WebKit, ein Wandtablet im Leerlauf.
+- **Offen** (siehe `docs/haus3d.md`, «Musik folgt der Bewegung im 3D-Haus» und «Am
+  Gerät zu prüfen»): die Zahlen im Haus abstimmen; Verhalten an echten Meldern und
+  Zuspielern. Die App-Fassung auf iPhone und iPad zeigt das 3D-Haus nur als Karte,
+  die den Browser öffnet - dort wirkt die Funktion im Browser.
+
+Stellen: `hub/homepilot/core/haus3dfolgen.py`, `hub/homepilot/core/haus3dfolgendienst.py`, `hub/homepilot/core/raumbelegung.py`, `hub/homepilot/core/befehlsweg.py`, `hub/homepilot/core/ton.py` (`traeger_fuer`), `hub/homepilot/core/haus3dklang.py` (`traeger_waehlen`), `hub/homepilot/core/haus3ddienst.py` (`folgen`), `hub/homepilot/api/routes/haus3dklang.py`, `hub/homepilot/api/routes/entities.py`, `hub/homepilot/haus3d/klang.js`, `hub/tests/test_haus3dfolgen.py`, `hub/tests/test_haus3dfolgendienst.py`, `hub/tests/test_haus3dfolgenrouten.py`, `hub/tests/test_befehlsweg.py`, `hub/tests/test_raumbelegung.py`, `hub/tests/folgenwelt.py`, `hub/tests/test_ton.py`, `hub/tests/test_haus3d_klang.py`, `hub/tests/js/klang_harness.mjs`; Übersicht in `docs/haus3d.md` («Musik folgt der Bewegung im 3D-Haus»)

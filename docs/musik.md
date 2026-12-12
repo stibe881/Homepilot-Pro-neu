@@ -214,6 +214,17 @@ nur die Tasten - auch wenn ein Zuspieler in einem ihrer Zimmer steht). Ohne Cove
 Zuspieler Radio und Spotify. Übersicht und Grenzen: `docs/haus3d.md`, Abschnitt
 «Klang im 3D-Haus».
 
+**Die Musik folgt der Bewegung** (Punkt 790): Ein Schalter an der aufgeklappten
+Karte lässt den Hub eine Playlist oder einen Sender, die **der Hub selbst
+gestartet hat**, auf die Box im Nachbarzimmer umziehen, wenn sich dort etwas
+bewegt und es im Zimmer davor still wurde (Bewegung, nicht Personen; geschätzte
+Zahlen, im Haus abzustimmen; nur im Speicher). Der Umzug stellt den Zuspieler mit
+`play_on` um, über dieselbe Schrittfolge wie die Befehlsroute (Protokoll
+«play_on (folgt der Bewegung)»), und achtet die Ruhezeit. Seither wählt auch
+`ton.traeger_fuer` den Träger nach der Regel von `haus3dklang.traeger_waehlen`
+(nur spielende Zuspieler; zwei oder keiner = keiner). Regel, Rechte und Grenzen:
+`docs/haus3d.md`, Abschnitt «Musik folgt der Bewegung im 3D-Haus».
+
 ## Wo es im Code steht
 
 | Was | Wo |

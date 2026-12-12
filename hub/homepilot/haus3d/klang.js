@@ -305,6 +305,14 @@ export function gruppenNachfragen(gruppen, versuche) {
   return (Array.isArray(gruppen) ? gruppen : []).some((g) => g && g.spielt === true && g.stand !== 'gelesen');
 }
 
+// Die Karte hat eine feste Höhe (die Platzierung rechnet vor dem Zeichnen), also muss der Bereich «Musik folgt der
+// Bewegung» mitgerechnet werden: Am Messstand schnitt die Karte «endet in 2 h 59 min» unten ab. Geschätzt, nicht
+// gemessen je Schrift: 11 pt Schrift in 240 pt Breite fasst etwa 38 Zeichen, eine Zeile ist 15 pt hoch.
+export const FOLGEN_ZEICHEN_JE_ZEILE = 38;
+export const FOLGEN_ZEILE_HOEHE = 15;
+export const FOLGEN_SCHALTER_HOEHE = 30;
+export const FOLGEN_ABSTAND = 3;
+
 /** Wie hoch die Karte steht (rein, testbar): zu, oder aufgeklappt mit Regler, Balken und Knöpfen. */
 export function kartenHoehe(offen, mitBalken) {
   // Aufgeklappt: Kopf mit dem ganzen Titel, Tastenreihe, Regler, Balken, Durchsage.
@@ -952,40 +960,60 @@ async function folgenSetzen(box, an) {
  * Der Bereich «Musik folgt der Bewegung» einer Box (Karte und Blatt zeigen denselben): Schalter, oder - wo es
  * nicht geht - ein Satz warum, darunter die Zeilen des Hubs. Ohne Recht gibt es gar nichts.
  */
-function folgenBereich(box, hubJetzt, mitNeustart = true) {
+function folgenInhalt(box, hubJetzt, mitNeustart = true) {
   const m = folgenModell(daten, box);
   if (m.art === 'verborgen') return null;
-  const wurzel = el('div', 'display:flex;flex-direction:column;gap:3px');
-  wurzel.setAttribute('data-hp-folgen', m.art);
   if (m.art === 'nein') {
-    wurzel.append(folgenText(m.satz || 'Das geht hier nicht.'));
-    if (m.beendet) wurzel.append(folgenText(beendetZeile(m.beendet)));
-    return wurzel;
+    const texte = [{ text: m.satz || 'Das geht hier nicht.' }];
+    if (m.beendet) texte.push({ text: beendetZeile(m.beendet) });
+    return { art: m.art, schalter: false, an: false, texte };
   }
   const an = m.art === 'an';
   const darfBeenden = m.art === 'fremd' && m.auftrag && m.auftrag.darf_beenden === true;
   if (m.art === 'fremd' && !darfBeenden) {
-    wurzel.append(folgenText(m.satz || 'Die Musik folgt hier schon der Bewegung.'));
-    return wurzel;
+    return { art: m.art, schalter: false, an: false, texte: [{ text: m.satz || 'Die Musik folgt hier schon der Bewegung.' }] };
   }
-  const schalter = el('button', `${KNOEPFCHEN};font-size:12px;padding:0 10px;align-self:flex-start${an ? `;${CHIP_AN}` : ''}`, FOLGEN_TITEL);
-  schalter.type = 'button';
-  schalter.setAttribute('role', 'switch');
-  schalter.setAttribute('aria-checked', an || darfBeenden ? 'true' : 'false');
-  schalter.setAttribute('data-hp-folgen-schalter', '1');
-  if (folgenOffen) schalter.disabled = true;
-  stoppen(schalter);
-  schalter.addEventListener('click', (ereignis) => {
-    ereignis.stopPropagation();
-    folgenSetzen(box, !(an || darfBeenden));
-  });
-  wurzel.append(schalter);
-  if (m.art === 'fremd') wurzel.append(folgenText(m.satz || 'Die Musik folgt hier schon der Bewegung.'));
+  const texte = [];
+  if (m.art === 'fremd') texte.push({ text: m.satz || 'Die Musik folgt hier schon der Bewegung.' });
   const vergangen = (Date.now() - geholt) / 1000;
-  for (const zeile of folgenZeilen(m.auftrag, hubJetzt, vergangen)) wurzel.append(folgenText(zeile));
-  if (folgenSatz && folgenSatz.box === box) wurzel.append(folgenText(folgenSatz.text, MELDUNG_FARBE.fehler));
-  if (mitNeustart && !an && neustartSichtbar(folgenNeustart, Date.now())) wurzel.append(folgenText(FOLGEN_NEUSTART, MELDUNG_FARBE.warn));
+  for (const zeile of folgenZeilen(m.auftrag, hubJetzt, vergangen)) texte.push({ text: zeile });
+  if (folgenSatz && folgenSatz.box === box) texte.push({ text: folgenSatz.text, farbe: MELDUNG_FARBE.fehler });
+  if (mitNeustart && !an && neustartSichtbar(folgenNeustart, Date.now())) texte.push({ text: FOLGEN_NEUSTART, farbe: MELDUNG_FARBE.warn });
+  return { art: m.art, schalter: true, an, darfBeenden: Boolean(darfBeenden), texte };
+}
+
+/**
+ * Der Bereich «Musik folgt der Bewegung» einer Box (Karte und Blatt zeigen denselben): Schalter, oder - wo es
+ * nicht geht - ein Satz warum, darunter die Zeilen des Hubs. Ohne Recht gibt es gar nichts.
+ */
+function folgenBereich(box, hubJetzt, mitNeustart = true) {
+  const inhalt = folgenInhalt(box, hubJetzt, mitNeustart);
+  if (!inhalt) return null;
+  const wurzel = el('div', 'display:flex;flex-direction:column;gap:3px');
+  wurzel.setAttribute('data-hp-folgen', inhalt.art);
+  if (inhalt.schalter) {
+    const schalter = el('button', `${KNOEPFCHEN};font-size:12px;padding:0 10px;align-self:flex-start${inhalt.an ? `;${CHIP_AN}` : ''}`, FOLGEN_TITEL);
+    schalter.type = 'button';
+    schalter.setAttribute('role', 'switch');
+    schalter.setAttribute('aria-checked', inhalt.an || inhalt.darfBeenden ? 'true' : 'false');
+    schalter.setAttribute('data-hp-folgen-schalter', '1');
+    if (folgenOffen) schalter.disabled = true;
+    stoppen(schalter);
+    schalter.addEventListener('click', (ereignis) => {
+      ereignis.stopPropagation();
+      folgenSetzen(box, !(inhalt.an || inhalt.darfBeenden));
+    });
+    wurzel.append(schalter);
+  }
+  for (const t of inhalt.texte) wurzel.append(folgenText(t.text, t.farbe));
   return wurzel;
+}
+
+/** Wie viel Platz der Bereich in der aufgeklappten Karte braucht (rein, testbar): sonst schneidet die Karte ihn ab. */
+export function folgenHoehe(inhalt) {
+  if (!inhalt) return 0;
+  const zeilen = inhalt.texte.reduce((summe, t) => summe + Math.max(1, Math.ceil(String(t.text).length / FOLGEN_ZEICHEN_JE_ZEILE)), 0);
+  return (inhalt.schalter ? FOLGEN_SCHALTER_HOEHE + FOLGEN_ABSTAND : 0) + zeilen * FOLGEN_ZEILE_HOEHE + inhalt.texte.length * FOLGEN_ABSTAND;
 }
 
 /** Ein Stempel dessen, was ``folgenBereich`` zeigt: ändert er sich nicht, wird die Karte nicht neu gebaut. */
@@ -1200,7 +1228,7 @@ function kartenZeichnen(g, z, rechteck, liste, hier) {
     if (!ort) continue;
     const offen = offeneKarte === m.id;
     const mitBalken = offen && stelleJetzt(m, geholt, Date.now()) !== null;
-    orte.push({ id: m.id, x: ort.x, y: ort.y, spielt: m.spielt, hoehe: kartenHoehe(offen, mitBalken), eigene: [m.id, ...m.mit], vorrang: offen });
+    orte.push({ id: m.id, x: ort.x, y: ort.y, spielt: m.spielt, hoehe: kartenHoehe(offen, mitBalken) + (offen ? folgenHoehe(folgenInhalt(m.id, daten ? daten.jetzt : null)) : 0), eigene: [m.id, ...m.mit], vorrang: offen });
     hat.set(m.id, m);
   }
   // Hindernisse: die Pins der anderen Geräte und NeonPlans eigene Flächen über dem Haus - die Etagenleiste links

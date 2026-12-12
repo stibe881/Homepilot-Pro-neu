@@ -668,6 +668,18 @@ def test_die_rechnungen_zu_musik_folgt_der_bewegung_sagen_nur_was_der_hub_sagt()
 
 
 @braucht_node
+def test_die_aufgeklappte_karte_rechnet_den_bereich_der_bewegung_mit_damit_nichts_abgeschnitten_wird():
+    # Am Messstand schnitt die feste Kartenhöhe «endet in 2 h 59 min» unten ab: Der Bereich steht in der Karte,
+    # also muss ihn die Platzierung mitrechnen (Schalter 30 + 3, je Zeile 15, je Text 3 Abstand).
+    r = szene("folgen_rechnungen")
+    ohne, leer, voll, karte = r["hoehe"]
+    assert ohne == 0
+    assert leer == 15 + 3
+    assert voll == 30 + 3 + 4 * 15 + 3 * 3  # 38 Zeichen = eine Zeile, 39 = zwei, «kurz» = eine
+    assert karte > 0
+
+
+@braucht_node
 def test_die_restzeit_steht_in_stunden_und_minuten_und_nie_negativ():
     r = szene("folgen_rechnungen")
     assert r["endet"] == ["weniger als eine Minute", "weniger als eine Minute", "1 min", "1 min", "59 min", "1 h", "1 h 1 min", "2 h 10 min", "3 h", "", "", ""]

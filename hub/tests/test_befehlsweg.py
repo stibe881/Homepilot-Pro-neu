@@ -158,6 +158,27 @@ def test_die_route_antwortet_und_protokolliert_wie_vor_dem_umbau(haus, fall, tok
     assert befehle(w) == befehle_alt
 
 
+def test_der_befehl_geht_mit_dem_konto_als_quelle_an_die_integration_und_danach_ist_die_quelle_wieder_frei(haus, monkeypatch):
+    """Im Verlauf des Geräts steht, **wer** es schaltete (``core/source``). Ohne die Quelle stünde dort «Gerät» -
+    ein Sprung der Musik liesse sich nicht mehr einem Konto zuordnen."""
+    from homepilot.core import source
+
+    w = haus
+    gesehen = []
+    echt = w.hub.integrations.dispatch_command
+
+    async def spaeter(entity_id, command, daten):
+        gesehen.append(source.current())
+        return await echt(entity_id, command, daten)
+
+    monkeypatch.setattr(w.hub.integrations, "dispatch_command", spaeter)
+    user = w.hub.users.by_token(BESITZER)
+    antwort = w.client.post(f"/api/entities/{LICHT}/command", json={"command": "turn_on", "data": {}}, headers=auth(BESITZER))
+    assert antwort.status_code == 200
+    assert gesehen == [user_source(user.name)]
+    assert source.current() == source.DEVICE
+
+
 @pytest.mark.parametrize(
     "fehler,status",
     [(UnknownEntityError("weg"), 404), (UnsupportedCommandError("nuki.tuer", "unlock"), 400), (HomePilotError("kaputt"), 500)],

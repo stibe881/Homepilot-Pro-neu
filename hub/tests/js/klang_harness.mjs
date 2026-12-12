@@ -1341,6 +1341,7 @@ Object.assign(SZENEN, {
       an: m.folgenModell(lage(FOLGEN({ auftraege: [EIGENER()] })), KUECHE_ID).art,
       fremd: m.folgenModell(lage(FOLGEN({ auftraege: [{ box: KUECHE_ID, eigener: false, darf_beenden: false, satz: 'Die Musik folgt hier schon der Bewegung.' }] })), KUECHE_ID),
       beendetNurMitBox: m.folgenModell(lage(FOLGEN({ boxen: {}, beendet: [{ box: KUECHE_ID, grund: 'zeit', satz: 'Nach drei Stunden endet das von selbst.' }] })), KUECHE_ID).art,
+      hoehe: [m.folgenHoehe(null), m.folgenHoehe({ schalter: false, texte: [{ text: '' }] }), m.folgenHoehe({ schalter: true, texte: [{ text: 'x'.repeat(38) }, { text: 'x'.repeat(39) }, { text: 'kurz' }] }), m.kartenHoehe(true, false)],
       endet: [0, 59, 60, 61, 3599, 3600, 3660, 7800, 10_800, -1, NaN, null].map((x) => m.endetIn(x)),
       zeilenVoll: m.folgenZeilen(EIGENER({ wartet: 'ruhezeit' }), JETZT_HUB, 0),
       zeilenOhneVon: m.folgenZeilen(EIGENER({ von: null }), JETZT_HUB, 0),

@@ -322,6 +322,14 @@ def test_eine_zielbox_unter_dem_deckel_nimmt_die_musik_auch_nachts():
     assert f.ruhezeit_grund(leise, {}, 23 * 60, NACHT) is None
 
 
+def test_eine_zielbox_genau_auf_dem_deckel_ist_leise_genug_und_eine_darueber_nicht():
+    # Der Deckel ist die Obergrenze, nicht eine Marke darunter: 20 bei Deckel 20 darf, 21 nicht.
+    auf = {**ZIEL, "state": {"state": "idle", "volume": 20}}
+    darueber = {**ZIEL, "state": {"state": "idle", "volume": 21}}
+    assert f.ruhezeit_grund(auf, {}, 23 * 60, NACHT) is None
+    assert f.ruhezeit_grund(darueber, {}, 23 * 60, NACHT) == "nachtruhe"
+
+
 def test_meldet_die_zielbox_keine_lautstaerke_gilt_der_deckel_vorsorglich():
     stumm = {**ZIEL, "state": {"state": "idle"}}
     assert f.ruhezeit_grund(stumm, {}, 23 * 60, NACHT) == "nachtruhe"
@@ -350,6 +358,17 @@ def test_ein_bewohner_darf_der_bewegung_folgen_lassen_ein_kind_ein_gast_und_das_
     for nein in (konto(role=Role.KID), konto(role=Role.GUEST), konto(sandbox=True), konto(role=Role.OWNER, sandbox=True)):
         ja, satz = f.folgen_recht(nein)
         assert ja is False and satz
+
+
+def test_ein_kind_und_das_probierkonto_hoeren_je_ihren_eigenen_satz_nicht_den_allgemeinen_des_kontos():
+    # Beide fielen schon an ``konto_grund`` durch - mit dem allgemeinen «Das darf dieses Konto nicht.». Der Satz
+    # für das Kind und der fürs Probierkonto sagen aber, warum (Erwachsene; Testmodus), und die Seite zeigt ihn.
+    from homepilot.core.users import Role
+
+    assert f.folgen_recht(konto(role=Role.KID)) == (False, f.SATZ_RECHT_KIND)
+    assert f.folgen_recht(konto(sandbox=True)) == (False, f.SATZ_RECHT_PROBE)
+    assert f.folgen_recht(konto(role=Role.GUEST)) == (False, f.SATZ_RECHT_KONTO)
+    assert f.SATZ_RECHT_KIND != f.SATZ_RECHT_KONTO != f.SATZ_RECHT_PROBE
 
 
 def test_das_konto_wird_bei_jedem_takt_neu_beurteilt_gesperrt_kind_gast_probe_oder_weg():

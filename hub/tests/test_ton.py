@@ -609,6 +609,16 @@ async def test_der_traeger_wird_nach_der_einen_regel_gewaehlt_die_auch_die_musik
     assert hub.ton.traeger_fuer(entity) == (None, "mehrdeutig")
 
 
+async def test_ein_zuspieler_der_die_box_unter_ihrem_selbst_vergebenen_namen_fuehrt_ist_ihr_traeger(hub):
+    """Spotify meldet eine in der App umbenannte Box unter genau diesem Namen (``uebersetzte_namen``): Der Träger
+    wird auch über den Anzeigenamen gefunden, nicht nur über den, den die Integration liefert."""
+    _, box_id = await _box_bauen(hub, name="Cast-Gerät 7")
+    hub.registry.get(box_id).display_name = "Esszimmer"
+    _, spotify_id = await _zuspieler(hub, "Spotify", "spotify", "Esszimmer")
+    traeger, grund = hub.ton.traeger_fuer(hub.registry.get(box_id))
+    assert (traeger.id, grund) == (spotify_id, "ok")
+
+
 async def test_ein_zuspieler_ist_sein_eigener_traeger(hub):
     _, radio_id = await _zuspieler(hub, "Radio", "radio", "Küche", zustand="idle")
     radio = hub.registry.get(radio_id)

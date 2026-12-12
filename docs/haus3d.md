@@ -595,8 +595,9 @@ Verlauf, Sitzungen, Nutzungsstatistik).
 - **Noch nicht gebaut:** Livevideo im Haus (Kamerablick und Bildschirmbild zeigen
   Standbilder, das Livebild bleibt in der App), ein Bild in der Kamerakachel von
   NeonPlan, Personen, Etagen aus dem Hub, der Grill, ein Cover aus dem Netz auf
-  den Bildschirmen und auf den Klang-Karten (entschieden: nein), «Musik folgt
-  dir» (Punkt 790, eigene Stufe). Alle fünf Funktionen sind gebaut. Personen und Etagen aus dem Hub
+  den Bildschirmen und auf den Klang-Karten (entschieden: nein). Alle fünf
+  Funktionen sind gebaut, und seit Punkt 790 folgt die Musik der Bewegung (siehe
+  «Musik folgt der Bewegung»). Personen und Etagen aus dem Hub
   gehören nicht zu den fünf Funktionen und haben kein Gerüst. Das Wetter
   ist seit Punkt 785 als **eigene Wetterlage** da, nicht als NeonPlans
   gesperrtes Wetter (siehe «Wetterlage»).
@@ -616,6 +617,7 @@ Verlauf, Sitzungen, Nutzungsstatistik).
 | Kamerablick (Punkt 786) | Hub: `hub/homepilot/core/haus3dkamera.py` (rein: Ansicht, Spur, Fächer, Rechte), `core/haus3dbild.py` (Bildablage), Routen `GET /api/haus3d/kameras`, `GET /api/haus3d/kamerabild/{kennung}`, `POST /api/haus3d/kamerazugriff` und `sichtbar()` in `api/routes/haus3d.py`, `plan_lesen` in `core/haus3ddienst.py`; Seite: `hub/homepilot/haus3d/kamera.js`, der Haken `WERKZEUG.beiMehrInfo` in `bruecke.js`; Tests `hub/tests/test_haus3dkamera.py`, `test_haus3d_kamerarouten.py`, `test_haus3d_kamera.py` (mit `tests/js/kamera_harness.mjs`) |
 | Bildschirmbild (Punkt 787) | Hub: `hub/homepilot/core/haus3dbildschirm.py` (rein: Inhalt je Bildschirm, Fühler-Regeln, Prüfung der Einstellung), Ablage `bildschirme.json` in `core/haus3dablage.py`, Dienst `bildschirme_lesen`/`bildschirme_setzen` in `core/haus3ddienst.py`, Routen `GET`/`PUT`/`POST /api/haus3d/bildschirme` und `POST /api/haus3d/bildschirmblatt` in `api/routes/haus3d.py`; Seite: `hub/homepilot/haus3d/bildschirm.js`; Tests `hub/tests/test_haus3dbildschirm.py`, `test_haus3d_bildschirmrouten.py`, `test_haus3d_bildschirm.py` (mit `tests/js/bildschirm_harness.mjs`) |
 | Klang (Punkt 789) | Hub: `hub/homepilot/core/haus3dklang.py` (rein: Karten, Fähigkeiten, Quellen, Gruppen, Träger), `core/haus3dklangdienst.py` (Mitglieder der Gruppen im Hintergrund, `hub.haus3d.klang`), Routen `GET /api/haus3d/klang` und `POST /api/haus3d/klang/spielen` in `api/routes/haus3dklang.py`; Seite: `hub/homepilot/haus3d/klang.js`; Tests `hub/tests/test_haus3dklang.py`, `test_haus3dklangdienst.py`, `test_haus3d_klangrouten.py`, `test_haus3d_klang.py` (mit `tests/js/klang_harness.mjs`) |
+| Musik folgt der Bewegung (Punkt 790) | Hub: `hub/homepilot/core/haus3dfolgen.py` (rein: die Regel `folgen`, `box_moeglich`, `folgen_recht`, `konto_grund`), `core/haus3dfolgendienst.py` (Aufträge im Speicher, Takt, `hub.haus3d.folgen`), `core/raumbelegung.py` (Belegung und Stille der Zimmer, gemeinsam mit der Durchsage), `core/befehlsweg.py` (die eine Schrittfolge für Befehle, von der Befehlsroute **und** dem Dienst gerufen), `ton.traeger_fuer`; Route `POST /api/haus3d/klang/folgen` und das Feld `folgen` im `GET` in `api/routes/haus3dklang.py`; Seite: Schalter in `haus3d/klang.js`; Tests `hub/tests/test_haus3dfolgen.py`, `test_haus3dfolgendienst.py`, `test_haus3dfolgenrouten.py`, `test_befehlsweg.py`, `test_raumbelegung.py`, `test_ton.py`, `test_haus3d_klang.py` (mit `tests/js/klang_harness.mjs`), das erfundene Haus in `tests/folgenwelt.py` |
 | NeonPlan 3D (fremd, unverändert) | `hub/homepilot/haus3d/neonplan/` - Herkunft und Auffrischen in `HERKUNFT.md` daneben |
 | App | `app/src/screens/Haus3dScreen.tsx` / `.web.tsx`, `app/src/screens/dashboard/Haus3dBleibt.tsx` (der Rahmen, der nach dem ersten Besuch bleibt), `app/src/lib/haus3d.ts`, `app/src/lib/reiterordnung.ts` |
 
@@ -2079,9 +2081,11 @@ Rahmen** macht null Anfragen und null Zeichnungen.
   Sonos, keine Alexa.**
 - **Multiroom nur gezeigt**, nicht gebaut (siehe oben).
 - **Kein Cover**, keine Albumbilder (entschieden).
-- **«Musik folgt dir»** kommt mit Punkt 790 (Stufe 7); hier gibt es weder
-  Schalter noch Route dafür. `traeger_waehlen` (welcher Zuspieler eine Box trägt)
-  ist gebaut und getestet, aber noch an keine Route gehängt.
+- **«Musik folgt der Bewegung»** ist seit Punkt 790 gebaut (eigener Abschnitt
+  unten): Schalter an der Karte und im Blatt, `POST klang/folgen`, ein
+  Auftragsdienst. `traeger_waehlen` (welcher Zuspieler eine Box trägt) ist seither
+  an den Tonmeister (`ton.traeger_fuer`) und an diesen Dienst gehängt - nicht mehr
+  «an keine Route».
 - **Kein Mikrofon**, kein Suchen: Sender und Playlists sind die, die der
   Zuspieler in seiner Liste führt.
 - Die Karte folgt nur **NeonPlan 4.1.2**: Sie liest `viewer.devicePins` (nur
@@ -2164,6 +2168,264 @@ Auf dem Telefon öffnet der Chip das Blatt mit seiner Box zuoberst.
 TuneIn**, ein **Wandtablet** im Leerlauf mit bewegten Ringen, die Leiste neben
 NeonPlans Hinweisfenster «Neu fürs Handy» (es überdeckt sie, bis man es weggetippt
 hat), und ob der Leistenplatz oben links auf einem iPhone Pro Max dasselbe sagt.
+
+## Musik folgt der Bewegung im 3D-Haus
+
+Punkt 790, der letzte Teil des Klangs. Wer eine Playlist oder einen Sender über
+den Hub gestartet hat und danach von der Küche in den Flur geht, will die Musik
+nicht von Hand hinterhertragen. Am Schalter **«Musik folgt der Bewegung»**
+(aufgeklappte Klang-Karte und Klang-Blatt, `klang.js`) legt man einen
+**Auftrag** für diese Box an; der Hub zieht die Musik dann auf die Box im
+Nachbarzimmer um, sobald sich dort etwas bewegt und es im Quellzimmer still
+geworden ist. Es ist die **eigene Fassung**: kein Name und keine Schnittstelle
+eines Bezahl-Packs.
+
+**Es heisst «Bewegung», nicht «folgt dir» - und das ist Absicht.** Der Hub weiss
+nicht, **wer** sich bewegt: Er kennt Bewegungsmelder und Kameras je Zimmer. Ein
+Kind oder ein Haustier im Nachbarzimmer kann die Musik mitnehmen; im Blatt steht
+dieser Satz (`FOLGEN_HINWEIS`), ein Test hält fest, dass keine Beschriftung «folgt
+mir» oder «folgt dir» verspricht.
+
+**Nur Musik, die der Hub selbst gestartet hat.** Mitnehmen lässt sich, was ein
+Zuspieler (Radio/TuneIn, Spotify) auf die Box spielt: Der Hub stellt den
+Zuspieler mit `play_on` auf die neue Box um. Musik, die jemand **direkt auf die
+Box gecastet** hat (vom Telefon, aus einer fremden App), hat keinen Zuspieler, der
+sich umstellen liesse: Dort fehlt der Schalter, und eine Zeile sagt warum («Diese
+Musik hat der Hub nicht gestartet - sie lässt sich nicht mitnehmen.»). Dasselbe
+gilt, wenn gerade nichts spielt, wenn **zwei** Zuspieler auf dieser Box spielen
+(«Mehrere Zuspieler spielen auf dieser Box.»: lieber nichts als die falsche
+Musik) und wenn das Quellzimmer **keinen Melder** hat (sonst wüsste der Hub nie,
+dass man gegangen ist).
+
+### Die Regel (rein, `core/haus3dfolgen.py`)
+
+`folgen(auftrag, belegung, boxen, jetzt)` entscheidet nach dem Muster **bleibt /
+zieht um / endet**, mit einem Schlüsselwort als Grund (kein Klartext aus
+Zimmernamen). Reihenfolge: erst die Enden, dann das Quellzimmer, dann die Sperre,
+dann das Ziel.
+
+| Regel | Zahl | Grund beim Bleiben/Enden |
+| --- | --- | --- |
+| Das **Quellzimmer** muss einen Melder haben | - | `kein_melder` |
+| ... und seit mindestens so lange **still** sein | 45 s (`LEERLAUF_S`; 44 genügen nicht) | `noch_da` |
+| Wann es still wurde, muss der Hub wissen | - | `still_unbekannt` |
+| Es darf **genau ein anderes Zimmer mit Box** belegt sein | - | `niemand`, `mehrdeutig` (zwei) |
+| Im Zielzimmer steht **genau eine** Lautsprecher-Box, die die Person sehen darf | - | `mehrdeutig_box` |
+| Gruppen, Fernseher, Beamer, Zuspieler sind **nie Ziel** | - | (zählen nicht) |
+| Auf der Zielbox spielt nicht schon etwas | - | `ziel_besetzt` |
+| Zwischen zwei Sprüngen mindestens | 120 s (`SPERRE_S`; 119 genügen nicht) | `sperre` |
+| Nach einem Sprung die Gnadenfrist «unterwegs» | 60 s (`ANLAUF_S`) | (kein Ende) |
+| Nach so vielen Sprüngen endet der Auftrag | 8 (`MAX_SPRUENGE`) | `zu_viele` |
+| ... oder nach | 3 Stunden (`MAX_DAUER_S`) | `zeit` |
+| Die Musik hält an (Pause, Ende) | - | `musik_haelt_an` |
+| Kein Zuspieler trägt sie mehr / zwei tragen | - | `kein_traeger_keiner`, `kein_traeger_mehrdeutig` |
+| Takt des Dienstes | 15 s (`TAKT_S`) | - |
+| Aufträge im ganzen Haus / je Konto | 4 / 2 | 409 |
+
+**Diese Zahlen sind geschätzt und im Haus abzustimmen.** Sie stehen als benannte
+Konstanten oben in der Datei, mit dem Grund je Zahl: Melder halten ihr «an»
+unterschiedlich lange (die Nachlaufzeit eines Funkmelders kann selbst eine Minute
+sein), und wie schnell man durch den Flur geht, weiss nur das Haus. Die Grenzen
+gelten **genau**: 45 s Stille genügen, 44 nicht; 120 s Sperre genügen, 119 nicht;
+der achte Sprung ist der letzte; drei Stunden sind das Ende (Tests an jedem
+Grenzwert). Der Weg Küche → Wohnzimmer → Flur geht ohne Rückprall; Küche →
+Wohnzimmer → Küche scheitert an der Sperre.
+
+**Ein Melder ohne je einen Wechsel hat keine Stille.** Aus `last_change` weiss der
+Hub, seit wann ein Melder auf «aus» steht; ein Melder, der seit dem Start des Hubs
+nie etwas gemeldet hat (und dessen Verlauf nicht geladen ist), hat keine Zeit.
+Dann bleibt die Musik mit dem Grund `still_unbekannt` («Der Hub weiss nicht, seit
+wann es im Zimmer still ist.») - ehrlicher als zu raten. Am Messstand fiel das auf,
+und es heilt sich, sobald der Melder das erste Mal wechselt.
+
+### Der Dienst (`core/haus3dfolgendienst.py`, `hub.haus3d.folgen`)
+
+- **Aufträge nur im Speicher.** Ein **Neustart des Hubs beendet jeden Auftrag**
+  (nichts wird gespeichert, auch nicht über `hub.data`); die Seite erkennt es an
+  `hub_seit` und schreibt «Der Hub wurde neu gestartet - die Musik folgt der
+  Bewegung nicht mehr.». `hub.haus3d.stop()` wartet auf den Takt und beendet ihn
+  sauber.
+- **Ein Auftrag je Box.** Der zweite auf derselben Box ist ein 409 («Die Musik
+  folgt hier schon der Bewegung.», ohne Namen von Personen). Höchstens **4** im
+  ganzen Haus, **2** je Konto (409 mit deutschem Satz).
+- **Takt alle 15 s, nur solange es einen Auftrag gibt**, dann hält er an: kein
+  Zeitgeber im Leerlauf (gemessen: 0 Durchläufe, `takt_laeuft: false`). **Jeder
+  Auftrag läuft in seinem eigenen `try`:** Fehlte das, gab ein `HomePilotError` im
+  zweiten Auftrag einen Fehler für alle (Fund der Messung mit dem Prototyp). Jetzt
+  endet nur dieser eine mit dem Grund `fehlgeschlagen`; im Log steht nur die Art
+  der Ausnahme, nie ein Text (der nennt Boxen).
+- **Jeder Sprung ist eine Handlung des Anlegers, und der muss JETZT genau dessen
+  Rechte haben.** Je Takt wird der Anleger **neu geprüft**: besteht das Konto noch
+  (ein gleichnamig **neu angelegtes** Konto erbt nichts: verglichen wird sein
+  Token-Fingerabdruck, `schluessel`), ist es weder Kind noch Gast noch Probierkonto
+  und darf es steuern (`konto_grund`), sieht es Quell- **und** Zielbox noch
+  (`urteil_steuern`)? Sonst endet der Auftrag («Das Konto darf das nicht mehr.»).
+  Eine nachträglich gesetzte Raumschranke, eine geänderte Rolle, ein gelöschtes
+  Konto beenden den Auftrag beim nächsten Takt.
+- **Ruhezeit.** Ruht das Zielzimmer (die Ruhezeit der Durchsage, `ruhe_gilt`) oder
+  deckelt die Nachtruhe des Tonmeisters die Box (`ton.deckel_jetzt`: sie steht
+  lauter als der Deckel oder meldet keine Lautstärke), **springt der Dienst nicht**:
+  Der Auftrag bleibt und wartet; der Stand sagt «wartet auf die Ruhezeit». Ein
+  Umzug stellt keine Lautstärke ein, die Box spielte mit dem Pegel los, den sie
+  zuletzt hatte - das wäre das Umgehen der Nachtruhe. Gemessen: Ruhezeit im Flur:
+  kein `play_on`; nach dem Entfernen zieht die Musik innerhalb eines Taktes um.
+- **Zwei Sprünge zugleich, ein Rennen:** Wird der Auftrag während des Befehls
+  beendet, wird er nicht neu angelegt; hat inzwischen ein anderes Konto einen
+  Auftrag auf der Zielbox angelegt, endet der ältere (`ziel_besetzt`), er
+  überschreibt keinen fremden.
+
+### Weg A: eine Schrittfolge für Befehle (`core/befehlsweg.py`)
+
+Ein Dienst, der aus eigener Kraft Befehle an Geräte schickt, ist der gefährlichste
+Teil der Erweiterungen: Er darf **keinen zweiten Weg** an der Kindersperre, dem
+Probierkonto, der Raumschranke und dem Zugriffsprotokoll vorbei bekommen. Darum
+steht die Schrittfolge, die die Befehlsroute `POST /api/entities/{id}/command`
+nach dem Urteil macht, **in einer Funktion**: `befehlsweg.befehl_ausfuehren`
+(Urteil, Protokoll mit Zusatz, Testmodus, Quelle, `dispatch_command`, Übersetzung
+der Fehler in Statuscodes). Die Route ruft sie, **und der Dienst ruft dieselbe**
+mit dem Zusatz «folgt der Bewegung» (im Protokoll: `play_on (folgt der Bewegung)`)
+und mit `gegen=[Quellbox, Zielbox]`: Der Zuspieler steht in keinem Zimmer und ist
+für ein Konto mit Raumschranke unsichtbar; geprüft wird darum, was die Person
+bewegt, die Box, von der, und die Box, auf die (wie bei `/api/media/{id}/move`).
+Die Route verhält sich dabei **byte-identisch**: `test_befehlsweg.py` trägt eine
+Abschrift der alten Route und vergleicht Antwort, Protokoll und Statuscode für
+Besitzer, Kind, Gast, Probierkonto, unsichtbares Gerät, Schloss und Alarmanlage am
+Wandtablet mit PIN. Ein **Quelltext-Wächter** hält fest, dass der Dienst nie
+`dispatch_command` selbst ruft - nur diese Funktion - und die Bestandswege
+`/api/media/{id}/move`, `/members`, `/favorites/{id}/play` und `ton.verschieben`
+nie benutzt. Schlösser und Alarmanlage gehen nie durch den Dienst: `play_on` trifft
+nur Zuspieler.
+
+### Ein behobener Fehler: `ton._umzugsfaehig`
+
+`ton._umzugsfaehig` nahm den **ersten** Zuspieler, dessen Ziel so hiess wie die
+Box - auch einen, der längst etwas anderes tat. Am Messstand zog das **Radio** um,
+das noch auf die Box eingetragen war, während die **Playlist** stehen blieb. Jetzt
+entscheidet für das Verschieben von Hand, die Durchsage (`zustand_merken`,
+`durchsage_zurueck`) und die Musik der Bewegung **dieselbe reine Regel**,
+`haus3dklang.traeger_waehlen` (über `ton.traeger_fuer`): Es zählen nur Zuspieler,
+die **spielen**; keiner oder zwei = kein Träger. Beim Verschieben von Hand
+(`/api/media/{id}/move`) kommt dann ein deutscher Satz statt dem falschen
+Zuspieler; die Durchsage macht ohne Träger wie zuvor einfach nichts mit der Musik.
+Der Fall «Radio steht noch auf der Box, die Playlist spielt» steht als Test in
+`test_ton.py` und wird an der Mutation rot.
+
+### Rechte
+
+| Wer | Schalter | `POST klang/folgen` |
+| --- | --- | --- |
+| Besitzer, Bewohner | ja | 200 |
+| Geteiltes Wandtablet | ja (wie ein Bewohner, mit Ruhezeit); beendet nur den **eigenen** Auftrag | 200 |
+| Bewohner mit Raumschranke (Teilzeit) | ja, nur auf **sichtbaren Boxen**; die Musik zieht **nie** in ein Zimmer, das die Person nicht sieht | 404 `keine_box` auf unsichtbarer Box |
+| Kind (mit oder ohne Raumliste) | **nein** | 403 `klang_recht_fehlt` mit Satz |
+| Probierkonto | **nein** (sonst bewegte ein Testkonto die Musik echter Boxen) | 403 `klang_recht_fehlt` mit Satz |
+| Gast | **nein**, am ganzen 3D-Haus | 403 |
+| ohne Token / `?token=` | - | 401 |
+
+Beenden darf, wer den Auftrag angelegt hat, und wer das Haus einrichten darf
+(`darf_zeichnen`, **nicht** das geteilte Wandtablet); ein Kind nie. Ein fremder
+Auftrag erscheint für andere Konten nur als «läuft schon» **ohne** Namen, Zimmer
+und Sprünge: Die Wege der Musik durch das Haus sind ein Anwesenheitsprofil. Zimmer
+nennt die Antwort nur dort, wo die Person sie ohnehin sieht. Anwendungsfehler sind
+404, 409 oder 422, **nie** 401 oder 429; die einzige 403 ist `klang_recht_fehlt`
+(der Wächter erlaubt sie namentlich). Doppeltipp ist kein Fehler: «an» bei
+laufendem eigenem Auftrag und «aus» ohne Auftrag geben den Stand zurück. Das Log
+nennt nur Zahlen (`haus3d_folgen user=… an=1`, `ereignis=sprung spruenge=2`), nie
+ein Zimmer oder einen Boxnamen. `GET /api/haus3d/klang` trägt dafür unter
+`folgen` je sichtbarer Box, ob es geht (`moeglich`, `grund`, `satz`), und die
+Aufträge dieses Kontos (`auftraege`, `beendet`); `darf.folgen` sagt, ob die Seite
+überhaupt etwas anbietet.
+
+### Was die Seite zeigt
+
+Der Schalter steht dort, wo er gilt; ohne Recht gibt es **gar nichts** (auch
+keinen Satz), wo es nicht geht eine Zeile mit dem Satz statt des Schalters. Läuft
+der Auftrag: «folgt der Bewegung: Küche → Wohnzimmer» (nur Zimmer, die die Person
+sieht), wenn zutreffend «wartet auf die Ruhezeit» und «endet in 2 h 10 min»
+(gerechnet mit der Uhr des Hubs plus der Zeit seit der Antwort); nach dem Ende eine
+Zeile mit dem Grund in Worten (3 Stunden um, 8 Sprünge, Musik hält an, nichts mehr
+zu tragen, Konto darf nicht mehr). Der Schalter ruft `POST klang/folgen`, dann
+liest die Seite den Stand nach: **ein Weg, kein Raten.** Es gibt **keinen neuen
+Zeitgeber**: Der Stand kommt mit dem bestehenden Nachlesen der Klang-Stufe (alle
+5 s nur bei offener Karte oder offenem Blatt und sichtbarer Seite); ein verborgener
+Rahmen macht null Anfragen und null Zeichnungen. Alle Texte kommen als
+`textContent`.
+
+Die aufgeklappte Karte hat eine feste Höhe (die Platzierung rechnet vor dem
+Zeichnen). Der Bereich «Musik folgt der Bewegung» wird darum mitgerechnet
+(`folgenHoehe`): **Am Messstand schnitt die Karte «endet in 2 h 59 min» und den
+Knopf «Zu» unten ab**, bis die Höhe mitgerechnet wurde (Schätzung: 38 Zeichen je
+Zeile, 15 pt je Zeile).
+
+### Grenzen
+
+- **Nur Musik, die der Hub gestartet hat** (Spotify- und TuneIn-Zuspieler). Direkt
+  gecastete Musik: kein Schalter, ein Satz warum.
+- **Bewegung statt Personen:** Der Hub sieht Melder und Kameras, nicht wer sich
+  bewegt. Zwei Personen in zwei Zimmern ergeben «mehrdeutig», die Musik bleibt.
+- **Melder haben eigene Nachlaufzeiten** (Hue, Zigbee, Homematic melden «an» noch
+  eine Weile nach der Bewegung); die 45 s zählen ab dem Wechsel auf «aus». Eine
+  Kamera zählt nur mit einer Bewegungsangabe, höchstens 180 s alt.
+- **Nur im Speicher.** Ein Neustart des Hubs beendet jeden Auftrag, die Seite sagt
+  es einmal.
+- **Das Zielzimmer braucht genau eine Box**, die die Person sieht; zwei Boxen im
+  Zimmer (Stereopaar ohne Gruppe) heissen «mehrdeutig» - der Dienst rät nicht.
+- **Die Zahlen sind geschätzt** (siehe oben) und im Haus abzustimmen.
+- **Nicht am Gerät gemessen:** echte Bewegungsmelder (Nachlaufzeiten, Funkausfälle),
+  echtes Spotify und TuneIn (wie schnell `play_on` die Wiedergabe umstellt, was
+  Spotify bei einer in der App umbenannten Box meldet), eine echte Cast-Box nach
+  dem Umzug (die Messung stellt den Zuspieler und die Zustände der Attrappen um),
+  und **Safari/WebKit** (nur Chromium).
+
+**Am laufenden Bild gemessen** (Wegwerf-Hub mit drei nachgebauten Cast-Lautsprechern
+in Küche, Wohnzimmer, Flur, einem Radio- und einem Spotify-Zuspieler, deren
+`play_on` den Zuspieler wirklich umstellt, Bewegungsmeldern, die per Zustand
+geschaltet werden, und einem Plan mit zwei Etagen; Chromium, Software-GL; die
+Zeiten waren **nur in der Messung** über eine Startdatei ausserhalb des Repos auf
+Leerlauf 6 s, Sperre 20 s, Gnadenfrist 8 s und Takt 2 s verkürzt):
+
+- **Rollen** am Hub mit allen Konten: Besitzer, Bewohner, Teilzeit, Wandtablet 200;
+  beide Kinder 403 mit Satz; Probierkonto 403 mit Satz; Gast 403; ohne Token 401;
+  `?token=` 401; Teilzeit auf der unsichtbaren Flur-Box 404; Zuspieler als Box 404;
+  fehlendes `an` 422. Am Bild: Schalter an der Küchen- und der Wohnzimmerbox für
+  Besitzer, Teilzeit und Wandtablet; keiner für das Kind (es sieht in diesem
+  Stockwerk keine Box); für das Probierkonto **keiner** (es sieht die Karten, aber
+  keinen Bereich).
+- **Auftrag anlegen** (ein `POST klang/folgen`, danach das Nachlesen): Schalter an,
+  die Zeilen «folgt der Bewegung: Küche» und «endet in 2 h 59 min»; Doppeltipp
+  idempotent; ein zweiter Auftrag eines anderen Kontos auf derselben Box 409.
+- **Umzug:** Ohne Bewegung 0 × `play_on`. Bewegung im Flur: Spotify steht nach 1 s
+  auf der Flur-Box (ein einziges `play_on`, im Protokoll «play_on (folgt der
+  Bewegung)»); die Küchenkarte verschwindet, die Flurkarte erscheint mit «Küche →
+  Flur», der Auftrag ist umgezogen. Teilzeit sieht den Auftrag im Flur nicht (leere
+  Liste), das Kind nichts, der Bewohner «läuft schon» ohne Namen.
+- **Zwei belegte Zimmer** (Flur und Kinderzimmer): kein `play_on`, Grund
+  `mehrdeutig`; sobald das Kinderzimmer still ist, zieht die Musik nach 2 s um.
+  **Zielzimmer mit zwei Boxen** (Wohnzimmer): kein `play_on`, `mehrdeutig_box`.
+- **Spotify und Radio gleichzeitig auf einer Box:** Der Schalter zeigt die Zeile
+  «Mehrere Zuspieler spielen auf dieser Box.»; ein laufender Auftrag **endet** mit
+  `kein_traeger_mehrdeutig`, kein `play_on`, kein Anlegen mehr (409). Vorher zog
+  das Falsche um.
+- **Ruhezeit:** Flur ruht (00:00 bis 23:59): Auftrag bleibt, `wartet: ruhezeit`,
+  kein `play_on`; Ruhezeit entfernt: umgezogen nach 2 s.
+- **Teilzeit:** Bewegung in einem Zimmer, das sie nicht sieht, bewegt die Musik nie
+  (0 × `play_on`, Grund `niemand`).
+- **Fehler im Zuspieler:** Spotify wirft bei `play_on`; zwei Aufträge (Küche mit
+  Spotify, Wohnzimmer mit Radio): der Spotify-Auftrag endet mit `fehlgeschlagen`,
+  der Radio-Auftrag zieht trotzdem um, der Takt läuft weiter.
+- **Takt nur mit Auftrag:** ohne Auftrag `takt_laeuft: false`; mit Auftrag 2
+  Durchläufe in 5 s; nach dem Beenden hält er an und die Zahl der Durchläufe
+  bleibt gleich.
+- **Neustart des Hubs** bei offenem Blatt mit laufendem Auftrag: nach 6 s steht
+  «Der Hub wurde neu gestartet - die Musik folgt der Bewegung nicht mehr.» und der
+  Auftrag nicht mehr; der Hub hat 0 Aufträge und keinen Takt.
+- **Telefon (390 × 844):** der Chip öffnet das Blatt, der Schalter (161 × 30 pt)
+  und der Satz zur Bewegung stehen darin, kein seitlicher Überlauf; ein Tipp legt
+  den Auftrag an, ein zweiter beendet ihn.
+- **Verborgener Rahmen** (`display:none`, 60 s, mit offener Karte und offenem
+  Blatt, Auftrag läuft): **null Anfragen, null Zeichnungen** (und null HTTP-Anfragen des Rahmens); sichtbar im Vergleich 4 Abfragen und 4 Zeichnungen je 20 s (das Nachlesen alle 5 s bei offener Karte), nach dem Wiederzeigen wieder 4 und 4.
+- **0** Verstösse gegen die Content-Security-Policy, **0** Seitenfehler, **0**
+  Anfragen nach aussen, **0** Anfragen mit `token=` in der Adresse.
 
 ## Im Browser geprüft
 
@@ -2426,6 +2688,18 @@ und Wiederaufnehmen.
   `transform-box: fill-box`, die Leiste oben links gegen «Rundgang» und das
   Hinweisfenster), ob die Karten auf dem **iPad** neben vielen Pins brauchbar
   stehen, ein **Wandtablet** mit bewegten Ringen im Leerlauf.
+- Punkt 790 (Musik folgt der Bewegung): **Echte Bewegungsmelder** (Nachlaufzeiten
+  von Hue, Zigbee und Homematic gegen die 45 s Stille; ob 120 s Sperre und 60 s
+  Gnadenfrist zum Gehtempo im Haus passen; ob ein Melder, der seit dem Start nie
+  gewechselt hat, im Alltag zu oft «still_unbekannt» ergibt - dann gehört sein
+  Verlauf geladen), **echte Spotify- und TuneIn-Zuspieler** (wie schnell `play_on`
+  die Wiedergabe umstellt, ob die Box im Zielzimmer nach dem Umzug als «spielt»
+  gemeldet wird, bevor die Gnadenfrist von 60 s ausläuft, was Spotify bei einer
+  in der App umbenannten Box meldet), **eine echte Cast-Box** nach dem Umzug (die
+  Messung stellt den Zuspieler und die Zustände von Attrappen um), ob zwei Boxen
+  im Zielzimmer im Haus häufig sind (dann bleibt die Musik oft stehen), ob die
+  Karte mit Schalter und drei Zeilen auf dem **iPad** neben vielen Pins noch Platz
+  findet (die Höhe ist geschätzt, 38 Zeichen je Zeile), und **Safari/WebKit**.
 - Punkt 787 (Bildschirmbild): **Echte Fernseher und Konsolen**: ob die Farbe und
   die Titelzeile zu dem passen, was läuft (gemessen nur an der Demo und an
   erfundenen Zuständen), ob die Zwillinge aus Cast und Android TV am echten Gerät
