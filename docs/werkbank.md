@@ -93,6 +93,24 @@ Der Schnitt, der wirklich teilt, sind die Zweige von `content()` – je
 Bereich ein Bauteil. Er geht nicht ohne vorheriges Bündeln der
 Requisiten, sonst tauscht man 4000 Zeilen gegen 4000 Zeilen Requisiten.
 
+Gemessen statt geschätzt (Dezember 2026, inzwischen 5410 Zeilen): Die
+ganze Geräteseite auf einmal bräuchte 106 Werte aus dem Bildschirm,
+ihre Teile je 7 bis 27. Darum in Stufen:
+
+1. **Erledigt:** die Teile der Geräteseite und der Bereich «Konto» als
+   eigene Bauteile in `screens/dashboard/` - `Geraetesuche`,
+   `Kameraschalter`, `Reihenfolgeblatt`, `RaeumeOrdnen`, `Raumkopf`,
+   `Raumuebersicht`, `Raumkategorien`, `Geraeteseitenfuss`,
+   `Kontobereich`; die Pseudo-Räume «Alle» und «Weitere» in
+   `raumnamen.ts`. Ohne Verhaltensänderung, die Browser-Probe misst
+   vorher und nachher dasselbe. 5410 → 4598 Zeilen.
+2. Was die Geräteseite zeigt (`base`, `shown`, `rest`, `groups`,
+   `categories` … rund 370 Zeilen) als ein Hook `useGeraeteansicht` -
+   27 Eingänge.
+3. Die Überlagerungen am Ende (Klingel, Erinnerung, Suche,
+   Fernbedienung …, 84 Werte) und der übrige Zustand in eigene Hooks.
+4. Zuletzt `content()` als Verteiler mit einem Bauteil je Bereich.
+
 Stellen: `app/src/screens/dashboard/blaetter.ts`, `app/src/screens/DashboardScreen.tsx`
 
 ### 353. Der Lauftext misst je nach Zahl der Aufbauten anders ○ offen
