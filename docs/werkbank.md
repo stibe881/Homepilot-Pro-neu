@@ -29,7 +29,6 @@ vorkommt, prüft `scripts/werkbank.py` (und mit ihr der Prüflauf).
 | Selbst gewählt | 25 | 492, 493, 494, 496, 499, 500, 501, 502, 726, 727, 728, 729, 730, 731, 732, 733, 735, 736, 737, 738, 739, 748, 749, 750, 751 |
 | Aus früheren Runden | 4 | 223, 237, 268, 353 |
 | Nützlich im Alltag | 1 | 588 |
-| App und Hub | 1 | 589 |
 | Funktionalität | 1 | 618 |
 
 ## Aus früheren Runden
@@ -418,28 +417,6 @@ zur ersten Wäsche-Meldung; bei Regen in der nächsten Stunde «Regen kommt
 (Tarif) ist gestrichen und ein anderes Thema. Stellen:
 `hub/homepilot/core/waschkueche.py`, `hub/homepilot/core/regen.py`,
 `hub/homepilot/core/watchdog.py`. Aufwand: klein · Hub.
-
-### App und Hub (589-593)
-
-**589. Eine unlesbare Datendatei wird beim ersten Schreiben durch eine
-leere ersetzt - und dann gesichert.** `DataStore.load()` gibt bei
-kaputtem JSON nur eine Warnung aus und liefert `EMPTY`
-(`persistence.py:214`). Direkt danach schreibt der Start `data.set("lauf",
-…)` (`hub.py:184`), und `_write()` ersetzt die kaputte Datei per
-`os.replace` - Benutzer, Abläufe, Gutscheine, Familienlisten sind weg,
-obwohl 14 Tagessicherungen daneben liegen; die nächste Tagessicherung
-kopiert den leeren Stand, nach 14 Tagen ist die letzte gute Sicherung
-ausgerottet. Dazu setzt `_write()` `_dirty = False` *vor* dem Schreiben
-(`:261`): Schlägt es fehl (volle Platte), ist die Änderung bis zum
-nächsten `set()` still weg. Vorschlag: die unlesbare Datei nach
-`homepilot-data.json.kaputt-<Stempel>` verschieben, die jüngste lesbare
-Sicherung laden, im Status und als Push melden, im Notlauf keine neue
-Sicherung schreiben und nichts nach Supabase laden; das Dirty-Flag erst
-nach Erfolg zurücksetzen, den letzten Schreibfehler im Status ausweisen.
-Nähe: 6, 275, 492, 493 betreffen das Anlegen und Prüfen von Sicherungen,
-nicht den Moment des Überschreibens. Stellen:
-`hub/homepilot/core/persistence.py`, `hub/homepilot/core/hub.py`,
-`hub/tests/test_persistence.py`. Aufwand: mittel · Hub.
 
 ### Funktionalität (614-618)
 

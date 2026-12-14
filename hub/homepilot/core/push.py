@@ -443,6 +443,10 @@ CATEGORIES: dict[str, str] = {
     # Die Kamera erkennt das Paket, das Haus sagt es jemandem (Punkt 617).
     "package": "Paket vor der Haustüre",
     "disk": "Speicherplatz wird knapp",
+    # Punkt 589: Die Datendatei war unlesbar, der Hub läuft aus einer
+    # Sicherung. Dringend, also nicht in LEISE: Jede Stunde im Notlauf
+    # ist eine Stunde, deren Änderungen niemand vermisst, bis es zu spät ist.
+    "data_rescue": "Datendatei unlesbar, aus Sicherung geladen",
     "frost": "Frost angekündigt",
     "rain": "Regen kommt",
     "storm_covers": "Sturm/Hagel: Storen hochgefahren",
@@ -512,8 +516,8 @@ GROUPS: list[tuple[str, tuple[str, ...]]] = [
     ("Familie", ("baby_cry", "birthday", "calendar", "departure", "medication",
                  "tasks", "shopping", "packlist", "weekahead", "presence",
                  "vouchers", "documents", "reminder", "konsolenzeit")),
-    ("Betrieb", ("outage", "flattern", "device_down", "battery", "disk", "morning",
-                 "weekly_report")),
+    ("Betrieb", ("outage", "flattern", "device_down", "battery", "disk", "data_rescue",
+                 "morning", "weekly_report")),
     # Leer, und trotzdem hier: Unter dieser Überschrift stehen die
     # Nachrichten aus selbst gebauten Abläufen. Sie haben keinen festen
     # Schlüssel - jeder Ablauf, der meldet, bringt seinen eigenen mit
