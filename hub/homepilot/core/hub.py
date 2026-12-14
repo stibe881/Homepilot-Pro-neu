@@ -403,6 +403,9 @@ class Hub:
         oft neu startender Hub die Sicherungen nicht mit Kopien überflutet.
         """
         try:
+            # Hier und nicht gleich nach data.load(): Erst jetzt sind
+            # Benutzer und Telefone geladen, an die die Meldung gehen kann.
+            await self._melde_rettung()
             while True:
                 age = self.data.last_backup_age()
                 if age is None or age >= 86_400:
@@ -413,6 +416,28 @@ class Hub:
                 await asyncio.sleep(86_400)
         except asyncio.CancelledError:
             raise
+
+    async def _melde_rettung(self) -> None:
+        """Die Besitzer wissen lassen, dass die Datendatei unlesbar war (Punkt 589).
+
+        Ohne diese Meldung fiele der Notlauf erst auf, wenn jemand den
+        Ablauf von gestern vermisst - und bis dahin hätte er die Tage
+        dazwischen schon gekostet."""
+        rettung = self.data.rettung
+        if rettung is None:
+            return
+        titel, text = persistence.rettungsmeldung(rettung)
+        tokens = self.push.recipients(self.users.users, Role.OWNER, "data_rescue")
+        if not tokens:
+            return
+        try:
+            await self.push.send(
+                tokens, title=titel, body=text, data={"type": "data_rescue"},
+                category="data_rescue",
+            )
+        except Exception:
+            # Die Meldung ist die Zugabe, der Notlauf das Wesentliche.
+            log.exception("Meldung über die Datenrettung fehlgeschlagen")
 
     async def _offsite_backup(self, name: str) -> None:
         """Die frische Sicherung zusätzlich in den Supabase-Bucket legen.
@@ -920,6 +945,9 @@ class Hub:
             },
             # Speicherplatz: läuft er voll, scheitert jedes Speichern.
             "disk": self.watchdog.disk,
+            # Und ob das Speichern gerade gelingt - samt Notlauf nach
+            # einer unlesbaren Datendatei (Punkt 589).
+            "data_store": self.data.zustand(),
             # Ausfall-Protokoll des Wächters (jüngste zuerst).
             "outages": self.watchdog.outages,
             "down": sorted(self.watchdog.down_since),

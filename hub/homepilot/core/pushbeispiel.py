@@ -84,6 +84,11 @@ BEISPIELE: dict[str, tuple[str, str]] = {
         "Guten Morgen",
         "1 Fenster offen, 2 Batterien schwach, in der Nacht war nichts.",
     ),
+    "data_rescue": (
+        "Daten aus Sicherung geladen",
+        "Die Datendatei war unlesbar. Geladen ist die Sicherung "
+        "homepilot-data-2026-03-14_031500.tar.gz - was seither geändert wurde, fehlt.",
+    ),
     "weekly_report": (
         "Wochenbericht",
         "· Läuft seit 12 Tagen\n· Speicher: 142 MB\n· Datenträger zu 38 % belegt\n"

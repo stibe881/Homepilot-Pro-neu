@@ -809,6 +809,10 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
             # Ob «aus dem Bucket holen» überhaupt einen Bucket hat - die
             # App zeigt den Knopf sonst nicht (Punkt 593).
             "offsite_moeglich": offsite_zugang() is not None,
+            # Notlauf nach unlesbarer Datendatei und der letzte
+            # Schreibfehler (Punkt 589) - neben den Sicherungen, weil man
+            # genau hier eine andere zurückspielt.
+            "datei": hub.data.zustand(),
         }
 
     @app.post("/api/system/backups/upload")
