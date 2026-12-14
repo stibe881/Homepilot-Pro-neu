@@ -150,6 +150,12 @@ BIRTHDAY_AHEAD = 3
 HOLIDAY_ASK_AGAIN = 48 * 3600
 # So lange vor dem Ablauf bekommt ein Gast Bescheid.
 ACCESS_WARN_SECONDS = 15 * 60
+#: So lange darf das Bild für die Klingel-Push höchstens dauern (Punkt 618).
+#: Dieselbe Frist wie beim Alarm: Kommt bis dahin nichts, geht die
+#: Nachricht ohne Bild - aber nicht später. Bei einer Kamera mit
+#: Personenerkennung wartet die Nachricht gar nicht, dort reicht das Bild
+#: nach (``core/personenbild.py``).
+KLINGEL_BILD_WARTEZEIT = 4.0
 
 #: Wo die schon gemeldeten Sauger-Probleme liegen («gerät:quelle:wert»).
 #: Auf der Platte statt im Arbeitsspeicher, damit ein Neustart die
@@ -388,12 +394,47 @@ class Watchdog:
         await self.hub.bus.publish(
             "doorbell", {"entity_id": entity_id, "name": name}
         )
+        # Mit dem Bild der Kamera an dieser Türe (Punkt 618): Wer die Push
+        # unterwegs liest, sieht so schon auf dem Sperrbildschirm, wer da
+        # steht - nicht erst nach dem Tipp und dem Vorlauf des Stroms.
+        image = await self._klingelbild(entity_id)
         await self._notify(
             f"Es klingelt: {name}",
             "Jemand steht vor der Türe.",
             "doorbell",
             data={"type": "doorbell", "entity_id": entity_id, "ziel": "klingel"},
+            image=image,
         )
+
+    def _klingel_kamera(self, entity_id: str) -> str | None:
+        """Die Kamera, die zu dieser Klingel gehört - oder ``None``.
+
+        Bild und Vorwärmen fragen beide danach und sollen dieselbe
+        Antwort bekommen: sonst zeigte die Push die eine Kamera und das
+        Vollbild nach dem Tipp eine andere.
+        """
+        ausloeser = self.hub.registry.get(entity_id)
+        if ausloeser is None:
+            return None
+        return kamera.camera_for(ausloeser, self.hub.registry.all())
+
+    async def _klingelbild(self, entity_id: str) -> str | None:
+        """Die Bildadresse für die Klingel-Push - oder ``None``.
+
+        Jeder Fehlschlag endet still ohne Bild: Eine Klingel, die nicht
+        meldet, weil die Kamera gerade schweigt, wäre der schlechteste
+        Tausch im Haus.
+        """
+        try:
+            kamera_id = self._klingel_kamera(entity_id)
+            if kamera_id is None:
+                return None
+            return await personenbild.bild_adresse(
+                self.hub, kamera_id, KLINGEL_BILD_WARTEZEIT, "die Klingel-Meldung"
+            )
+        except Exception as err:  # noqa: BLE001 - ohne Bild, aber nicht ohne Meldung
+            log.warning("Kein Bild für die Klingel-Meldung: %s", err)
+            return None
 
     async def _waerme_livebild(self, entity_id: str) -> None:
         """Den Strom der Kamera zu dieser Klingel anwerfen.
@@ -408,10 +449,7 @@ class Watchdog:
         schlechterer Tausch als ein spätes Bild.
         """
         try:
-            ausloeser = self.hub.registry.get(entity_id)
-            if ausloeser is None:
-                return
-            kamera_id = kamera.camera_for(ausloeser, self.hub.registry.all())
+            kamera_id = self._klingel_kamera(entity_id)
             if kamera_id is None:
                 return
             entity = self.hub.registry.get(kamera_id)
@@ -685,6 +723,7 @@ class Watchdog:
                 to=meldung.get("to"),
                 data=meldung.get("data"),
                 entity_id=meldung.get("entity_id"),
+                image=meldung.get("image"),
             )
 
     async def _runde(self) -> None:
@@ -3106,9 +3145,12 @@ class Watchdog:
         to: str | None = None,
         data: dict[str, Any] | None = None,
         entity_id: str | None = None,
+        image: str | None = None,
     ) -> None:
         """`to` schickt an eine Person statt an alle - eine Gabe für Lina
         geht die anderen nichts an.
+
+        ``image`` ist die Bildadresse fürs Telefon (Punkt 618, die Klingel).
 
         ``data`` reist mit der Nachricht ans Telefon und sagt der App, wo
         sie beim Antippen hinspringen soll (siehe hooks/useNotificationTap
@@ -3138,10 +3180,11 @@ class Watchdog:
                     "to": to,
                     "data": data,
                     "entity_id": entity_id,
+                    "image": image,
                 }
             )
             return
-        await self._senden(title, body, category, to, data, entity_id)
+        await self._senden(title, body, category, to, data, entity_id, image)
 
     async def _senden(
         self,
@@ -3159,8 +3202,8 @@ class Watchdog:
         anderen nicht: Ob die Regel eingeschaltet ist, wurde für jede
         ihrer Einzelmeldungen schon geprüft.
 
-        ``image`` ist die Bildadresse fürs Telefon (Punkt 617, das Paket);
-        die Sammelmeldungen und `_notify` kommen ohne aus.
+        ``image`` ist die Bildadresse fürs Telefon (Punkt 617 das Paket,
+        Punkt 618 die Klingel).
         """
         ziel = pushziel.ziel_fuer(category, entity_id)
         nutzlast: dict[str, Any] = dict(data or {})
