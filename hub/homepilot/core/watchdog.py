@@ -150,12 +150,13 @@ BIRTHDAY_AHEAD = 3
 HOLIDAY_ASK_AGAIN = 48 * 3600
 # So lange vor dem Ablauf bekommt ein Gast Bescheid.
 ACCESS_WARN_SECONDS = 15 * 60
-#: So lange darf das Bild für die Klingel-Push höchstens dauern (Punkt 618).
-#: Dieselbe Frist wie beim Alarm: Kommt bis dahin nichts, geht die
-#: Nachricht ohne Bild - aber nicht später. Bei einer Kamera mit
-#: Personenerkennung wartet die Nachricht gar nicht, dort reicht das Bild
-#: nach (``core/personenbild.py``).
-KLINGEL_BILD_WARTEZEIT = 4.0
+#: So lange darf das Standbild für die Klingel-Push dauern (Punkt 618). Die
+#: Nachricht wartet nicht darauf: Sie trägt nur die Adresse und geht
+#: sofort hinaus, das Bild wird nachgereicht (``personenbild``, ``sofort``).
+#: Unter ``snapshots.GEDULD``, sonst gäbe das Telefon vor der Kamera auf -
+#: und lang genug, dass auch eine Ring-Klingel, die zum Bild erst geweckt
+#: werden muss, noch eines liefert.
+KLINGEL_BILD_WARTEZEIT = 10.0
 
 #: Wo die schon gemeldeten Sauger-Probleme liegen («gerät:quelle:wert»).
 #: Auf der Platte statt im Arbeitsspeicher, damit ein Neustart die
@@ -421,6 +422,9 @@ class Watchdog:
     async def _klingelbild(self, entity_id: str) -> str | None:
         """Die Bildadresse für die Klingel-Push - oder ``None``.
 
+        Kehrt sofort zurück: Das Bild selbst holt der Hub danach, die
+        Adresse ist bis dahin reserviert.
+
         Jeder Fehlschlag endet still ohne Bild: Eine Klingel, die nicht
         meldet, weil die Kamera gerade schweigt, wäre der schlechteste
         Tausch im Haus.
@@ -429,8 +433,10 @@ class Watchdog:
             kamera_id = self._klingel_kamera(entity_id)
             if kamera_id is None:
                 return None
+            # ``sofort``: Die Push wartet keine Sekunde auf die Kamera -
+            # erst «geklingelt hat es» dem Telefon, das Bild kommt hinterher.
             return await personenbild.bild_adresse(
-                self.hub, kamera_id, KLINGEL_BILD_WARTEZEIT, "die Klingel-Meldung"
+                self.hub, kamera_id, KLINGEL_BILD_WARTEZEIT, "die Klingel-Meldung", sofort=True
             )
         except Exception as err:  # noqa: BLE001 - ohne Bild, aber nicht ohne Meldung
             log.warning("Kein Bild für die Klingel-Meldung: %s", err)

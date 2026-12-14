@@ -363,6 +363,10 @@ async def _bis_gemeldet(gemeldet: list, runden: int = 50) -> None:
         await asyncio.sleep(0.01)
 
 
+def _token(adresse: str) -> str:
+    return adresse.rstrip("/").rsplit("/", 1)[-1].split(".")[0]
+
+
 async def test_die_klingel_push_traegt_das_bild_der_tuerkamera():
     """Punkt 618: Die Paket-Push kam mit Bild, die Klingel-Push ohne -
     obwohl der Hub die Kamera dazu im selben Moment schon anwarf. Wer
@@ -381,17 +385,50 @@ async def test_die_klingel_push_traegt_das_bild_der_tuerkamera():
         await _bis_gemeldet(gemeldet)
 
         assert len(gemeldet) == 1
-        assert "protect.tuerkamera" in gefragt
         bild = gemeldet[0]["image"]
         assert bild and bild.startswith("https://haus.example/")
+        # Was das Telefon unter der Adresse abholt, ist das Bild der Türkamera.
+        assert await hub.snapshots.warten(_token(bild), geduld=1.0) == b"\xff\xd8jpeg"
+        assert "protect.tuerkamera" in gefragt
     finally:
         await wache.stop()
         await hub.stop()
 
 
-async def test_eine_schweigende_kamera_haelt_die_klingel_nicht_auf(monkeypatch):
-    """Die Frist ist eine Obergrenze: Kommt das Bild nicht rechtzeitig,
-    geht die Nachricht ohne - aber sie geht."""
+async def test_die_klingel_push_wartet_nicht_auf_die_kamera():
+    """Gewünscht nach dem ersten Wurf: Die Push sofort, das Bild hinterher.
+
+    Der erste Wurf wartete bis zu vier Sekunden auf das Standbild - eine
+    Ring-Klingel muss für ein Bild erst geweckt werden. Jetzt trägt die
+    Nachricht nur die Adresse, und das Bild wird nachgereicht.
+    """
+    hub, wache, gemeldet = await _hub_mit_klingel()
+    try:
+        kamera_darf = asyncio.Event()
+
+        async def langsam(_entity):
+            await kamera_darf.wait()
+            return b"\xff\xd8spaet"
+
+        await _mit_tuerkamera(hub, langsam)
+        await hub.registry.update_state("ring.haustuere", {"ring": "on"})
+        await _bis_gemeldet(gemeldet)
+
+        # Die Push ist draussen, obwohl die Kamera noch kein Bild hat.
+        assert len(gemeldet) == 1
+        bild = gemeldet[0]["image"]
+        assert bild
+        kamera_darf.set()
+        assert await hub.snapshots.warten(_token(bild), geduld=1.0) == b"\xff\xd8spaet"
+    finally:
+        await wache.stop()
+        await hub.stop()
+
+
+async def test_eine_schweigende_kamera_laesst_die_adresse_nicht_haengen(monkeypatch):
+    """Kommt bis zur Frist kein Bild, wird der Platz leer gefüllt - das
+    Telefon soll nicht bis zur vollen Geduld auf ein Bild warten, das nie
+    kommt."""
     monkeypatch.setattr(watchdog_modul, "KLINGEL_BILD_WARTEZEIT", 0.05)
     hub, wache, gemeldet = await _hub_mit_klingel()
     try:
@@ -404,7 +441,8 @@ async def test_eine_schweigende_kamera_haelt_die_klingel_nicht_auf(monkeypatch):
         await _bis_gemeldet(gemeldet)
 
         assert len(gemeldet) == 1
-        assert gemeldet[0]["image"] is None
+        bild = gemeldet[0]["image"]
+        assert await hub.snapshots.warten(_token(bild), geduld=2.0) is None
     finally:
         await wache.stop()
         await hub.stop()
@@ -421,7 +459,8 @@ async def test_eine_kaputte_kamera_verschluckt_die_klingel_nicht():
         await _bis_gemeldet(gemeldet)
 
         assert len(gemeldet) == 1
-        assert gemeldet[0]["image"] is None
+        bild = gemeldet[0]["image"]
+        assert await hub.snapshots.warten(_token(bild), geduld=1.0) is None
     finally:
         await wache.stop()
         await hub.stop()
