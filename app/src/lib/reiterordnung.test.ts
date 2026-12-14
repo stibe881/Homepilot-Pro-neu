@@ -131,8 +131,10 @@ describe('wo die Startseite die gezogene Reihenfolge speichert (Quelltext-Prüfu
     // wieder nur, was es zeigte, und das 3D-Haus am iPad verlöre seine
     // Stelle. Die Startseite zu zeichnen verlangt den halben Hub, deshalb
     // wird die Stelle im Quelltext gelesen (wie bei TvRemote.test.tsx).
+    // Seit Punkt 268 steht sie im Bereich «Konto», nicht mehr im
+    // Bildschirm selbst.
     const quelle = fs.readFileSync(
-      path.join(__dirname, '..', 'screens', 'DashboardScreen.tsx'),
+      path.join(__dirname, '..', 'screens', 'dashboard', 'Kontobereich.tsx'),
       'utf8'
     );
     expect(quelle).toMatch(
