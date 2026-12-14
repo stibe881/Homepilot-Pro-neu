@@ -7031,6 +7031,45 @@ noch draussen - seit 14:12» (nur Pakete von heute).
 
 Stellen: `hub/homepilot/core/watchdog.py`, `hub/homepilot/core/watchrules.py`, `hub/homepilot/core/push.py`, `hub/homepilot/core/pushziel.py`, `hub/homepilot/core/notifyrules.py`, `hub/tests/test_paket.py`
 
+### 618. Die Klingel-Push kommt ohne Bild, obwohl der Hub die Kamera dazu schon anwirft ✓ erledigt
+
+*Befund:* `_melde_klingeln` (`watchdog.py:354`) schickt «Jemand
+steht vor der Türe.» ohne `image`; `_notify` hat den Parameter gar nicht
+(`:2797`). Drei Zeilen weiter startet `_waerme_livebild` über
+`kamera.camera_for()` den Strom genau dieser Kamera. Die Alarmanlage
+(`alarm.py:948`, `_snapshot_url`) und der Ablauf-Schritt hängen längst
+ein Bild an. Wer unterwegs die Push liest, sieht erst nach dem Tipp und
+4–8 s Vorlauf, wer da steht. Vorschlag: `_snapshot_url` aus `alarm.py`
+nach `core/kamera.py` verschieben, `_notify` bekommt `image`,
+`_melde_klingeln` hängt den Schnappschuss der Klingel-Kamera an - mit
+derselben Frist wie beim Alarm (4 s; kommt nichts, geht die Push ohne
+Bild, aber nicht später); dasselbe Bild in den Posteingang, damit «wer
+hat um 14:02 geklingelt» am Abend beantwortbar ist. Nähe: 215, 506, 518,
+519 - das Bild in der Klingel-Push selbst fehlt überall. Stellen:
+`hub/homepilot/core/watchdog.py`, `hub/homepilot/core/kamera.py`,
+`hub/homepilot/integrations/alarm.py`, `hub/homepilot/core/pushverlauf.py`.
+Aufwand: klein · Hub.
+
+`_melde_klingeln` hängt jetzt das Bild der Kamera an, die zur Klingel
+gehört (`_klingel_kamera`, dieselbe Wahl wie beim Vorwärmen des
+Live-Bilds - die Push und das Vollbild nach dem Tipp zeigen dieselbe
+Kamera). Geholt wird über `personenbild.bild_adresse`, den gemeinsamen
+Weg von Alarm, Ablauf und Paket - das Verschieben von `_snapshot_url`
+aus `alarm.py` war damit nicht mehr nötig. Die Push wartet **nicht** auf
+die Kamera: Der erste Wurf hielt sie bis zu 4 s auf, gewünscht war
+«Push sofort, Bild hinterher». `bild_adresse(..., sofort=True)`
+reserviert die Adresse auch bei einer Kamera ohne Personenerkennung und
+reicht das Standbild nach (`_einmal_nachreichen`, höchstens
+`KLINGEL_BILD_WARTEZEIT` = 10 s, unter `snapshots.GEDULD`); kommt
+keines, wird der Platz leer gefüllt und das Telefon zeigt die Nachricht
+ohne Bild. Der Bus erfährt vom
+Klingeln weiter vor dem Bild. `_notify` nimmt `image` mit, auch durch
+den Sammeleimer einer laufenden Runde. **Nicht gemacht:** das Bild im
+Posteingang - die Adresse lebt nur so lange wie ein Live-Schnappschuss,
+das ist Punkt 714.
+
+Stellen: `hub/homepilot/core/watchdog.py`, `hub/homepilot/core/personenbild.py`, `hub/tests/test_klingel.py`
+
 ### 619. Wochenplan, Sonntagabend-Ausblick, Wandpanel und Babysitter kennen die Kinderwoche nicht ✓ erledigt
 
 *Befund:* Die Listen `lessons`, `activities` und `gear`
