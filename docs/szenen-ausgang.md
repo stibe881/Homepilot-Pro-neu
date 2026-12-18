@@ -292,3 +292,11 @@ Alles wird protokolliert.
   180 s ab Start.
 - Die iOS-Widgets und die Android-Auto-Knöpfe hat dieser Punkt **nicht** angeschaut;
   ob sie den Zustand einer Szene zeigen, steht dort nicht fest.
+
+## Eine vierte Szene: «Spotify Büro» (Punkt 793)
+
+Der Hub legt neben den drei Büro-Abläufen einmal «Spotify Büro» an - eine
+Kopie von «Kino Büro» mit der Sync Box im Modus «Musik» und demselben
+Ausgang; die Tastenfolge, die an der PS5 Spotify öffnet, trägt der Nutzer
+selbst ein. Übersicht und Grenzen: `docs/spotify-buero.md`.
+

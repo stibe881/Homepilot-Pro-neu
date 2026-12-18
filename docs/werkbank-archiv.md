@@ -11135,3 +11135,95 @@ Dazu wollte der Nutzer einen **festen** Ausgang, nicht «wie vorher».
   Übersicht: `docs/szenen-ausgang.md`.
 
 Stellen: `hub/homepilot/core/szenenausgang.py`, `hub/homepilot/core/scenes.py`, `hub/homepilot/core/spielszenen.py`, `hub/homepilot/core/hub.py`, `hub/homepilot/core/entity.py`, `hub/homepilot/core/registry.py`, `hub/homepilot/core/szenenrueckweg.py`, `hub/tests/test_szenen_ausgang_nachbesserung.py`, `app/src/components/KidsView.tsx`, `app/src/hooks/useHubSzenen.test.tsx`, `hub/homepilot/core/haus3d.py`, `hub/homepilot/api/models.py`, `hub/homepilot/api/routes/automations.py`, `hub/homepilot/api/routes/entities.py`, `hub/tests/test_szenenausgang.py`, `hub/tests/test_szenen_ausgang_dienst.py`, `hub/tests/test_szenen_ausgang_routen.py`, `hub/tests/test_spielszenen_ausgang.py`, `app/src/lib/szenenausgang.ts`, `app/src/lib/szenenzeile.ts`, `app/src/lib/szenen.ts`, `app/src/screens/automations/szenen-editor.tsx`, `app/src/screens/AutomationsScreen.tsx`, `app/src/screens/OverviewScreen.tsx`, `app/src/components/SceneRow.tsx`, `app/src/components/RoomCard.tsx`, `app/src/components/TvRemote.tsx`, `app/src/hooks/useHub.ts`, `scripts/probe.mjs`; Übersicht in `docs/szenen-ausgang.md`
+
+### 792. PS5: Remote-Play-Sitzung sauber und sofort trennen ✓ erledigt
+
+Gemeldet aus dem Haus: Die PS5 verweigert Spotify, solange eine Remote-Play-Sitzung
+besteht; im Protokoll der Konsole stand zwölf Minuten nach der letzten Szene noch ein
+«PC» als verbunden, nach einem Hub-Neustart und kurzer Pause ging es wieder. Im Log des
+Hubs: zwei Tastenfolgen zu je 14 Tasten um 15:02 und 15:15, dazwischen weder
+«… offen» noch «… getrennt (keine Taste mehr)» - dieselbe Sitzung, zwölf Minuten lang.
+
+- **Ursache 1, der Hub:** Die Tastenfolge (`_folge`) trennte am Ende nie selbst,
+  sondern verliess sich auf den Leerlauf (`session_idle`, 120 s); bei `session_idle: 0`
+  («nie trennen») - die wahrscheinlichste Einstellung im Haus - gab es ihn nicht. Die
+  Anmeldung nach dem Wecken liess ihre Sitzung genauso offen.
+- **Ursache 2, die Bibliothek:** `pyremoteplay` 0.7.6 setzt in `Session.stop()` zuerst
+  das Stop-Ereignis und ruft dann `RPStream.stop()` - das das Disconnect-Paket nur
+  sendet, wenn dasselbe Ereignis noch nicht gesetzt ist. Die Konsole bekommt nie einen
+  Abschied und hält die Sitzung bis zu ihrer eigenen Zeitüberwachung. Am Quelltext der
+  Bibliothek gelesen **und** mit ihren echten Klassen gegen einen UDP-Empfänger
+  gemessen: `device.disconnect()` allein → 0 Pakete, `sauber_trennen` → 1.
+- **`sauber_trennen(device)`** (`integrations/playstation.py`, mit Attrappe testbar):
+  Controller-Worker anhalten → `RPStream._disconnect()` → `device.disconnect()`, jeder
+  Schritt für sich abgesichert. Der private Griff über `getattr`; fehlt er, bleibt es
+  beim alten Verhalten und das Protokoll warnt einmal.
+- **Wann getrennt wird:** Eine Tastenfolge trennt **sofort** am Ende (Erfolg, Fehler in
+  der Mitte, verworfen, Abbruch, Neustart), unabhängig von `session_idle`. Einzeltasten
+  behalten den Leerlauf (man tippt durch Menüs). Der Standby trennt wie bisher, nun mit
+  Abschied. Die Anmeldung nach dem Wecken hält ihre Sitzung höchstens 20 s
+  (`ANMELDEN_HALTEN`), wenn weder Folge noch Taste folgen; eine Taste stellt den
+  gewöhnlichen Leerlauf wieder ein. `teardown` trennt offene Sitzungen mit Abschied.
+- **Sperre je Konsole:** Zwei Folgen laufen nie zugleich (die zweite wartet am
+  Schloss), und eine fertige schliesst nie die Sitzung unter einer laufenden zweiten.
+  Während eine Folge läuft oder wartet, lässt der Leerlauf-Wecker die Sitzung in Ruhe.
+  Ein Standby (der Ausgang einer Szene) bricht laufende und wartende Folgen **und** die
+  Anmeldung nach dem Wecken ab - auch an einer Konsole, die noch hochfährt -, nutzt die
+  offene Sitzung weiter, sendet und trennt.
+- **Sichtbar:** Jedes Trennen schreibt «Remote-Play-Sitzung mit \<Adresse\> getrennt
+  (\<Grund\>)», das Öffnen weiter «… offen». `session_idle` ≤ 0 bekommt beim Start eine
+  Warnung (`leerlauf_warnung`, rein). `health()` meldet `sitzung_offen` je Konsole und
+  `session_idle`.
+- **Gegen die Spezifikation verbogen:** Das Feld «session» an der Kachel (A7) gibt es
+  nicht - jede Änderung am Zustand läuft als Meldung durch Abläufe und App, und ein
+  Wechsel bei jeder Taste wäre Rauschen. Stattdessen `health()`.
+- **Tests:** `hub/tests/test_playstation_sitzung.py` (23): eine nachgebaute Bibliothek
+  mit der echten Reihenfolge (Ereignis zuerst), Paket-vor-Schliessen, Rückfall ohne den
+  privaten Griff (einmal warnen), Fehler im Paket, Folge trennt bei Fehler/verworfen/
+  Neustart, Einzeltaste bis zum Leerlauf (auch `0`), zwei Folgen nacheinander, Standby
+  während einer Folge und an einer hochfahrenden Konsole, `teardown`, Anmeldung nach dem
+  Wecken mit `0`, `health`. Sechs Mutationen (Paket weg, Reihenfolge vertauscht, Folge
+  trennt nicht, kein Schloss, Standby bricht nicht ab, Anmeldung ohne Haltezeit) sind
+  rot. Die bestehenden PlayStation-Tests blieben unverändert grün.
+- **Offen:** am Gerät prüfen, ob die PS5 Spotify auch dann ablehnt, wenn der Druck, der
+  die App startet, noch **innerhalb** der Sitzung des Hubs geschieht (siehe 793); ob
+  der Abschied die Konsole sofort aus der Liste der verbundenen Geräte nimmt, ist nicht
+  gemessen. Übersicht: `docs/playstation.md`, Abschnitt «Die Remote-Play-Sitzung».
+
+Stellen: `hub/homepilot/integrations/playstation.py`, `hub/tests/test_playstation_sitzung.py`, `docs/playstation.md`, `CLAUDE.md`.
+
+### 793. Szene «Spotify Büro»: Kino mit Spotify auf der PS5 ✓ erledigt
+
+Der Wunsch aus dem Haus: dasselbe wie «Kino Büro» (PS5 als Bildquelle über die Hue Sync
+Box zum Beamer), aber mit Spotify - die Musik läuft **auf der PS5** (Spotify-App,
+Ton über HDMI). Aktiv bleiben, zweiter Druck beendet alles (Beamer und Konsole in den
+Standby, Lichtspiel aus) und schaltet die Deckenleuchten an (Ausgang aus 791).
+
+- **`spotify_szene(kino, zimmer)`** (`core/spielszenen.py`, rein): tiefe Kopie von «Kino
+  Büro», Kennung `<zimmer>_spotify`, Name «Spotify \<Zimmer\>», Symbol `mdi:spotify`;
+  Sync Box im Modus `music` (Eingang bleibt); Tastenfolgen der Konsole entfallen, dort
+  steht `turn_on`; `exit_mode` `off` und das «Danach» des Kinos; alle übrigen Felder wie
+  das Kino. `None`, wenn es nichts zu kopieren gibt (keine Aktionen, keine Konsole).
+- **`spotify_einrichten(hub)`:** einmal beim Start (Marker `spielszenen-spotify-buero`),
+  **nach** `einrichten` und `nachruesten` (ein Test hält die Reihenfolge im Start fest).
+  «Noch nicht» ohne Marker: kein Kino, Kino noch ohne Ausgang, Kino ohne Konsole. «Schon
+  da» (Kennung oder Name+Zimmer) mit Marker, ohne etwas anzulegen. Gelöscht heisst
+  gelöscht. Eine Szene des Nutzers ändert er nie.
+- **Die Tastenfolge für Spotify erfindet der Hub nicht:** Sie hängt an der Stelle der
+  App auf dem Startbildschirm; der Nutzer trägt sie im Szeneneditor ein (Konsole →
+  Tastenfolge). Das Protokoll sagt es beim Anlegen.
+- **App:** `mdi:spotify` gibt es in der mitgelieferten Schrift (Glyphe 984263; ein
+  Test liest die Glyphentabelle), gezeichnet über `SzenenSymbol` wie das Nintendo-Zeichen
+  von 769. Sonst nichts an der App.
+- **Offen und ehrlich:** Nichts am Gerät gemessen. Ob die PS5 den Start der Spotify-App
+  aus einer Hub-Sitzung zulässt, ist unbekannt - die Sitzung endet sofort und sauber
+  (792), und `warten:N` am Ende der Tastenfolge gibt der Konsole Zeit. Rückfall wäre
+  Spotify Connect auf einer Cast-Box (`play_playlist`); der ist **nicht** gebaut.
+  Übersicht: `docs/spotify-buero.md`.
+- **Tests:** `hub/tests/test_spielszenen_spotify.py` (19: Kopie tief, Modus, Konsole,
+  Ausgang, Idempotenz, Marker, kein Kino, schon da, gelöscht, Reihenfolge nach
+  `nachruesten`, Gast-Geräte, Start); App: `szenensymbol.test.ts` um `mdi:spotify` und die
+  Glyphe. Fünf Mutationen am Hub (flache Kopie, Modus, Tastenfolge bleibt, Ausgangsprüfung
+  weg, Reihenfolge im Start vertauscht) sind rot.
+
+Stellen: `hub/homepilot/core/spielszenen.py`, `hub/homepilot/core/hub.py`, `hub/tests/test_spielszenen_spotify.py`, `app/src/lib/szenensymbol.test.ts`, `docs/spotify-buero.md`, `docs/szenen-ausgang.md`, `CLAUDE.md`.

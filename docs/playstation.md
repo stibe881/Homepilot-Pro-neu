@@ -106,6 +106,13 @@ anderes Konto her soll.
   `kreis`, `dreieck`, `quadrat`, `ps`, `options`, `share`, `l1`, `r1`,
   und `warten:3` für eine Pause in Sekunden. Ein Tippfehler wird beim
   Auslösen abgelehnt und beim Namen genannt, nicht still übersprungen.
+  **Nach der letzten Taste trennt der Hub die Sitzung sofort** (Punkt
+  792) - auch bei `session_idle: 0`. Soll die App nach dem letzten Druck
+  noch Zeit zum Starten haben, steht am Ende ein `warten:20`; die
+  Sitzung bleibt dann so lange offen und geht danach zu (siehe «Die
+  Remote-Play-Sitzung»). Zwei Folgen laufen nie zugleich: Die zweite
+  wartet auf die erste. Der Ruhemodus (zweiter Druck auf eine Szene)
+  bricht eine laufende oder wartende Folge ab, bevor er sendet.
   **Die Folge ist blind:** Der Hub sieht nicht, was auf dem Bildschirm
   steht. Die PS5 reiht ihre Medien-Apps nach der letzten Benutzung -
   wer zwischendurch Netflix öffnet, verschiebt Plex um einen Platz.
@@ -118,17 +125,9 @@ anderes Konto her soll.
 
 - **Kein App-Start.** Das Protokoll kann nichts starten, nur sehen, was
   läuft. `apps` bleibt leer, `launch_app` gibt es nicht.
-- **Die Sitzung ist sichtbar.** Für Tasten und Ruhemodus baut der Hub
-  eine Remote-Play-Sitzung auf (ohne Video). Solange sie steht, sendet
-  er den Pad-Zustand im Takt weiter - das hält sie am Leben; ohne diesen
-  Strom legt die Konsole die Sitzung nach ein paar Sekunden von selbst
-  ab. Nach der letzten Taste trennt der Hub sie nach zwei Minuten - das
-  ist die Trennung, die man dann auf dem Fernseher sieht, kein Fehler.
-  Beim Auf- und Abbau meldet die Konsole «Remote Play verbunden»/
-  «getrennt»; wer gerade am Controller spielt, sieht das im
-  Bildschirm-Eck. Deshalb keine Dauer-Sitzung. Die Dauer stellt
-  `session_idle` (Sekunden) im Block der Anbindung ein; `0` heisst nie
-  von selbst trennen.
+- **Die Sitzung ist sichtbar** und gehört zu den Grenzen: Wann sie
+  offen ist, wann sie zugeht und was die PS5 währenddessen verweigert,
+  steht im Abschnitt «Die Remote-Play-Sitzung» weiter unten.
 - **Ganz aus ist ganz aus.** Nur der Ruhemodus antwortet auf DDP und
   lässt sich wecken. Wer die Konsole ausschaltet statt in den Ruhemodus
   zu schicken, sieht «nicht erreichbar».
@@ -138,6 +137,90 @@ anderes Konto her soll.
 - **Quellport 9303.** Die PS5 antwortet nur auf Anfragen von diesem
   Port. Läuft auf dem Hub-Rechner ein zweites Programm, das ihn belegt
   (etwa ein zweiter Hub), schweigt die PS5; eine PS4 antwortet weiterhin.
+
+## Die Remote-Play-Sitzung (Punkt 792)
+
+Für Standby und Tasten baut der Hub eine Remote-Play-Sitzung auf, ohne
+Video. Solange sie steht, sendet er den Pad-Zustand im Takt weiter - das
+hält sie am Leben; ohne diesen Strom legt die Konsole sie nach ein paar
+Sekunden selbst ab. Beim Auf- und Abbau meldet die Konsole «Remote Play
+verbunden»/«getrennt», und wer am Controller spielt, sieht das im
+Bildschirm-Eck.
+
+**Warum das wichtig ist.** Eine bestehende Remote-Play-Sitzung lässt die
+PS5 manche Apps nicht öffnen - gemeldet: **Spotify**. Im Haus stand
+zwölf Minuten nach der letzten Szene im Protokoll der Konsole noch ein
+«PC» als verbunden. Zwei Ursachen, beide behoben:
+
+1. **Die Sitzung blieb offen.** Eine Tastenfolge trennte nie selbst,
+   sondern verliess sich auf den Leerlauf (`session_idle`, Standard 120 s)
+   - und bei `session_idle: 0` («nie trennen») gab es keinen Leerlauf.
+   Die Protokollzeilen verrieten es: zwei Tastenfolgen im Abstand von
+   zwölf Minuten, dazwischen weder «… offen» noch «… getrennt (keine
+   Taste mehr)» - es war dieselbe Sitzung.
+2. **Die Bibliothek trennt ohne Abschied.** `pyremoteplay` 0.7.6
+   (`Session.stop()`) setzt das Stop-Ereignis, **bevor** es
+   `RPStream.stop()` aufruft; das schickt das Disconnect-Paket nur, wenn
+   dasselbe Ereignis noch nicht gesetzt ist - es ist aber dasselbe.
+   Ergebnis: Die Sitzung ist beim Hub zu, die Konsole hält sie bis zu
+   ihrer eigenen Zeitüberwachung für verbunden. Der Hub schickt das Paket
+   jetzt selbst, vorher (`sauber_trennen` in `playstation.py`): erst den
+   Controller-Worker anhalten, dann `RPStream._disconnect()`, dann
+   `device.disconnect()`. Gemessen mit den echten Klassen der Bibliothek
+   gegen einen UDP-Empfänger statt der Konsole: ohne den Schritt kommt
+   **0** Pakete an, mit ihm **1**. Der Griff ist privat; fehlt er in einer
+   anderen Bibliotheksversion, bleibt es beim alten Verhalten und das
+   Protokoll warnt **einmal** («… bietet das Disconnect-Paket nicht an»).
+
+**Wann sie öffnet und wann sie zugeht:**
+
+| Anlass | Öffnet | Trennt |
+| --- | --- | --- |
+| Tastenfolge (`key_sequence`) | bei der ersten Taste | **sofort** nach der letzten (Erfolg, Fehler, verworfen, Abbruch), auch bei `session_idle: 0` |
+| Einzeltaste der Fernbedienung | bei der ersten Taste | nach `session_idle` Sekunden ohne Taste (Standard 120; `0` = nie von selbst) |
+| Standby (`turn_off`) | wenn keine offen ist | sofort danach |
+| Anmeldung nach dem Wecken | sobald die Konsole oben ist | nach 20 s ohne Folge oder Taste (`ANMELDEN_HALTEN`), auch bei `session_idle: 0`; eine Taste stellt den gewöhnlichen Leerlauf wieder ein, eine Folge trennt selbst |
+| Konsole geht in den Ruhemodus oder antwortet nicht | - | sofort (Geräteschleife) |
+| Hub-Neustart | - | sofort (`teardown`) |
+
+Einzeltasten behalten den Leerlauf mit Absicht: Wer durch Menüs tippt,
+soll nicht bei jeder Taste neu verbinden.
+
+**`session_idle: 0` meiden.** Es bleibt möglich, aber beim Start steht
+dazu eine Warnung im Protokoll (einmal): Einzeltasten trennen dann nie von
+selbst, und die PS5 führt Remote Play bis zum Neustart des Hubs als
+verbunden. Den Eintrag aus der `config.yaml` zu nehmen genügt - dann
+gelten 120 s. Tastenfolgen und Standby trennen auch bei `0` sofort.
+
+**Was im Protokoll steht** (`docker logs homepilot-hub | grep Remote-Play`):
+
+```
+Remote-Play-Sitzung mit <Adresse> offen
+Remote-Play-Sitzung mit <Adresse> getrennt (<Grund>)
+```
+
+Gründe: `Tastenfolge fertig`, `Tastenfolge verworfen` (die Konsole kam nicht
+hoch), `Tastenfolge abgebrochen`, `keine Taste mehr`, `Ruhemodus`,
+`Neustart`, `Fehler`, `Konsole antwortet nicht`, `Kopplung zurückgesetzt`,
+`Sitzung nicht mehr bereit`. Steht dahinter «, ohne Disconnect-Paket», ist
+es das alte Verhalten (andere Bibliotheksversion oder die Sitzung war schon
+tot). Eine Sitzung, die geöffnet wurde und nie eine «getrennt»-Zeile
+bekommt, ist die Spur der Ursache 1.
+
+Ob der **Hub** eine Sitzung offen hält, sagt die Systemseite (`health()`
+der Anbindung: `sitzung_offen` je Konsole und `session_idle`) - bewusst
+nicht die Kachel: Jeder Wechsel eines Feldes dort liefe als Meldung durch
+Abläufe und App. Steht dort `false` und die PS5 führt trotzdem ein
+verbundenes Gerät, ist es **nicht** der Hub (etwa die Remote-Play-App am
+Telefon, oder eine Sitzung, die die Konsole noch nicht abgeräumt hat).
+
+**Offen, am Gerät zu prüfen:** Der Hub kann eine App nur über Tasten
+öffnen, Tasten gibt es nur in einer Sitzung. Ob die PS5 Spotify auch dann
+ablehnt, wenn der Druck, der die App startet, **innerhalb** der Sitzung
+des Hubs geschieht, ist nicht gemessen. Hilft es, nach dem letzten Druck
+etwas zu warten (`warten:N` am Ende der Folge) oder die Sitzung früher zu
+beenden, liegt das an der Konsole, nicht am Hub. Szene und Rückfall:
+`docs/spotify-buero.md`.
 
 ## Wenn es nicht geht
 
