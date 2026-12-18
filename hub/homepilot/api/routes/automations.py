@@ -18,7 +18,7 @@ from fastapi import (
     Response,
 )
 
-from ...core import ablaufpruefung, bildarchiv, zugriff
+from ...core import ablaufpruefung, bildarchiv, szenenausgang, zugriff
 from ...core import automation as automation_module
 from ...core import babysitter as babysitter_module
 from ...core import editversions as editversions_module
@@ -298,10 +298,14 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         scenes = [
             scene.as_dict()
             | {
-                "active": hub.scenes.ist_aktiv(scene),
-                "revertable": bool(hub.scenes.undo_fuer(scene.id)),
+                "active": aktiv,
+                "revertable": hub.scenes.umkehrbar(scene, aktiv),
+                # Wann ein Nachsehen sich lohnt (Sekunden, Punkt 791) - nur
+                # bei einer aktiven Szene mit Ausgang, sonst None.
+                "recheck_in": hub.scenes.nachsehen_in(scene) if aktiv else None,
             }
             for scene in hub.scenes.scenes
+            for aktiv in [hub.scenes.ist_aktiv(scene)]
         ]
         if user.role != Role.GUEST:
             return scenes
@@ -309,7 +313,12 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         # anfassen – sonst schaltete er über Umwege doch das ganze Haus.
         allowed = []
         for scene in scenes:
-            entities = [hub.registry.get(eid) for eid in scene["entity_ids"]]
+            # Auch das «Danach»: Wer die Szene beenden kann, schaltet dabei
+            # diese Geräte - sie müssen ihm so gehören wie die der Aktionen.
+            entities = [
+                hub.registry.get(eid)
+                for eid in [*scene["entity_ids"], *scene["exit_entity_ids"]]
+            ]
             if all(
                 entity is not None and user.may_see(entity.id, entity.kind, entity.integration, entity.room)
                 for entity in entities
@@ -323,18 +332,25 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         scene = hub.scenes.get(scene_id)
         if scene is None:
             raise HTTPException(status_code=404, detail=f"Unbekannte Szene: {scene_id}")
-        if user.role == Role.GUEST:
-            for entity_id in (action.get("entity_id") for action in scene.actions):
-                entity = hub.registry.get(entity_id or "")
-                if entity is None or not user.may_see(entity.id, entity.kind, entity.integration, entity.room):
-                    raise HTTPException(status_code=403, detail="Szene nicht freigegeben")
+        _szene_erlaubt(scene, user)
         return await hub.scenes.activate(scene_id)
 
     def _szene_erlaubt(scene: Any, user: Any) -> None:
         """Ein Gast darf nur Szenen anfassen, deren Geräte ihm gehören."""
         if user.role != Role.GUEST:
             return
-        for entity_id in (action.get("entity_id") for action in scene.actions):
+        # Die Aktionen **und** das «Danach»: Beenden schaltet beides. Ein
+        # Warte-Schritt im «Danach» (die Büro-Abläufe haben einen) betrifft
+        # kein Gerät und hält niemanden auf.
+        schritte = [
+            *(action.get("entity_id") for action in scene.actions),
+            *(
+                action.get("entity_id")
+                for action in scene.exit_actions
+                if action.get("command") != "wait"
+            ),
+        ]
+        for entity_id in schritte:
             entity = hub.registry.get(entity_id or "")
             if entity is None or not user.may_see(
                 entity.id, entity.kind, entity.integration, entity.room
@@ -392,10 +408,43 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
                     detail="Jede Aktion braucht 'entity_id' und 'command'",
                 )
 
+    def validate_exit_actions(actions: list[dict[str, Any]]) -> None:
+        """Das «Danach» hat dieselbe Form wie die Aktionen - nur darf es leer sein."""
+        for action in actions:
+            if not szenenausgang.aktion_ok(action):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Jeder Schritt unter «Danach» braucht 'entity_id' und 'command'",
+                )
+
+    def ausgang_felder(body: SceneRequest, bisher: dict[str, Any] | None) -> dict[str, Any]:
+        """Ausgang und «Danach» für den gespeicherten Eintrag (Punkt 791).
+
+        * «Löst nur aus»: beides wird verworfen. Eine Handlung hat keinen
+          zweiten Druck, und ein stehengebliebenes «Danach» liefe sonst
+          irgendwann überraschend, wenn jemand die Szene wieder
+          umschaltet.
+        * Fehlt ein Feld in der Anfrage (ein älterer Client, der die Felder
+          nicht kennt), bleibt der gespeicherte Wert stehen: Wer in einer
+          alten App den Namen ändert, soll nicht den Ausgang der
+          Büro-Abläufe verlieren.
+        """
+        if not body.toggles:
+            return {"exit_mode": szenenausgang.EXIT_RESTORE, "exit_actions": []}
+        gesetzt = body.model_fields_set
+        alt = bisher or {}
+        modus = body.exit_mode if "exit_mode" in gesetzt else alt.get("exit_mode")
+        danach = body.exit_actions if "exit_actions" in gesetzt else alt.get("exit_actions")
+        return {
+            "exit_mode": szenenausgang.exit_mode_lesen(modus),
+            "exit_actions": szenenausgang.exit_actions_lesen(danach),
+        }
+
     @app.post("/api/scenes")
     async def create_scene(body: SceneRequest, request: Request) -> dict[str, Any]:
         user = require(request, Capability.EDIT_AUTOMATIONS)
         validate_scene_actions(body.actions)
+        validate_exit_actions(body.exit_actions)
         import secrets as _secrets
 
         entry = {
@@ -409,6 +458,7 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
             "toggles": body.toggles,
             "auto_off": body.auto_off,
             "category": body.category,
+            **ausgang_felder(body, None),
         }
         hub.data.set("scenes", [*stored_scenes(), entry])
         hub.reload_scenes()
@@ -421,6 +471,7 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
     ) -> dict[str, Any]:
         require(request, Capability.EDIT_AUTOMATIONS)
         validate_scene_actions(body.actions)
+        validate_exit_actions(body.exit_actions)
         stored = stored_scenes()
         if not any(entry["id"] == scene_id for entry in stored):
             # Aus der config.yaml stammende gehören der Datei, nicht der App.
@@ -449,6 +500,7 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
                 "toggles": body.toggles,
                 "auto_off": body.auto_off,
                 "category": body.category,
+                **ausgang_felder(body, bisher),
             }
             if entry["id"] == scene_id
             else entry

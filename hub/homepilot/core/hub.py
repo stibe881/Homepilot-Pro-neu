@@ -281,6 +281,8 @@ class Hub:
         # Start nicht aufhalten.
         try:
             await spielszenen.einrichten(self)
+            # Für Häuser, in denen sie schon stehen: der Ausgang (Punkt 791).
+            await spielszenen.nachruesten(self)
         except Exception:
             log.exception("Die Abläufe fürs Büro liessen sich nicht anlegen")
         self.scenes.load(self.config.scenes, self.data.get("scenes"))
