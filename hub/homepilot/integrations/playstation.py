@@ -654,6 +654,44 @@ def disconnect_senden(device: Any) -> bool:
     return True
 
 
+def datenstrom_schliessen(stream: Any) -> bool:
+    """Den UDP-Anschluss des Datenstroms schliessen (testbar mit einer Attrappe).
+
+    Warum: ``RPStream.stop()`` schliesst ihn nur im selben Zug, der das
+    Disconnect-Paket schickt - und der kommt wegen des schon gesetzten
+    Stop-Ereignisses nie. Ohne das hier bliebe je Sitzung ein Socket offen
+    (Dateibeschreiber, die erst der Hub-Neustart wieder freigibt). Das
+    Schliessen leert die Sendeschlange zuerst: Das Disconnect-Paket geht
+    trotzdem hinaus. Auch hier ein privater Griff - fehlt er (andere
+    Bibliotheksversion), bleibt es beim alten Verhalten, und das Protokoll
+    sagt es einmal. ``True``, wenn geschlossen wurde.
+    """
+    if stream is None:
+        return False
+    if not hasattr(stream, "_protocol"):
+        _einmal_warnen(
+            "stream-anschluss",
+            "PlayStation: Diese Fassung von pyremoteplay hat den Datenstrom-Anschluss "
+            "nicht unter dem erwarteten Namen - je Sitzung bleibt ein Socket offen, "
+            "bis der Hub neu startet.",
+        )
+        return False
+    protokoll = stream._protocol
+    if protokoll is None:
+        # Der Datenstrom wurde nie verbunden: nichts offen, nichts zu tun.
+        return False
+    try:
+        protokoll.close()
+    except Exception as err:
+        _einmal_warnen(
+            "stream-anschluss-fehler",
+            f"PlayStation: Der Datenstrom-Anschluss liess sich nicht schliessen ({err}) - "
+            "je Sitzung bleibt ein Socket offen, bis der Hub neu startet.",
+        )
+        return False
+    return True
+
+
 def sauber_trennen(device: Any) -> bool:
     """Eine Remote-Play-Sitzung beenden, so dass die Konsole es merkt (testbar).
 
@@ -661,10 +699,19 @@ def sauber_trennen(device: Any) -> bool:
     Faden greift sonst auf eine halb abgebaute Sitzung zu), dann das
     Disconnect-Paket (solange der Datenstrom noch offen ist), dann erst
     ``device.disconnect()``, das Ereignis setzt, Socket und Aufgaben
-    schliesst. Jeder Schritt für sich abgesichert: Ein Fehler im einen darf
-    die beiden anderen nicht verhindern. ``True``, wenn die Konsole das
-    Paket bekam.
+    schliesst. Danach zwei Dinge, die ``device.disconnect()`` auslässt:
+    Eine Sitzung, die noch in der Anmeldung steckt (Zustand «INIT» - die
+    Konsole legt das Remote-Play-Gerät schon an), stoppt es nicht, weil es
+    nur laufende beendet - die stoppen wir über ``session.stop()``; und
+    den UDP-Anschluss des Datenstroms schliesst es wegen des Ereignisses
+    nie (``datenstrom_schliessen``). Jeder Schritt für sich abgesichert:
+    Ein Fehler im einen darf die anderen nicht verhindern. ``True``, wenn
+    die Konsole das Paket bekam.
     """
+    # Vorher merken: device.disconnect() setzt die Sitzung auf None, und
+    # Session.stop() den Datenstrom.
+    session = getattr(device, "session", None)
+    stream = getattr(session, "stream", None) if session is not None else None
     controller = getattr(device, "controller", None)
     with contextlib.suppress(Exception):
         if controller is not None:
@@ -674,6 +721,12 @@ def sauber_trennen(device: Any) -> bool:
         gesendet = disconnect_senden(device)
     with contextlib.suppress(Exception):
         device.disconnect()
+    with contextlib.suppress(Exception):
+        # Fehlt ``is_stopped`` (andere Fassung), gilt die Sitzung als beendet.
+        if session is not None and not getattr(session, "is_stopped", True):
+            session.stop()
+    with contextlib.suppress(Exception):
+        datenstrom_schliessen(stream)
     return gesendet
 
 
@@ -1500,8 +1553,26 @@ class PlaystationIntegration(Integration):
                 self._sitzung_trennen(entity_id, "Sitzung nicht mehr bereit")
             sitzung = Sitzung(device=await self._sitzung_aufbauen(entity_id))
             self._sitzungen[entity_id] = sitzung
+            self._anmeldung_erledigt(entity_id)
             self._wecker_stellen(entity_id)
             return sitzung
+
+    def _anmeldung_erledigt(self, entity_id: str) -> None:
+        """Eine Sitzung steht: Die Anmeldung nach dem Wecken ist überflüssig.
+
+        Jede Sitzung meldet das registrierte Konto an - gleich, wer sie
+        öffnete. Kam eine Folge oder Taste der Anmeldung zuvor, hätte diese
+        nach dem Ende der Folge eine **zweite** Sitzung geöffnet (20 s lang,
+        ``ANMELDEN_HALTEN``), und die PS5 hätte Spotify genau dann
+        abgelehnt, wenn die Szene es gerade gestartet hat. Ein Aufruf aus der
+        Anmeldung selbst lässt sie in Ruhe.
+        """
+        anmelden = self._anmelden.get(entity_id)
+        if anmelden is None or anmelden is asyncio.current_task():
+            return
+        del self._anmelden[entity_id]
+        if not anmelden.done():
+            anmelden.cancel()
 
     @staticmethod
     def _sitzung_lebt(sitzung: Sitzung) -> bool:

@@ -11192,7 +11192,19 @@ Hubs: zwei Tastenfolgen zu je 14 Tasten um 15:02 und 15:15, dazwischen weder
   neu gestellt, Standby bricht die Anmeldung ab - je mit Mutation rot (die beiden
   Wächter gegen das Abschneiden decken sich gegenseitig: erst beide entfernt macht den
   Test rot).
-- **Tests:** `hub/tests/test_playstation_sitzung.py` (34; davon 23 der ersten Fassung): eine nachgebaute Bibliothek
+- **Nachbesserung nach der zweiten Prüfung:** (1) Die Anmeldung nach dem Wecken wird
+  abgebrochen, sobald eine Folge oder Taste eine Sitzung öffnet (`_anmeldung_erledigt`
+  in `_sitzung`): Jede Sitzung meldet das Konto an, und die spät kommende Anmeldung
+  hätte nach einer kurzen Folge noch einmal 20 s lang eine zweite Sitzung geöffnet - und
+  nach einer Einzeltaste deren Leerlauf auf 20 s gekürzt. (2) `sauber_trennen` beendet
+  auch eine Sitzung im Zustand INIT über `session.stop()` (`RPDevice.disconnect()` stoppt
+  nur laufende). (3) `datenstrom_schliessen` schliesst den UDP-Anschluss des Datenstroms
+  nach dem Paket: Die Bibliothek tut es wegen des gesetzten Ereignisses nie, je Sitzung
+  blieb ein Dateibeschreiber offen (mit den echten Klassen: 20 Sitzungen → 20 mehr, jetzt 0;
+  das Paket geht trotzdem hinaus). (4) Die Bedingung «eine neu begonnene Folge behält ihre
+  Sitzung» im `finally` des Standby ist jetzt durch einen Test gehalten. Je Punkt eine
+  Mutation rot.
+- **Tests:** `hub/tests/test_playstation_sitzung.py` (46; davon 23 der ersten Fassung): eine nachgebaute Bibliothek
   mit der echten Reihenfolge (Ereignis zuerst), Paket-vor-Schliessen, Rückfall ohne den
   privaten Griff (einmal warnen), Fehler im Paket, Folge trennt bei Fehler/verworfen/
   Neustart, Einzeltaste bis zum Leerlauf (auch `0`), zwei Folgen nacheinander, Standby

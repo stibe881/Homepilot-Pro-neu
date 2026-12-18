@@ -46,14 +46,32 @@ class Draht:
     """Was bei der «Konsole» ankommt, und was in der Sitzung geschieht - der Reihe nach."""
 
     ereignisse: list[str] = []
+    #: Alle UDP-Anschlüsse von Datenströmen, die je entstanden sind.
+    anschluesse: list[DrahtAnschluss] = []
     offen_zugleich = 0
     offen_hoechstens = 0
 
     @classmethod
     def zuruecksetzen(cls) -> None:
         cls.ereignisse = []
+        cls.anschluesse = []
         cls.offen_zugleich = 0
         cls.offen_hoechstens = 0
+
+
+class DrahtAnschluss:
+    """``RPStream.Protocol``: ``close()`` schliesst den UDP-Socket des Datenstroms."""
+
+    def __init__(self) -> None:
+        self.zu = 0
+        #: Ging das Disconnect-Paket schon hinaus, als geschlossen wurde? Danach
+        #: ist es zu spät, noch etwas zu senden (der Socket ist weg).
+        self.paket_vorher = False
+        Draht.anschluesse.append(self)
+
+    def close(self) -> None:
+        self.zu += 1
+        self.paket_vorher = pakete() > 0
 
 
 class DrahtStream:
@@ -61,6 +79,8 @@ class DrahtStream:
 
     def __init__(self, stop_event: asyncio.Event):
         self.stop_event = stop_event
+        # Der UDP-Anschluss des Datenstroms (``RPStream._protocol``).
+        self._protocol: DrahtAnschluss | None = DrahtAnschluss()
 
     def _disconnect(self) -> None:
         Draht.ereignisse.append("disconnect-paket")
@@ -74,23 +94,35 @@ class DrahtStream:
 class DrahtSession(FakeSession):
     """Session: ``stop()`` setzt das Ereignis **zuerst** - wie in pyremoteplay 0.7.6."""
 
-    def __init__(self) -> None:
+    def __init__(self, init: bool = False) -> None:
         super().__init__()
         self.stop_event = asyncio.Event()
         self.stream = DrahtStream(self.stop_event)
-        self.is_running = True
+        # ``init``: Noch in der Anmeldung (Zustand INIT) - nicht laufend, aber
+        # auch nicht beendet. Sonst läuft sie, und «nicht laufend» heisst beendet.
+        self.init = init
+        self.is_running = not init
+        self.stop_aufrufe = 0
+
+    @property
+    def is_stopped(self) -> bool:
+        return self.stop_event.is_set() or (not self.is_running and not self.init)
 
     def stop(self) -> None:
+        self.stop_aufrufe += 1
         self.stop_event.set()
         if self.stream is not None:
             self.stream.stop()
         self.is_running = False
+        self.init = False
         Draht.ereignisse.append("sitzung-zu")
         Draht.offen_zugleich -= 1
 
 
 class StreamOhneGriff:
     """Ein Datenstrom einer anderen Bibliotheksversion: stoppt, hat aber kein ``_disconnect``."""
+
+    _protocol = None
 
     def stop(self) -> None:
         return None
@@ -152,9 +184,9 @@ async def warte_bis(bedingung, sekunden: float = 2.0) -> None:
 # ── Der Baustein ───────────────────────────────────────────────────────
 
 
-def sitzung_mit_stream() -> DrahtDevice:
+def sitzung_mit_stream(init: bool = False) -> DrahtDevice:
     device = DrahtDevice("10.0.0.60")
-    device.session = DrahtSession()
+    device.session = DrahtSession(init=init)
     Draht.offen_zugleich += 1
     device.controller.start()
     return device
@@ -803,4 +835,201 @@ async def test_ein_standby_bricht_die_anmeldung_nach_dem_wecken_ab(hub, tmp_path
     await asyncio.sleep(0.6)
     assert len(FakeDevice.alle) == vorher, "die Anmeldung hat nach dem Standby noch eine Sitzung geöffnet"
     assert entity.id not in integration._sitzungen
+    await integration.teardown()
+
+
+# ── Nachbesserung nach der zweiten Prüfung (Punkt 792) ─────────────────
+
+
+def test_eine_sitzung_in_der_anmeldung_wird_von_device_disconnect_nicht_beendet_von_uns_schon():
+    """Zustand INIT: Die Konsole legt das Remote-Play-Gerät schon an, die
+    Bibliothek hält die Sitzung aber noch nicht für «laufend» - und
+    ``RPDevice.disconnect()`` stoppt nur laufende."""
+    alt = sitzung_mit_stream(init=True)
+    session = alt.session
+    alt.disconnect()
+    assert session.stop_aufrufe == 0 and not session.is_stopped, "der Fehler selbst"
+
+    device = sitzung_mit_stream(init=True)
+    session = device.session
+    assert sauber_trennen(device) is False, "kein Paket: In der Anmeldung gibt es noch keinen Strom zu verabschieden"
+    assert session.stop_aufrufe == 1 and session.is_stopped
+    assert device.getrennt == 1
+
+
+def test_eine_schon_beendete_sitzung_wird_nicht_ein_zweites_mal_gestoppt():
+    device = sitzung_mit_stream()
+    session = device.session
+    sauber_trennen(device)
+    assert session.stop_aufrufe == 1, "device.disconnect() hat sie gestoppt, sonst niemand"
+
+
+def test_eine_fassung_ohne_is_stopped_bleibt_beim_alten_verhalten():
+    device = sitzung_mit_stream()
+    session = device.session
+    del DrahtSession.is_stopped
+    try:
+        sauber_trennen(device)
+    finally:
+        DrahtSession.is_stopped = property(
+            lambda self: self.stop_event.is_set() or (not self.is_running and not self.init)
+        )
+    assert session.stop_aufrufe == 1
+
+
+async def test_ein_aufbau_in_der_anmeldung_der_abgebrochen_wird_stoppt_die_sitzung(
+    hub, tmp_path, monkeypatch
+):
+    """Abbruch (Standby, Neustart) oder Zeitüberschreitung, solange die Sitzung
+    noch in INIT steckt: Sie darf nicht in der Bibliothek weiterleben."""
+    integration, _, entity = await gekoppelt(hub, tmp_path, monkeypatch)
+    haengt = asyncio.Event()
+
+    async def haengende_anmeldung(self):
+        self.verbunden += 1
+        self.session.is_running = False
+        self.session.init = True
+        await haengt.wait()
+        return True
+
+    monkeypatch.setattr(DrahtDevice, "connect", haengende_anmeldung)
+    task = asyncio.ensure_future(integration.handle_command(entity, "ok", {}))
+    await warte_bis(lambda: FakeDevice.alle and FakeDevice.alle[-1].verbunden == 1)
+    session = FakeDevice.alle[-1].session
+    assert not session.is_stopped
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert session.is_stopped and session.stop_aufrufe == 1
+    assert Draht.offen_zugleich == 0
+    await integration.teardown()
+
+
+def test_sauber_trennen_schliesst_den_udp_anschluss_des_datenstroms_nach_dem_paket():
+    """Die Bibliothek tut es nicht (ihr Stop-Ereignis ist schon gesetzt) - je
+    Sitzung bliebe ein Socket offen."""
+    device = sitzung_mit_stream()
+    anschluss = device.session.stream._protocol
+    sauber_trennen(device)
+    assert anschluss.zu == 1
+    assert anschluss.paket_vorher, "erst das Paket, dann der Socket"
+
+
+def test_ein_datenstrom_ohne_anschluss_oder_mit_fehler_beim_schliessen_stoert_nicht(caplog):
+    # Nie verbunden: nichts offen, nichts zu warnen.
+    device = sitzung_mit_stream()
+    device.session.stream._protocol = None
+    with caplog.at_level(logging.WARNING, logger="homepilot.integrations.playstation"):
+        sauber_trennen(device)
+    assert caplog.records == [] and device.getrennt == 1
+
+    # Schliessen wirft: Der Rest läuft, das Protokoll sagt es einmal.
+    for _ in range(3):
+        device = sitzung_mit_stream()
+
+        def kaputt() -> None:
+            raise OSError("Socket schon weg")
+
+        device.session.stream._protocol.close = kaputt
+        with caplog.at_level(logging.WARNING, logger="homepilot.integrations.playstation"):
+            assert sauber_trennen(device) is True
+        assert device.getrennt == 1 and "sitzung-zu" in Draht.ereignisse
+    warnungen = [r for r in caplog.records if "Datenstrom-Anschluss" in r.getMessage()]
+    assert len(warnungen) == 1 and "Socket schon weg" in warnungen[0].getMessage()
+
+
+def test_eine_fassung_die_den_anschluss_anders_nennt_faellt_zurueck_und_warnt_einmal(caplog):
+    for _ in range(3):
+        device = sitzung_mit_stream()
+        del device.session.stream._protocol
+        with caplog.at_level(logging.WARNING, logger="homepilot.integrations.playstation"):
+            assert sauber_trennen(device) is True, "das Disconnect-Paket ging trotzdem hinaus"
+        assert device.getrennt == 1
+    warnungen = [r for r in caplog.records if "Datenstrom-Anschluss" in r.getMessage()]
+    assert len(warnungen) == 1
+
+
+async def test_nach_einer_folge_ist_der_udp_anschluss_ihrer_sitzung_zu(hub, tmp_path, monkeypatch):
+    integration, _, entity = await gekoppelt(hub, tmp_path, monkeypatch)
+    await folge_starten(hub, integration, entity)
+    await warte_bis(lambda: Draht.ereignisse.count("sitzung-zu") == 1)
+    assert [a.zu for a in Draht.anschluesse] == [1]
+    await integration.teardown()
+
+
+async def test_eine_folge_vor_der_anmeldung_laesst_keine_zweite_sitzung_entstehen(
+    hub, tmp_path, monkeypatch
+):
+    """Die Folge öffnete die Sitzung (und meldete das Konto damit an) und trennte
+    sie wieder - die spät kommende Anmeldung öffnete 20 s lang noch eine."""
+    monkeypatch.setattr(playstation, "WECKEN_ANMELDEN_TAKT", 0.3)
+    integration, kanal, entity = await gekoppelt(hub, tmp_path, monkeypatch)
+    integration.config["session_idle"] = 0
+    await konsole_schlaeft_und_wird_geweckt(hub, integration, kanal, entity, "turn_on", {})
+    anmeldung = integration._anmelden[entity.id]
+    vorher = len(FakeDevice.alle)
+    await folge_starten(hub, integration, entity, "kreuz")
+    await warte_bis(lambda: Draht.ereignisse.count("sitzung-zu") == 1)
+    await asyncio.sleep(0.6)
+    assert anmeldung.cancelled(), "die überflüssige Anmeldung wurde abgebrochen"
+    assert len(FakeDevice.alle) == vorher + 1, "die Anmeldung hat nach der Folge eine zweite Sitzung geöffnet"
+    assert entity.id not in integration._sitzungen and entity.id not in integration._anmelden
+    assert Draht.offen_zugleich == 0 and pakete() == 1
+    await integration.teardown()
+
+
+async def test_eine_taste_vor_der_anmeldung_kuerzt_ihren_leerlauf_nicht_auf_die_anmelde_zeit(
+    hub, tmp_path, monkeypatch
+):
+    """Dieselbe Fehlerklasse: Die spät kommende Anmeldung fand die Sitzung der
+    Taste vor und stellte deren Wecker auf ANMELDEN_HALTEN."""
+    monkeypatch.setattr(playstation, "WECKEN_ANMELDEN_TAKT", 0.2)
+    monkeypatch.setattr(playstation, "ANMELDEN_HALTEN", 0.1)
+    integration, kanal, entity = await gekoppelt(hub, tmp_path, monkeypatch)
+    integration.config["session_idle"] = 0
+    await konsole_schlaeft_und_wird_geweckt(hub, integration, kanal, entity, "turn_on", {})
+    await integration.handle_command(entity, "ok", {})
+    assert entity.id in integration._sitzungen
+    await asyncio.sleep(0.6)
+    assert entity.id in integration._sitzungen, "die Anmeldung hat die Sitzung der Taste nach 0,1 s zugemacht"
+    await integration.teardown()
+
+
+async def test_eine_anmeldung_die_selbst_die_sitzung_oeffnet_wird_nicht_abgebrochen(
+    hub, tmp_path, monkeypatch
+):
+    """Die Gegenprobe: Ohne Folge und Taste öffnet die Anmeldung ihre Sitzung
+    und hält sie ANMELDEN_HALTEN lang."""
+    monkeypatch.setattr(playstation, "WECKEN_ANMELDEN_TAKT", 0.01)
+    monkeypatch.setattr(playstation, "ANMELDEN_HALTEN", 0.1)
+    integration, kanal, entity = await gekoppelt(hub, tmp_path, monkeypatch)
+    integration.config["session_idle"] = 0
+    await konsole_schlaeft_und_wird_geweckt(hub, integration, kanal, entity, "turn_on", {})
+    await warte_bis(lambda: entity.id in integration._sitzungen)
+    await warte_bis(lambda: entity.id not in integration._sitzungen)
+    assert pakete() == 1
+    await integration.teardown()
+
+
+async def test_ein_standby_laesst_die_sitzung_einer_inzwischen_neu_begonnenen_folge_offen(
+    hub, tmp_path, monkeypatch
+):
+    """Der Standby scheitert, nachdem eine neue Folge ihre Sitzung geöffnet hat:
+    Aufräumen darf diese nicht unter ihr wegziehen."""
+    integration, _, entity = await gekoppelt(hub, tmp_path, monkeypatch)
+    integration._folge_tempo = 1.0
+
+    async def scheiternder_standby(_entity):
+        # Mitten im Standby beginnt eine neue Folge und öffnet ihre Sitzung.
+        await integration.handle_command(entity, "key_sequence", {"keys": "kreuz warten:0.4 kreis"})
+        await warte_bis(lambda: entity.id in integration._sitzungen)
+        raise ConnectionError("Standby scheitert")
+
+    monkeypatch.setattr(integration, "_standby", scheiternder_standby)
+    with pytest.raises(ConnectionError):
+        await integration.handle_command(entity, "turn_off", {})
+    assert entity.id in integration._sitzungen, "die neue Folge verlor ihre Sitzung unter den Händen"
+    assert Draht.ereignisse.count("sitzung-zu") == 0
+    await warte_bis(lambda: entity.id not in integration._sitzungen)
+    assert FakeDevice.alle[-1].controller.tasten == ["CROSS", "CIRCLE"]
     await integration.teardown()
