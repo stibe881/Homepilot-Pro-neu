@@ -13,8 +13,11 @@
  */
 import { Scene } from '../api/types';
 
+/** Das, was die Anzeige einer Szene braucht - auch ein Knopf, der nur Teile der Szene kennt. */
+export type SzenenStand = Pick<Scene, 'name' | 'active' | 'toggles' | 'exit_mode'>;
+
 /** Läuft die Szene gerade – und lässt sie sich zurücknehmen? (rein) */
-export function laeuft(scene: Scene): boolean {
+export function laeuft(scene: SzenenStand): boolean {
   return !!scene?.active && scene?.toggles !== false;
 }
 
@@ -40,7 +43,7 @@ export function unterzeile(scene: Scene): string {
 }
 
 /** Beendet ein zweiter Druck die Szene, statt den Zustand von vorher herzustellen? (rein, testbar) */
-export function beendetMitAus(scene: Scene): boolean {
+export function beendetMitAus(scene: SzenenStand): boolean {
   return scene?.exit_mode === 'off';
 }
 
@@ -51,13 +54,13 @@ export function beendetMitAus(scene: Scene): boolean {
  * nichts zurückgenommen, die Szene geht aus – das sagt auch ein
  * Vorlesegerät so.
  */
-export function tippAktion(scene: Scene): 'starten' | 'zuruecknehmen' | 'beenden' {
+export function tippAktion(scene: SzenenStand): 'starten' | 'zuruecknehmen' | 'beenden' {
   if (!laeuft(scene)) return 'starten';
   return beendetMitAus(scene) ? 'beenden' : 'zuruecknehmen';
 }
 
 /** Die Beschriftung für Vorlesegeräte – ein Symbol allein sagt nichts. */
-export function tippLabel(scene: Scene): string {
+export function tippLabel(scene: SzenenStand): string {
   const name = String(scene?.name ?? 'Szene');
   const aktion = tippAktion(scene);
   if (aktion === 'beenden') return `${name} beenden`;
@@ -69,7 +72,7 @@ export function tippLabel(scene: Scene): string {
  * wenn sie nicht läuft; läuft sie, sagt der Knopf, was der nächste
  * Druck tut. `ort` ergänzt den Raum («… in Büro») für die Raumkarte.
  */
-export function knopfLabel(scene: Scene, ort?: string): string {
+export function knopfLabel(scene: SzenenStand, ort?: string): string {
   const name = String(scene?.name ?? 'Szene');
   const zusatz = ort ? ` in ${ort}` : '';
   if (!laeuft(scene)) return `Szene ${name}${zusatz}`;
@@ -79,6 +82,6 @@ export function knopfLabel(scene: Scene, ort?: string): string {
 }
 
 /** Das Wort hinter dem Namen, wenn die Szene aktiv ist: «läuft» oder «steht». (rein, testbar) */
-export function aktivWort(scene: Scene): string {
+export function aktivWort(scene: SzenenStand): string {
   return beendetMitAus(scene) ? 'läuft' : 'steht';
 }

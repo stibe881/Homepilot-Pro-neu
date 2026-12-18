@@ -1049,7 +1049,9 @@ export function SceneEditor({
           <Text style={styles.triggerNote}>
             {draft.toggles === false
               ? 'Der Knopf leuchtet nie, jeder Druck löst die Szene aus. Richtig für «Alles aus» oder «Gute Nacht».'
-              : 'Der Knopf leuchtet, solange der Raum so steht. Ein zweiter Druck stellt her, wie es vorher war – aber nur bei Geräten, die die Szene wirklich verändert hat. Ein Fernseher, der schon aus war, bleibt aus.'}
+              : draft.exitMode === 'off'
+                ? 'Der Knopf leuchtet, bis man ihn wieder drückt - oder bis alles aus ist, was die Szene eingeschaltet hat.'
+                : 'Der Knopf leuchtet, solange der Raum so steht. Ein zweiter Druck stellt her, wie es vorher war – aber nur bei Geräten, die die Szene wirklich verändert hat. Ein Fernseher, der schon aus war, bleibt aus.'}
           </Text>
         </Field>
 

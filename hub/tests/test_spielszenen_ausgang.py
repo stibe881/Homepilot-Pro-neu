@@ -48,6 +48,16 @@ def test_das_danach_wartet_dann_schaltet_das_lichtspiel_aus_und_das_deckenlicht_
     assert eingeschaltet == ausgeschaltet
 
 
+def test_die_wartepause_im_danach_dauert_ein_paar_sekunden_nicht_null_und_nicht_minuten() -> None:
+    # Die Bridge setzt die Lampen nach dem Ende des Lichtspiels selbst
+    # zurück - das braucht ein paar Sekunden. Null hiesse: «aus» kommt
+    # davor und wird überschrieben; Minuten hiessen: das Deckenlicht
+    # bleibt lange aus.
+    ps, _, _ = spielszenen.spielszenen("Büro", HAUS, ["hue.leiste"])
+    assert ps["exit_actions"][0]["command"] == "wait"
+    assert 3 <= ps["exit_actions"][0]["data"]["seconds"] <= 15
+
+
 def test_ist_der_entertainment_bereich_unbekannt_fehlen_wartepause_und_aus_schritte() -> None:
     ps, _, _ = spielszenen.spielszenen("Büro", HAUS, None)
     # Ohne Bereich bleiben die farbigen Lampen stehen - und nur die

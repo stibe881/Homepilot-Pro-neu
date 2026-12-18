@@ -252,6 +252,33 @@ describe('Die Szenen unten an der Fernbedienung (Punkt 646)', () => {
     expect(onSzene).toHaveBeenCalledWith('zocken');
   });
 
+  it('sagt bei einer laufenden Szene mit Ausgang «beenden» statt «starten» (Punkt 791)', async () => {
+    const onSzene = jest.fn();
+    let baum!: ReactTestRenderer;
+    await act(async () => {
+      baum = create(
+        <TvRemote
+          visible
+          name="Fernseher Wohnzimmer"
+          onClose={() => {}}
+          onCommand={() => {}}
+          entity={fernseher}
+          szenen={[
+            { id: 'kino', name: 'Kino' },
+            { id: 'zocken', name: 'Zocken', active: true, exit_mode: 'off' },
+          ]}
+          onSzene={onSzene}
+        />
+      );
+    });
+    expect(taste(baum, 'Szene Zocken starten')).toBeUndefined();
+    await act(async () => {
+      taste(baum, 'Szene Zocken beenden')!.onPress();
+    });
+    expect(onSzene).toHaveBeenCalledWith('zocken');
+    expect(taste(baum, 'Szene Kino starten')).toBeTruthy();
+  });
+
   it('zeigt nichts ohne Auswahl', async () => {
     let baum!: ReactTestRenderer;
     await act(async () => {

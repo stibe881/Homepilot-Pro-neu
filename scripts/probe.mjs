@@ -23,6 +23,8 @@
  *      Beheben zeigte sich der eigentliche Fehler: Der Griff um die
  *      Zeile schrumpfte gar nicht (449 Punkte in einer Zeile von 315),
  *      und beides sieht von Auge gleich aus – abgeschnitten.
+ *   6. Bleibt eine Szene mit Ausgang aktiv, bis man sie ein zweites Mal
+ *      drückt, und geht dann alles aus (Punkt 791)?
  *
  * Aufruf über `scripts/probe.sh` – der startet Demo-Hub und Web-Fassung
  * und übergibt die Adressen hier hinein.
@@ -1743,6 +1745,105 @@ async function beamerRuhtSchwarz(browser) {
   await seite.close();
 }
 
+
+/** 7. Bleibt eine Szene mit Ausgang aktiv, bis man sie ein zweites Mal
+ *  drückt - und geht dann alles aus (Punkt 791)?
+ *
+ *  Der Anlass: «PS zocken» und «Kino Büro» liessen sich nicht ansehen,
+ *  ob sie laufen. Der Knopf leuchtete nur, solange alle Felder der Szene
+ *  stimmten; meldete sich die Sync Box oder der Beamer kurz als «aus»,
+ *  war die Szene «weg», und der nächste Druck löste sie noch einmal aus.
+ *
+ *  Gemessen wird der ganze Weg am Bild und am Hub: erster Druck (der
+ *  Knopf sagt danach «beenden», die zwei Geräte laufen), zweiter Druck
+ *  (Knopf wieder «aus», beide Geräte aus, die Lampe unter «Danach» an).
+ *  Dazwischen eine Pause länger als die Ruhe nach einem Druck: Der
+ *  Hub nimmt einen Doppeltipp absichtlich nicht an. Die Szene entsteht
+ *  hier und verschwindet wieder, damit keine andere Messung sie sieht. */
+async function szeneBleibtAktiv(browser) {
+  const kopf = { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' };
+  const hub = async (methode, pfad, body) => {
+    const antwort = await fetch(`${HUB}${pfad}`, {
+      method: methode,
+      headers: kopf,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return antwort.json().catch(() => null);
+  };
+  const befehl = (id, b) => hub('POST', `/api/entities/${id}/command`, { command: b, data: {} });
+  const stand = async () => {
+    const daten = await hub('GET', '/api/entities');
+    const liste = Array.isArray(daten) ? daten : (daten?.entities ?? []);
+    const zustand = (id) => liste.find((e) => e.id === id)?.state?.state;
+    return {
+      kaffee: zustand('demo.switch_coffee'),
+      stube: zustand('demo.light_livingroom'),
+      schlaf: zustand('demo.light_bedroom'),
+    };
+  };
+  await befehl('demo.switch_coffee', 'turn_off');
+  await befehl('demo.light_livingroom', 'turn_off');
+  await befehl('demo.light_bedroom', 'turn_off');
+  const angelegt = await hub('POST', '/api/scenes', {
+    name: 'Probe Ausgang',
+    icon: 'film',
+    on_start: true,
+    toggles: true,
+    exit_mode: 'off',
+    actions: [
+      { entity_id: 'demo.switch_coffee', command: 'turn_on' },
+      { entity_id: 'demo.light_livingroom', command: 'turn_on' },
+    ],
+    exit_actions: [{ entity_id: 'demo.light_bedroom', command: 'turn_on' }],
+  });
+  const kennung = angelegt?.scene?.id;
+  if (!kennung) {
+    pruefe(false, 'Szene mit Ausgang: die Probe-Szene liess sich anlegen');
+    return;
+  }
+  try {
+    for (const groesse of GROESSEN) {
+      const seite = await angemeldeteSeite(browser, groesse);
+      const knopf = (name) => seite.locator(`[aria-label="${name}"]`).first();
+      const da = await knopf('Probe Ausgang')
+        .waitFor({ state: 'visible', timeout: 8000 })
+        .then(() => true)
+        .catch(() => false);
+      if (!da) {
+        pruefe(false, `Szene mit Ausgang (${groesse.name}): der Knopf steht auf der Startseite`);
+        await seite.close();
+        continue;
+      }
+      await knopf('Probe Ausgang').click();
+      await seite.waitForTimeout(2500);
+      const an = await stand();
+      const sagtBeenden = await knopf('Szene Probe Ausgang beenden').isVisible().catch(() => false);
+      const breit = await seite.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+      pruefe(
+        sagtBeenden && an.kaffee === 'on' && an.stube === 'on',
+        `Szene mit Ausgang (${groesse.name}): nach dem ersten Druck bleibt sie aktiv und die Geräte laufen`,
+        `Knopf ${sagtBeenden ? 'beenden' : 'nicht aktiv'}, Steckdose ${an.kaffee}, Licht ${an.stube}`
+      );
+      pruefe(!breit, `Szene mit Ausgang (${groesse.name}): der aktive Knopf schiebt nichts seitlich hinaus`);
+      // Länger als die Ruhe nach einem Druck (2 s, core/szenenausgang.py).
+      await seite.waitForTimeout(2600);
+      await knopf('Szene Probe Ausgang beenden').click();
+      await seite.waitForTimeout(3000);
+      const aus = await stand();
+      const wiederAus = await knopf('Probe Ausgang').isVisible().catch(() => false);
+      pruefe(
+        wiederAus && aus.kaffee === 'off' && aus.stube === 'off' && aus.schlaf === 'on',
+        `Szene mit Ausgang (${groesse.name}): der zweite Druck schaltet alles aus, danach geht die Lampe an`,
+        `Knopf ${wiederAus ? 'aus' : 'noch aktiv'}, Steckdose ${aus.kaffee}, Licht ${aus.stube}, Danach-Lampe ${aus.schlaf}`
+      );
+      await seite.close();
+      await befehl('demo.light_bedroom', 'turn_off');
+    }
+  } finally {
+    await hub('DELETE', `/api/scenes/${kennung}`);
+  }
+}
+
 const { chromium } = playwrightLaden();
 const browser = await chromium.launch({ executablePath: browserOrt() });
 try {
@@ -1765,6 +1866,7 @@ try {
   await smokerLaeuftOeffnetBlatt(browser);
   await treffflaechen(browser);
   await wandpanelSchreibtGross(browser);
+  await szeneBleibtAktiv(browser);
   await beamerRuhtSchwarz(browser);
 } finally {
   await browser.close();

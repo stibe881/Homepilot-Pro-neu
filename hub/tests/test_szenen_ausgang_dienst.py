@@ -425,6 +425,29 @@ async def test_nach_dem_neustart_gilt_die_szene_nicht_ewig_wenn_nichts_mehr_laeu
         await neu.stop()
 
 
+async def test_ein_alter_merker_gilt_nach_dem_neustart_wieder_den_anlauf_lang(tmp_path) -> None:
+    daten = str(tmp_path / "daten.json")
+    nur_konsole = {**ZOCKEN, "actions": [{"entity_id": KONSOLE, "command": "turn_on"}], "exit_actions": []}
+    hub = await hub_mit([nur_konsole], data_file=daten)
+    await hub.scenes.toggle("app_zocken")
+    # Ausgelöst vor einer Stunde (gestern abend, vor dem nächtlichen Update).
+    hub.scenes._merker_setzen("app_zocken", time.time() - 3600)
+    await hub.stop()
+
+    neu = Hub(make_config(data_file=daten))
+    await neu.start()
+    try:
+        szene = neu.scenes.get("app_zocken")
+        # Die Konsole meldet sich nach dem Neustart noch nicht (die Demo-
+        # Steckdose steht auf «aus»): Der Start zählt, nicht das alte Auslösen.
+        neu.scenes._jetzt = Uhr(neu.started_at + szenenausgang.ANLAUF - 5)
+        assert neu.scenes.ist_aktiv(szene) is True
+        neu.scenes._jetzt = Uhr(neu.started_at + szenenausgang.ANLAUF + szenenausgang.LEER_DAUER + 5)
+        assert neu.scenes.ist_aktiv(szene) is False
+    finally:
+        await neu.stop()
+
+
 async def test_wird_die_szene_geloescht_raeumt_der_hub_ihren_merker_auf(hub) -> None:
     await hub.scenes.toggle("app_zocken")
     assert hub.data.get("scene_active")

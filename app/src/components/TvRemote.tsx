@@ -2,7 +2,8 @@ import { Ionicons } from '@expo/vector-icons';
 import React, { useMemo } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { CommandData, Entity } from '../api/types';
+import { CommandData, Entity, Scene } from '../api/types';
+import { knopfLabel, laeuft } from '../lib/szenenzeile';
 import { useMeldung } from '../hooks/HubContext';
 import { Blatt } from './Blatt';
 import { TvApp } from './TvApps';
@@ -30,7 +31,7 @@ interface Props {
    *  eine mit diesem Namen gibt. Der Film beginnt, das Licht ist noch
    *  hell - der Griff gehört neben die Fernbedienung, nicht vier Tipps
    *  tief in die App. */
-  szenen?: { id: string; name: string }[];
+  szenen?: Pick<Scene, 'id' | 'name' | 'active' | 'toggles' | 'exit_mode'>[];
   onSzene?: (sceneId: string) => void;
   /** Das Gerät selbst - entscheidet, ob hier ein Fernseher oder eine
    *  PlayStation bedient wird (Punkt 643). Optional, damit die
@@ -307,7 +308,9 @@ export function TvRemote({
                 <Pressable
                   key={szene.id}
                   accessibilityRole="button"
-                  accessibilityLabel={`Szene ${szene.name} starten`}
+                  accessibilityLabel={
+                    laeuft(szene) ? knopfLabel(szene) : `Szene ${szene.name} starten`
+                  }
                   onPress={() => {
                     try {
                       tapped();
@@ -317,10 +320,21 @@ export function TvRemote({
                     if (meldung?.fehler) meldung.fehlerWeg();
                     onSzene(szene.id);
                   }}
-                  style={({ pressed }) => [styles.kinoKnopf, pressed && { opacity: 0.7 }]}
+                  style={({ pressed }) => [
+                    styles.kinoKnopf,
+                    laeuft(szene) && styles.kinoKnopfAn,
+                    pressed && { opacity: 0.7 },
+                  ]}
                 >
-                  <Ionicons name="film-outline" size={17} color={colors.ink} />
-                  <Text style={styles.kinoText} numberOfLines={1}>
+                  <Ionicons
+                    name="film-outline"
+                    size={17}
+                    color={laeuft(szene) ? colors.onAccent : colors.ink}
+                  />
+                  <Text
+                    style={[styles.kinoText, laeuft(szene) && { color: colors.onAccent }]}
+                    numberOfLines={1}
+                  >
                     {szene.name}
                   </Text>
                 </Pressable>
@@ -420,6 +434,10 @@ const makeStyles = (colors: Colors) =>
       borderColor: colors.surfaceBorder,
       maxWidth: '100%',
     },
+    // Eine Szene, die gerade läuft (Punkt 791): gefüllt wie der Knopf in
+    // der Szenenreihe - sonst sähe man an der Fernbedienung nicht, dass
+    // «PS zocken» schon steht, und ein Druck beendete sie unbemerkt.
+    kinoKnopfAn: { backgroundColor: colors.accent, borderColor: colors.accent },
     kinoText: { color: colors.ink, fontSize: 14, fontWeight: '700', flexShrink: 1 },
     appChip: {
       paddingVertical: 7,

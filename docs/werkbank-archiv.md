@@ -11013,3 +11013,94 @@ Schalter, mit einem Satz warum.
   die den Browser öffnet - dort wirkt die Funktion im Browser.
 
 Stellen: `hub/homepilot/core/haus3dfolgen.py`, `hub/homepilot/core/haus3dfolgendienst.py`, `hub/homepilot/core/raumbelegung.py`, `hub/homepilot/core/befehlsweg.py`, `hub/homepilot/core/ton.py` (`traeger_fuer`), `hub/homepilot/core/haus3dklang.py` (`traeger_waehlen`), `hub/homepilot/core/haus3ddienst.py` (`folgen`), `hub/homepilot/api/routes/haus3dklang.py`, `hub/homepilot/api/routes/entities.py`, `hub/homepilot/haus3d/klang.js`, `hub/tests/test_haus3dfolgen.py`, `hub/tests/test_haus3dfolgendienst.py`, `hub/tests/test_haus3dfolgenrouten.py`, `hub/tests/test_befehlsweg.py`, `hub/tests/test_raumbelegung.py`, `hub/tests/folgenwelt.py`, `hub/tests/test_ton.py`, `hub/tests/test_haus3d_klang.py`, `hub/tests/js/klang_harness.mjs`; Übersicht in `docs/haus3d.md` («Musik folgt der Bewegung im 3D-Haus»)
+
+### 791. Szenen mit Ausgang: aktiv bleiben, zweiter Druck schaltet alles aus ✓ erledigt
+
+Der Wunsch aus dem Haus: «PS zocken», «Switch zocken», «Kino Büro» und «Arbeiten»
+sollen **aktiv bleiben** - und man soll es sehen; der zweite Druck beendet die
+Szene: alle Lichter der Szene aus, beim Zocken Beamer und Konsole in den Standby,
+und das Deckenlicht im Büro geht an. Der Rückweg «wie vorher» (Punkt 769) trug das
+schlecht: «aktiv» hing allein am gemessenen Zustand aller Felder, und der Hub
+beendet das Lichtspiel der Sync Box selbst, wenn kein Bild kommt (die Switch lässt
+sich nicht einschalten), der Beamer meldet sich kurz als aus, eine Cast-Box wechselt
+den Zustand. Dann leuchtete der Knopf nicht, und der nächste Druck löste neu aus.
+Dazu wollte der Nutzer einen **festen** Ausgang, nicht «wie vorher».
+
+- **Zwei Felder an der gewöhnlichen Szene** (`core/scenes.py`, rein in
+  `core/szenenausgang.py`, in `mypy-sauber.txt`): `exit_mode` (`restore`, Standard,
+  oder `off` «Alles ausschalten») und `exit_actions` («Danach», dieselbe Form und
+  Prüfung wie `actions` samt Warte-Schritt, höchstens 40). Nur bei «Bleibt aktiv»;
+  bei «Löst nur aus» verwirft der Hub sie bei der Eingabe und ignoriert sie beim
+  Laden. Szenen ohne die Felder verhalten sich byte-genau wie vorher (keine Sperre,
+  keine Ruhe nach dem Druck); `restore` mit «Danach» führt es nach dem Rückweg aus.
+- **Das automatische Aus** (`ausgang_befehle`, rein): Ziele sind die Geräte, die die
+  Szene am Ende eingeschaltet oder gesetzt hinterlässt (zuletzt zählt, auch Lampen
+  einer Bridge-Szene), nie die, die sie ausschaltet. Nur Licht, Schalter,
+  Mediaplayer; nie Schloss, Store, Alarm, Kamera, Sauger, Szene. `turn_off`, sonst
+  `pause`, **nie `stop`**; umgekehrte Reihenfolge; Geräte ohne Befehl bleiben
+  unberührt und stehen in der Antwort (`untouched`). Jeder Schritt einzeln
+  abgesichert.
+- **Der Aktiv-Merker** (nur `off`): `hub.data["scene_active"]` mit Zeitstempel, vom
+  ersten gelungenen Schritt an, überlebt den Neustart, wird mit der Szene
+  aufgeräumt. **Verlassen** ist die Szene erst, wenn kein von ihr eingeschaltetes
+  Gerät mehr läuft (offline zählt als aus) **und** 180 s Anlauf (der Beamer braucht
+  eine gute halbe Minute) und 60 s Leerdauer nach der letzten Änderung vorbei sind;
+  ein Neustart des Hubs zählt wie ein neues Auslösen. Von Hand eingeschaltet ohne
+  Szene macht nichts aktiv. Damit der Knopf nach dem Ausschalten von Hand nicht
+  stehen bleibt, nennt `GET /api/scenes` `recheck_in`, und die App sieht **einmal**
+  dann nach - kein Zeitgeber im Leerlauf.
+- **Der zweite Druck** (`toggle`/`revert`/`auto_off`): bei `off` der Ausgang (Aus,
+  dann «Danach»), Antwort wie `revert` plus `ended: true`, Quelle «\<Name\> beendet».
+  Pro Szene eine Sperre und 2 s Ruhe nach einem Druck: ein Doppeltipp tut **nichts**
+  und meldet `busy` (200, kein 4xx). Merker, Rückweg und Uhr fallen zuerst, damit der
+  Knopf ausgeht, während das «Danach» noch wartet.
+- **Rechte:** `exit_entity_ids` zählen bei Gast-Filter und `_szene_erlaubt` mit (ein
+  Gast sieht, löst und beendet die Szene nur, wenn er **alle** Geräte sehen darf);
+  `/activate` benutzt die Prüfung jetzt auch. Das Gerät-ersetzen schreibt auch
+  `exit_actions` um; das 3D-Haus kennt die Geräte des «Danach».
+- **Die Büro-Abläufe** (`core/spielszenen.py`): «Danach» = 5 s warten (die Bridge
+  setzt die Lampen nach dem Lichtspiel selbst zurück) → Lampen des
+  Entertainment-Bereichs aus → die Deckenleuchten an, die die Szene ausgeschaltet
+  hat. `nachruesten(hub)` (Marker `spielszenen-buero-ausgang`) bringt das an die
+  schon bestehenden Abläufe, ergänzt nur fehlende Felder, rührt nie eine Szene mit
+  `exit_mode` an; dazu die Szene «Arbeiten» des Nutzers (drei Zweige: Lampen, die sie
+  selbst ausschaltet / Büro-Lampen mit «decke» im Namen / leer mit Logzeile).
+- **App** (`lib/szenenausgang.ts`, `lib/szenenzeile.ts`, Editor, `useHub.ts`): im
+  Szenen-Editor «Beim zweiten Druck» und «Danach»; Beschriftung «beenden» statt
+  «zurücknehmen»; die gefüllte Anzeige jetzt auch bei den **Schnellaktionen der
+  Startseite** und an der Fernbedienung (dort war der Zustand nie zu sehen);
+  `busy` wird nicht als Erfolg gemeldet; nach einem Druck ein zweites Nachsehen nach
+  6 s.
+- **Gegen die Spezifikation verbogen:** keines. Offen bleibt, was am Gerät geschieht:
+  Standby des Beamers (`KEYCODE_POWER`) und Ruhemodus der Konsole sind aus dem Code
+  gelesen, nicht gemessen; die Switch kann der Hub nicht ausschalten.
+- **Tests.** Reine Funktionen (`test_szenenausgang.py`), Dienst mit Demo-Geräten und
+  ersetzter Uhr (`test_szenen_ausgang_dienst.py`: Ablauf, Reihenfolge, Pause im
+  «Danach», Fehler eines Geräts, Doppeltipp, Neustart, Hand-Aus, `auto_off`),
+  Routen (`test_szenen_ausgang_routen.py`: CRUD, 422/400, Fassungen, Gast mit
+  verstecktem «Danach»-Gerät), Büro (`test_spielszenen_ausgang.py`, Nachrüsten mit
+  den drei «Arbeiten»-Zweigen und Idempotenz); App: `szenenausgang.test.ts`,
+  `szenenzeile.test.ts`, `szenen.test.ts`, `TvRemote.test.tsx`. **Mutationen:** 37
+  Hub-Mutationen im Wegwerf-Worktree (Regeln, Dienst, Sperre, Merker, Nachrüsten,
+  Route, Modell) und 9 App-Mutationen; 35 + 8 waren auf Anhieb rot. Zwei überlebten
+  (der Neustart zählt als neues Auslösen - der Test hatte den Merker nur
+  Millisekunden vor dem Start; die Wartepause im «Danach» steht nur als Konstante
+  im Test): beide haben seither einen Test und sind nachgemessen rot. Die
+  App-Mutation an `TvRemote` lief erst nach dem Kopieren der noch nicht
+  eingecheckten Datei in den Worktree und war dann rot.
+- **Gemessen** (Chromium, Wegwerf-Hub mit Demo-Geräten, iPad- und iPhone-Breite,
+  Zugriffe am Hub nachgesehen): erster Druck → Knopf «beenden», Geräte an, Doppeltipp
+  → `busy`, 2. Druck nach der Ruhe → alles aus, Danach-Lampe an, Knopf leer;
+  Neustart des Hubs dazwischen → Szene bleibt aktiv; alle Geräte von Hand aus → der
+  Knopf ging nach 180 s von allein aus, ohne Neuladen, mit **einer** Nachfrage beim
+  Hub; Szenen-Editor ohne Überlauf. Die Browser-Probe misst «Szene bleibt aktiv bis
+  zum zweiten Druck» (iPad und iPhone, Szene wird angelegt und gelöscht; in drei
+  vollständigen Läufen jedes Mal grün - ein vierter Lauf scheiterte nur daran, dass
+  der Port des vorigen noch belegt war). Rot bleibt in der Probe «iPhone ·
+  Ablauf-Editor: nichts steht ausserhalb seines Kastens»: dasselbe Ergebnis ohne
+  diesen Punkt auf `main` (2158f76), also älter; ein einzelner Lauf zeigte zudem
+  «Der eingesteckte Fühler lässt sich antippen» rot, in den anderen grün.
+- **Offen:** die Zahlen im Haus abstimmen; Standby von Beamer und Konsole prüfen;
+  `docs/szenen-ausgang.md`.
+
+Stellen: `hub/homepilot/core/szenenausgang.py`, `hub/homepilot/core/scenes.py`, `hub/homepilot/core/spielszenen.py`, `hub/homepilot/core/hub.py`, `hub/homepilot/core/haus3d.py`, `hub/homepilot/api/models.py`, `hub/homepilot/api/routes/automations.py`, `hub/homepilot/api/routes/entities.py`, `hub/tests/test_szenenausgang.py`, `hub/tests/test_szenen_ausgang_dienst.py`, `hub/tests/test_szenen_ausgang_routen.py`, `hub/tests/test_spielszenen_ausgang.py`, `app/src/lib/szenenausgang.ts`, `app/src/lib/szenenzeile.ts`, `app/src/lib/szenen.ts`, `app/src/screens/automations/szenen-editor.tsx`, `app/src/screens/AutomationsScreen.tsx`, `app/src/screens/OverviewScreen.tsx`, `app/src/components/SceneRow.tsx`, `app/src/components/RoomCard.tsx`, `app/src/components/TvRemote.tsx`, `app/src/hooks/useHub.ts`, `scripts/probe.mjs`; Übersicht in `docs/szenen-ausgang.md`
