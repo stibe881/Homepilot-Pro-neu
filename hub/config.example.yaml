@@ -492,7 +492,11 @@ integrations:
   # - integration: playstation
   #   # Wie lange eine Remote-Play-Sitzung ohne weitere Taste offen bleibt
   #   # (Sekunden, Vorgabe 120). Jede Sitzung meldet sich auf dem
-  #   # Fernseher mit «verbunden»/«getrennt»; 0 heisst nie von selbst trennen.
+  #   # Fernseher mit «verbunden»/«getrennt»; 0 heisst nie von selbst trennen
+  #   # (der Hub warnt dann beim Start: Die PS5 führt Remote Play als
+  #   # verbunden, und Apps wie Spotify lehnen ab). Gilt nur für einzelne
+  #   # Tasten aus der Fernbedienung: Eine Tastenfolge und der Ruhemodus
+  #   # trennen immer sofort.
   #   session_idle: 120
   #   devices:
   #     - host: 192.168.1.60

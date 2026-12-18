@@ -109,6 +109,9 @@ export const SCENE_ICONS = [
   'game-controller-outline',
   'logo-playstation',
   'mdi:nintendo-switch',
+  // «Spotify Büro» (Punkt 793): Ohne den Eintrag stünde im Editor kein
+  // Symbol gewählt, und man könnte es nach einem Wechsel nicht zurückholen.
+  'mdi:spotify',
 ];
 
 /** Geräte-Checkliste statt Zeilen mit Dropdown: antippen nimmt ein Gerät in

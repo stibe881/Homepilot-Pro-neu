@@ -107,10 +107,10 @@ anderes Konto her soll.
   und `warten:3` für eine Pause in Sekunden. Ein Tippfehler wird beim
   Auslösen abgelehnt und beim Namen genannt, nicht still übersprungen.
   **Nach der letzten Taste trennt der Hub die Sitzung sofort** (Punkt
-  792) - auch bei `session_idle: 0`. Soll die App nach dem letzten Druck
-  noch Zeit zum Starten haben, steht am Ende ein `warten:20`; die
-  Sitzung bleibt dann so lange offen und geht danach zu (siehe «Die
-  Remote-Play-Sitzung»). Zwei Folgen laufen nie zugleich: Die zweite
+  792) - auch bei `session_idle: 0`. Ein `warten:N` am Ende hielte die
+  Sitzung N Sekunden länger offen (Pausen zählen zur Folge, getrennt wird
+  erst danach) - nur sinnvoll, wenn die App vor dem Trennen etwas braucht,
+  bei Spotify eher das Gegenteil (siehe «Die Remote-Play-Sitzung»). Zwei Folgen laufen nie zugleich: Die zweite
   wartet auf die erste. Der Ruhemodus (zweiter Druck auf eine Szene)
   bricht eine laufende oder wartende Folge ab, bevor er sendet.
   **Die Folge ist blind:** Der Hub sieht nicht, was auf dem Bildschirm
@@ -205,7 +205,8 @@ bevor sie tastet (`_standby_zaehler`).
 Eine Folge, die länger dauert als `session_idle`, wird nicht mitten drin
 getrennt: Der Leerlauf-Wecker gilt Einzeltasten und lässt eine Sitzung in
 Ruhe, solange eine Folge zählt (zwei Stellen, `_wecker_stellen` und
-`_sitzung_verfaellt`, je mit Test).
+`_sitzung_verfaellt`; sie decken sich gegenseitig, ein Test hält beide
+zusammen fest).
 
 Einzeltasten behalten den Leerlauf mit Absicht: Wer durch Menüs tippt,
 soll nicht bei jeder Taste neu verbinden.
@@ -232,9 +233,10 @@ tot, oder sie hatte noch gar keinen Datenstrom - nur die Bibliotheksversion
 löst die Warnung «… bietet das Disconnect-Paket nicht an» aus). Eine Sitzung, die geöffnet wurde und nie eine «getrennt»-Zeile
 bekommt, ist die Spur der Ursache 1.
 
-Ob der **Hub** eine Sitzung offen hält, sagt die Systemseite (`health()`
-der Anbindung: `sitzung_offen` je Konsole und `session_idle`) - bewusst
-nicht die Kachel: Jeder Wechsel eines Feldes dort liefe als Meldung durch
+Ob der **Hub** eine Sitzung offen hält, sagt `health()` der Anbindung
+(`sitzung_offen` je Konsole und `session_idle`; es steht im JSON der
+Systemdaten, die App zeigt auf der Systemseite nur den Satz «detail») -
+bewusst nicht die Kachel: Jeder Wechsel eines Feldes dort liefe als Meldung durch
 Abläufe und App. Steht dort `false` und die PS5 führt trotzdem ein
 verbundenes Gerät, ist es **nicht** der Hub (etwa die Remote-Play-App am
 Telefon, oder eine Sitzung, die die Konsole noch nicht abgeräumt hat).

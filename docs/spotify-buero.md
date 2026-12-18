@@ -27,8 +27,10 @@ Die reine Funktion dahinter ist `spotify_szene(kino, zimmer)`.
 wo die Spotify-App auf dem Startbildschirm der PS5 steht, und das weiss nur
 das Haus. Sie wird im Szeneneditor eingetragen: Szene «Spotify Büro» →
 an der PlayStation statt «ein» → «Tastenfolge», etwa
-`ps warten:2 r1 rechts rechts kreuz warten:20` (blind gedrückt; Wörter und
-Grenzen: `docs/playstation.md`). Das Protokoll sagt es beim Anlegen
+`ps warten:2 r1 rechts rechts kreuz` (blind gedrückt; Wörter und
+Grenzen: `docs/playstation.md`). Kein `warten:` ans Ende: Der Hub trennt die
+Sitzung gleich nach dem letzten Druck, und genau das soll möglichst früh
+geschehen - ein Warten am Ende hielte sie länger offen. Das Protokoll sagt es beim Anlegen
 (`docker logs homepilot-hub | grep "Spotify Büro"`). Die Tastenfolge weckt
 die Konsole selbst, «ein» daneben braucht es nicht.
 
