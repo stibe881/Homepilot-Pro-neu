@@ -39,21 +39,46 @@ export function unterzeile(scene: Scene): string {
   return teile.join(' · ');
 }
 
+/** Beendet ein zweiter Druck die Szene, statt den Zustand von vorher herzustellen? (rein, testbar) */
+export function beendetMitAus(scene: Scene): boolean {
+  return scene?.exit_mode === 'off';
+}
+
 /**
  * Was ein Tippen auf die Zeile tut (rein, testbar).
  *
- * `null` heisst: nichts – dann bleibt die Zeile ein Eintrag zum
- * Öffnen. Das gilt für Szenen, die keinen Zustand herstellen und
- * darum auch keinen zurücknehmen können, sobald sie schon liefen.
+ * Bei «Alles ausschalten» heisst der zweite Druck «beenden»: Es wird
+ * nichts zurückgenommen, die Szene geht aus – das sagt auch ein
+ * Vorlesegerät so.
  */
-export function tippAktion(scene: Scene): 'starten' | 'zuruecknehmen' {
-  return laeuft(scene) ? 'zuruecknehmen' : 'starten';
+export function tippAktion(scene: Scene): 'starten' | 'zuruecknehmen' | 'beenden' {
+  if (!laeuft(scene)) return 'starten';
+  return beendetMitAus(scene) ? 'beenden' : 'zuruecknehmen';
 }
 
 /** Die Beschriftung für Vorlesegeräte – ein Symbol allein sagt nichts. */
 export function tippLabel(scene: Scene): string {
   const name = String(scene?.name ?? 'Szene');
-  return tippAktion(scene) === 'zuruecknehmen'
-    ? `${name} zurücknehmen`
-    : `${name} starten`;
+  const aktion = tippAktion(scene);
+  if (aktion === 'beenden') return `${name} beenden`;
+  return aktion === 'zuruecknehmen' ? `${name} zurücknehmen` : `${name} starten`;
+}
+
+/**
+ * Die Beschriftung eines Szenenknopfs (rein, testbar): «Szene Kino»,
+ * wenn sie nicht läuft; läuft sie, sagt der Knopf, was der nächste
+ * Druck tut. `ort` ergänzt den Raum («… in Büro») für die Raumkarte.
+ */
+export function knopfLabel(scene: Scene, ort?: string): string {
+  const name = String(scene?.name ?? 'Szene');
+  const zusatz = ort ? ` in ${ort}` : '';
+  if (!laeuft(scene)) return `Szene ${name}${zusatz}`;
+  return beendetMitAus(scene)
+    ? `Szene ${name}${zusatz} beenden`
+    : `Szene ${name}${zusatz} zurücknehmen`;
+}
+
+/** Das Wort hinter dem Namen, wenn die Szene aktiv ist: «läuft» oder «steht». (rein, testbar) */
+export function aktivWort(scene: Scene): string {
+  return beendetMitAus(scene) ? 'läuft' : 'steht';
 }

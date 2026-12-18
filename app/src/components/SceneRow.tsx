@@ -4,6 +4,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { Scene } from '../api/types';
 import { szenenFarben } from '../lib/szenenfarben';
+import { knopfLabel } from '../lib/szenenzeile';
 import { Colors, radius, useColors } from '../theme';
 
 /** Szenen als Reihe von Knöpfen – ein Tippen statt fünf. */
@@ -41,9 +42,7 @@ export function SceneRow({
             onPress={() => onActivate(scene.id)}
             accessibilityRole="switch"
             accessibilityState={{ checked: aktiv }}
-            accessibilityLabel={
-              aktiv ? `Szene ${scene.name} zurücknehmen` : `Szene ${scene.name}`
-            }
+            accessibilityLabel={knopfLabel(scene)}
             style={({ pressed }) => [
               styles.scene,
               aktiv && styles.sceneOn,

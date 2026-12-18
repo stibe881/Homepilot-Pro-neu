@@ -7,6 +7,7 @@
 import { Entity } from '../api/types';
 import {
   PRIVATSPHAERE_AUS,
+  entwurfZuAktionen,
   PRIVATSPHAERE_EIN,
   STUMM_AUS,
   STUMM_EIN,
@@ -548,5 +549,23 @@ describe('szeneGeraet', () => {
     );
     expect(szeneGeraet(szene.id)).toBe('hue.sternenhimmel');
     expect(szeneGeraet('kino')).toBeNull();
+  });
+});
+
+describe('entwurfZuAktionen (Punkt 791: Aktionen und «Danach» teilen sich eine Abschrift)', () => {
+  it('lässt Einträge ohne Gerät weg und gibt einen Warte-Schritt ohne Entität weiter', () => {
+    const liste = entwurfZuAktionen([
+      { entity_id: '', command: 'turn_on' },
+      { entity_id: 'wait-1', command: 'wait', seconds: 7 },
+      { entity_id: 'light.decke', command: 'turn_on' },
+    ]);
+    expect(liste).toEqual([
+      { command: 'wait', data: { seconds: 7 } },
+      { entity_id: 'light.decke', command: 'turn_on' },
+    ]);
+  });
+
+  it('eine leere Liste bleibt leer', () => {
+    expect(entwurfZuAktionen([])).toEqual([]);
   });
 });

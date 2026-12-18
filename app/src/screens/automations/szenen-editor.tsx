@@ -23,6 +23,7 @@ import {
 } from '../../lib/helligkeitsvorgabe';
 import { SYNC_MODI, istSyncBox, syncEingangWahl } from '../../lib/syncbox';
 import { RueckwegBefehl, SceneActionDraft, snapshotAction } from '../../lib/szenen';
+import { AUSGANG_WAHLEN, AusgangsWahl, ausgangErklaerung } from '../../lib/szenenausgang';
 import { istWarteSchritt, neueWarteId, wartezeitLabel } from '../../lib/szenenwarten';
 import { Fassung, VersionsSection } from './editor';
 import { istAnschalten, vacuumRooms } from './entwurf';
@@ -63,6 +64,14 @@ export interface SceneDraft {
   /** Nach so vielen Sekunden nimmt sich die Szene von selbst zurück
    *  (0 = nie). Nur sinnvoll, wenn sie aktiv bleibt. */
   autoOff?: number;
+  /** Was der zweite Druck tut (Punkt 791): «restore» stellt her, wie es
+   *  vorher war, «off» schaltet aus, was die Szene eingeschaltet hat.
+   *  Fehlt der Wert, gilt «restore» - so verhalten sich die Szenen, die
+   *  es schon gab. Nur bei «Bleibt aktiv». */
+  exitMode?: AusgangsWahl;
+  /** «Danach»: Schritte, die nach dem zweiten Druck zuletzt laufen - zum
+   *  Beispiel das Deckenlicht einschalten. */
+  exitActions?: SceneActionDraft[];
   actions: SceneActionDraft[];
   /** Frei benannte Kategorie zum Gruppieren in der Liste. */
   category?: string;
@@ -915,6 +924,7 @@ export function SceneEditor({
   onCancel,
   onTest,
   onRevert,
+  onBeenden,
   onVersions,
   onRestoreVersion,
   ausloeser = [],
@@ -931,6 +941,10 @@ export function SceneEditor({
   /** Nur bei gespeicherten Szenen: einmal auslösen, Rückweg merken. */
   onTest?: () => Promise<RueckwegBefehl[]>;
   onRevert?: (befehle: RueckwegBefehl[]) => void;
+  /** Nur bei gespeicherten Szenen mit «Alles ausschalten»: die Szene nach
+   *  dem Ausprobieren beenden - der Hub kennt den Weg, die App rechnet
+   *  keinen Rückweg aus. */
+  onBeenden?: () => void;
   /** Abläufe, die diese Szene auslösen - fürs Anzeigen und Anspringen. */
   ausloeser?: SzenenAusloeser[];
   /** Einen Auslöser öffnen (id) oder neu anlegen (null). Fehlt der
@@ -1038,6 +1052,36 @@ export function SceneEditor({
               : 'Der Knopf leuchtet, solange der Raum so steht. Ein zweiter Druck stellt her, wie es vorher war – aber nur bei Geräten, die die Szene wirklich verändert hat. Ein Fernseher, der schon aus war, bleibt aus.'}
           </Text>
         </Field>
+
+        {/* Was der zweite Druck tut (Punkt 791). Nur bei «Bleibt aktiv»:
+            Eine Szene, die nur auslöst, hat keinen zweiten Druck. */}
+        {draft.toggles !== false ? (
+          <Field label="Beim zweiten Druck">
+            <Choice
+              options={AUSGANG_WAHLEN}
+              value={draft.exitMode === 'off' ? 'off' : 'restore'}
+              onSelect={(value) => set({ exitMode: value === 'off' ? 'off' : 'restore' })}
+            />
+            <Text style={styles.triggerNote}>{ausgangErklaerung(draft.exitMode)}</Text>
+          </Field>
+        ) : null}
+
+        {draft.toggles !== false ? (
+          <Field label="Danach">
+            <SceneDevices
+              entities={entities}
+              actions={draft.exitActions ?? []}
+              onActions={(exitActions) => set({ exitActions })}
+              sceneTransition={0}
+              showSnapshot={false}
+              allowWait
+            />
+            <Text style={styles.triggerNote}>
+              Läuft zuletzt, zum Beispiel das Deckenlicht einschalten. Die
+              Schritte stehen in der Reihenfolge, in der sie laufen.
+            </Text>
+          </Field>
+        ) : null}
 
         {/* Wann die Szene von selbst losgeht. Der Auslöser ist in
             Wahrheit ein gewöhnlicher Ablauf mit dem Schritt «Szene» -
@@ -1147,7 +1191,20 @@ export function SceneEditor({
             <Text style={styles.snapshotText}>Ausprobieren</Text>
           </Pressable>
         ) : null}
-        {rueckweg && rueckweg.length > 0 && onRevert ? (
+        {rueckweg && onBeenden ? (
+          <Pressable
+            style={({ pressed }) => [styles.snapshot, pressed && { opacity: 0.8 }]}
+            onPress={() => {
+              onBeenden();
+              setRueckweg(null);
+            }}
+            accessibilityRole="button"
+          >
+            <Ionicons name="power-outline" size={18} color={colors.accent} />
+            <Text style={styles.snapshotText}>Doch nicht – Szene beenden</Text>
+          </Pressable>
+        ) : null}
+        {rueckweg && rueckweg.length > 0 && onRevert && !onBeenden ? (
           <Pressable
             style={({ pressed }) => [styles.snapshot, pressed && { opacity: 0.8 }]}
             onPress={() => {

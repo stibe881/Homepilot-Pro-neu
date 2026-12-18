@@ -16,12 +16,10 @@ import { brauchtRueckfrage, handstartSatz } from '../lib/handstart';
 import { laufzeile, laufzeilenGrenze } from '../lib/laufzeile';
 import { verwaistZeile } from '../lib/verwaist';
 import { istPushKategorie } from '../lib/pushablaeufe';
-import { syncDaten } from '../lib/syncbox';
 import { useOrte } from '../hooks/useOrte';
 import {
   RueckwegBefehl,
-  musikBefehl,
-  richtungBefehl,
+  entwurfZuAktionen,
   sceneActionsToDraft,
   szenenRueckweg,
 } from '../lib/szenen';
@@ -37,7 +35,8 @@ import {
   ruht,
   warumNicht,
 } from '../lib/ablaufhilfen';
-import { laeuft, tippLabel, unterzeile } from '../lib/szenenzeile';
+import { aktivWort, laeuft, tippLabel, unterzeile } from '../lib/szenenzeile';
+import { ausgangEntwurf, ausgangFelder } from '../lib/szenenausgang';
 import { szenenFarben } from '../lib/szenenfarben';
 import { bandReihenfolge, bandSymbol, bandZeile } from '../lib/tagesband';
 import { makeStyles } from './automations/stil';
@@ -768,122 +767,9 @@ export function AutomationsScreen({
       toggles: sceneDraft.toggles !== false,
       auto_off: Math.max(0, Number(sceneDraft.autoOff) || 0),
       category: sceneDraft.category?.trim() || null,
-      actions: sceneDraft.actions
-        .filter((action) => action.entity_id)
-        // flatMap, weil aus einem Eintrag zwei Aktionen werden können:
-        // Helligkeit und Farbe sind zwei Befehle an dasselbe Licht.
-        .flatMap(
-          ({
-            entity_id,
-            command,
-            rooms,
-            position,
-            brightness,
-            color,
-            transition,
-            volume,
-            temperature,
-            playlist,
-            station,
-            app,
-            device,
-            shuffle,
-            text,
-            keys,
-            seconds,
-            syncInput,
-            syncMode,
-          }): { entity_id?: string; command: string; data?: Record<string, unknown> }[] => {
-          // Ein Warte-Schritt hat keine Entität - seine lokale
-          // Kennung (szenenwarten.ts, `neueWarteId`) ist nur dazu da,
-          // ihn im Editor anzufassen, und gehört nicht zum Hub.
-          if (command === 'wait') {
-            return [{ command, data: { seconds: Math.max(0, Number(seconds) || 0) } }];
-          }
-          // Kamera und Lautsprecher kennen je einen Befehl, dessen
-          // Richtung in unsichtbaren Zusatzdaten steckt. In der Auswahl
-          // sind es zwei Chips.
-          const richtung = richtungBefehl(command);
-          if (richtung) {
-            return [{ entity_id, command: richtung.command, data: richtung.data }];
-          }
-          // Durchsage: der Text, und die Lautstärke nur, wenn eine
-          // gewählt wurde - sonst gilt die übliche (core/say.py).
-          if (command === 'announce') {
-            return [
-              {
-                entity_id,
-                command,
-                data: {
-                  text: (text ?? '').trim(),
-                  ...(volume ? { volume } : {}),
-                },
-              },
-            ];
-          }
-          // Die Tastenfolge der PlayStation geht als Text zum Hub; lesen
-          // und prüfen tut er (`tastenfolge` in playstation.py).
-          if (command === 'key_sequence') {
-            return [{ entity_id, command, data: { keys: (keys ?? '').trim() } }];
-          }
-          if (command === 'set_volume') {
-            return [{ entity_id, command, data: { volume: volume ?? 30 } }];
-          }
-          // Die Zieltemperatur des Grills – ohne diesen Zweig stünde in
-          // der Szene ein set_temperature ohne Zahl.
-          if (command === 'set_temperature') {
-            return [{ entity_id, command, data: { temperature: temperature ?? 120 } }];
-          }
-          // «Musik an» mit gewählter Playlist wird zu play_playlist: Der
-          // Hub sucht sie über ihren Namen, weckt die Ziel-Box notfalls
-          // über das Cast-Protokoll und stellt die Reihenfolge ein.
-          const musik = musikBefehl(command, { playlist, device, shuffle });
-          if (musik) {
-            return [{ entity_id, command: musik.command, data: musik.data }];
-          }
-          // Radio: der Sendername, und wenn gewählt die Box. Ohne Box
-          // spielt der Hub dort, wo zuletzt Radio lief – in einer Szene
-          // ist das eine Wette, deshalb steht die Wahl im Editor.
-          if (command === 'play_radio') {
-            return [
-              {
-                entity_id,
-                command,
-                data: { station: station ?? '', ...(device ? { device } : {}) },
-              },
-            ];
-          }
-          if (command === 'launch_app') {
-            return [{ entity_id, command, data: { app: app ?? '' } }];
-          }
-          // Hue Sync Box: «ein» mit Eingang und Modus, oder nur eines
-          // davon (Punkt 751). Ohne Wahl bleibt es beim blossen Befehl.
-          const sync = syncDaten(command, { syncInput, syncMode });
-          if (sync) {
-            return [{ entity_id, command, data: sync }];
-          }
-          if (command === 'clean_rooms') {
-            return [{ entity_id, command, data: { rooms: rooms ?? [] } }];
-          }
-          if (command === 'set_position') {
-            return [{ entity_id, command, data: { position: position ?? 50 } }];
-          }
-          if (command === 'set_brightness') {
-            return [
-              {
-                entity_id,
-                command,
-                data: {
-                  brightness: brightness ?? 50,
-                  ...(transition !== undefined ? { transition } : {}),
-                },
-              },
-              ...(color ? [{ entity_id, command: 'set_color', data: { color } }] : []),
-            ];
-          }
-          return [{ entity_id, command }];
-        }
-        ),
+      actions: entwurfZuAktionen(sceneDraft.actions),
+      // Ausgang und «Danach» (Punkt 791): nur bei Szenen, die aktiv bleiben.
+      ...ausgangFelder(sceneDraft),
     };
     try {
       if (sceneDraft.id) {
@@ -909,7 +795,10 @@ export function AutomationsScreen({
    */
   const testScene = async (id: string): Promise<RueckwegBefehl[]> => {
     const scene = scenes.find((entry) => entry.id === id);
-    const rueckweg = szenenRueckweg(entities, scene?.entity_ids ?? []);
+    // Bei «Alles ausschalten» rechnet die App keinen Rückweg: Der Hub
+    // beendet die Szene selbst («Doch nicht – Szene beenden»).
+    const rueckweg =
+      scene?.exit_mode === 'off' ? [] : szenenRueckweg(entities, scene?.entity_ids ?? []);
     try {
       await hub.post(`/api/scenes/${id}/activate`, undefined, { still: true });
     } catch (err) {
@@ -936,16 +825,36 @@ export function AutomationsScreen({
       // Ohne `fallback`: Der soll hier gerade nicht greifen. Er machte
       // aus einem Fehlschlag ein stilles `null` - und die Meldung
       // darunter sagte «gestellt», obwohl nichts geschaltet hat.
-      const antwort = await hub.post<{ reverted?: boolean } | null>(
-        `/api/scenes/${encodeURIComponent(scene.id)}/toggle`,
-        undefined,
-        { still: true }
-      );
-      onNote?.(
-        antwort?.reverted
-          ? `«${scene.name}» zurückgenommen`
-          : `«${scene.name}» gestellt`
-      );
+      const antwort = await hub.post<{
+        reverted?: boolean;
+        ended?: boolean;
+        busy?: boolean;
+      } | null>(`/api/scenes/${encodeURIComponent(scene.id)}/toggle`, undefined, {
+        still: true,
+      });
+      // «busy»: Der Hub war noch bei der Szene und hat diesen Druck
+      // übergangen (Punkt 791) - dann steht keine Meldung da, die
+      // etwas behauptet, das nicht geschehen ist.
+      if (!antwort?.busy) {
+        onNote?.(
+          antwort?.ended
+            ? `«${scene.name}» beendet`
+            : antwort?.reverted
+              ? `«${scene.name}» zurückgenommen`
+              : `«${scene.name}» gestellt`
+        );
+      }
+      onScenesChanged?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  /** Eine Szene mit «Alles ausschalten» beenden - der Hub führt den Ausgang. */
+  const beendeSzene = async (id: string) => {
+    try {
+      await hub.post(`/api/scenes/${encodeURIComponent(id)}/revert`, undefined, { still: true });
+      onNote?.('Szene beendet');
       onScenesChanged?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -1943,6 +1852,8 @@ export function AutomationsScreen({
               transition: 0,
               toggles: true,
               autoOff: 0,
+              exitMode: 'restore',
+              exitActions: [],
               actions: [],
             })
           }
@@ -2024,7 +1935,7 @@ export function AutomationsScreen({
                       <Text style={styles.title}>{scene.name}</Text>
                       <Text style={styles.detail}>
                         {unterzeile(scene)}
-                        {laeuft(scene) ? ' · steht' : ''}
+                        {laeuft(scene) ? ` · ${aktivWort(scene)}` : ''}
                       </Text>
                       {/* Die gewählten Farben als Punkte - dieselbe
                           Auskunft wie auf dem Schnellknopf. */}
@@ -2055,6 +1966,7 @@ export function AutomationsScreen({
                           toggles: scene.toggles !== false,
                           autoOff: Number(scene.auto_off) || 0,
                           category: scene.category ?? undefined,
+                          ...ausgangEntwurf(scene),
                           actions: sceneActionsToDraft(scene.actions ?? []),
                         })
                       }
@@ -2185,6 +2097,11 @@ export function AutomationsScreen({
         onCancel={() => setSceneDraft(null)}
         onTest={sceneDraft?.id ? () => testScene(sceneDraft.id!) : undefined}
         onRevert={revertScene}
+        onBeenden={
+          sceneDraft?.id && scenes.find((entry) => entry.id === sceneDraft.id)?.exit_mode === 'off'
+            ? () => beendeSzene(sceneDraft.id!)
+            : undefined
+        }
         onVersions={sceneDraft?.id ? loadSceneVersions : undefined}
         // Die Abläufe, die diese Szene starten - und der Absprung dorthin.
         // Nur bei gespeicherten Szenen: Ein Auslöser braucht die Kennung.

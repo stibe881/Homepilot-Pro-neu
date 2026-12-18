@@ -1,0 +1,126 @@
+import { Scene } from '../api/types';
+import {
+  AUSGANG_WAHLEN,
+  ausgangEntwurf,
+  ausgangErklaerung,
+  ausgangFelder,
+  ausgangVon,
+  naechstesNachsehen,
+} from './szenenausgang';
+
+const licht = { entity_id: 'light.decke', command: 'turn_on' as const };
+
+describe('ausgangVon', () => {
+  it('liest «off» und behandelt alles andere als «restore»', () => {
+    expect(ausgangVon({ exit_mode: 'off' })).toBe('off');
+    expect(ausgangVon({ exit_mode: 'restore' })).toBe('restore');
+    expect(ausgangVon({})).toBe('restore');
+    expect(ausgangVon(undefined)).toBe('restore');
+    expect(ausgangVon({ exit_mode: 'unsinn' as never })).toBe('restore');
+  });
+});
+
+describe('ausgangEntwurf', () => {
+  it('trägt den Ausgang und das «Danach» aus der gespeicherten Szene in den Entwurf', () => {
+    const entwurf = ausgangEntwurf({ exit_mode: 'off', exit_actions: [licht] });
+    expect(entwurf.exitMode).toBe('off');
+    expect(entwurf.exitActions).toHaveLength(1);
+    expect(entwurf.exitActions[0].entity_id).toBe('light.decke');
+  });
+
+  it('eine ältere Szene ohne die Felder wird «restore» und leer', () => {
+    expect(ausgangEntwurf({})).toEqual({ exitMode: 'restore', exitActions: [] });
+  });
+
+  it('ein Warte-Schritt im «Danach» bleibt ein Warte-Schritt', () => {
+    const entwurf = ausgangEntwurf({
+      exit_mode: 'off',
+      exit_actions: [{ command: 'wait', data: { seconds: 5 } }, licht],
+    });
+    expect(entwurf.exitActions).toHaveLength(2);
+    expect(entwurf.exitActions[0].command).toBe('wait');
+    expect(entwurf.exitActions[0].seconds).toBe(5);
+  });
+});
+
+describe('ausgangFelder', () => {
+  it('schickt beide Felder immer mit, auch bei «restore» und leer', () => {
+    expect(ausgangFelder({ toggles: true })).toEqual({ exit_mode: 'restore', exit_actions: [] });
+  });
+
+  it('«Löst nur aus» schickt restore und nichts – das «Danach» bleibt nicht hängen', () => {
+    const felder = ausgangFelder({
+      toggles: false,
+      exitMode: 'off',
+      exitActions: [{ entity_id: 'light.decke', command: 'turn_on' }],
+    });
+    expect(felder).toEqual({ exit_mode: 'restore', exit_actions: [] });
+  });
+
+  it('«Alles ausschalten» geht als off zum Hub, das «Danach» als Aktionsliste', () => {
+    const felder = ausgangFelder({
+      exitMode: 'off',
+      exitActions: [{ entity_id: 'light.decke', command: 'turn_on' }],
+    });
+    expect(felder.exit_mode).toBe('off');
+    expect(felder.exit_actions.map((aktion) => aktion.entity_id)).toEqual(['light.decke']);
+    expect(felder.exit_actions[0].command).toBe('turn_on');
+  });
+
+  it('ein Warte-Schritt im «Danach» geht ohne Entität zum Hub', () => {
+    const felder = ausgangFelder({
+      exitMode: 'off',
+      exitActions: [{ entity_id: 'wait-1', command: 'wait', seconds: 5 }],
+    });
+    expect(felder.exit_actions).toHaveLength(1);
+    expect(felder.exit_actions[0].command).toBe('wait');
+    expect(felder.exit_actions[0].data?.seconds).toBe(5);
+  });
+
+  it('ein unbekannter Wert wird «restore»', () => {
+    expect(ausgangFelder({ exitMode: 'x' as never }).exit_mode).toBe('restore');
+  });
+});
+
+describe('Wahl im Editor', () => {
+  it('bietet genau die zwei Wahlen in dieser Reihenfolge', () => {
+    expect(AUSGANG_WAHLEN.map((w) => w.key)).toEqual(['restore', 'off']);
+    expect(AUSGANG_WAHLEN.map((w) => w.label)).toEqual(['Zurück wie vorher', 'Alles ausschalten']);
+  });
+
+  it('erklärt «Alles ausschalten» mit dem Standby und «restore» mit dem Zustand von vorher', () => {
+    expect(ausgangErklaerung('off')).toContain('Standby');
+    expect(ausgangErklaerung('restore')).toContain('vorher');
+    expect(ausgangErklaerung(undefined)).toBe(ausgangErklaerung('restore'));
+  });
+});
+
+describe('naechstesNachsehen', () => {
+  const szene = (patch: Partial<Scene>) =>
+    ({ id: 'a', name: 'A', icon: 'x', entity_ids: [], ...patch }) as Scene;
+
+  it('nimmt die kleinste Frist einer aktiven Szene und gibt eine Sekunde zu', () => {
+    expect(
+      naechstesNachsehen([
+        szene({ active: true, recheck_in: 90 }),
+        szene({ id: 'b', active: true, recheck_in: 30 }),
+      ])
+    ).toBe(31_000);
+  });
+
+  it('ignoriert Szenen, die nicht aktiv sind – ihre Frist sagt nichts', () => {
+    expect(naechstesNachsehen([szene({ active: false, recheck_in: 5 })])).toBeNull();
+  });
+
+  it('ohne Frist kein Zeitgeber – kein Takt im Leerlauf', () => {
+    expect(naechstesNachsehen([])).toBeNull();
+    expect(naechstesNachsehen([szene({ active: true })])).toBeNull();
+    expect(naechstesNachsehen([szene({ active: true, recheck_in: null })])).toBeNull();
+    expect(naechstesNachsehen([szene({ active: true, recheck_in: Number.NaN })])).toBeNull();
+  });
+
+  it('deckelt eine lange Frist und verträgt eine abgelaufene', () => {
+    expect(naechstesNachsehen([szene({ active: true, recheck_in: 99_999 })])).toBe(601_000);
+    expect(naechstesNachsehen([szene({ active: true, recheck_in: -3 })])).toBe(1_000);
+  });
+});

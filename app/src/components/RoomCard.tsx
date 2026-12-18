@@ -8,6 +8,7 @@ import { Entity, Scene } from '../api/types';
 import { raumDunkel, raumSymbol, raumZeile } from '../lib/raum';
 import { bewegungImRaum, bewegungsSignal } from '../lib/bewegung';
 import { Raumaktion, kachelKlima, kachelKnoepfe, raumFarben, raumStand } from '../lib/raumkarte';
+import { knopfLabel } from '../lib/szenenzeile';
 import { useJetzt } from '../hooks/useRestzeit';
 import { Colors, Typmass, radius, useColors, useTyp } from '../theme';
 import { Card } from './Card';
@@ -251,7 +252,7 @@ export function RoomCard({
 
   /** Ein Szenenknopf oben auf dem Bild. Nach dem return, damit oben
    *  zuerst steht, was die Kachel zeigt. */
-  function szenenChip(scene: { id: string; name: string; icon?: string; active?: boolean }) {
+  function szenenChip(scene: Scene) {
     const aktiv = !!scene.active;
     return (
       <Pressable
@@ -260,9 +261,7 @@ export function RoomCard({
         hitSlop={6}
         accessibilityRole="switch"
         accessibilityState={{ checked: aktiv }}
-        accessibilityLabel={
-          aktiv ? `Szene ${scene.name} in ${name} zurücknehmen` : `Szene ${scene.name} in ${name}`
-        }
+        accessibilityLabel={knopfLabel(scene, name)}
         style={({ pressed }) => [styles.szene, aktiv && styles.szeneAn, pressed && { opacity: 0.6 }]}
       >
         <SzenenSymbol
