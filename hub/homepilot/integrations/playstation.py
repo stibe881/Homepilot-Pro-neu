@@ -22,10 +22,13 @@ Funktionen, damit die Tests ohne Bibliothek und ohne Konsole laufen.
 Was die Bibliothek braucht: Standby und Tasten. Beides gibt es nur
 innerhalb einer Remote-Play-Sitzung, und die ist verschlüsselt und an
 ein PSN-Konto gebunden – ``pyremoteplay`` baut sie auf, wir nutzen sie
-ohne Video (``receiver=None``) und trennen sie nach zwei Minuten ohne
-weitere Taste wieder (SITZUNG_LEERLAUF, einstellbar mit ``session_idle``). Eine Dauer-Sitzung hielte
-die Konsole auf «Remote Play verbunden», und das steht dann im
-Bildschirm-Eck, während jemand spielt.
+ohne Video (``receiver=None``). Einzeltasten der Fernbedienung trennen
+sie nach zwei Minuten ohne weitere Taste wieder (SITZUNG_LEERLAUF,
+einstellbar mit ``session_idle``), eine Tastenfolge und der Standby
+trennen **sofort** (Punkt 792). Eine Dauer-Sitzung hielte die Konsole auf
+«Remote Play verbunden», und das steht dann im Bildschirm-Eck, während
+jemand spielt - und die PS5 lehnt Apps wie Spotify ab, solange eine
+Sitzung besteht (docs/playstation.md, «Die Remote-Play-Sitzung»).
 
 Einrichtung (einmalig, in der App unter Einstellungen → Verbindungen,
 Abschnitt «PlayStation»; siehe docs/playstation.md):
@@ -49,6 +52,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import re
 import socket
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -61,6 +65,8 @@ from ..core.entity import Entity, EntityKind
 from ..core.errors import ConfigError
 from ..core.extras import vorhanden
 from ..core.integration import Integration
+
+log = logging.getLogger("homepilot.integrations.playstation")
 
 # ── Das Discovery-Protokoll (DDP) als reine Textfunktionen ─────────────────
 
@@ -97,6 +103,13 @@ AUSFALL_GEDULD = 3
 SITZUNG_LEERLAUF = 120.0
 #: So lange darf der Aufbau einer Sitzung dauern.
 SITZUNG_AUFBAU = 15.0
+#: So lange hält die Anmeldung nach dem Wecken ihre Sitzung, wenn danach
+#: weder eine Tastenfolge noch eine Taste kommt (Punkt 792). Die Sitzung
+#: war nur dazu da, das Konto anzumelden; sie auch bei ``session_idle: 0``
+#: ewig offen zu lassen hiess, dass die PS5 «Remote Play verbunden»
+#: führte und Spotify ablehnte. Jede Taste danach stellt den gewöhnlichen
+#: Leerlauf wieder ein.
+ANMELDEN_HALTEN = 20.0
 #: Nach dem Wecken meldet sich der Hub selbst im Konto an, damit die
 #: Konsole nicht auf der Profilauswahl stehen bleibt (siehe
 #: _anmelden_nach_wecken). So lange wird auf das Hochfahren gewartet,
@@ -231,6 +244,30 @@ def leerlauf_dauer(wert: Any) -> float:
         return max(0.0, float(wert))
     except (TypeError, ValueError):
         return SITZUNG_LEERLAUF
+
+
+def leerlauf_warnung(wert: Any) -> str | None:
+    """Warnt, wenn ``session_idle`` die Sitzung nie trennen lässt (rein, testbar).
+
+    Aus dem Haus: Die PS5 verweigerte Spotify, und im Protokoll der Konsole
+    stand zwölf Minuten nach der letzten Szene noch ein «PC» als
+    verbunden. ``session_idle: 0`` heisst «nie von selbst trennen» - für
+    Einzeltasten der Fernbedienung bleibt das möglich, aber dann hält die
+    Konsole Remote Play für verbunden, bis jemand den Hub neu startet.
+    Eine Warnung gibt es nur für einen Wert, der ausdrücklich dasteht und
+    nicht trennt; fehlt der Eintrag, gilt SITZUNG_LEERLAUF.
+    """
+    if wert is None or wert == "":
+        return None
+    if leerlauf_dauer(wert) > 0:
+        return None
+    return (
+        "PlayStation: session_idle steht auf 0 - Einzeltasten der Fernbedienung "
+        "trennen die Remote-Play-Sitzung dann nie von selbst. Die PS5 führt Remote "
+        "Play bis zum Neustart des Hubs als verbunden und kann Apps wie Spotify "
+        "ablehnen. Tastenfolgen und Standby trennen trotzdem sofort. Den Eintrag "
+        "'session_idle' aus der config.yaml entfernen (dann gelten 120 s)."
+    )
 
 
 def ddp_ports(konsole: str | None) -> list[int]:
@@ -551,6 +588,90 @@ def remote_play_verfuegbar() -> bool:
     return vorhanden("pyremoteplay")
 
 
+# ── Die Sitzung sauber beenden ─────────────────────────────────────────────
+
+#: Was schon gewarnt wurde - jede Warnung nur einmal je Hub-Lauf, sonst
+#: stünde sie bei jeder Taste im Protokoll.
+_GEWARNT: set[str] = set()
+
+
+def _einmal_warnen(schluessel: str, text: str) -> None:
+    if schluessel in _GEWARNT:
+        return
+    _GEWARNT.add(schluessel)
+    log.warning(text)
+
+
+def disconnect_senden(device: Any) -> bool:
+    """Der Konsole das Disconnect-Paket schicken (testbar mit einer Attrappe).
+
+    Warum der Hub das selbst tut: ``Session.stop()`` in ``pyremoteplay``
+    setzt zuerst das Stop-Ereignis und ruft danach ``RPStream.stop()`` auf -
+    und das schickt das Disconnect-Paket nur, wenn dasselbe Ereignis noch
+    **nicht** gesetzt ist. Es ist aber schon gesetzt (die Sitzung gibt dem
+    Datenstrom ihr eigenes Ereignis). Folge: Die Bibliothek schliesst die
+    Sitzung, ohne der Konsole Bescheid zu sagen, und die PS5 hält sie bis
+    zu ihrer eigenen Zeitüberwachung als verbunden. Also vorher von Hand:
+    ``RPStream._disconnect()``.
+
+    Der Griff ist privat. Fehlt er (andere Bibliotheksversion), bleibt es
+    beim alten Verhalten und das Protokoll sagt es einmal. ``True``, wenn
+    das Paket hinausging; eine Sitzung, die gar nicht mehr läuft, hat
+    nichts zu senden (kein Fehler, keine Warnung).
+    """
+    session = getattr(device, "session", None)
+    if session is None:
+        return False
+    laeuft = getattr(session, "is_running", None)
+    if laeuft is None:
+        laeuft = getattr(session, "is_ready", False)
+    if not laeuft:
+        return False
+    stream = getattr(session, "stream", None)
+    senden = getattr(stream, "_disconnect", None)
+    if not callable(senden):
+        _einmal_warnen(
+            "disconnect-griff",
+            "PlayStation: Diese Fassung von pyremoteplay bietet das Disconnect-Paket "
+            "nicht an - die Remote-Play-Sitzung wird ohne Abschied geschlossen, die "
+            "Konsole hält sie noch eine Weile für verbunden.",
+        )
+        return False
+    try:
+        senden()
+    except Exception as err:
+        _einmal_warnen(
+            "disconnect-fehler",
+            f"PlayStation: Das Disconnect-Paket ging nicht hinaus ({err}) - die "
+            "Sitzung wird trotzdem geschlossen.",
+        )
+        return False
+    return True
+
+
+def sauber_trennen(device: Any) -> bool:
+    """Eine Remote-Play-Sitzung beenden, so dass die Konsole es merkt (testbar).
+
+    Die Reihenfolge ist der Kern: erst den Controller-Worker anhalten (der
+    Faden greift sonst auf eine halb abgebaute Sitzung zu), dann das
+    Disconnect-Paket (solange der Datenstrom noch offen ist), dann erst
+    ``device.disconnect()``, das Ereignis setzt, Socket und Aufgaben
+    schliesst. Jeder Schritt für sich abgesichert: Ein Fehler im einen darf
+    die beiden anderen nicht verhindern. ``True``, wenn die Konsole das
+    Paket bekam.
+    """
+    controller = getattr(device, "controller", None)
+    with contextlib.suppress(Exception):
+        if controller is not None:
+            controller.stop()
+    gesendet = False
+    with contextlib.suppress(Exception):
+        gesendet = disconnect_senden(device)
+    with contextlib.suppress(Exception):
+        device.disconnect()
+    return gesendet
+
+
 # ── Der UDP-Kanal ──────────────────────────────────────────────────────────
 
 
@@ -693,6 +814,21 @@ class PlaystationIntegration(Integration):
         # Je Konsole nur ein Sitzungsaufbau auf einmal: Zwei schnelle
         # Tasten hintereinander sollen dieselbe Sitzung nutzen.
         self._schloss: dict[str, asyncio.Lock] = {}
+        # Tastenfolgen (Punkt 792): Je Konsole läuft **eine** Folge auf einmal,
+        # die nächste wartet am Schloss. ``_folgen`` zählt die angenommenen,
+        # noch nicht beendeten (auch die wartenden) - solange eine da ist,
+        # gehört die Sitzung der Folge und der Leerlauf-Wecker lässt sie in
+        # Ruhe. ``_folge_tasks`` braucht der Standby, um sie abzubrechen.
+        self._folgen: dict[str, int] = {}
+        self._folge_schloss: dict[str, asyncio.Lock] = {}
+        self._folge_tasks: dict[str, set[asyncio.Task]] = {}
+        #: Konsolen, deren Folgen gerade für einen Standby abgebrochen
+        #: werden: Die Folge trennt dann nicht selbst - der Standby nutzt
+        #: die offene Sitzung weiter und trennt danach.
+        self._standby_wartet: set[str] = set()
+        #: Die Anmeldung nach dem Wecken je Konsole (ein Standby bricht sie ab).
+        self._anmelden: dict[str, asyncio.Task] = {}
+        self._abbau = False
 
     # ── Aufbau ─────────────────────────────────────────────────────────────
 
@@ -700,6 +836,9 @@ class PlaystationIntegration(Integration):
         devices = self.config.get("devices") or []
         if not devices:
             raise ConfigError("playstation braucht mindestens ein Gerät unter 'devices'")
+        warnung = leerlauf_warnung(self.config.get("session_idle"))
+        if warnung:
+            self.log.warning(warnung)
 
         data_file = getattr(self.hub.config, "data_file", None)
         self._token_datei = tokenstore.token_file(data_file, self.config, "playstation")
@@ -758,9 +897,10 @@ class PlaystationIntegration(Integration):
         )
 
     async def teardown(self) -> None:
+        self._abbau = True
         await super().teardown()
         for entity_id in list(self._sitzungen):
-            self._sitzung_trennen(entity_id)
+            self._sitzung_trennen(entity_id, "Neustart")
         if self._ddp is not None:
             self._ddp.schliessen()
             self._ddp = None
@@ -820,7 +960,7 @@ class PlaystationIntegration(Integration):
             self._konto = None
             self._profile = {}
             for eid in self._geraete:
-                self._sitzung_trennen(eid)
+                self._sitzung_trennen(eid, "Kopplung zurückgesetzt")
                 await self._push_gekoppelt(eid)
         return login_url()
 
@@ -972,7 +1112,7 @@ class PlaystationIntegration(Integration):
             if self._erreichbar.get(entity_id, True):
                 self.log.info("PlayStation %s antwortet nicht", geraet["host"])
             self._erreichbar[entity_id] = False
-            self._sitzung_trennen(entity_id)
+            self._sitzung_trennen(entity_id, "Konsole antwortet nicht")
             await self.hub.registry.update_state(
                 entity_id,
                 {"state": "off", "standby": False, "app": None, "title_id": None, "track": None},
@@ -993,7 +1133,7 @@ class PlaystationIntegration(Integration):
         if zustand["state"] == "off":
             # Im Ruhemodus gibt es keine Sitzung mehr - der Wecker
             # bräuchte sie nicht mehr zu trennen.
-            self._sitzung_trennen(entity_id)
+            self._sitzung_trennen(entity_id, "Ruhemodus")
         await self.hub.registry.update_state(entity_id, zustand, available=True)
 
     # ── Hub → Gerät ────────────────────────────────────────────────────────
@@ -1013,6 +1153,10 @@ class PlaystationIntegration(Integration):
             return
 
         if command == "turn_off":
+            # Auch an einer Konsole, die noch hochfährt: Eine Tastenfolge, die
+            # auf sie wartet, soll nach dem Ausgang einer Szene nicht noch
+            # Tasten drücken (Punkt 792).
+            await self._fuer_standby_abbrechen(entity.id)
             if not an:
                 # Wie beim Fernseher: «Mach sie aus» an eine Konsole, die
                 # schon ruht, ist ein erfüllter Wunsch - und darf keinen
@@ -1031,9 +1175,17 @@ class PlaystationIntegration(Integration):
             # genau eine Handlung, «ein» und «Tastenfolge» zugleich gibt
             # es dort nicht - ohne das Wecken wartete sie auf eine
             # Konsole, die niemand einschaltet.
-            if not an:
-                await self._wecken(entity)
-            self.start_task(self._folge(entity.id, schritte))
+            self._folgen[entity.id] = self._folgen.get(entity.id, 0) + 1
+            try:
+                if not an:
+                    await self._wecken(entity)
+                task = self.start_task(self._folge(entity.id, schritte))
+            except BaseException:
+                self._folge_frei(entity.id, None)
+                raise
+            self._folge_tasks.setdefault(entity.id, set()).add(task)
+            entity_id = entity.id
+            task.add_done_callback(lambda t: self._folge_frei(entity_id, t))
             return
 
         name = taste(command)
@@ -1042,37 +1194,111 @@ class PlaystationIntegration(Integration):
         await self._taste(entity, name)
 
     async def _folge(self, entity_id: str, schritte: list[tuple[str, Any]]) -> None:
-        """Eine Tastenfolge drücken, sobald die Konsole läuft."""
+        """Eine Tastenfolge drücken - und danach die Sitzung sofort beenden.
+
+        Punkt 792. Die PS5 lehnt Spotify ab, solange eine Remote-Play-
+        Sitzung besteht; aus dem Haus: zwölf Minuten nach der Folge stand
+        im Protokoll der Konsole noch ein «PC». Die Folge trennt deshalb am
+        Ende immer - bei Erfolg, verworfen, Fehler, Abbruch - und
+        unabhängig von ``session_idle`` (auch bei 0). Das Schloss je
+        Konsole sorgt dafür, dass nie zwei Folgen zugleich tasten und eine
+        fertige nicht die Sitzung unter einer laufenden zweiten schliesst.
+        """
+        schloss = self._folge_schloss.setdefault(entity_id, asyncio.Lock())
+        async with schloss:
+            grund = "Tastenfolge fertig"
+            trennen = True
+            try:
+                grund = await self._folge_druecken(entity_id, schritte)
+            except asyncio.CancelledError:
+                if entity_id in self._standby_wartet:
+                    # Der Standby nutzt die offene Sitzung weiter und trennt selbst.
+                    trennen = False
+                else:
+                    grund = "Neustart" if self._abbau else "Tastenfolge abgebrochen"
+                raise
+            except Exception as err:
+                self.log.warning("Tastenfolge an %s abgebrochen: %s", entity_id, err)
+                grund = "Fehler"
+            finally:
+                if trennen:
+                    self._sitzung_trennen(entity_id, grund)
+
+    async def _folge_druecken(self, entity_id: str, schritte: list[tuple[str, Any]]) -> str:
+        """Warten, bis die Konsole läuft, dann die Schritte der Reihe nach.
+
+        Antwort: der Grund fürs Trennen («Tastenfolge fertig» oder «…
+        verworfen»).
+        """
 
         def laeuft() -> bool:
             entity = self.hub.registry.get(entity_id)
             return entity is not None and entity.state.get("state") == "on"
 
+        lief_schon = laeuft()
+        runden = 0
+        while not laeuft():
+            if runden * FOLGE_NACHSEHEN >= FOLGE_WARTEN:
+                self.log.warning("Tastenfolge an %s verworfen: Die Konsole kam nicht hoch", entity_id)
+                return "Tastenfolge verworfen"
+            runden += 1
+            await asyncio.sleep(FOLGE_NACHSEHEN * self._folge_tempo)
+        if not lief_schon:
+            await asyncio.sleep(FOLGE_VORLAUF * self._folge_tempo)
+        for art, wert in schritte:
+            if art == "pause":
+                await asyncio.sleep(float(wert) * self._folge_tempo)
+                continue
+            entity = self.hub.registry.get(entity_id)
+            if entity is None:
+                return "Tastenfolge fertig"
+            await self._taste(entity, str(wert))
+            await asyncio.sleep(FOLGE_TAKT * self._folge_tempo)
+        self.log.info("Tastenfolge an %s gedrückt (%d Schritte)", entity_id, len(schritte))
+        return "Tastenfolge fertig"
+
+    def _folge_frei(self, entity_id: str, task: asyncio.Task | None) -> None:
+        """Eine Folge ist zu Ende (oder kam nie in Gang): mitzählen, aufräumen."""
+        rest = max(0, self._folgen.get(entity_id, 0) - 1)
+        if rest:
+            self._folgen[entity_id] = rest
+        else:
+            self._folgen.pop(entity_id, None)
+        if task is not None:
+            tasks = self._folge_tasks.get(entity_id)
+            if tasks is not None:
+                tasks.discard(task)
+                if not tasks:
+                    self._folge_tasks.pop(entity_id, None)
+        # Eine Sitzung, die der Wecker wegen der Folge in Ruhe liess, darf
+        # nicht ohne Wecker zurückbleiben (Folge kam nie zum Trennen).
+        if not rest and not self._abbau and entity_id in self._sitzungen:
+            self._wecker_stellen(entity_id)
+
+    async def _fuer_standby_abbrechen(self, entity_id: str) -> None:
+        """Laufende und wartende Folgen sowie die Anmeldung nach dem Wecken stoppen.
+
+        Der Ausgang einer Szene schickt die Konsole in den Ruhemodus - und
+        eine Folge, die noch tastet oder auf die Konsole wartet, hätte
+        sonst die letzte Szene überlebt. Die Folge bricht ab *ohne* die
+        Sitzung zu schliessen; der Standby braucht sie gleich noch.
+        """
+        tasks = list(self._folge_tasks.get(entity_id, ()))
+        anmelden = self._anmelden.pop(entity_id, None)
+        if anmelden is not None and not anmelden.done():
+            anmelden.cancel()
+            tasks.append(anmelden)
+        tasks = [t for t in tasks if t is not asyncio.current_task() and not t.done()]
+        if not tasks:
+            return
+        self._standby_wartet.add(entity_id)
         try:
-            lief_schon = laeuft()
-            runden = 0
-            while not laeuft():
-                if runden * FOLGE_NACHSEHEN >= FOLGE_WARTEN:
-                    self.log.warning("Tastenfolge an %s verworfen: Die Konsole kam nicht hoch", entity_id)
-                    return
-                runden += 1
-                await asyncio.sleep(FOLGE_NACHSEHEN * self._folge_tempo)
-            if not lief_schon:
-                await asyncio.sleep(FOLGE_VORLAUF * self._folge_tempo)
-            for art, wert in schritte:
-                if art == "pause":
-                    await asyncio.sleep(float(wert) * self._folge_tempo)
-                    continue
-                entity = self.hub.registry.get(entity_id)
-                if entity is None:
-                    return
-                await self._taste(entity, str(wert))
-                await asyncio.sleep(FOLGE_TAKT * self._folge_tempo)
-            self.log.info("Tastenfolge an %s gedrückt (%d Schritte)", entity_id, len(schritte))
-        except asyncio.CancelledError:
-            raise
-        except Exception as err:
-            self.log.warning("Tastenfolge an %s abgebrochen: %s", entity_id, err)
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            self.log.info("Tastenfolge an %s abgebrochen: Ruhemodus verlangt", entity_id)
+        finally:
+            self._standby_wartet.discard(entity_id)
 
     async def _wecken(self, entity: Entity) -> None:
         """Aufwecken über DDP - geht auch ohne Bibliothek.
@@ -1116,7 +1342,10 @@ class PlaystationIntegration(Integration):
         # Nur wenn es überhaupt geht - ohne Registrierung oder Bibliothek
         # bleibt es beim Weckpaket, und die Profilauswahl von Hand.
         if self._ist_registriert(entity.id) and remote_play_verfuegbar():
-            self.start_task(self._anmelden_nach_wecken(entity.id))
+            alt = self._anmelden.get(entity.id)
+            if alt is not None and not alt.done():
+                alt.cancel()
+            self._anmelden[entity.id] = self.start_task(self._anmelden_nach_wecken(entity.id))
         if not erreichbar and not await self._lebenszeichen(entity.id):
             raise ConnectionError(WECKEN_OHNE_ANTWORT)
 
@@ -1163,6 +1392,11 @@ class PlaystationIntegration(Integration):
             try:
                 await self._sitzung(entity_id)
                 self.log.info("PlayStation %s: im Konto angemeldet nach dem Wecken", entity_id)
+                # Die Sitzung war nur zum Anmelden da: Kommt weder eine
+                # Folge noch eine Taste, geht sie nach ANMELDEN_HALTEN
+                # Sekunden zu - auch bei ``session_idle: 0`` (Punkt 792).
+                if not self._folgen.get(entity_id):
+                    self._wecker_stellen(entity_id, ANMELDEN_HALTEN)
                 return
             except asyncio.CancelledError:
                 raise
@@ -1198,7 +1432,7 @@ class PlaystationIntegration(Integration):
                 ergebnis,
             )
         finally:
-            self._sitzung_trennen(entity.id)
+            self._sitzung_trennen(entity.id, "Ruhemodus")
         # Die nächste DDP-Runde bestätigt es; bis dahin soll die Kachel
         # nicht so tun, als wäre nichts geschehen.
         await self.hub.registry.update_state(
@@ -1216,7 +1450,7 @@ class PlaystationIntegration(Integration):
         except asyncio.CancelledError:
             raise
         except Exception as err:
-            self._sitzung_trennen(entity.id)
+            self._sitzung_trennen(entity.id, "Fehler")
             raise ConnectionError(f"Taste {name} ging ins Leere: {err}") from err
         self.log.info("Taste %s an %s gesendet", name, entity.id)
         self._wecker_stellen(entity.id)
@@ -1231,7 +1465,7 @@ class PlaystationIntegration(Integration):
             if offen is not None and self._sitzung_lebt(offen):
                 return offen
             if offen is not None:
-                self._sitzung_trennen(entity_id)
+                self._sitzung_trennen(entity_id, "Sitzung nicht mehr bereit")
             sitzung = Sitzung(device=await self._sitzung_aufbauen(entity_id))
             self._sitzungen[entity_id] = sitzung
             self._wecker_stellen(entity_id)
@@ -1292,14 +1526,24 @@ class PlaystationIntegration(Integration):
         self.log.info("Remote-Play-Sitzung mit %s offen", geraet["host"])
         return device
 
-    def _wecker_stellen(self, entity_id: str) -> None:
-        """Nach jeder Taste neu: In SITZUNG_LEERLAUF Sekunden wird getrennt."""
+    def _wecker_stellen(self, entity_id: str, dauer: float | None = None) -> None:
+        """Nach jeder Taste neu: In SITZUNG_LEERLAUF Sekunden wird getrennt.
+
+        Eine Tastenfolge hat ihre Sitzung für sich (sie trennt am Ende
+        selbst), dort stellt sich kein Wecker. ``dauer`` überschreibt den
+        Leerlauf - die Anmeldung nach dem Wecken hält kürzer, auch bei
+        ``session_idle: 0``.
+        """
         sitzung = self._sitzungen.get(entity_id)
         if sitzung is None:
             return
         if sitzung.wecker is not None:
             sitzung.wecker.cancel()
-        sitzung.wecker = self.start_task(self._sitzung_verfaellt(entity_id, sitzung))
+            sitzung.wecker = None
+        if self._folgen.get(entity_id):
+            return
+        wartezeit = self._leerlauf() if dauer is None else dauer
+        sitzung.wecker = self.start_task(self._sitzung_verfaellt(entity_id, sitzung, wartezeit))
 
     def _leerlauf(self) -> float:
         """Wie lange eine Sitzung ohne Taste offen bleibt (rein, testbar).
@@ -1309,31 +1553,44 @@ class PlaystationIntegration(Integration):
         getrennt» - gewollt, aber die Dauer soll dem Haus gehören: Wer
         lange durch Menüs tippt, will nicht bei jeder Pause die Meldung
         «Remote Play verbunden» neu auf dem Fernseher. 0 heisst: nie von
-        selbst trennen (dann bis Ruhemodus oder Neustart).
+        selbst trennen (dann bis Ruhemodus oder Neustart) - und beim Start
+        steht dazu eine Warnung im Protokoll (``leerlauf_warnung``).
+        Tastenfolgen und Standby trennen unabhängig davon sofort.
         """
         return leerlauf_dauer(self.config.get("session_idle"))
 
-    async def _sitzung_verfaellt(self, entity_id: str, sitzung: Sitzung) -> None:
-        dauer = self._leerlauf()
+    async def _sitzung_verfaellt(self, entity_id: str, sitzung: Sitzung, dauer: float) -> None:
         if dauer <= 0:
             return
         await asyncio.sleep(dauer)
+        if self._folgen.get(entity_id):
+            # Eine Folge ist unterwegs und trennt am Ende selbst.
+            return
         if self._sitzungen.get(entity_id) is sitzung:
-            self.log.info("Remote-Play-Sitzung mit %s getrennt (keine Taste mehr)", entity_id)
-            self._sitzung_trennen(entity_id)
+            self._sitzung_trennen(entity_id, "keine Taste mehr")
 
-    def _sitzung_trennen(self, entity_id: str) -> None:
+    def _sitzung_trennen(self, entity_id: str, grund: str = "Aufräumen") -> None:
+        """Die Sitzung beenden und der Konsole Bescheid sagen (Punkt 792).
+
+        ``grund`` steht im Protokoll: «Remote-Play-Sitzung mit <Gerät>
+        getrennt (<Grund>)» - das ist, was man nachliest, wenn die PS5 Apps
+        wegen einer bestehenden Sitzung ablehnt.
+        """
         sitzung = self._sitzungen.pop(entity_id, None)
         if sitzung is None:
             return
         if sitzung.wecker is not None and sitzung.wecker is not asyncio.current_task():
             sitzung.wecker.cancel()
-        # Erst den Controller-Worker anhalten, dann die Sitzung: Der Faden
-        # greift sonst auf eine halb abgebaute Sitzung zu.
-        with contextlib.suppress(Exception):
-            sitzung.device.controller.stop()
-        with contextlib.suppress(Exception):
-            sitzung.device.disconnect()
+        host = (self._geraete.get(entity_id) or {}).get("host", entity_id)
+        # Erst den Controller-Worker anhalten, dann das Disconnect-Paket, dann
+        # die Sitzung - die Reihenfolge steht in sauber_trennen.
+        gesendet = sauber_trennen(sitzung.device)
+        self.log.info(
+            "Remote-Play-Sitzung mit %s getrennt (%s%s)",
+            host,
+            grund,
+            "" if gesendet else ", ohne Disconnect-Paket",
+        )
 
     def health(self) -> dict[str, Any]:
         """Für die Systemseite: Konto, Registrierung, Bibliothek."""
@@ -1341,6 +1598,12 @@ class PlaystationIntegration(Integration):
             "account": self._online_id(),
             "remote_play": remote_play_verfuegbar(),
             "paired": {eid: self._ist_gekoppelt(eid) for eid in self._geraete},
+            # Ist eine Sitzung des Hubs offen? Die Antwort auf «ist es der Hub?»,
+            # wenn die PS5 Spotify ablehnt (Punkt 792) - bewusst nicht am
+            # Zustand der Kachel: Jeder Wechsel dort liefe als Meldung durch
+            # die Abläufe und die App.
+            "sitzung_offen": {eid: eid in self._sitzungen for eid in self._geraete},
+            "session_idle": self._leerlauf(),
         }
 
 
