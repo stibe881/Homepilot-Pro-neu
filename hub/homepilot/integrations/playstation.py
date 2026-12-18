@@ -628,6 +628,11 @@ def disconnect_senden(device: Any) -> bool:
     if not laeuft:
         return False
     stream = getattr(session, "stream", None)
+    if stream is None:
+        # Die Sitzung hat noch keinen Datenstrom (Aufbau nicht weit genug):
+        # Der Konsole ist nichts bekannt, es gibt nichts zu sagen - und keinen
+        # Grund, der Bibliotheksversion etwas anzulasten.
+        return False
     senden = getattr(stream, "_disconnect", None)
     if not callable(senden):
         _einmal_warnen(
@@ -828,6 +833,11 @@ class PlaystationIntegration(Integration):
         self._standby_wartet: set[str] = set()
         #: Die Anmeldung nach dem Wecken je Konsole (ein Standby bricht sie ab).
         self._anmelden: dict[str, asyncio.Task] = {}
+        #: Wie oft je Konsole ein Standby verlangt wurde. Eine Folge liest den
+        #: Stand, bevor sie weckt (das dauert bis WECKEN_ANTWORT_WARTEN
+        #: Sekunden und hat noch keinen Task, den der Standby abbrechen
+        #: könnte), und verwirft sich, wenn er sich danach geändert hat.
+        self._standby_zaehler: dict[str, int] = {}
         self._abbau = False
 
     # ── Aufbau ─────────────────────────────────────────────────────────────
@@ -1153,17 +1163,28 @@ class PlaystationIntegration(Integration):
             return
 
         if command == "turn_off":
-            # Auch an einer Konsole, die noch hochfährt: Eine Tastenfolge, die
-            # auf sie wartet, soll nach dem Ausgang einer Szene nicht noch
-            # Tasten drücken (Punkt 792).
-            await self._fuer_standby_abbrechen(entity.id)
-            if not an:
-                # Wie beim Fernseher: «Mach sie aus» an eine Konsole, die
-                # schon ruht, ist ein erfüllter Wunsch - und darf keinen
-                # Ablauf («niemand mehr zuhause») anhalten.
-                self.log.info("%s ruht schon - «turn_off» gilt als erledigt", entity.label)
-                return
-            await self._standby(entity)
+            self._standby_zaehler[entity.id] = self._standby_zaehler.get(entity.id, 0) + 1
+            try:
+                # Auch an einer Konsole, die noch hochfährt: Eine Tastenfolge,
+                # die auf sie wartet, soll nach dem Ausgang einer Szene nicht
+                # noch Tasten drücken (Punkt 792).
+                await self._fuer_standby_abbrechen(entity.id)
+                if not an:
+                    # Wie beim Fernseher: «Mach sie aus» an eine Konsole, die
+                    # schon ruht, ist ein erfüllter Wunsch - und darf keinen
+                    # Ablauf («niemand mehr zuhause») anhalten.
+                    self.log.info("%s ruht schon - «turn_off» gilt als erledigt", entity.label)
+                    return
+                await self._standby(entity)
+            finally:
+                # Die abgebrochene Folge hat die Sitzung absichtlich offen
+                # gelassen (der Standby sollte sie nutzen). Kommt er nicht
+                # dazu - die Kachel steht schon auf «aus», die Prüfung
+                # lehnt ab -, bliebe sie offen, bei ``session_idle: 0``
+                # für immer. Eine Folge, die inzwischen neu begann, behält
+                # ihre Sitzung.
+                if entity.id in self._sitzungen and not self._folgen.get(entity.id):
+                    self._sitzung_trennen(entity.id, "Ruhemodus")
             return
 
         if command == "key_sequence":
@@ -1176,9 +1197,20 @@ class PlaystationIntegration(Integration):
             # es dort nicht - ohne das Wecken wartete sie auf eine
             # Konsole, die niemand einschaltet.
             self._folgen[entity.id] = self._folgen.get(entity.id, 0) + 1
+            standby_vorher = self._standby_zaehler.get(entity.id, 0)
             try:
                 if not an:
                     await self._wecken(entity)
+                if self._standby_zaehler.get(entity.id, 0) != standby_vorher:
+                    # Der Ausgang der Szene kam, während wir weckten: Es gab
+                    # noch keinen Task, den er hätte abbrechen können - die
+                    # Folge hätte nach dem Ruhemodus getastet.
+                    self.log.info(
+                        "Tastenfolge an %s verworfen: Ruhemodus verlangt, noch bevor sie begann",
+                        entity.id,
+                    )
+                    self._folge_frei(entity.id, None)
+                    return
                 task = self.start_task(self._folge(entity.id, schritte))
             except BaseException:
                 self._folge_frei(entity.id, None)
@@ -1509,10 +1541,20 @@ class PlaystationIntegration(Integration):
                 bereit = verbunden and await session.async_wait(SITZUNG_AUFBAU)
             except TimeoutError:
                 bereit = False
+            except BaseException:
+                # Abgebrochen mitten im Aufbau (Standby, Neustart, Folge
+                # weg): Die Bibliothek hat die Sitzung dann schon im Zustand
+                # «läuft», der Datenstrom hält sie am Leben, und niemand
+                # ausser uns kennt das Gerät. Ohne Abschied führt die Konsole
+                # sie weiter als verbunden - der Fall von Punkt 792 durch
+                # die Hintertür (Punkt 792, Nachbesserung).
+                sauber_trennen(device)
+                raise
         if not bereit:
             fehler = str(getattr(session, "error", "") or "").strip()
-            with contextlib.suppress(Exception):
-                device.disconnect()
+            # Auch ein Aufbau, der nicht «bereit» wurde, kann laufen (die
+            # Konsole hat angenommen, wir haben nur zu lange gewartet).
+            sauber_trennen(device)
             raise ConnectionError(f"{SITZUNG_FEHLGESCHLAGEN} ({fehler})" if fehler else SITZUNG_FEHLGESCHLAGEN)
         # Der Controller-Worker sendet den Zustand des Pads im Takt von
         # 100-200 ms weiter - und genau dieser stete Strom hält die Sitzung

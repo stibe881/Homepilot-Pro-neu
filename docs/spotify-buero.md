@@ -21,7 +21,7 @@ Die reine Funktion dahinter ist `spotify_szene(kino, zimmer)`.
 | - Sync Box | im Modus `music` statt `video`; der Eingang bleibt |
 | - Konsole | `turn_on`; eine Tastenfolge (`key_sequence`) der Kino-Szene wird **nicht** übernommen |
 | `exit_mode`, `exit_actions` | `off` und das «Danach» des Kinos (tief kopiert) |
-| übrige Felder | wie das Kino (`toggles`, `auto_off`, `transition` …) |
+| übrige Felder | wie das Kino (`toggles`, `auto_off`, `transition`, auch `on_start` und `category`) - hat der Nutzer sein Kino auf die Startseite gelegt oder kategorisiert, steht «Spotify Büro» dort ebenfalls; im Szeneneditor lässt es sich ändern |
 
 **Die Tastenfolge für Spotify legt der Hub nicht an.** Sie hängt daran,
 wo die Spotify-App auf dem Startbildschirm der PS5 steht, und das weiss nur
@@ -31,6 +31,15 @@ an der PlayStation statt «ein» → «Tastenfolge», etwa
 Grenzen: `docs/playstation.md`). Das Protokoll sagt es beim Anlegen
 (`docker logs homepilot-hub | grep "Spotify Büro"`). Die Tastenfolge weckt
 die Konsole selbst, «ein» daneben braucht es nicht.
+
+Hatte das Kino mehrere Tastenfolgen an der Konsole (und kein eigenes
+«ein»), wird daraus **ein** `turn_on`, nicht eines je Folge.
+
+**Das Symbol:** Die Zimmerkarten und Szenenknöpfe zeichnen `mdi:spotify`
+über `SzenenSymbol`. Die Schnellaktionen der Startseite (Einstellung «Auf
+Startseite», Standard aus) können nur Ionicons und wählen das Zeichen nach
+dem Namen (`symbolNachName`, `app/src/lib/szenensymbol.ts`): «Spotify»
+und «Musik» bekommen dort die Noten, nicht das allgemeine Funkeln.
 
 Wie bei den drei anderen: Danach gehört die Szene dem Benutzer. Löscht er
 sie, kommt sie nicht wieder. Der Dienst ändert nie eine Szene des Nutzers;

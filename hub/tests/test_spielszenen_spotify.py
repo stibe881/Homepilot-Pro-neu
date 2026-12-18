@@ -278,3 +278,62 @@ async def test_der_start_ruft_spotify_erst_nach_einrichten_und_nachruesten(monke
         assert gerufen == ["einrichten", "nachruesten", "spotify_einrichten"]
     finally:
         await hub.stop()
+
+
+# ── Nachbesserung nach der Prüfung (Punkt 793) ─────────────────────────────
+
+
+def test_zwei_tastenfolgen_an_der_konsole_werden_zu_einem_einzigen_einschalten() -> None:
+    kino = copy.deepcopy(KINO)
+    kino["actions"].insert(3, {"entity_id": "playstation.ps5", "command": "key_sequence", "data": {"keys": "r1"}})
+    szene = spielszenen.spotify_szene(kino, "Büro")
+    assert szene is not None
+    assert [a["command"] for a in szene["actions"] if a["entity_id"] == "playstation.ps5"] == ["turn_on"]
+
+
+def test_ein_kino_mit_anderem_ausgang_bekommt_in_der_kopie_trotzdem_den_zweiten_druck_der_alles_beendet() -> None:
+    """Der Sinn der Szene: Der zweite Druck beendet alles, auch wenn das Kino
+    zum Beispiel auf «wie vorher» zurückstellte - und ein Kino ganz ohne
+    Ausgangsfelder bekommt einen leeren Anschluss."""
+    zurueck = copy.deepcopy(KINO)
+    zurueck["exit_mode"] = "restore"
+    szene = spielszenen.spotify_szene(zurueck, "Büro")
+    assert szene is not None and szene["exit_mode"] == "off"
+
+    ohne = copy.deepcopy(KINO)
+    del ohne["exit_mode"], ohne["exit_actions"]
+    szene = spielszenen.spotify_szene(ohne, "Büro")
+    assert szene is not None
+    assert szene["exit_mode"] == "off" and szene["exit_actions"] == []
+
+
+def test_der_befehl_set_mode_an_der_sync_box_bekommt_ebenfalls_den_modus_musik() -> None:
+    kino = copy.deepcopy(KINO)
+    kino["actions"][-1] = {"entity_id": "hue_sync.box", "command": "set_mode", "data": {"mode": "video"}}
+    szene = spielszenen.spotify_szene(kino, "Büro")
+    assert szene is not None
+    assert szene["actions"][-1] == {"entity_id": "hue_sync.box", "command": "set_mode", "data": {"mode": "music"}}
+
+
+async def test_bei_zwei_gleichnamigen_kinos_gilt_das_vom_hub_angelegte(hub) -> None:
+    await frisches_haus(hub)
+    echt = szene_in_ablage(hub, "buero_kino")
+    von_hand = copy.deepcopy(echt)
+    von_hand["id"] = "kino_von_hand"
+    von_hand["actions"] = [
+        *von_hand["actions"],
+        {"entity_id": "hue.tisch", "command": "turn_on", "data": {"marke": "von_hand"}},
+    ]
+    # Die von Hand gebaute steht zuerst in der Ablage.
+    hub.data.set("scenes", [von_hand, *[s for s in hub.data.get("scenes") if s["id"] != "buero_kino"], echt])
+    dazu = await spielszenen.spotify_einrichten(hub)
+    assert len(dazu) == 1
+    assert "von_hand" not in str(dazu[0]), "die Kopie stammt von der falschen Szene"
+
+
+async def test_eine_spotify_szene_aus_der_config_yaml_zaehlt_als_vorhanden(hub) -> None:
+    await frisches_haus(hub)
+    hub.config.scenes = [alte_szene("aus_der_config", "Spotify Büro")]
+    assert await spielszenen.spotify_einrichten(hub) == []
+    assert not any(s["id"] == "buero_spotify" for s in hub.data.get("scenes"))
+    assert {"id": spielszenen.MERKER_SPOTIFY} in hub.data.get("einmalig")

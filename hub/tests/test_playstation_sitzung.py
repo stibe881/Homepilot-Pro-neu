@@ -575,3 +575,232 @@ async def test_health_sagt_ob_eine_sitzung_des_hubs_offen_ist_ohne_die_kachel_an
     assert integration.health()["session_idle"] == playstation.SITZUNG_LEERLAUF
     assert entity.state == zustand_vorher, "kein neues Feld an der Kachel: Das wäre Rauschen im Strom"
     await integration.teardown()
+
+
+# ── Nachbesserung nach der Prüfung (Punkt 792) ─────────────────────────
+
+
+async def test_ein_abgebrochener_aufbau_trennt_das_halb_aufgebaute_geraet_mit_abschied(
+    hub, tmp_path, monkeypatch
+):
+    """Standby oder Neustart brechen eine Anmeldung ab, die gerade verbindet:
+    Die Bibliothek hat die Sitzung dann schon «laufend», und ohne Abschied
+    führt die Konsole sie weiter als verbunden."""
+    integration, _, entity = await gekoppelt(hub, tmp_path, monkeypatch)
+    haengt = asyncio.Event()
+
+    async def haengende_verbindung(self):
+        self.verbunden += 1
+        await haengt.wait()
+        return True
+
+    monkeypatch.setattr(DrahtDevice, "connect", haengende_verbindung)
+    task = asyncio.ensure_future(integration.handle_command(entity, "ok", {}))
+    await warte_bis(lambda: FakeDevice.alle and FakeDevice.alle[-1].verbunden == 1)
+    assert Draht.offen_zugleich == 1, "die Sitzung steht in der Bibliothek schon"
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    device = FakeDevice.alle[-1]
+    assert device.getrennt == 1
+    assert Draht.offen_zugleich == 0
+    assert pakete() == 1, "die Konsole hat den Abschied bekommen"
+    assert entity.id not in integration._sitzungen
+    await integration.teardown()
+
+
+async def test_ein_aufbau_der_nicht_bereit_wird_sagt_der_konsole_ebenfalls_bescheid(
+    hub, tmp_path, monkeypatch
+):
+    integration, _, entity = await gekoppelt(hub, tmp_path, monkeypatch)
+
+    async def nicht_bereit(self, *_a):
+        return False
+
+    monkeypatch.setattr(DrahtSession, "async_wait", nicht_bereit)
+    with pytest.raises(ConnectionError):
+        await integration.handle_command(entity, "ok", {})
+    assert pakete() == 1 and Draht.offen_zugleich == 0
+    assert entity.id not in integration._sitzungen
+    await integration.teardown()
+
+
+def test_eine_sitzung_ohne_datenstrom_meldet_nichts_und_warnt_nicht(caplog):
+    """Kein Datenstrom heisst: Es gibt nichts zu sagen - die Bibliotheksversion
+    ist in Ordnung und darf nicht als veraltet im Protokoll stehen."""
+    device = sitzung_mit_stream()
+    device.session.stream = None
+    with caplog.at_level(logging.WARNING, logger="homepilot.integrations.playstation"):
+        assert sauber_trennen(device) is False
+    assert caplog.records == []
+    assert "disconnect-griff" not in playstation._GEWARNT
+    assert device.getrennt == 1
+
+
+async def test_ein_standby_der_vorzeitig_endet_laesst_die_abgebrochene_folge_nicht_offen(
+    hub, tmp_path, monkeypatch, caplog
+):
+    """Die abgebrochene Folge trennt absichtlich nicht (der Standby soll die
+    Sitzung nutzen). Kommt der Standby nicht dazu - die Kachel steht schon auf
+    «aus» -, bliebe sie bei ``session_idle: 0`` für immer offen."""
+    integration, _, entity = await gekoppelt(hub, tmp_path, monkeypatch)
+    integration.config["session_idle"] = 0
+    integration._folge_tempo = 1.0
+    await integration.handle_command(entity, "key_sequence", {"keys": "kreuz warten:30 kreis"})
+    await warte_bis(lambda: FakeDevice.alle and FakeDevice.alle[-1].controller.tasten)
+    assert entity.id in integration._sitzungen
+    await hub.registry.update_state(entity.id, {"state": "off"})
+    with caplog.at_level(logging.INFO, logger="homepilot.integrations.playstation"):
+        await integration.handle_command(entity, "turn_off", {})
+    assert entity.id not in integration._sitzungen
+    assert Draht.offen_zugleich == 0 and pakete() == 1
+    assert any("getrennt (Ruhemodus)" in r.getMessage() for r in caplog.records)
+    await integration.teardown()
+
+
+async def test_ein_standby_der_an_der_pruefung_scheitert_laesst_keine_sitzung_offen(
+    hub, tmp_path, monkeypatch
+):
+    integration, _, entity = await gekoppelt(hub, tmp_path, monkeypatch)
+    integration.config["session_idle"] = 0
+    integration._folge_tempo = 1.0
+    await integration.handle_command(entity, "key_sequence", {"keys": "kreuz warten:30 kreis"})
+    await warte_bis(lambda: FakeDevice.alle and FakeDevice.alle[-1].controller.tasten)
+
+    def lehnt_ab(_entity_id):
+        raise ConnectionError("nicht erreichbar")
+
+    monkeypatch.setattr(integration, "_sitzung_pruefen", lehnt_ab)
+    with pytest.raises(ConnectionError):
+        await integration.handle_command(entity, "turn_off", {})
+    assert entity.id not in integration._sitzungen
+    assert Draht.offen_zugleich == 0
+    await integration.teardown()
+
+
+async def test_ein_standby_waehrend_die_folge_noch_weckt_verwirft_sie_bevor_sie_tastet(
+    hub, tmp_path, monkeypatch
+):
+    """Das Wecken dauert bis zu acht Sekunden und hat noch keinen Task, den der
+    Standby abbrechen könnte: Die Folge muss den Ausgang trotzdem bemerken."""
+    integration, kanal, entity = await gekoppelt(hub, tmp_path, monkeypatch)
+    kanal.antwort = ANTWORT_RUHE
+    await integration._refresh(entity.id)
+    freigabe = asyncio.Event()
+
+    async def langsames_wecken(*_args: Any) -> None:
+        await freigabe.wait()
+
+    integration._wecken = langsames_wecken
+    kanal.antwort = ANTWORT_AN
+    integration._folge_tempo = 0.002
+    start = asyncio.ensure_future(integration.handle_command(entity, "key_sequence", {"keys": "kreuz rechts"}))
+    await warte_bis(lambda: integration._folgen.get(entity.id) == 1)
+    await integration.handle_command(entity, "turn_off", {})  # Konsole ruht noch: gilt als erledigt
+    freigabe.set()
+    await start
+    await integration._refresh(entity.id)
+    await asyncio.sleep(0.1)
+    assert all(not d.controller.tasten for d in FakeDevice.alle), "nach dem Ausgang wurde getastet"
+    assert not integration._folgen and not integration._folge_tasks
+    await integration.teardown()
+
+
+async def test_eine_folge_die_nach_einem_fruehen_standby_neu_beginnt_wird_nicht_verworfen(
+    hub, tmp_path, monkeypatch
+):
+    """Die Marke gilt nur für Folgen, die vor dem Standby angenommen wurden."""
+    integration, _, entity = await gekoppelt(hub, tmp_path, monkeypatch)
+    await integration.handle_command(entity, "turn_off", {})
+    integration._folge_tempo = 0.002
+    await hub.registry.update_state(entity.id, {"state": "on"})
+    await integration.handle_command(entity, "key_sequence", {"keys": "kreuz"})
+    await warte_bis(lambda: any(d.controller.tasten == ["CROSS"] for d in FakeDevice.alle))
+    await integration.teardown()
+
+
+# ── Was die Prüfung als Lücke fand: die harte Regel «nicht abschneiden» ──
+
+
+async def test_eine_folge_laenger_als_session_idle_wird_nicht_mitten_drin_getrennt(
+    hub, tmp_path, monkeypatch
+):
+    """Der Leerlauf-Wecker gilt Einzeltasten. Eine Folge, die länger dauert als
+    ``session_idle``, behält ihre Sitzung bis zum letzten Schritt."""
+    integration, _, entity = await gekoppelt(hub, tmp_path, monkeypatch)
+    integration.config["session_idle"] = 0.1
+    integration._folge_tempo = 1.0
+    await integration.handle_command(entity, "key_sequence", {"keys": "kreuz warten:0.5 kreis"})
+    await warte_bis(lambda: FakeDevice.alle and FakeDevice.alle[-1].controller.tasten == ["CROSS"])
+    await asyncio.sleep(0.3)
+    assert entity.id in integration._sitzungen, "mitten in der Folge getrennt"
+    assert Draht.ereignisse.count("sitzung-zu") == 0
+    await warte_bis(lambda: Draht.ereignisse.count("sitzung-zu") == 1)
+    assert FakeDevice.alle[-1].controller.tasten == ["CROSS", "CIRCLE"]
+    assert pakete() == 1
+    await integration.teardown()
+
+
+async def test_ein_wecker_aus_einer_einzeltaste_schneidet_die_danach_beginnende_folge_nicht_ab(
+    hub, tmp_path, monkeypatch
+):
+    """Der Wecker der Einzeltaste läuft schon, als die Folge dieselbe Sitzung
+    übernimmt: Beim Ablauf muss er die Folge bemerken."""
+    integration, _, entity = await gekoppelt(hub, tmp_path, monkeypatch)
+    integration.config["session_idle"] = 0.15
+    await integration.handle_command(entity, "ok", {})
+    integration._folge_tempo = 1.0
+    await integration.handle_command(entity, "key_sequence", {"keys": "kreuz warten:0.5 kreis"})
+    await asyncio.sleep(0.3)
+    assert entity.id in integration._sitzungen, "der alte Wecker hat die Folge abgeschnitten"
+    await warte_bis(lambda: entity.id not in integration._sitzungen)
+    assert "CIRCLE" in FakeDevice.alle[-1].controller.tasten
+    await integration.teardown()
+
+
+async def test_eine_folge_die_am_wecken_scheitert_stellt_den_wecker_der_sitzung_neu(
+    hub, tmp_path, monkeypatch
+):
+    """Während die Folge weckt, zählt sie schon - ein ablaufender Wecker lässt
+    die Sitzung dann in Ruhe. Scheitert das Wecken, braucht die Sitzung einen
+    neuen, sonst bleibt sie offen."""
+    integration, _, entity = await gekoppelt(hub, tmp_path, monkeypatch)
+    integration.config["session_idle"] = 0.1
+    await integration.handle_command(entity, "ok", {})
+    await hub.registry.update_state(entity.id, {"state": "off"})
+    freigabe = asyncio.Event()
+
+    async def scheiterndes_wecken(*_args: Any) -> None:
+        await freigabe.wait()
+        raise ConnectionError("niemand antwortet")
+
+    integration._wecken = scheiterndes_wecken
+    start = asyncio.ensure_future(integration.handle_command(entity, "key_sequence", {"keys": "kreuz"}))
+    await warte_bis(lambda: integration._folgen.get(entity.id) == 1)
+    await asyncio.sleep(0.25)
+    assert entity.id in integration._sitzungen, "der Wecker hat die Folge respektiert"
+    freigabe.set()
+    with pytest.raises(ConnectionError):
+        await start
+    await warte_bis(lambda: entity.id not in integration._sitzungen)
+    assert pakete() == 1
+    await integration.teardown()
+
+
+async def test_ein_standby_bricht_die_anmeldung_nach_dem_wecken_ab(hub, tmp_path, monkeypatch):
+    """Der Ausgang einer Szene, während die Anmeldung noch auf die Konsole
+    wartet: Sie darf danach keine Sitzung mehr öffnen."""
+    monkeypatch.setattr(playstation, "WECKEN_ANMELDEN_TAKT", 0.3)
+    integration, kanal, entity = await gekoppelt(hub, tmp_path, monkeypatch)
+    kanal.antwort = ANTWORT_RUHE
+    await integration._refresh(entity.id)
+    kanal.antwort = ANTWORT_AN
+    vorher = len(FakeDevice.alle)
+    await integration.handle_command(entity, "turn_on", {})
+    assert entity.id in integration._anmelden and not integration._anmelden[entity.id].done()
+    await integration.handle_command(entity, "turn_off", {})
+    assert entity.id not in integration._anmelden
+    await asyncio.sleep(0.6)
+    assert len(FakeDevice.alle) == vorher, "die Anmeldung hat nach dem Standby noch eine Sitzung geöffnet"
+    assert entity.id not in integration._sitzungen
+    await integration.teardown()

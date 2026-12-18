@@ -469,9 +469,12 @@ def spotify_szene(kino: dict[str, Any], zimmer: str) -> dict[str, Any] | None:
             if befehl == "key_sequence":
                 # Wie eine frische Kino-Szene: nur einschalten. Hatte das Kino
                 # das schon als eigenen Schritt, braucht es keinen zweiten.
+                # Auch ein «ein», das diese Schleife selbst gerade aus einer
+                # früheren Tastenfolge gemacht hat, zählt (zwei Tastenfolgen
+                # an derselben Konsole gäben sonst zwei «ein» hintereinander).
                 if any(
                     a.get("entity_id") == kennung and a.get("command") == "turn_on"
-                    for a in kopie["actions"]
+                    for a in (*kopie["actions"], *schritte)
                 ):
                     continue
                 schritt = {"entity_id": kennung, "command": "turn_on"}

@@ -56,6 +56,7 @@ import {
 import { DurchsagePrefs } from '../hooks/usePrefs';
 import { DURCHSAGE_ID, favoritenOrdnen } from '../lib/favoritenordnung';
 import { haustuerZeile } from '../lib/klingel';
+import { symbolNachName } from '../lib/szenensymbol';
 import { knopfLabel, laeuft } from '../lib/szenenzeile';
 import {
   KalenderGruppe,
@@ -2091,15 +2092,9 @@ function sceneIcon(scene: { name: string; icon?: string }): keyof typeof Ionicon
   if (scene.icon && scene.icon in Ionicons.glyphMap) {
     return scene.icon as keyof typeof Ionicons.glyphMap;
   }
-  // Vor «Kino»: Ein Symbol aus dem zweiten Zeichensatz («mdi:», das
-  // Nintendo-Zeichen) kann diese Stelle nicht zeichnen - dann der
-  // Controller statt des allgemeinen Funkelns.
-  if (/zocken|spiel|switch|playstation/i.test(scene.name)) return 'game-controller-outline';
-  if (/kino|film|tv/i.test(scene.name)) return 'film-outline';
-  if (/schlaf|nacht|bett/i.test(scene.name)) return 'moon-outline';
-  if (/morgen|aufstehen/i.test(scene.name)) return 'sunny-outline';
-  if (/essen|dinner/i.test(scene.name)) return 'restaurant-outline';
-  return 'sparkles-outline';
+  // Ein Symbol aus dem zweiten Zeichensatz («mdi:», Nintendo, Spotify)
+  // kann diese Stelle nicht zeichnen - dann das Zeichen nach dem Namen.
+  return symbolNachName(scene.name) as keyof typeof Ionicons.glyphMap;
 }
 
 /** Eine Schnellaktions-Kachel: Sinnbild in der Scheibe, Name darunter.

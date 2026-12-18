@@ -178,10 +178,23 @@ zwölf Minuten nach der letzten Szene im Protokoll der Konsole noch ein
 | --- | --- | --- |
 | Tastenfolge (`key_sequence`) | bei der ersten Taste | **sofort** nach der letzten (Erfolg, Fehler, verworfen, Abbruch), auch bei `session_idle: 0` |
 | Einzeltaste der Fernbedienung | bei der ersten Taste | nach `session_idle` Sekunden ohne Taste (Standard 120; `0` = nie von selbst) |
-| Standby (`turn_off`) | wenn keine offen ist | sofort danach |
+| Standby (`turn_off`) | wenn keine offen ist | sofort danach - auch wenn er an der Prüfung scheitert oder die Kachel schon «aus» zeigt: Eine von ihm abgebrochene Folge hinterlässt keine offene Sitzung |
 | Anmeldung nach dem Wecken | sobald die Konsole oben ist | nach 20 s ohne Folge oder Taste (`ANMELDEN_HALTEN`), auch bei `session_idle: 0`; eine Taste stellt den gewöhnlichen Leerlauf wieder ein, eine Folge trennt selbst |
 | Konsole geht in den Ruhemodus oder antwortet nicht | - | sofort (Geräteschleife) |
 | Hub-Neustart | - | sofort (`teardown`) |
+
+Wird ein **Aufbau abgebrochen** (Standby oder Neustart, während die
+Anmeldung nach dem Wecken noch verbindet), trennt der Hub das halb
+aufgebaute Gerät mit Abschied: Die Bibliothek führt die Sitzung nach dem
+Verbinden schon als «läuft», und niemand ausser dem Hub kennt sie. Dasselbe
+gilt für einen Aufbau, der nicht «bereit» wird. Ein Standby **während** das
+Wecken noch läuft (bis zu 8 s, noch kein Folge-Task) verwirft die Folge,
+bevor sie tastet (`_standby_zaehler`).
+
+Eine Folge, die länger dauert als `session_idle`, wird nicht mitten drin
+getrennt: Der Leerlauf-Wecker gilt Einzeltasten und lässt eine Sitzung in
+Ruhe, solange eine Folge zählt (zwei Stellen, `_wecker_stellen` und
+`_sitzung_verfaellt`, je mit Test).
 
 Einzeltasten behalten den Leerlauf mit Absicht: Wer durch Menüs tippt,
 soll nicht bei jeder Taste neu verbinden.
@@ -203,8 +216,9 @@ Gründe: `Tastenfolge fertig`, `Tastenfolge verworfen` (die Konsole kam nicht
 hoch), `Tastenfolge abgebrochen`, `keine Taste mehr`, `Ruhemodus`,
 `Neustart`, `Fehler`, `Konsole antwortet nicht`, `Kopplung zurückgesetzt`,
 `Sitzung nicht mehr bereit`. Steht dahinter «, ohne Disconnect-Paket», ist
-es das alte Verhalten (andere Bibliotheksversion oder die Sitzung war schon
-tot). Eine Sitzung, die geöffnet wurde und nie eine «getrennt»-Zeile
+es das alte Verhalten (andere Bibliotheksversion, oder die Sitzung war schon
+tot, oder sie hatte noch gar keinen Datenstrom - nur die Bibliotheksversion
+löst die Warnung «… bietet das Disconnect-Paket nicht an» aus). Eine Sitzung, die geöffnet wurde und nie eine «getrennt»-Zeile
 bekommt, ist die Spur der Ursache 1.
 
 Ob der **Hub** eine Sitzung offen hält, sagt die Systemseite (`health()`

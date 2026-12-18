@@ -11177,7 +11177,22 @@ Hubs: zwei Tastenfolgen zu je 14 Tasten um 15:02 und 15:15, dazwischen weder
 - **Gegen die Spezifikation verbogen:** Das Feld «session» an der Kachel (A7) gibt es
   nicht - jede Änderung am Zustand läuft als Meldung durch Abläufe und App, und ein
   Wechsel bei jeder Taste wäre Rauschen. Stattdessen `health()`.
-- **Tests:** `hub/tests/test_playstation_sitzung.py` (23): eine nachgebaute Bibliothek
+- **Nachbesserung nach der unabhängigen Prüfung:** (1) Ein **abgebrochener Aufbau**
+  (`CancelledError` in `_sitzung_aufbauen`, etwa weil der Standby die Anmeldung nach dem
+  Wecken abbricht) trennt das halb aufgebaute Gerät jetzt mit `sauber_trennen` - die
+  Bibliothek führt die Sitzung nach dem Verbinden schon als «läuft»; dasselbe für einen
+  Aufbau, der nicht «bereit» wird (vorher nur `device.disconnect()`). (2) `turn_off`
+  trennt in einem `finally` eine übrig gebliebene Sitzung (Kachel schon «aus», Prüfung
+  lehnt ab), sofern keine neue Folge läuft. (3) Ein Standby, der kommt, **während** die
+  Folge noch weckt (bis 8 s, noch kein Task), verwirft sie über `_standby_zaehler`, bevor
+  sie tastet. (4) `disconnect_senden` warnt nicht mehr bei einer Sitzung ohne Datenstrom
+  (die Bibliotheksversion ist dann in Ordnung). (5) Testlücken geschlossen: Folge länger
+  als `session_idle` wird nicht mitten drin getrennt, der Wecker einer Einzeltaste
+  schneidet eine danach beginnende Folge nicht ab, Wecker nach gescheitertem Wecken wird
+  neu gestellt, Standby bricht die Anmeldung ab - je mit Mutation rot (die beiden
+  Wächter gegen das Abschneiden decken sich gegenseitig: erst beide entfernt macht den
+  Test rot).
+- **Tests:** `hub/tests/test_playstation_sitzung.py` (34; davon 23 der ersten Fassung): eine nachgebaute Bibliothek
   mit der echten Reihenfolge (Ereignis zuerst), Paket-vor-Schliessen, Rückfall ohne den
   privaten Griff (einmal warnen), Fehler im Paket, Folge trennt bei Fehler/verworfen/
   Neustart, Einzeltaste bis zum Leerlauf (auch `0`), zwei Folgen nacheinander, Standby
@@ -11214,13 +11229,20 @@ Standby, Lichtspiel aus) und schaltet die Deckenleuchten an (Ausgang aus 791).
   Tastenfolge). Das Protokoll sagt es beim Anlegen.
 - **App:** `mdi:spotify` gibt es in der mitgelieferten Schrift (Glyphe 984263; ein
   Test liest die Glyphentabelle), gezeichnet über `SzenenSymbol` wie das Nintendo-Zeichen
-  von 769. Sonst nichts an der App.
+  von 769. Die Schnellaktionen der Startseite können kein «mdi:» zeichnen und wählen nach
+  dem Namen (`symbolNachName` in `lib/szenensymbol.ts`): «Spotify»/«Musik» bekommen die
+  Noten statt des Funkelns.
 - **Offen und ehrlich:** Nichts am Gerät gemessen. Ob die PS5 den Start der Spotify-App
   aus einer Hub-Sitzung zulässt, ist unbekannt - die Sitzung endet sofort und sauber
   (792), und `warten:N` am Ende der Tastenfolge gibt der Konsole Zeit. Rückfall wäre
   Spotify Connect auf einer Cast-Box (`play_playlist`); der ist **nicht** gebaut.
   Übersicht: `docs/spotify-buero.md`.
-- **Tests:** `hub/tests/test_spielszenen_spotify.py` (19: Kopie tief, Modus, Konsole,
+- **Nachbesserung nach der Prüfung:** Mehrere Tastenfolgen des Kinos an der Konsole werden
+  zu **einem** `turn_on`; `on_start` und `category` des Kinos wandern mit (in der Doku
+  genannt); vier Testlücken geschlossen (Ausgang erzwingen, Vorrang der Kennung
+  `buero_kino`, Szenen aus der `config.yaml`, `set_mode` an der Sync Box), je mit Mutation
+  rot.
+- **Tests:** `hub/tests/test_spielszenen_spotify.py` (24; davon 19 der ersten Fassung: Kopie tief, Modus, Konsole,
   Ausgang, Idempotenz, Marker, kein Kino, schon da, gelöscht, Reihenfolge nach
   `nachruesten`, Gast-Geräte, Start); App: `szenensymbol.test.ts` um `mdi:spotify` und die
   Glyphe. Fünf Mutationen am Hub (flache Kopie, Modus, Tastenfolge bleibt, Ausgangsprüfung
