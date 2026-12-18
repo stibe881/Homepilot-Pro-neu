@@ -1,3 +1,5 @@
+import glyphen from '@expo/vector-icons/build/vendor/react-native-vector-icons/glyphmaps/MaterialCommunityIcons.json';
+
 import { szenensymbolLesen } from './szenensymbol';
 
 describe('szenensymbolLesen', () => {
@@ -5,6 +7,14 @@ describe('szenensymbolLesen', () => {
     // Die Ionicons haben keines - «Switch zocken» stünde sonst mit einem
     // Fragezeichen da.
     expect(szenensymbolLesen('mdi:nintendo-switch')).toEqual({ satz: 'mdi', name: 'nintendo-switch' });
+  });
+
+  it('holt das Spotify-Zeichen aus dem zweiten Satz, und die Glyphe gibt es in der Schrift', () => {
+    // «Spotify Büro» (Punkt 793): Ohne die Glyphe in der mitgelieferten
+    // Schrift stünde die Szene mit einem Fragezeichen da.
+    const symbol = szenensymbolLesen('mdi:spotify');
+    expect(symbol).toEqual({ satz: 'mdi', name: 'spotify' });
+    expect(glyphen).toHaveProperty(symbol.name);
   });
 
   it('lässt alle bisherigen Symbole, wie sie sind', () => {

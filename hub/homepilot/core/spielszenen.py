@@ -23,6 +23,13 @@ core/szenenausgang.py): Beamer und Konsole in den Standby, das Lichtspiel
 aus, und danach - das «Danach» dieser Szenen - die Deckenleuchten wieder
 an, die die Szene beim Auslösen ausgeschaltet hat.
 
+**Die vierte Szene (Punkt 793).** «Spotify Büro» ist eine Kopie von «Kino
+Büro» - Beamer, Konsole und Sync Box wie dort, nur im Modus «Musik» und
+ohne die Tastenfolge der Kino-Szene (sie startet dort etwas anderes). Die
+Musik soll auf der PS5 laufen, über die Spotify-App an der Konsole; die
+Tastenfolge dorthin kennt nur das Haus und trägt man im Szeneneditor ein
+(Konsole → Tastenfolge). Mehr in docs/spotify-buero.md.
+
 Was der Hub dabei **nicht** kann: die Nintendo Switch einschalten. Sie
 hat kein Netz, das man anklopfen könnte, und Nintendos Schnittstelle
 (integrations/nintendo.py) ist die Kindersicherung, kein Schalter.
@@ -53,6 +60,14 @@ MERKER = "spielszenen-buero"
 #: ``MERKER`` sagt nur, dass es sie gibt.
 MERKER_AUSGANG = "spielszenen-buero-ausgang"
 
+#: Und hier, dass «Spotify Büro» angelegt wurde (Punkt 793) - ein eigener
+#: Marker, weil die Szene erst entsteht, wenn «Kino Büro» samt Ausgang da
+#: ist; wer sie danach löscht, bekommt sie nicht wieder.
+MERKER_SPOTIFY = "spielszenen-spotify-buero"
+SYMBOL_SPOTIFY = "mdi:spotify"
+#: Der Modus der Sync Box, in dem die Lampen der Musik folgen statt dem Bild.
+MODUS_MUSIK = "music"
+
 #: Wie lange das «Danach» wartet, bevor es die Lampen des Lichtspiels
 #: ausschaltet (Sekunden). Beendet die Sync Box ihr Lichtspiel, setzt die
 #: Hue Bridge die Lampen nach einem Augenblick selbst auf ihren früheren
@@ -64,6 +79,11 @@ WARTE_NACH_LICHTSPIEL = 5
 SYMBOL_PS = "logo-playstation"
 SYMBOL_SWITCH = "mdi:nintendo-switch"
 SYMBOL_KINO = "film-outline"
+
+
+def kurzname(zimmer: str) -> str:
+    """Das Zimmer als Teil einer Szenenkennung: «Büro» → «buero» (rein, testbar)."""
+    return zimmer.casefold().replace("ü", "ue").replace("ä", "ae").replace("ö", "oe").replace(" ", "_")
 
 
 def eingang(box: dict[str, Any], woerter: tuple[str, ...], ersatz: str) -> str:
@@ -210,7 +230,7 @@ def spielszenen(
     nach = danach(zimmer, geraete, sync_lampen)
     ps = eingang(box, ("playstation", "ps5", "ps4"), "input1")
     switch = eingang(box, ("switch", "nintendo"), "input2")
-    kurz = zimmer.casefold().replace("ü", "ue").replace("ä", "ae").replace("ö", "oe").replace(" ", "_")
+    kurz = kurzname(zimmer)
     return [
         szene(f"{kurz}_ps_zocken", "PS zocken", SYMBOL_PS, True, ps, "game"),
         szene(f"{kurz}_switch_zocken", "Switch zocken", SYMBOL_SWITCH, False, switch, "game"),
@@ -402,3 +422,126 @@ async def nachruesten(hub: Hub) -> list[str]:
     hub.data.set("einmalig", [*hub.data.get("einmalig"), {"id": MERKER_AUSGANG}])
     log.info("Ausgang der Abläufe fürs %s nachgerüstet: %s", ZIMMER, ", ".join(ergaenzt) or "nichts zu tun")
     return ergaenzt
+
+
+# ── Spotify Büro (Punkt 793) ───────────────────────────────────────────────
+
+
+def _kennzeichen(zimmer: str, kennung: str, name: str) -> dict[str, Any]:
+    """Was ``_gefunden`` zum Suchen einer Szene braucht."""
+    return {"id": f"{kurzname(zimmer)}_{kennung}", "name": f"{name} {zimmer}", "room": zimmer}
+
+
+def spotify_szene(kino: dict[str, Any], zimmer: str) -> dict[str, Any] | None:
+    """«Spotify Büro» aus einer Kopie von «Kino Büro» (rein, testbar) - oder None.
+
+    Der Wunsch aus dem Haus: dasselbe wie «Kino Büro» (die PS5 als Bildquelle
+    über die Sync Box zum Beamer), aber mit Spotify, und die Musik läuft
+    **auf der PS5**. Die Kopie ist tief - nichts, was an ihr geändert wird,
+    berührt das Kino - und trägt:
+
+    - eine neue Kennung, den Namen «Spotify <Zimmer>» und das Symbol
+      ``mdi:spotify``; Zimmer und alle übrigen Felder (``toggles``,
+      ``auto_off``, ``transition`` …) wie das Kino;
+    - an der Sync Box den Modus «music» (der Eingang bleibt);
+    - an der Konsole ``turn_on`` statt einer Tastenfolge: Die des Kinos
+      öffnet dort eine andere App, und die für Spotify erfindet der Hub
+      nicht - sie hängt an der Kachel der Spotify-App im Haus und wird im
+      Szeneneditor eingetragen;
+    - den Ausgang des Kinos (zweiter Druck: alles aus, danach die Decke an).
+
+    None, wenn es nichts zu kopieren gibt: keine Aktionen oder keine Konsole
+    darin - eine Spotify-Szene für die PS5 ohne PS5 wäre keine.
+    """
+    aktionen = kino.get("actions")
+    if not isinstance(aktionen, list) or not aktionen:
+        return None
+    kopie = copy.deepcopy(kino)
+    kopie.update(_kennzeichen(zimmer, "spotify", "Spotify"))
+    kopie["icon"] = SYMBOL_SPOTIFY
+    schritte: list[dict[str, Any]] = []
+    mit_konsole = False
+    for schritt in kopie["actions"]:
+        kennung = str(schritt.get("entity_id") or "")
+        befehl = schritt.get("command")
+        if kennung.startswith("playstation."):
+            mit_konsole = True
+            if befehl == "key_sequence":
+                # Wie eine frische Kino-Szene: nur einschalten. Hatte das Kino
+                # das schon als eigenen Schritt, braucht es keinen zweiten.
+                if any(
+                    a.get("entity_id") == kennung and a.get("command") == "turn_on"
+                    for a in kopie["actions"]
+                ):
+                    continue
+                schritt = {"entity_id": kennung, "command": "turn_on"}
+        elif kennung.startswith("hue_sync.") and befehl in ("turn_on", "set_mode"):
+            daten = schritt.get("data")
+            schritt["data"] = {**(daten if isinstance(daten, dict) else {}), "mode": MODUS_MUSIK}
+        schritte.append(schritt)
+    if not mit_konsole:
+        return None
+    kopie["actions"] = schritte
+    if kopie.get("toggles") is not False:
+        # Der zweite Druck beendet alles - das ist der Sinn der Szene.
+        kopie["exit_mode"] = EXIT_OFF
+        kopie.setdefault("exit_actions", [])
+    return kopie
+
+
+async def spotify_einrichten(hub: Hub) -> list[dict[str, Any]]:
+    """«Spotify Büro» einmal anlegen - Antwort: was dazukam (leer oder eine Szene).
+
+    Der Reihe nach, und jeder Schritt «noch nicht» heisst: nichts anlegen,
+    nichts vermerken, der nächste Start versucht es wieder -
+
+    1. ``MERKER_SPOTIFY`` steht schon: nichts (auch nicht, wenn die Szene
+       gelöscht wurde);
+    2. es gibt «Spotify Büro» schon (Kennung **oder** Name und Zimmer, auch
+       von Hand gebaut): nichts anlegen, aber vermerken - es ist erledigt;
+    3. es gibt «Kino Büro» (noch) nicht, weil Beamer oder Sync Box fehlen;
+    4. «Kino Büro» hat noch keinen Ausgang - ``nachruesten`` (Punkt 791) muss
+       zuerst gelaufen sein, sonst erbte die Kopie ein Kino ohne zweiten
+       Druck. Eine Szene, die nur auslöst (``toggles`` aus), braucht keinen.
+
+    Eine Szene des Nutzers ändert dieser Dienst nie; er liest «Kino Büro»
+    nur und legt daneben eine neue an.
+    """
+    if any(e.get("id") == MERKER_SPOTIFY for e in hub.data.get("einmalig")):
+        return []
+    gespeichert = hub.data.get("scenes")
+    gesucht = _kennzeichen(ZIMMER, "spotify", "Spotify")
+    if _gefunden(gesucht, [*gespeichert, *hub.config.scenes]):
+        hub.data.set("einmalig", [*hub.data.get("einmalig"), {"id": MERKER_SPOTIFY}])
+        log.info("«%s» gibt es schon - es wird nichts angelegt", gesucht["name"])
+        return []
+    kino_gesucht = _kennzeichen(ZIMMER, "kino", "Kino")
+    treffer = _gefunden(kino_gesucht, gespeichert)
+    # Die mit der erwarteten Kennung zuerst: Sie ist die vom Hub angelegte.
+    treffer.sort(key=lambda e: e.get("id") != kino_gesucht["id"])
+    if not treffer:
+        log.info("«%s» fehlt noch - «%s» beim nächsten Start wieder", kino_gesucht["name"], gesucht["name"])
+        return []
+    kino = treffer[0]
+    if "exit_mode" not in kino and kino.get("toggles") is not False:
+        log.info(
+            "«%s» hat noch keinen Ausgang (Punkt 791) - «%s» beim nächsten Start wieder",
+            kino_gesucht["name"], gesucht["name"],
+        )
+        return []
+    szene = spotify_szene(kino, ZIMMER)
+    if szene is None:
+        log.info(
+            "«%s» schaltet keine PlayStation - «%s» wird nicht angelegt (beim nächsten Start wieder)",
+            kino_gesucht["name"], gesucht["name"],
+        )
+        return []
+    hub.data.set("scenes", [*gespeichert, szene])
+    hub.data.set("einmalig", [*hub.data.get("einmalig"), {"id": MERKER_SPOTIFY}])
+    log.info(
+        "«%s» angelegt (Kopie von «%s», Sync Box im Modus Musik). Die Tastenfolge, die an der "
+        "PlayStation Spotify öffnet, fehlt noch: im Szeneneditor an der Konsole eintragen "
+        "(Tastenfolge) - Übersicht in docs/spotify-buero.md",
+        szene["name"], kino.get("name"),
+    )
+    return [szene]

@@ -283,6 +283,8 @@ class Hub:
             await spielszenen.einrichten(self)
             # Für Häuser, in denen sie schon stehen: der Ausgang (Punkt 791).
             await spielszenen.nachruesten(self)
+            # Zuletzt, denn sie kopiert «Kino Büro» samt Ausgang (Punkt 793).
+            await spielszenen.spotify_einrichten(self)
         except Exception:
             log.exception("Die Abläufe fürs Büro liessen sich nicht anlegen")
         self.scenes.load(self.config.scenes, self.data.get("scenes"))
