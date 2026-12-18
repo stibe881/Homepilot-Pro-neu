@@ -214,6 +214,12 @@ class Entity:
     # Gezählt wird wie im Protokoll (eventlog.worth_recording): ein
     # echter Wechsel, keine Helligkeitszappelei am brennenden Licht.
     last_change: float | None = None
+    #: Wann sich die *Erreichbarkeit* zuletzt gewendet hat (Epoch-Sekunden).
+    #: Ein Gerät, das nur «nicht erreichbar» meldet und seinen Zustand stehen
+    #: lässt, ändert ``last_change`` nie - Szenen mit Ausgang (Punkt 791)
+    #: brauchen aber den Zeitpunkt, ab dem es nicht mehr läuft. Nicht in
+    #: ``as_dict``: nur der Hub rechnet damit.
+    last_availability_change: float | None = None
     #: {"kind": "automation", "label": "Bewegung Flur"}. Was nicht über
     #: den Hub kam, meldet sich als {"kind": "device"} – Wandschalter,
     #: Hersteller-App, Zeitschaltung im Gerät selbst (siehe core/source).

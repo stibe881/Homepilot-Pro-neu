@@ -21,6 +21,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from .szenenausgang import daten_von
+
 #: Gerätearten, die kein Rückgängig kennen. Eine Alarmanlage schaltet
 #: man nicht aus Versehen scharf und wieder unscharf, und ein
 #: Saugroboter, der mitten im Raum umkehrt, hilft niemandem.
@@ -44,7 +46,7 @@ def zielzustand(action: dict[str, Any]) -> dict[str, Any]:
     nichts tun.
     """
     command = str(action.get("command") or "")
-    data = action.get("data") or {}
+    data = daten_von(action)
     if command == "turn_on":
         return {"state": "on"}
     if command == "turn_off":

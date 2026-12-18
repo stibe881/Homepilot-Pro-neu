@@ -407,6 +407,14 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
                     status_code=400,
                     detail="Jede Aktion braucht 'entity_id' und 'command'",
                 )
+            # Die Beilage ist ein Wörterbuch. Ein Text darin liesse sich
+            # speichern, und danach wüsste jede Abfrage der Szenen nicht
+            # mehr, was sie damit anfangen soll (Punkt 791).
+            if action.get("data") is not None and not isinstance(action.get("data"), dict):
+                raise HTTPException(
+                    status_code=400,
+                    detail="'data' einer Aktion muss ein Wörterbuch sein",
+                )
 
     def validate_exit_actions(actions: list[dict[str, Any]]) -> None:
         """Das «Danach» hat dieselbe Form wie die Aktionen - nur darf es leer sein."""
@@ -414,7 +422,10 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
             if not szenenausgang.aktion_ok(action):
                 raise HTTPException(
                     status_code=400,
-                    detail="Jeder Schritt unter «Danach» braucht 'entity_id' und 'command'",
+                    detail=(
+                        "Jeder Schritt unter «Danach» braucht 'entity_id' und 'command', "
+                        "'data' ein Wörterbuch"
+                    ),
                 )
 
     def ausgang_felder(body: SceneRequest, bisher: dict[str, Any] | None) -> dict[str, Any]:

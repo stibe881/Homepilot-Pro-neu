@@ -337,17 +337,39 @@ async def nachruesten(hub: Hub) -> list[str]:
 
     Vermerkt wird erst, wenn Beamer und Sync Box da sind - wie bei
     ``einrichten``: Vorher wüsste der Hub nicht, welche Lampen das «Danach»
-    anschalten soll, und der nächste Start versucht es wieder. Antwort: die
-    Namen der Szenen, die ergänzt wurden.
+    anschalten soll, und der nächste Start versucht es wieder. Dasselbe,
+    wenn die Hue Bridge angebunden ist, den Entertainment-Bereich aber nicht
+    herausgibt: Sonst bekämen die Abläufe ein «Danach» ohne das Aus des
+    Lichtspiels, und kein späterer Start holte es nach. Antwort: die Namen
+    der Szenen, die ergänzt wurden.
     """
     if any(e.get("id") == MERKER_AUSGANG for e in hub.data.get("einmalig")):
         return []
     geraete = [entity.as_dict() for entity in hub.registry.all()]
-    sync_lampen, _ = await _sync_lampen(hub, geraete)
+    sync_lampen, bereich = await _sync_lampen(hub, geraete)
     definitionen = spielszenen(ZIMMER, geraete, sync_lampen)
     if not definitionen:
         log.info("Ausgang der Abläufe fürs %s: Beamer oder Sync Box fehlen noch - beim nächsten Start wieder", ZIMMER)
         return []
+    if sync_lampen is None and hub.integrations.get("hue") is not None:
+        # Die Bridge ist da, hat aber nicht geantwortet (oder kennt den
+        # Bereich nicht): Ein «Danach» ohne Aus der Sync-Lampen und mit nur
+        # den Lampen ohne Farbe wäre ein halber Ausgang - und der Vermerk
+        # darunter hiesse, dass der nächste Start es nicht mehr versucht.
+        # Lieber nichts ändern und nächstes Mal fragen. Ohne Hue-Anbindung
+        # kommt die Antwort nie; dann gilt, was es gibt (wie ``einrichten``).
+        log.warning(
+            "Ausgang der Abläufe fürs %s: Entertainment-Bereich «%s» nicht lesbar - "
+            "beim nächsten Start wieder, bis die Bridge antwortet",
+            ZIMMER, bereich,
+        )
+        return []
+    if sync_lampen is None:
+        log.warning(
+            "Ausgang der Abläufe fürs %s: Entertainment-Bereich «%s» nicht lesbar - "
+            "das «Danach» schaltet nur die Lampen ohne Farbe wieder an",
+            ZIMMER, bereich,
+        )
     gespeichert = hub.data.get("scenes")
     ergaenzt: list[str] = []
 

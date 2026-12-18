@@ -11100,7 +11100,23 @@ Dazu wollte der Nutzer einen **festen** Ausgang, nicht «wie vorher».
   Ablauf-Editor: nichts steht ausserhalb seines Kastens»: dasselbe Ergebnis ohne
   diesen Punkt auf `main` (2158f76), also älter; ein einzelner Lauf zeigte zudem
   «Der eingesteckte Fühler lässt sich antippen» rot, in den anderen grün.
-- **Offen:** die Zahlen im Haus abstimmen; Standby von Beamer und Konsole prüfen;
-  `docs/szenen-ausgang.md`.
+- **Nachgebessert nach der Prüfung** (zwei unabhängige Prüfer, 65 Mutationen im
+  Hub): *Der Merker räumt sich von selbst auf* - ein Wächter (`call_later`, 30 s
+  oder genau zum Ende der Frist, nur solange eine Szene läuft) sieht nach, auch wenn
+  niemand fragt; vorher leuchtete am nächsten Morgen eine Szene, die niemand
+  ausgelöst hatte. *Ausfall zählt als Änderung*: `last_availability_change` an der
+  Entität, von der Registry gestempelt; ein Gerät, das nur «nicht erreichbar»
+  meldet (Sync Box, Lampe), zählt erst nach 60 s als aus. *Nachrüsten wartet auf die
+  Bridge*: antwortet sie nicht, bleibt der Marker aus. *`data` ist immer ein
+  Wörterbuch*: Ein Text darin liess `GET /api/scenes` für alle mit 500 antworten.
+  *Mitbeendet*: Szenen mit gemeinsamen Geräten beenden sich beim Ausgang der einen
+  gegenseitig. App: gefüllter Knopf auch in der Kinderansicht; «Danach» unter den
+  Geräten, mit «ein» als Vorgabe; Hinweis bei einer Szene, die nichts einschaltet;
+  «Szene beenden» meldet bei `busy` nichts; die Zweige von `activateScene`
+  (busy, 6 s, Frist) haben einen Hook-Test mit Fake-Timern. Neue Hub-Tests:
+  `test_szenen_ausgang_nachbesserung.py` (jede Zeile rot, wenn man ihren Code
+  herausnimmt - gemessen mit 18 Mutationen).
+- **Offen:** die Zahlen im Haus abstimmen; Standby von Beamer und Konsole prüfen.
+  Übersicht: `docs/szenen-ausgang.md`.
 
-Stellen: `hub/homepilot/core/szenenausgang.py`, `hub/homepilot/core/scenes.py`, `hub/homepilot/core/spielszenen.py`, `hub/homepilot/core/hub.py`, `hub/homepilot/core/haus3d.py`, `hub/homepilot/api/models.py`, `hub/homepilot/api/routes/automations.py`, `hub/homepilot/api/routes/entities.py`, `hub/tests/test_szenenausgang.py`, `hub/tests/test_szenen_ausgang_dienst.py`, `hub/tests/test_szenen_ausgang_routen.py`, `hub/tests/test_spielszenen_ausgang.py`, `app/src/lib/szenenausgang.ts`, `app/src/lib/szenenzeile.ts`, `app/src/lib/szenen.ts`, `app/src/screens/automations/szenen-editor.tsx`, `app/src/screens/AutomationsScreen.tsx`, `app/src/screens/OverviewScreen.tsx`, `app/src/components/SceneRow.tsx`, `app/src/components/RoomCard.tsx`, `app/src/components/TvRemote.tsx`, `app/src/hooks/useHub.ts`, `scripts/probe.mjs`; Übersicht in `docs/szenen-ausgang.md`
+Stellen: `hub/homepilot/core/szenenausgang.py`, `hub/homepilot/core/scenes.py`, `hub/homepilot/core/spielszenen.py`, `hub/homepilot/core/hub.py`, `hub/homepilot/core/entity.py`, `hub/homepilot/core/registry.py`, `hub/homepilot/core/szenenrueckweg.py`, `hub/tests/test_szenen_ausgang_nachbesserung.py`, `app/src/components/KidsView.tsx`, `app/src/hooks/useHubSzenen.test.tsx`, `hub/homepilot/core/haus3d.py`, `hub/homepilot/api/models.py`, `hub/homepilot/api/routes/automations.py`, `hub/homepilot/api/routes/entities.py`, `hub/tests/test_szenenausgang.py`, `hub/tests/test_szenen_ausgang_dienst.py`, `hub/tests/test_szenen_ausgang_routen.py`, `hub/tests/test_spielszenen_ausgang.py`, `app/src/lib/szenenausgang.ts`, `app/src/lib/szenenzeile.ts`, `app/src/lib/szenen.ts`, `app/src/screens/automations/szenen-editor.tsx`, `app/src/screens/AutomationsScreen.tsx`, `app/src/screens/OverviewScreen.tsx`, `app/src/components/SceneRow.tsx`, `app/src/components/RoomCard.tsx`, `app/src/components/TvRemote.tsx`, `app/src/hooks/useHub.ts`, `scripts/probe.mjs`; Übersicht in `docs/szenen-ausgang.md`

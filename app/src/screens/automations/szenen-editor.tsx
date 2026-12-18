@@ -22,8 +22,19 @@ import {
   raumHatLux,
 } from '../../lib/helligkeitsvorgabe';
 import { SYNC_MODI, istSyncBox, syncEingangWahl } from '../../lib/syncbox';
-import { RueckwegBefehl, SceneActionDraft, snapshotAction } from '../../lib/szenen';
-import { AUSGANG_WAHLEN, AusgangsWahl, ausgangErklaerung } from '../../lib/szenenausgang';
+import {
+  RueckwegBefehl,
+  SceneActionDraft,
+  entwurfZuAktionen,
+  snapshotAction,
+} from '../../lib/szenen';
+import {
+  AUSGANG_WAHLEN,
+  AusgangsWahl,
+  ausgangErklaerung,
+  danachAktion,
+  nichtsEinHinweis,
+} from '../../lib/szenenausgang';
 import { istWarteSchritt, neueWarteId, wartezeitLabel } from '../../lib/szenenwarten';
 import { Fassung, VersionsSection } from './editor';
 import { istAnschalten, vacuumRooms } from './entwurf';
@@ -123,6 +134,7 @@ export function SceneDevices({
   luxSensors,
   nurAuswahl = false,
   allowWait = false,
+  neueAktion = snapshotAction,
 }: {
   entities: Entity[];
   actions: SceneDraft['actions'];
@@ -150,6 +162,10 @@ export function SceneDevices({
   allowWait?: boolean;
   /** «umschalten» als dritte Möglichkeit – nur in Abläufen sinnvoll. */
   allowToggle?: boolean;
+  /** Welche Aktion ein neu gewähltes Gerät bekommt. Vorgabe: sein jetziger
+   *  Zustand. Das «Danach» (Punkt 791) wählt «ein» - dort steht, was am
+   *  Ende geschehen soll, nicht, wie es jetzt aussieht. */
+  neueAktion?: (entity: Entity) => SceneActionDraft;
 }) {
   const colors = useColors();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -221,7 +237,7 @@ export function SceneDevices({
     if (byId.has(entity.id)) {
       onActions(actions.filter((action) => action.entity_id !== entity.id));
     } else {
-      onActions([...actions, snapshotAction(entity)]);
+      onActions([...actions, neueAktion(entity)]);
     }
   };
 
@@ -962,6 +978,9 @@ export function SceneEditor({
   if (!draft) return null;
 
   const set = (patch: Partial<SceneDraft>) => onChange({ ...draft, ...patch });
+  // «Alles ausschalten» an einer Szene, die nichts einschaltet: ein Satz,
+  // statt dass man es am Knopf merkt, der nie ausgeht.
+  const nichtsEin = nichtsEinHinweis(draft.exitMode, entwurfZuAktionen(draft.actions));
   // Räume aus den Geräten – für die Zuordnung der Szene zu einer Kategorie.
   const sceneRooms = Array.from(
     new Set(entities.map((entity) => entity.room).filter(Boolean) as string[])
@@ -1046,12 +1065,15 @@ export function SceneEditor({
             value={draft.toggles === false ? 'einmal' : 'aktiv'}
             onSelect={(value) => set({ toggles: value === 'aktiv' })}
           />
+          {/* Was der zweite Druck tut, sagt «Beim zweiten Druck» darunter -
+              hier nur, wann der Knopf leuchtet. Derselbe Satz an beiden
+              Stellen las sich wie ein Versehen. */}
           <Text style={styles.triggerNote}>
             {draft.toggles === false
               ? 'Der Knopf leuchtet nie, jeder Druck löst die Szene aus. Richtig für «Alles aus» oder «Gute Nacht».'
               : draft.exitMode === 'off'
-                ? 'Der Knopf leuchtet, bis man ihn wieder drückt - oder bis alles aus ist, was die Szene eingeschaltet hat.'
-                : 'Der Knopf leuchtet, solange der Raum so steht. Ein zweiter Druck stellt her, wie es vorher war – aber nur bei Geräten, die die Szene wirklich verändert hat. Ein Fernseher, der schon aus war, bleibt aus.'}
+                ? 'Der Knopf leuchtet, bis man ihn wieder drückt – oder bis alles aus ist, was die Szene eingeschaltet hat.'
+                : 'Der Knopf leuchtet, solange der Raum so steht.'}
           </Text>
         </Field>
 
@@ -1065,23 +1087,7 @@ export function SceneEditor({
               onSelect={(value) => set({ exitMode: value === 'off' ? 'off' : 'restore' })}
             />
             <Text style={styles.triggerNote}>{ausgangErklaerung(draft.exitMode)}</Text>
-          </Field>
-        ) : null}
-
-        {draft.toggles !== false ? (
-          <Field label="Danach">
-            <SceneDevices
-              entities={entities}
-              actions={draft.exitActions ?? []}
-              onActions={(exitActions) => set({ exitActions })}
-              sceneTransition={0}
-              showSnapshot={false}
-              allowWait
-            />
-            <Text style={styles.triggerNote}>
-              Läuft zuletzt, zum Beispiel das Deckenlicht einschalten. Die
-              Schritte stehen in der Reihenfolge, in der sie laufen.
-            </Text>
+            {nichtsEin ? <Text style={styles.triggerNote}>{nichtsEin}</Text> : null}
           </Field>
         ) : null}
 
@@ -1179,6 +1185,28 @@ export function SceneEditor({
             allowWait
           />
         </Field>
+
+        {/* Das «Danach» steht unter den Geräten der Szene und nicht davor:
+            Es ist die zweite Liste derselben Bauart, und vor «Übergang»
+            und «Schaltet von selbst zurück» las man zwei gleich aussehende
+            Gerätelisten ohne den Unterschied zu sehen. */}
+        {draft.toggles !== false ? (
+          <Field label="Danach">
+            <SceneDevices
+              entities={entities}
+              actions={draft.exitActions ?? []}
+              onActions={(exitActions) => set({ exitActions })}
+              sceneTransition={0}
+              showSnapshot={false}
+              allowWait
+              neueAktion={danachAktion}
+            />
+            <Text style={styles.triggerNote}>
+              Läuft zuletzt, zum Beispiel das Deckenlicht einschalten. Die
+              Schritte stehen in der Reihenfolge, in der sie laufen.
+            </Text>
+          </Field>
+        ) : null}
 
         <Pressable style={styles.save} onPress={onSave} accessibilityRole="button">
           <Text style={styles.saveText}>Speichern</Text>

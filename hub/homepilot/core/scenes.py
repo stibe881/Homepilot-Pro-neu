@@ -169,7 +169,7 @@ def transition_for(scene: Scene, action: dict[str, Any]) -> float:
     die Szene zurück, und mehr als MAX_TRANSITION ist kein Übergang mehr,
     sondern ein Ablauf.
     """
-    roh = (action.get("data") or {}).get("transition")
+    roh = szenenausgang.daten_von(action).get("transition")
     if roh is None:
         return float(scene.transition)
     try:
@@ -269,6 +269,9 @@ class SceneManager:
         self._sperren: dict[str, asyncio.Lock] = {}
         # Wann zuletzt gedrückt wurde - für die Ruhe nach dem Doppeltipp.
         self._letzter_druck: dict[str, float] = {}
+        # Der Wächter (Punkt 791): je laufende Szene ein Zeitgeber, der von
+        # selbst nachsieht, ob sie verlassen wurde.
+        self._waechter: dict[str, asyncio.TimerHandle] = {}
         self.hub = hub
         self.scenes: list[Scene] = []
 
@@ -282,6 +285,11 @@ class SceneManager:
         if self.scenes:
             log.info("%d Szenen geladen", len(self.scenes))
         self._merker_aufraeumen()
+        # Der Wächter für alles, was schon läuft: Nach einem Neustart oder
+        # einer Änderung an den Szenen steht nirgends ein Zeitgeber.
+        for laufende in self.scenes:
+            if self.merker_fuer(laufende.id) is not None:
+                self._waechter_stellen(laufende.id, szenenausgang.WAECHTER_TAKT)
         # Die Uhren neu stellen - auch nach einem Neustart: Der Rückweg
         # liegt auf der Platte und trägt den Auslöse-Zeitpunkt mit; eine
         # Szene mit Frist, die vor dem Neustart ausgelöst wurde, schaltet
@@ -318,7 +326,13 @@ class SceneManager:
                 # Für den Ausgang (Punkt 791): antwortet das Gerät, und
                 # wann hat es zuletzt wirklich gewechselt?
                 "available": entity.available,
-                "changed": entity.last_change,
+                # Der spätere von beiden: Ein Gerät, das nur «nicht erreichbar»
+                # meldet und seinen Zustand stehen lässt, hat seit diesem
+                # Augenblick aufgehört zu laufen (szenenausgang.laeuft).
+                "changed": max(
+                    entity.last_change or 0.0, entity.last_availability_change or 0.0
+                )
+                or None,
             }
         return stand
 
@@ -410,6 +424,8 @@ class SceneManager:
         andere = [e for e in self._merker_lesen() if e.get("scene") != scene_id]
         if zeitpunkt is not None:
             andere.append({"scene": scene_id, "at": zeitpunkt})
+        else:
+            self._waechter_stoppen(scene_id)
         if andere != self._merker_lesen():
             self.hub.data.set(self.ACTIVE_KEY, andere)
 
@@ -430,13 +446,18 @@ class SceneManager:
         rest = [e for e in self._merker_lesen() if e.get("scene") in gueltig]
         if len(rest) != len(alle):
             self.hub.data.set(self.ACTIVE_KEY, rest)
+        for kennung in [k for k in self._waechter if k not in gueltig]:
+            self._waechter_stoppen(kennung)
 
     def _merker_gilt(self, scene: Scene) -> bool:
         """Läuft die Szene noch? Wenn nicht, wird der Merker aufgeräumt.
 
-        Das Aufräumen geschieht hier und nicht in einem Takt: Gefragt wird
-        ohnehin, sobald jemand die Szenen ansieht, und ein Zeitgeber im
-        Leerlauf bräuchte seinerseits eine Pflege.
+        Aufgeräumt wird bei jeder Frage - und auch ohne sie, durch den
+        Wächter (``_waechter_stellen``): Wer abends alles von Hand
+        ausschaltet und am nächsten Tag den Beamer von Hand einschaltet,
+        hat die Szene verlassen, auch wenn dazwischen niemand die App
+        öffnete. Ohne den Wächter stünde der Merker bis zur nächsten
+        Frage da, und die Szene leuchtete, obwohl sie niemand ausgelöst hat.
         """
         ausgeloest = self.merker_fuer(scene.id)
         if ausgeloest is None:
@@ -453,6 +474,60 @@ class SceneManager:
         self._uhr_stoppen(scene.id)
         log.info("Szene '%s' verlassen - kein Gerät der Szene läuft mehr", scene.name)
         return False
+
+    # ── Wächter (Punkt 791) ────────────────────────────────────────────────
+
+    def _waechter_stoppen(self, scene_id: str) -> None:
+        zeitgeber = self._waechter.pop(scene_id, None)
+        if zeitgeber is not None:
+            zeitgeber.cancel()
+
+    def _waechter_stellen(self, scene_id: str, in_sekunden: float) -> None:
+        """Den Wächter der Szene (neu) stellen - je Szene höchstens einer.
+
+        Ein Zeitgeber der Ereignisschleife und keine Aufgabe: Er tut nichts
+        als einen Blick in den Speicher, und eine Aufgabe, die im Leerlauf
+        schläft, bräuchte beim Beenden ihrerseits Pflege. Ohne laufende
+        Schleife (ein Test, der den Manager ohne Hub nutzt) gibt es keinen.
+        """
+        self._waechter_stoppen(scene_id)
+        try:
+            schleife = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        self._waechter[scene_id] = schleife.call_later(
+            max(0.0, in_sekunden), self._waechter_blick, scene_id
+        )
+
+    def _waechter_blick(self, scene_id: str) -> None:
+        """Ein Blick des Wächters: verlassen? Sonst zur rechten Zeit wieder.
+
+        Der Blick ist derselbe wie bei jeder Frage (``_merker_gilt``) und
+        räumt auf, wenn die Szene vorbei ist. Läuft sie noch, stellt er den
+        nächsten: genau zum Ende der Frist, wenn eine läuft, sonst nach
+        einem Takt.
+        """
+        self._waechter.pop(scene_id, None)
+        scene = self.get(scene_id)
+        if scene is None or not (scene.toggles and scene.exit_mode == szenenausgang.EXIT_OFF):
+            return
+        try:
+            if not self._merker_gilt(scene):
+                return
+            warten = szenenausgang.naechstes_nachsehen(
+                self.nachsehen_in(scene), szenenausgang.WAECHTER_TAKT
+            )
+        except Exception:
+            # Ein Wächter, der stirbt, lässt den Merker stehen - der Takt
+            # läuft darum auch nach einem Fehler weiter.
+            log.exception("Szene '%s': Wächter konnte nicht nachsehen", scene.name)
+            warten = szenenausgang.WAECHTER_TAKT
+        self._waechter_stellen(scene_id, warten)
+
+    def stop(self) -> None:
+        """Alle Zeitgeber anhalten - beim Beenden des Hubs."""
+        for kennung in list(self._waechter):
+            self._waechter_stoppen(kennung)
 
     def nachsehen_in(self, scene: Scene) -> float | None:
         """Wann sich das Urteil «aktiv» von allein ändern kann (Sekunden) - sonst None.
@@ -620,12 +695,14 @@ class SceneManager:
         self._undo_setzen(scene.id, None)
         self._uhr_stoppen(scene.id)
         failed: list[dict[str, str]] = []
+        ausgeschaltet: set[str] = set()
         with as_source(scene_source(scene.id, f"{scene.name} beendet")):
             for befehl in befehle:
                 try:
                     await self.hub.integrations.dispatch_command(
                         befehl["entity_id"], befehl["command"], {}
                     )
+                    ausgeschaltet.add(befehl["entity_id"])
                 except Exception as err:
                     log.warning(
                         "Szene '%s' beenden: %s ging nicht (%s)",
@@ -639,6 +716,7 @@ class SceneManager:
                 scene, scene.exit_actions, mit_uebergang=False
             )
         failed += danach_failed
+        self._mitbeendete_loesen(scene, ausgeschaltet)
         log.info(
             "Szene '%s' beendet (%d Geräte aus, %d Schritte danach, %d unberührt, %d fehlgeschlagen)",
             scene.name,
@@ -657,6 +735,26 @@ class SceneManager:
             "untouched": unberuehrt,
         }
 
+    def _mitbeendete_loesen(self, scene: Scene, ausgeschaltet: set[str]) -> None:
+        """Andere laufende Szenen, die an denselben Geräten hingen, sind mit vorbei.
+
+        Siehe ``szenenausgang.mitbeendet``. Nur Szenen mit Merker: Was nicht
+        läuft, hat nichts zu verlieren.
+        """
+        for andere in self.scenes:
+            if andere.id == scene.id or self.merker_fuer(andere.id) is None:
+                continue
+            if szenenausgang.mitbeendet(
+                andere.actions, self._stand_fuer(andere.actions), ausgeschaltet
+            ):
+                self._merker_setzen(andere.id, None)
+                self._uhr_stoppen(andere.id)
+                log.info(
+                    "Szene '%s' mit beendet - ihre Geräte hat '%s' ausgeschaltet",
+                    andere.name,
+                    scene.name,
+                )
+
     async def _rueckweg_gehen(
         self, scene_id: str, name: str, befehle: list[dict[str, Any]]
     ) -> list[dict[str, str]]:
@@ -674,7 +772,7 @@ class SceneManager:
                     await self.hub.integrations.dispatch_command(
                         befehl["entity_id"],
                         befehl["command"],
-                        befehl.get("data") or {},
+                        szenenausgang.daten_von(befehl),
                     )
                 except Exception as err:
                     log.warning(
@@ -816,6 +914,7 @@ class SceneManager:
         def gemerkt() -> None:
             zeitpunkt = self._jetzt()
             self._merker_setzen(scene_id, zeitpunkt)
+            self._waechter_stellen(scene_id, szenenausgang.WAECHTER_TAKT)
             if scene.auto_off > 0:
                 self._uhr_stellen(scene, zeitpunkt)
 
@@ -879,7 +978,7 @@ class SceneManager:
                     continue
                 else:
                     await self.hub.integrations.dispatch_command(
-                        action["entity_id"], action["command"], action.get("data") or {}
+                        action["entity_id"], action["command"], szenenausgang.daten_von(action)
                     )
                 gelungen += 1
                 if gelungen == 1 and bei_erstem_erfolg is not None:
@@ -1008,7 +1107,7 @@ class SceneManager:
         null und schaltet mit dem ersten Schritt ein.
         """
         entity_id = action["entity_id"]
-        target = int((action.get("data") or {}).get("brightness") or 0)
+        target = int(szenenausgang.daten_von(action).get("brightness") or 0)
         entity = self.hub.registry.get(entity_id)
         current = 0
         if entity is not None and entity.state.get("state") == "on":
@@ -1051,7 +1150,7 @@ class SceneManager:
         """
         from . import say
 
-        data = action.get("data") or {}
+        data = szenenausgang.daten_von(action)
         text = str(data.get("text") or "").strip()
         if not text:
             raise HomePilotError("Durchsage braucht einen Text.")
@@ -1073,6 +1172,6 @@ class SceneManager:
         Szene: Kein eigener Aktionstyp, sondern ein Kommando ohne
         Entität - die einzige Aktion einer Szene, die keine braucht.
         """
-        sekunden = warte_dauer(action.get("data") or {})
+        sekunden = warte_dauer(szenenausgang.daten_von(action))
         if sekunden > 0:
             await asyncio.sleep(sekunden)

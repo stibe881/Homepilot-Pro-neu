@@ -1,8 +1,14 @@
-import { Scene } from '../api/types';
+import { Entity, Scene } from '../api/types';
+import { snapshotAction } from './szenen';
 import {
   AUSGANG_WAHLEN,
   ausgangEntwurf,
   ausgangErklaerung,
+  beendenMeldung,
+  danachAktion,
+  druckMeldung,
+  nichtsEinHinweis,
+  schaltetEtwasEin,
   ausgangFelder,
   ausgangVon,
   naechstesNachsehen,
@@ -122,5 +128,84 @@ describe('naechstesNachsehen', () => {
   it('deckelt eine lange Frist und verträgt eine abgelaufene', () => {
     expect(naechstesNachsehen([szene({ active: true, recheck_in: 99_999 })])).toBe(601_000);
     expect(naechstesNachsehen([szene({ active: true, recheck_in: -3 })])).toBe(1_000);
+  });
+});
+
+describe('Meldungen nach einem Druck', () => {
+  it('ein_uebergangener_druck_meldet_nichts_was_nicht_geschehen_ist', () => {
+    expect(druckMeldung('Zocken', { busy: true })).toBeNull();
+    expect(beendenMeldung({ busy: true })).toBeNull();
+  });
+
+  it('sagt_beendet_zurueckgenommen_oder_gestellt_je_nach_antwort', () => {
+    expect(druckMeldung('Zocken', { reverted: true, ended: true })).toBe('«Zocken» beendet');
+    expect(druckMeldung('Kino', { reverted: true })).toBe('«Kino» zurückgenommen');
+    expect(druckMeldung('Kino', { reverted: false })).toBe('«Kino» gestellt');
+    expect(druckMeldung('Kino', null)).toBe('«Kino» gestellt');
+    expect(beendenMeldung({ ended: true })).toBe('Szene beendet');
+    expect(beendenMeldung(null)).toBe('Szene beendet');
+  });
+});
+
+describe('Alles ausschalten an einer Szene, die nichts einschaltet', () => {
+  it('eine_szene_nur_aus_schaltet_nichts_ein', () => {
+    expect(schaltetEtwasEin([{ entity_id: 'a', command: 'turn_off' }])).toBe(false);
+    expect(
+      schaltetEtwasEin([{ entity_id: 'a', command: 'set_brightness', data: { brightness: 0 } }])
+    ).toBe(false);
+    expect(schaltetEtwasEin([])).toBe(false);
+  });
+
+  it('an_helligkeit_farbe_und_abspielen_schalten_etwas_ein', () => {
+    expect(schaltetEtwasEin([{ entity_id: 'a', command: 'turn_on' }])).toBe(true);
+    expect(
+      schaltetEtwasEin([{ entity_id: 'a', command: 'set_brightness', data: { brightness: 40 } }])
+    ).toBe(true);
+    expect(schaltetEtwasEin([{ entity_id: 'a', command: 'set_color', data: {} }])).toBe(true);
+    expect(schaltetEtwasEin([{ entity_id: 'a', command: 'play_url' }])).toBe(true);
+    expect(schaltetEtwasEin([{ entity_id: 'a', command: 'activate' }])).toBe(true);
+  });
+
+  it('der_hinweis_steht_nur_bei_alles_ausschalten_mit_aktionen_ohne_einschalten', () => {
+    const nurAus = [{ entity_id: 'a', command: 'turn_off' }];
+    expect(nichtsEinHinweis('off', nurAus)).toContain('schaltet nichts ein');
+    expect(nichtsEinHinweis('restore', nurAus)).toBeNull();
+    expect(nichtsEinHinweis('off', [])).toBeNull();
+    expect(nichtsEinHinweis('off', [{ entity_id: 'a', command: 'turn_on' }])).toBeNull();
+  });
+});
+
+describe('danachAktion', () => {
+  const lampe = (state: string, extra: Partial<Entity> = {}) =>
+    ({
+      id: 'l',
+      kind: 'light',
+      name: 'Decke',
+      integration: 'demo',
+      state: { state },
+      commands: ['turn_on', 'turn_off'],
+      available: true,
+      ...extra,
+    }) as unknown as Entity;
+
+  it('eine_dunkle_lampe_unter_danach_wird_eingeschaltet_nicht_ausgeschaltet', () => {
+    expect(danachAktion(lampe('off')).command).toBe('turn_on');
+    // In der Szene selbst bleibt es beim jetzigen Zustand.
+    expect(snapshotAction(lampe('off')).command).toBe('turn_off');
+  });
+
+  it('eine_brennende_lampe_behaelt_ihre_vorgabe', () => {
+    expect(danachAktion(lampe('on')).command).toBe('turn_on');
+  });
+
+  it('ein_dunkler_beamer_wird_unter_danach_eingeschaltet_statt_pausiert', () => {
+    const beamer = lampe('off', { kind: 'media_player' as Entity['kind'] });
+    expect(snapshotAction(beamer).command).toBe('pause');
+    expect(danachAktion(beamer).command).toBe('turn_on');
+  });
+
+  it('geraete_die_sich_nicht_einschalten_lassen_behalten_die_vorgabe', () => {
+    const store = lampe('closed', { kind: 'cover' as Entity['kind'], commands: ['open', 'close'] });
+    expect(danachAktion(store).command).toBe(snapshotAction(store).command);
   });
 });

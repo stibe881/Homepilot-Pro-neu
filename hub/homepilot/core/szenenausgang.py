@@ -63,6 +63,20 @@ LEER_DAUER = 60.0
 #: sie sofort wieder aus.
 RUHE_NACH_DRUCK = 2.0
 
+#: Wie oft der Hub nachsieht, ob eine laufende Szene verlassen wurde
+#: (Sekunden), solange keine Frist läuft. Er tut es **von sich aus**: Wer
+#: abends alles von Hand ausschaltet und am nächsten Tag den Beamer von Hand
+#: einschaltet, darf keine Szene leuchten sehen, die niemand ausgelöst hat -
+#: und gefragt hat dazwischen niemand. Halb so lang wie ``LEER_DAUER``,
+#: damit kein Aus von einer Minute zwischen zwei Blicken durchschlüpft.
+#: Der Takt gilt nur, **solange eine Szene läuft**; ohne laufende Szene
+#: gibt es keinen Zeitgeber.
+WAECHTER_TAKT = 30.0
+
+#: Eine halbe Sekunde über der Frist: Zur genauen Sekunde wäre das Urteil
+#: noch «gerade nicht verlassen», und der Wächter käme ein zweites Mal.
+WAECHTER_NACHSCHLAG = 0.5
+
 #: Geräte, bei denen «aus» eine klare Sache ist: Lampe, Steckdose, ein
 #: Fernseher, Beamer, eine Konsole oder die Sync Box (die zählt als
 #: Schalter). Nie Schlösser, Storen, Alarmanlagen, Kameras, Sauger oder
@@ -110,13 +124,27 @@ def exit_mode_lesen(wert: Any) -> str:
     return text if text in EXIT_MODES else EXIT_RESTORE
 
 
+def daten_von(aktion: Any) -> dict[str, Any]:
+    """Die Beilage einer Aktion - immer ein Wörterbuch (rein, testbar).
+
+    ``data`` aus gespeicherten oder von Hand geschriebenen Szenen kann
+    alles sein, auch ein Text. Wer es mit ``.get`` liest, stürzt dann an
+    jedem Aufruf ab, der die Szene ansieht - und die Liste aller Szenen
+    gibt es nur im Ganzen. Was kein Wörterbuch ist, zählt als leer.
+    """
+    daten = aktion.get("data") if isinstance(aktion, dict) else None
+    return daten if isinstance(daten, dict) else {}
+
+
 def aktion_ok(aktion: Any) -> bool:
     """Hat die Aktion die Form, die eine Szene verlangt? (rein, testbar)
 
     Dieselbe Regel wie bei ``actions``: ein Kommando, und ausser beim
-    Warte-Schritt eine Entität.
+    Warte-Schritt eine Entität. ``data``, wenn vorhanden, ein Wörterbuch.
     """
     if not isinstance(aktion, dict) or not aktion.get("command"):
+        return False
+    if aktion.get("data") is not None and not isinstance(aktion.get("data"), dict):
         return False
     return aktion.get("command") == "wait" or bool(aktion.get("entity_id"))
 
@@ -164,7 +192,7 @@ def _wirkung(aktion: dict[str, Any]) -> str | None:
     if befehl in AUS_BEFEHLE:
         return "aus"
     if befehl == "set_brightness":
-        hell = _zahl((aktion.get("data") or {}).get("brightness"))
+        hell = _zahl(daten_von(aktion).get("brightness"))
         # Helligkeit null ist «aus»; eine unleserliche Zahl lassen wir
         # als «ein» gelten - die Aktion tut etwas mit der Lampe.
         return "aus" if hell is not None and hell <= 0 else "ein"
@@ -295,6 +323,49 @@ def verlassen_fruehestens(
         return None
     zuletzt = max((_zahl(info.get("changed")) or 0.0 for info in pruefbar), default=0.0)
     return max(0.0, max(seit + anlauf, zuletzt + leer_dauer) - jetzt)
+
+
+def naechstes_nachsehen(
+    frist: float | None,
+    takt: float = WAECHTER_TAKT,
+    nachschlag: float = WAECHTER_NACHSCHLAG,
+) -> float:
+    """In wie vielen Sekunden der Wächter wieder nachsieht (rein, testbar).
+
+    ``frist`` ist die Antwort von ``verlassen_fruehestens``. Ohne Frist
+    (``None``: ein Gerät läuft, oder es ist nichts prüfbar) kommt der Takt;
+    mit Frist der Moment, in dem sie verstrichen ist - genau dann, nicht
+    erst beim nächsten Takt, sonst stünde die Szene bis zu dreissig
+    Sekunden länger da, als sie gilt. Nie später als der Takt: Ein Gerät,
+    das sich in der Zwischenzeit wieder meldet, soll nicht eine lange
+    Frist überdauern.
+    """
+    if frist is None:
+        return takt
+    return min(takt, max(0.0, frist) + nachschlag)
+
+
+def mitbeendet(
+    actions: list[dict[str, Any]],
+    geraete: dict[str, dict[str, Any]],
+    ausgeschaltet: set[str],
+) -> bool:
+    """Hat das Beenden einer anderen Szene diese hier mit beendet? (rein, testbar)
+
+    Szenen, die Geräte teilen («PS zocken» und «Kino Büro»: Beamer, Konsole,
+    Sync Box), liefen sonst nach dem Beenden der einen noch eine Frist lang
+    als aktiv weiter - bis zu ``ANLAUF`` Sekunden: Wer «PS zocken» beendet
+    und gleich «Kino Büro» drückt, fände sie leuchtend und beendete sie
+    statt sie zu starten. Mitbeendet ist sie, wenn **alles**, was sie
+    eingeschaltet hat und der Hub prüfen kann, eben ausgeschaltet wurde -
+    ein Gerät, das sie allein trägt, hält sie am Laufen.
+    """
+    ziele = [
+        kennung
+        for kennung in einschalt_ziele(actions, geraete)
+        if kennung in geraete and str(geraete[kennung].get("kind") or "") in AUSGANGS_ARTEN
+    ]
+    return bool(ziele) and all(kennung in ausgeschaltet for kennung in ziele)
 
 
 def szene_laeuft_noch(

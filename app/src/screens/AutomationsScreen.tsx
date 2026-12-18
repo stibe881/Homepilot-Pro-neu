@@ -36,7 +36,7 @@ import {
   warumNicht,
 } from '../lib/ablaufhilfen';
 import { aktivWort, laeuft, tippLabel, unterzeile } from '../lib/szenenzeile';
-import { ausgangEntwurf, ausgangFelder } from '../lib/szenenausgang';
+import { ausgangEntwurf, ausgangFelder, beendenMeldung, druckMeldung } from '../lib/szenenausgang';
 import { szenenFarben } from '../lib/szenenfarben';
 import { bandReihenfolge, bandSymbol, bandZeile } from '../lib/tagesband';
 import { makeStyles } from './automations/stil';
@@ -835,15 +835,8 @@ export function AutomationsScreen({
       // «busy»: Der Hub war noch bei der Szene und hat diesen Druck
       // übergangen (Punkt 791) - dann steht keine Meldung da, die
       // etwas behauptet, das nicht geschehen ist.
-      if (!antwort?.busy) {
-        onNote?.(
-          antwort?.ended
-            ? `«${scene.name}» beendet`
-            : antwort?.reverted
-              ? `«${scene.name}» zurückgenommen`
-              : `«${scene.name}» gestellt`
-        );
-      }
+      const meldung = druckMeldung(scene.name, antwort);
+      if (meldung) onNote?.(meldung);
       onScenesChanged?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -853,8 +846,16 @@ export function AutomationsScreen({
   /** Eine Szene mit «Alles ausschalten» beenden - der Hub führt den Ausgang. */
   const beendeSzene = async (id: string) => {
     try {
-      await hub.post(`/api/scenes/${encodeURIComponent(id)}/revert`, undefined, { still: true });
-      onNote?.('Szene beendet');
+      const antwort = await hub.post<{ busy?: boolean } | null>(
+        `/api/scenes/${encodeURIComponent(id)}/revert`,
+        undefined,
+        { still: true }
+      );
+      // «busy»: Der Hub war noch bei der Szene und hat den Druck
+      // übergangen - wie beim Tippen auf die Zeile steht dann keine
+      // Meldung da, die etwas behauptet, das nicht geschehen ist.
+      const meldung = beendenMeldung(antwort);
+      if (meldung) onNote?.(meldung);
       onScenesChanged?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));

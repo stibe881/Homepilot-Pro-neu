@@ -984,6 +984,7 @@ class Hub:
         await self.konsolenwache.stop()
         await self.lautplan.stop()
         await self.automations.stop()
+        self.scenes.stop()
         await self.integrations.teardown_all()
         if self.store:
             await self.store.stop()

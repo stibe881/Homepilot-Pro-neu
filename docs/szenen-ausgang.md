@@ -83,18 +83,40 @@ sich kurz als aus, eine Cast-Box wechselt den Zustand. Darum bei `off` ein
    - **Anlauf 180 s** nach dem Auslösen: Der Beamer braucht vom Wecksignal bis zum
      Bild eine gute halbe Minute, und bis dahin steht er in der Registry auf
      «aus».
-   - **Leerdauer 60 s** nach der letzten Zustandsänderung eines der Geräte: Ein
-     kurzes «aus» des Beamers beim Umschalten des Eingangs ist kein Ende.
+   - **Leerdauer 60 s** nach der letzten Änderung eines der Geräte: Ein kurzes
+     «aus» des Beamers beim Umschalten des Eingangs ist kein Ende. Als Änderung
+     zählt auch der **Wechsel der Erreichbarkeit** (`last_availability_change` an
+     der Entität, von der Registry gestempelt): Die Sync Box und eine Lampe
+     melden bei einem Ausfall nur `available: false` und lassen ihren Zustand
+     stehen - ohne diesen Zeitpunkt wäre die Leerdauer für sie sofort um, und eine
+     Szene, deren Gerät eine Sekunde später zurückkommt, wäre schon beendet. Ein
+     Gerät, das nicht antwortet, zählt also erst **60 s nach dem Ausfall** als aus.
    Ist gar nichts prüfbar, entscheidet der Merker allein.
 4. **Ein Neustart des Hubs zählt wie ein neues Auslösen** (`seit = max(Merker,
    Start)`): Nach dem Start haben die Geräte sich noch nicht gemeldet.
 5. Wer ein Gerät von Hand einschaltet, ohne dass die Szene lief, setzt **keinen**
    Merker - die Szene wird dadurch nicht aktiv.
+6. **Der Wächter** (`SceneManager._waechter_blick`): Der Hub sieht **von selbst**
+   nach, ob eine laufende Szene verlassen wurde - nicht nur, wenn jemand fragt.
+   Ohne ihn stünde der Merker bis zur nächsten Frage da: Wer abends alles von Hand
+   ausschaltet und am nächsten Tag den Beamer von Hand einschaltet, sähe eine
+   leuchtende Szene, die niemand ausgelöst hat, und ein Druck darauf führte den
+   Ausgang aus statt sie zu starten. Je laufende Szene gibt es **einen**
+   Zeitgeber der Ereignisschleife (`call_later`, keine Aufgabe): Er wird beim
+   Auslösen und beim Laden der Szenen gestellt (Neustart, Änderung an den
+   Szenen) und hält an, sobald der Merker fällt oder der Hub endet
+   (`SceneManager.stop`). Sein Blick ist derselbe wie bei jeder Frage
+   (`_merker_gilt`); läuft die Szene noch, stellt er sich neu, auf **30 s**
+   (`WAECHTER_TAKT`, halb so lang wie die Leerdauer, damit kein Aus von einer
+   Minute zwischen zwei Blicken durchschlüpft) oder, wo eine Frist läuft, genau
+   auf deren Ende plus eine halbe Sekunde (`naechstes_nachsehen`, rein). Ein
+   Fehler beim Nachsehen lässt den Takt nicht sterben. **Ohne laufende Szene gibt
+   es keinen Zeitgeber.**
 
 Wer **alle** Geräte der Szene von Hand ausschaltet, hat sie also frühestens nach
 180 s (nach dem Auslösen) oder 60 s (danach) verlassen; dann geht der Knopf
-von selbst aus und der Merker wird aufgeräumt. Damit der Knopf dabei nicht
-stehen bleibt, nennt `GET /api/scenes` je aktiver Szene `recheck_in` - die
+von selbst aus und der Merker wird vom Wächter aufgeräumt. Damit der Knopf in der
+App dabei nicht stehen bleibt, nennt `GET /api/scenes` je aktiver Szene `recheck_in` - die
 Sekunden bis zum frühesten Zeitpunkt, an dem sich das Urteil von allein ändern
 kann (`SceneManager.nachsehen_in`, `null` heisst: nie von allein). Die App sieht
 **einmal** zu diesem Zeitpunkt nach (`naechstesNachsehen` in `lib/szenenausgang.ts`,
@@ -120,6 +142,14 @@ gestellt wird; **kein** Takt im Leerlauf).
 - Merker, alter Rückweg und Selbst-Aus-Uhr fallen **zuerst**: Der Knopf geht aus,
   solange der Ausgang noch läuft (die Warte-Pause im «Danach» soll ihn nicht
   sekundenlang leuchten lassen).
+- **Mitbeendet** (`szenenausgang.mitbeendet`, rein): Szenen, die Geräte teilen
+  («PS zocken» und «Kino Büro»: Beamer, Konsole, Sync Box), liefen sonst nach dem
+  Beenden der einen noch bis zu 180 s als aktiv weiter - ein Druck auf «Kino
+  Büro» hätte sie dann beendet statt gestartet. Beendet der Ausgang einer Szene
+  Geräte, räumt er darum den Merker jeder anderen laufenden Szene mit auf, wenn
+  **alles**, was diese eingeschaltet hat und der Hub prüfen kann, eben
+  ausgeschaltet wurde. Eine Szene mit einem Gerät, das die andere nicht anfasst
+  (eine Lampe nur für sie), läuft weiter.
 - `POST .../revert` auf einer `off`-Szene führt den Ausgang aus (es gibt nichts
   anderes). `auto_off` führt bei `off` **denselben Ausgang**, nicht nur das Aus;
   die Uhr prüft dabei, dass der Merker noch der von damals ist.
@@ -139,6 +169,12 @@ der Szene. `exit_entity_ids` (die Geräte des «Danach») kommen zu `entity_ids`
 - **Nie** Schlösser, Storen, Alarmanlagen, Kameras, Sauger, Szenen im
   automatischen Aus. Ausdrücklich eingetragene «Danach»-Schritte sind die
   Entscheidung des Besitzers und laufen wie die Aktionen der Szene.
+- **`data` einer Aktion ist ein Wörterbuch.** Ein Text darin liess sich früher
+  speichern, und danach warf jede Abfrage der Szenen einen Fehler: `GET
+  /api/scenes` antwortete für **alle** Clients mit 500, bis die Szene gelöscht war.
+  Die Routen lehnen es jetzt mit 400 ab (Aktionen und «Danach»), und alle Leser
+  (`szenenausgang.daten_von`, rein) behandeln Gespeichertes, das keins ist, als
+  leer - auch bei Szenen aus der config.yaml oder alten Fassungen.
 - Anwendungsfehler der Routen sind 400 (ungültiger Schritt unter «Danach»),
   404 (unbekannte Szene) und 422 (`exit_mode` ausserhalb von `restore`/`off`,
   mehr als **40** «Danach»-Schritte) - nie 401/403/429 für Anwendungsfehler;
@@ -165,7 +201,13 @@ ergänzt der Hub beim nächsten Start **nur** `exit_mode` und `exit_actions` (Sz
 gefunden an Kennung **oder** Name und Zimmer). Er rührt nie eine Szene an, die
 `exit_mode` schon trägt, ändert nie Name, Symbol oder Aktionen, überspringt
 «Löst nur aus» und setzt den Marker erst, wenn Beamer **und** Sync Box da sind
-(sonst beim nächsten Start wieder). Zweimal ausgeführt ist einmal.
+(sonst beim nächsten Start wieder). **Dasselbe, wenn die Hue Bridge angebunden
+ist, den Entertainment-Bereich aber nicht herausgibt** (antwortet nicht, oder
+kennt den Bereich unter diesem Namen nicht): Dann ändert `nachruesten` nichts, setzt
+den Marker nicht und schreibt eine Warnung - sonst bekämen die Abläufe ein «Danach»
+ohne das Aus des Lichtspiels, und kein späterer Start holte es nach. Ohne
+Hue-Anbindung im Hub kommt die Antwort nie; dann gilt, was es gibt (die Lampen
+ohne Farbe), mit Warnung. Zweimal ausgeführt ist einmal.
 
 **«Arbeiten»** (Name gleich «Arbeiten» ohne Gross-/Kleinschreibung, Zimmer Büro
 oder keines) ist eine Szene des Nutzers mit unbekanntem Inhalt. Sie bekommt
@@ -185,6 +227,13 @@ Alles wird protokolliert.
   «Zurück wie vorher» / «Alles ausschalten» mit einem erklärenden Satz - und
   «Danach» (dieselbe Aktionsauswahl wie die Geräte der Szene, mit «Warten
   einfügen»; Hinweis «Läuft zuletzt, zum Beispiel das Deckenlicht einschalten»).
+  «Danach» steht **unter** «Diese Geräte schalten», nicht davor. Ein dort neu
+  gewähltes Licht, Schalter oder Gerät bekommt **«ein»** als Vorgabe
+  (`danachAktion`), nicht den jetzigen Zustand: Eine dunkle Lampe stünde sonst auf
+  «aus», und die Szene schaltete am Ende das Licht aus statt an. Schaltet die Szene
+  bei «Alles ausschalten» **nichts ein** (nur `turn_off`), steht ein Satz da: Sie
+  leuchtet dann, bis man sie erneut drückt (`nichtsEinHinweis`; der Hub hat nichts
+  zu prüfen, der Merker entscheidet allein).
   Speichern, Laden und «Fassungen» tragen beide Felder mit.
   Nach «Ausprobieren» einer `off`-Szene steht «Doch nicht – Szene beenden»
   (der Hub führt den Ausgang; die App rechnet keinen Rückweg).
@@ -192,7 +241,10 @@ Alles wird protokolliert.
   die Szenenreihe im Raum (`SceneRow`), der Chip auf der Raumkarte (`RoomCard`), die
   **Schnellaktionen auf der Startseite** (der Kreis füllt sich; das war vorher
   nirgends zu sehen), die Szenenknöpfe an der Fernbedienung (`TvRemote`) und die
-  Liste unter «Abläufe» («· läuft» bei `off`, «· steht» sonst). Die Beschriftung
+  Liste unter «Abläufe» («· läuft» bei `off`, «· steht» sonst) und die **Kinderansicht**
+  (`KidsView`, gefüllt wie die Lichter dort). Suchtreffer und Push-Knöpfe zeigen
+  keinen Zustand: Sie sind einmalige Griffe, rufen denselben `activateScene`, und
+  der Hub entscheidet - wer sie drückt, sieht die Wirkung an der Szenenreihe. Die Beschriftung
   für Vorlesegeräte sagt bei `off` «beenden» statt «zurücknehmen»
   (`knopfLabel`, `tippLabel`, rein, mit jest-Tests).
   **Nicht** angezeigt ist der Zustand an der «Abend»-Szene in der Tageszeile
@@ -200,7 +252,9 @@ Alles wird protokolliert.
 - **Nachsehen:** `activateScene` (`hooks/useHub.ts`) holt die Szenen nach dem Druck
   neu (1,2 s), bei einer Szene mit Ausgang noch einmal nach 6 s (Beamer und
   Konsole melden sich verzögert), und nutzt `recheck_in` (s. o.). Bei `busy`
-  schaltet die App nichts optimistisch um und sagt nichts.
+  schaltet die App nichts optimistisch um und sagt nichts; das gilt auch für
+  «Doch nicht – Szene beenden» (`beendenMeldung`, `druckMeldung`). Die drei Zweige
+  (busy, 6 s, Frist) hält `hooks/useHubSzenen.test.tsx` mit Fake-Timern fest.
 
 ## Grenzen und was am Gerät zu prüfen ist
 
@@ -217,7 +271,12 @@ Alles wird protokolliert.
   kommt das «aus» zu früh und die Bridge überschreibt es. Dann die Wartezeit im
   «Danach» der Szene verlängern.
 - **Nach dem Verlassen von Hand** bleibt der Knopf bis zu 180 s gefüllt (Anlauf) -
-  absichtlich, sonst wäre der Beamer «verlassen», bevor er angekommen ist.
+  absichtlich, sonst wäre der Beamer «verlassen», bevor er angekommen ist. Teilen
+  zwei Szenen ihre Geräte, gilt das nicht mehr nach dem **Beenden** der einen
+  (s. «Mitbeendet»), wohl aber, wenn man die Geräte von Hand ausschaltet.
+- **Eine Szene, die nichts einschaltet** und «Alles ausschalten» trägt, bleibt bis
+  zum nächsten Druck aktiv (der Hub hat nichts zu prüfen). Das ist so gewollt; der
+  Editor sagt es.
 - Ein Neustart des Hubs während einer laufenden Szene verlängert den Anlauf auf
   180 s ab Start.
 - Die iOS-Widgets und die Android-Auto-Knöpfe hat dieser Punkt **nicht** angeschaut;

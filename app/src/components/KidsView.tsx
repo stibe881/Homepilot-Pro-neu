@@ -7,6 +7,7 @@ import { hubClient } from '../api/client';
 import { Entity, HubSettings, Scene } from '../api/types';
 import { kannAnrufen, rufKnoepfe } from '../lib/elternruf';
 import { Eintrag } from '../lib/familie';
+import { knopfLabel, laeuft } from '../lib/szenenzeile';
 import { Colors, radius, useColors } from '../theme';
 import { imRaum } from '../lib/raum';
 
@@ -187,17 +188,36 @@ export function KidsView({
 
           {scenes
             .filter((scene) => scene.room === section.room)
-            .map((scene) => (
-              <Pressable
-                key={scene.id}
-                onPress={() => onActivateScene(scene.id)}
-                accessibilityRole="button"
-                style={({ pressed }) => [styles.big, pressed && { opacity: 0.7 }]}
-              >
-                <SzenenSymbol icon={scene.icon} ersatz="sparkles" size={30} color={colors.ink} />
-                <Text style={styles.bigText}>{scene.name}</Text>
-              </Pressable>
-            ))}
+            .map((scene) => {
+              // Wie bei den Lichtern: Läuft die Szene, ist der Knopf gefüllt
+              // (Punkt 791). Sonst beendete der zweite Druck sie unbemerkt -
+              // das Kind sähe nur, dass «etwas ausgeht».
+              const aktiv = laeuft(scene);
+              return (
+                <Pressable
+                  key={scene.id}
+                  onPress={() => onActivateScene(scene.id)}
+                  accessibilityRole="switch"
+                  accessibilityState={{ checked: aktiv }}
+                  accessibilityLabel={knopfLabel(scene)}
+                  style={({ pressed }) => [
+                    styles.big,
+                    aktiv && styles.bigOn,
+                    pressed && { opacity: 0.7 },
+                  ]}
+                >
+                  <SzenenSymbol
+                    icon={scene.icon}
+                    ersatz="sparkles"
+                    size={30}
+                    color={aktiv ? colors.onAccent : colors.ink}
+                  />
+                  <Text style={[styles.bigText, aktiv && { color: colors.onAccent }]}>
+                    {scene.name}
+                  </Text>
+                </Pressable>
+              );
+            })}
 
           {section.lights.length === 0 && section.covers.length === 0 ? (
             <Text style={styles.empty}>

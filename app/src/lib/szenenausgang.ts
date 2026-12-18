@@ -7,8 +7,14 @@
  * geht, wie die Wahl im Editor heisst und wann ein einziges Nachsehen
  * sich lohnt. Was wirklich aus ist und was an, weiss allein der Hub.
  */
-import { Scene } from '../api/types';
-import { SceneActionDraft, entwurfZuAktionen, sceneActionsToDraft, SzenenAktion } from './szenen';
+import { Entity, Scene } from '../api/types';
+import {
+  SceneActionDraft,
+  entwurfZuAktionen,
+  sceneActionsToDraft,
+  snapshotAction,
+  SzenenAktion,
+} from './szenen';
 
 export type AusgangsWahl = 'restore' | 'off';
 
@@ -21,8 +27,8 @@ export const AUSGANG_WAHLEN: { key: AusgangsWahl; label: string }[] = [
 /** Der eine Satz unter der Wahl (rein, testbar). */
 export function ausgangErklaerung(wahl: AusgangsWahl | undefined): string {
   return wahl === 'off'
-    ? 'Der zweite Druck schaltet alles aus, was die Szene eingeschaltet hat - Beamer und Konsole gehen in den Standby. Danach läuft, was unter «Danach» steht.'
-    : 'Der zweite Druck stellt her, wie es vorher war - aber nur bei Geräten, die die Szene wirklich verändert hat. Ein Fernseher, der schon aus war, bleibt aus.';
+    ? 'Der zweite Druck schaltet alles aus, was die Szene eingeschaltet hat – Beamer und Konsole gehen in den Standby. Danach läuft, was unter «Danach» steht.'
+    : 'Der zweite Druck stellt her, wie es vorher war – aber nur bei Geräten, die die Szene wirklich verändert hat. Ein Fernseher, der schon aus war, bleibt aus.';
 }
 
 /** Den Ausgang aus einer gespeicherten Szene lesen (rein, testbar). Unbekanntes heisst «restore». */
@@ -83,4 +89,84 @@ export function naechstesNachsehen(scenes: Pick<Scene, 'active' | 'recheck_in'>[
   }
   if (kleinste === null) return null;
   return Math.round((Math.min(Math.max(kleinste, 0), NACHSEHEN_MAX) + 1) * 1000);
+}
+
+/** Die Antwort des Hubs auf einen Druck (`/toggle`, `/revert`) - nur, was die Meldung braucht. */
+export type DruckAntwort = { reverted?: boolean; ended?: boolean; busy?: boolean } | null | undefined;
+
+/**
+ * Die Meldung nach dem Tippen auf eine Szene - oder null (rein, testbar).
+ *
+ * «busy»: Der Hub war noch bei der Szene und hat diesen Druck übergangen.
+ * Dann steht keine Meldung da, die etwas behauptet, das nicht geschehen ist.
+ */
+export function druckMeldung(name: string, antwort: DruckAntwort): string | null {
+  if (antwort?.busy) return null;
+  if (antwort?.ended) return `«${name}» beendet`;
+  return antwort?.reverted ? `«${name}» zurückgenommen` : `«${name}» gestellt`;
+}
+
+/** Die Meldung nach «Doch nicht - Szene beenden» - oder null, wenn der Hub den Druck übergangen hat (rein, testbar). */
+export function beendenMeldung(antwort: DruckAntwort): string | null {
+  return antwort?.busy ? null : 'Szene beendet';
+}
+
+/** Befehle, mit denen eine Szene ein Gerät einschaltet - dieselbe Liste wie `EIN_BEFEHLE` im Hub. */
+const EIN_BEFEHLE = new Set([
+  'turn_on',
+  'set_color',
+  'set_color_temp',
+  'launch_app',
+  'play',
+  'play_playlist',
+  'play_url',
+  'key_sequence',
+  'activate',
+]);
+
+/**
+ * Schaltet die Szene überhaupt etwas ein? (rein, testbar)
+ *
+ * Dieselbe Rechnung wie im Hub (`szenenausgang._wirkung`): «Alles
+ * ausschalten» merkt sich, **was die Szene eingeschaltet hat**. Schaltet
+ * sie nichts ein (nur `turn_off`, Helligkeit null), gibt es nichts zu
+ * prüfen - der Hub hält sie dann bis zum nächsten Druck für aktiv, und der
+ * Editor sagt es, statt dass es jemand am leuchtenden Knopf bemerkt.
+ */
+export function schaltetEtwasEin(aktionen: SzenenAktion[]): boolean {
+  return aktionen.some((aktion) => {
+    if (EIN_BEFEHLE.has(aktion.command)) return true;
+    if (aktion.command !== 'set_brightness') return false;
+    const hell = Number(aktion.data?.brightness);
+    // Wie im Hub: eine unleserliche Zahl gilt als «ein».
+    return !(Number.isFinite(hell) && hell <= 0);
+  });
+}
+
+/** Der Satz unter «Alles ausschalten», wenn die Szene nichts einschaltet - sonst null (rein, testbar). */
+export function nichtsEinHinweis(wahl: AusgangsWahl | undefined, aktionen: SzenenAktion[]): string | null {
+  if (wahl !== 'off' || aktionen.length === 0 || schaltetEtwasEin(aktionen)) return null;
+  return 'Diese Szene schaltet nichts ein. Sie leuchtet deshalb, bis du sie erneut drückst.';
+}
+
+/**
+ * Die Aktion für ein Gerät, das neu unter «Danach» gewählt wird (rein, testbar).
+ *
+ * Eine Szene übernimmt den jetzigen Zustand als Vorgabe - das ist dort
+ * richtig. Unter «Danach» steht aber, was am Ende geschehen soll, und das
+ * ist meist «ein»: Das Deckenlicht, das gerade dunkel ist, stünde sonst auf
+ * «aus», und wer nicht aufs Wort achtet, schaltet am Ende der Szene das
+ * Licht aus statt an.
+ */
+export function danachAktion(entity: Entity): ReturnType<typeof snapshotAction> {
+  const vorgabe = snapshotAction(entity);
+  const einschaltbar = ['light', 'switch', 'media_player'].includes(entity.kind);
+  if (
+    einschaltbar &&
+    (vorgabe.command === 'turn_off' || vorgabe.command === 'pause') &&
+    entity.commands.includes('turn_on')
+  ) {
+    return { ...vorgabe, command: 'turn_on' };
+  }
+  return vorgabe;
 }
