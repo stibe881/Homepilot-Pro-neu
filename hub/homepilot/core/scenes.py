@@ -712,10 +712,9 @@ class SceneManager:
                     )
                     failed.append({"entity_id": befehl["entity_id"], "error": str(err)})
                 await asyncio.sleep(0)
-            danach_failed, _ = await self._aktionen_ausfuehren(
-                scene, scene.exit_actions, mit_uebergang=False
-            )
-        failed += danach_failed
+        # Dasselbe «Danach» wie bei «Wiederherstellen» und der Uhr: ein Weg,
+        # damit «sofort, ohne Rampe» an einer Stelle gilt (hub2-T1).
+        failed += await self._danach(scene)
         self._mitbeendete_loesen(scene, ausgeschaltet)
         log.info(
             "Szene '%s' beendet (%d Geräte aus, %d Schritte danach, %d unberührt, %d fehlgeschlagen)",

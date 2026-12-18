@@ -11116,6 +11116,21 @@ Dazu wollte der Nutzer einen **festen** Ausgang, nicht «wie vorher».
   (busy, 6 s, Frist) haben einen Hook-Test mit Fake-Timern. Neue Hub-Tests:
   `test_szenen_ausgang_nachbesserung.py` (jede Zeile rot, wenn man ihren Code
   herausnimmt - gemessen mit 18 Mutationen).
+- **Nachgebessert, zweite Runde** (fünf Befunde zu Testlücken; im Code war jeweils
+  nichts falsch, ausser einem Rest): Das «Danach» lief an zwei Stellen (`_danach` und
+  inline im Ausgang) - jetzt an einer, und drei Tests halten «sofort, ohne Rampe» auf
+  allen Wegen (zweiter Druck bei `off`, `restore`, Selbst-Ausschalt-Uhr). Neu im Hub:
+  der Aufruf von `nachruesten` beim Start und dessen `data.set`, der gestoppte
+  Zeitgeber beim Beenden, `nachsehen_in` nach einem Neustart (rechnet ab Start, nicht
+  ab dem alten Auslösen), alle Zahlen des Ausgangs als Zahlen (`180/60/2/30/0.5/40`),
+  das 3D-Haus mit Schloss, fremdem und fehlendem Gerät im «Danach», der Gast mit einem
+  Gerät im «Danach», das es nicht mehr gibt. Die Prüf-Tests der Sperre bekamen eine
+  Frist: ohne Sperre hingen sie, statt rot zu werden. App: der Editor wählt unter
+  «Danach» wirklich «ein» (Render-Test des Editors), `szeneDruecken`/`szeneBeenden`
+  statt Inline-Code im Bildschirm, und `helligkeitZahl` - dabei zeigte sich eine
+  echte Abweichung: `Number(null)` und `Number('')` ergaben 0, der Editor warnte
+  «schaltet nichts ein» vor einer Szene, die der Hub für aktiv hält. Jede dieser
+  Zeilen ist am alten Stand rot (über 20 Mutationen im Wegwerf-Worktree).
 - **Offen:** die Zahlen im Haus abstimmen; Standby von Beamer und Konsole prüfen.
   Übersicht: `docs/szenen-ausgang.md`.
 

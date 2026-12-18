@@ -7,6 +7,7 @@
  * geht, wie die Wahl im Editor heisst und wann ein einziges Nachsehen
  * sich lohnt. Was wirklich aus ist und was an, weiss allein der Hub.
  */
+import type { HubClient } from '../api/client';
 import { Entity, Scene } from '../api/types';
 import {
   SceneActionDraft,
@@ -111,6 +112,37 @@ export function beendenMeldung(antwort: DruckAntwort): string | null {
   return antwort?.busy ? null : 'Szene beendet';
 }
 
+/**
+ * Auf die Szene drücken: auslösen oder beenden, der Hub entscheidet - und die Meldung dazu (null: keine).
+ *
+ * Ohne `fallback`: Der soll hier gerade nicht greifen. Er machte aus einem
+ * Fehlschlag ein stilles `null` - und die Meldung darunter sagte «gestellt»,
+ * obwohl nichts geschaltet hat. Ein Fehler wirft also weiter, die Aufrufstelle
+ * zeigt ihn. Hier und nicht im Bildschirm, damit der Weg vom Druck zur Meldung
+ * (`busy` meldet nichts) ein Test hält und nicht nur die reine Funktion.
+ */
+export async function szeneDruecken(
+  hub: Pick<HubClient, 'post'>,
+  scene: Pick<Scene, 'id' | 'name'>
+): Promise<string | null> {
+  const antwort = await hub.post<DruckAntwort>(
+    `/api/scenes/${encodeURIComponent(scene.id)}/toggle`,
+    undefined,
+    { still: true }
+  );
+  return druckMeldung(scene.name, antwort);
+}
+
+/** «Doch nicht»: die Szene beenden - der Hub führt den Ausgang. Die Meldung dazu, oder null bei `busy`. */
+export async function szeneBeenden(hub: Pick<HubClient, 'post'>, id: string): Promise<string | null> {
+  const antwort = await hub.post<DruckAntwort>(
+    `/api/scenes/${encodeURIComponent(id)}/revert`,
+    undefined,
+    { still: true }
+  );
+  return beendenMeldung(antwort);
+}
+
 /** Befehle, mit denen eine Szene ein Gerät einschaltet - dieselbe Liste wie `EIN_BEFEHLE` im Hub. */
 const EIN_BEFEHLE = new Set([
   'turn_on',
@@ -125,6 +157,23 @@ const EIN_BEFEHLE = new Set([
 ]);
 
 /**
+ * Die Zahl hinter einer Helligkeit - oder null, wenn sie sich nicht lesen lässt (rein, testbar).
+ *
+ * Wie `float(...)` im Hub (`szenenausgang._zahl`), nicht wie `Number(...)`:
+ * `Number(null)`, `Number('')` und `Number([])` ergeben 0 - eine fehlende
+ * Helligkeit hiesse dann «aus», während der Hub sie als «ein» zählt, und
+ * der Editor warnte vor einer Szene, die der Hub für aktiv hält.
+ */
+export function helligkeitZahl(roh: unknown): number | null {
+  if (typeof roh === 'number') return Number.isFinite(roh) ? roh : null;
+  if (typeof roh === 'boolean') return Number(roh);
+  if (typeof roh === 'string' && /^\s*[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?\s*$/.test(roh)) {
+    return Number(roh);
+  }
+  return null;
+}
+
+/**
  * Schaltet die Szene überhaupt etwas ein? (rein, testbar)
  *
  * Dieselbe Rechnung wie im Hub (`szenenausgang._wirkung`): «Alles
@@ -137,9 +186,9 @@ export function schaltetEtwasEin(aktionen: SzenenAktion[]): boolean {
   return aktionen.some((aktion) => {
     if (EIN_BEFEHLE.has(aktion.command)) return true;
     if (aktion.command !== 'set_brightness') return false;
-    const hell = Number(aktion.data?.brightness);
+    const hell = helligkeitZahl(aktion.data?.brightness);
     // Wie im Hub: eine unleserliche Zahl gilt als «ein».
-    return !(Number.isFinite(hell) && hell <= 0);
+    return !(hell !== null && hell <= 0);
   });
 }
 

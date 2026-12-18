@@ -267,6 +267,18 @@ def test_ein_gast_darf_eine_szene_nicht_ausloesen_beenden_oder_zuruecknehmen_wen
     assert szene(client, verborgen)["active"] is False
 
 
+def test_ein_danach_mit_einem_geraet_das_es_nicht_gibt_bleibt_dem_gast_verschlossen_ohne_absturz(stand) -> None:
+    client, _ = stand
+    # Ein Gerät, das inzwischen abgebaut wurde: Die Registry kennt es nicht
+    # mehr - weder die Liste noch die Sperre dürfen daran stolpern.
+    unbekannt = anlegen(client, exit_actions=[{"entity_id": "demo.gibt_es_nicht", "command": "turn_on"}])
+    ids = [s["id"] for s in client.get("/api/scenes", headers=auth("t-guest")).json()]
+    assert unbekannt not in ids
+    for weg in ("activate", "toggle", "revert"):
+        antwort = client.post(f"/api/scenes/{unbekannt}/{weg}", headers=auth("t-guest"))
+        assert antwort.status_code == 403, weg
+
+
 def test_ein_gast_darf_eine_szene_mit_sichtbarem_danach_ausloesen_und_beenden(stand) -> None:
     client, hub = stand
     kennung = anlegen(client)

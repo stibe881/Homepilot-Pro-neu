@@ -164,6 +164,10 @@ der Szene. `exit_entity_ids` (die Geräte des «Danach») kommen zu `entity_ids`
   Aktionen **und** des «Danach» sehen darf; `_szene_erlaubt` prüft dasselbe beim
   Auslösen, Umschalten, Zurücknehmen und Beenden. (`/activate` benutzte die
   Prüfung bisher nicht - jetzt schon.)
+- **Das «Danach» schaltet immer sofort**, auch wenn die Szene einen Übergang hat: Es
+  geht auf allen drei Wegen (zweiter Druck bei `off`, «Zurück wie vorher», Selbst-
+  Ausschalt-Uhr) durch dieselbe Funktion (`Scenes._danach`, `mit_uebergang=False`) -
+  eine Rampe über zwanzig Sekunden im «Danach» liesse das Deckenlicht warten.
 - Das automatische Aus trifft nur Geräte, die schon in den **Aktionen** der Szene
   stehen, also schon geprüft sind.
 - **Nie** Schlösser, Storen, Alarmanlagen, Kameras, Sauger, Szenen im
@@ -255,6 +259,13 @@ Alles wird protokolliert.
   schaltet die App nichts optimistisch um und sagt nichts; das gilt auch für
   «Doch nicht – Szene beenden» (`beendenMeldung`, `druckMeldung`). Die drei Zweige
   (busy, 6 s, Frist) hält `hooks/useHubSzenen.test.tsx` mit Fake-Timern fest.
+  Der Weg vom Druck zur Meldung steht in `szeneDruecken` und `szeneBeenden`
+  (`lib/szenenausgang.ts`, mit jest-Test von Pfad, `still` und `busy`) - nicht inline
+  im Bildschirm, wo ihn nur ein Bildschirm-Test hätte halten können.
+- **Helligkeit lesen wie der Hub:** `helligkeitZahl` (rein) liest eine Zahl oder einen
+  Zahlentext, sonst `null` - wie `float(...)` im Hub, nicht wie `Number(...)`:
+  `Number(null)` und `Number('')` ergeben 0, und eine fehlende Helligkeit hiesse im
+  Editor «aus», im Hub aber «ein». Nur 0 oder weniger gilt als «aus».
 
 ## Grenzen und was am Gerät zu prüfen ist
 

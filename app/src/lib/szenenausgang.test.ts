@@ -9,6 +9,9 @@ import {
   druckMeldung,
   nichtsEinHinweis,
   schaltetEtwasEin,
+  helligkeitZahl,
+  szeneBeenden,
+  szeneDruecken,
   ausgangFelder,
   ausgangVon,
   naechstesNachsehen,
@@ -166,6 +169,40 @@ describe('Alles ausschalten an einer Szene, die nichts einschaltet', () => {
     expect(schaltetEtwasEin([{ entity_id: 'a', command: 'activate' }])).toBe(true);
   });
 
+  it('eine_kleine_helligkeit_ist_noch_ein_und_nur_null_oder_weniger_ist_aus', () => {
+    const hell = (brightness: unknown) =>
+      schaltetEtwasEin([{ entity_id: 'a', command: 'set_brightness', data: { brightness } }]);
+    expect(hell(1)).toBe(true);
+    expect(hell(3)).toBe(true);
+    expect(hell('3')).toBe(true);
+    expect(hell(0)).toBe(false);
+    expect(hell('0')).toBe(false);
+    expect(hell(-5)).toBe(false);
+  });
+
+  it('eine_unleserliche_helligkeit_gilt_wie_im_hub_als_ein', () => {
+    const hell = (data: Record<string, unknown> | undefined) =>
+      schaltetEtwasEin([{ entity_id: 'a', command: 'set_brightness', data }]);
+    expect(hell({ brightness: 'hell' })).toBe(true);
+    // Number(...) machte aus diesen dreien eine Null - und damit «aus».
+    expect(hell({ brightness: null })).toBe(true);
+    expect(hell({ brightness: '' })).toBe(true);
+    expect(hell({ brightness: [] })).toBe(true);
+    expect(hell({})).toBe(true);
+    expect(hell(undefined)).toBe(true);
+  });
+
+  it('helligkeitZahl_liest_zahlen_und_zahlentexte_sonst_null', () => {
+    expect(helligkeitZahl(40)).toBe(40);
+    expect(helligkeitZahl(' 40 ')).toBe(40);
+    expect(helligkeitZahl('1e2')).toBe(100);
+    expect(helligkeitZahl(NaN)).toBeNull();
+    expect(helligkeitZahl(Infinity)).toBeNull();
+    expect(helligkeitZahl('0x10')).toBeNull();
+    expect(helligkeitZahl(undefined)).toBeNull();
+    expect(helligkeitZahl({})).toBeNull();
+  });
+
   it('der_hinweis_steht_nur_bei_alles_ausschalten_mit_aktionen_ohne_einschalten', () => {
     const nurAus = [{ entity_id: 'a', command: 'turn_off' }];
     expect(nichtsEinHinweis('off', nurAus)).toContain('schaltet nichts ein');
@@ -207,5 +244,41 @@ describe('danachAktion', () => {
   it('geraete_die_sich_nicht_einschalten_lassen_behalten_die_vorgabe', () => {
     const store = lampe('closed', { kind: 'cover' as Entity['kind'], commands: ['open', 'close'] });
     expect(danachAktion(store).command).toBe(snapshotAction(store).command);
+  });
+});
+
+describe('Vom Druck zur Meldung', () => {
+  const hubMit = (antwort: unknown) => {
+    const post = jest.fn().mockResolvedValue(antwort);
+    return { hub: { post } as unknown as Parameters<typeof szeneDruecken>[0], post };
+  };
+
+  it('beenden_ruft_revert_ohne_fallback_und_meldet_beendet', async () => {
+    const { hub, post } = hubMit({ ended: true });
+    expect(await szeneBeenden(hub, 'app 1/x')).toBe('Szene beendet');
+    // Der Pfad ist maskiert, und `still` heisst: keine eigene Fehlermeldung des Clients.
+    expect(post).toHaveBeenCalledWith('/api/scenes/app%201%2Fx/revert', undefined, { still: true });
+  });
+
+  it('beenden_meldet_nichts_wenn_der_hub_den_druck_uebergangen_hat', async () => {
+    expect(await szeneBeenden(hubMit({ busy: true }).hub, 'a')).toBeNull();
+  });
+
+  it('druecken_ruft_toggle_und_meldet_nach_der_antwort_des_hubs', async () => {
+    const { hub, post } = hubMit({ ended: true });
+    expect(await szeneDruecken(hub, { id: 'a b', name: 'Kino' })).toBe('«Kino» beendet');
+    expect(post).toHaveBeenCalledWith('/api/scenes/a%20b/toggle', undefined, { still: true });
+    expect(await szeneDruecken(hubMit({}).hub, { id: 'a', name: 'Kino' })).toBe('«Kino» gestellt');
+    expect(await szeneDruecken(hubMit({ reverted: true }).hub, { id: 'a', name: 'Kino' })).toBe(
+      '«Kino» zurückgenommen'
+    );
+  });
+
+  it('druecken_meldet_nichts_bei_busy_und_gibt_einen_fehler_weiter', async () => {
+    expect(await szeneDruecken(hubMit({ busy: true }).hub, { id: 'a', name: 'Kino' })).toBeNull();
+    const kaputt = { post: jest.fn().mockRejectedValue(new Error('Hub nicht erreichbar')) };
+    await expect(
+      szeneDruecken(kaputt as unknown as Parameters<typeof szeneDruecken>[0], { id: 'a', name: 'K' })
+    ).rejects.toThrow('Hub nicht erreichbar');
   });
 });

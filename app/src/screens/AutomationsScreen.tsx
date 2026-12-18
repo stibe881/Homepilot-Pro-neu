@@ -36,7 +36,7 @@ import {
   warumNicht,
 } from '../lib/ablaufhilfen';
 import { aktivWort, laeuft, tippLabel, unterzeile } from '../lib/szenenzeile';
-import { ausgangEntwurf, ausgangFelder, beendenMeldung, druckMeldung } from '../lib/szenenausgang';
+import { ausgangEntwurf, ausgangFelder, szeneBeenden, szeneDruecken } from '../lib/szenenausgang';
 import { szenenFarben } from '../lib/szenenfarben';
 import { bandReihenfolge, bandSymbol, bandZeile } from '../lib/tagesband';
 import { makeStyles } from './automations/stil';
@@ -822,20 +822,11 @@ export function AutomationsScreen({
    */
   const schalteSzene = async (scene: Scene) => {
     try {
-      // Ohne `fallback`: Der soll hier gerade nicht greifen. Er machte
-      // aus einem Fehlschlag ein stilles `null` - und die Meldung
-      // darunter sagte «gestellt», obwohl nichts geschaltet hat.
-      const antwort = await hub.post<{
-        reverted?: boolean;
-        ended?: boolean;
-        busy?: boolean;
-      } | null>(`/api/scenes/${encodeURIComponent(scene.id)}/toggle`, undefined, {
-        still: true,
-      });
-      // «busy»: Der Hub war noch bei der Szene und hat diesen Druck
-      // übergangen (Punkt 791) - dann steht keine Meldung da, die
-      // etwas behauptet, das nicht geschehen ist.
-      const meldung = druckMeldung(scene.name, antwort);
+      // Der Weg vom Druck zur Meldung steht in `szeneDruecken`
+      // (lib/szenenausgang.ts, mit Test): «busy» - der Hub war noch bei der
+      // Szene und hat diesen Druck übergangen (Punkt 791) - meldet nichts,
+      // statt etwas zu behaupten, das nicht geschehen ist.
+      const meldung = await szeneDruecken(hub, scene);
       if (meldung) onNote?.(meldung);
       onScenesChanged?.();
     } catch (err) {
@@ -846,15 +837,7 @@ export function AutomationsScreen({
   /** Eine Szene mit «Alles ausschalten» beenden - der Hub führt den Ausgang. */
   const beendeSzene = async (id: string) => {
     try {
-      const antwort = await hub.post<{ busy?: boolean } | null>(
-        `/api/scenes/${encodeURIComponent(id)}/revert`,
-        undefined,
-        { still: true }
-      );
-      // «busy»: Der Hub war noch bei der Szene und hat den Druck
-      // übergangen - wie beim Tippen auf die Zeile steht dann keine
-      // Meldung da, die etwas behauptet, das nicht geschehen ist.
-      const meldung = beendenMeldung(antwort);
+      const meldung = await szeneBeenden(hub, id);
       if (meldung) onNote?.(meldung);
       onScenesChanged?.();
     } catch (err) {

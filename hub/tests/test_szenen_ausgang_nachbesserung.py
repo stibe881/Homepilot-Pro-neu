@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import time
 
 import pytest
 
@@ -22,9 +23,12 @@ from .test_szenen_ausgang_dienst import (
     DECKE,
     KONSOLE,
     LAMPE,
+    RESTORE,
     ZOCKEN,
+    Uhr,
     beenden_moeglich,
     hub_mit,
+    make_config,
     schalte,
     zustand,
 )
@@ -525,3 +529,129 @@ async def test_eine_szene_mit_einem_eigenen_geraet_laeuft_nach_dem_beenden_einer
         assert hub.scenes.ist_aktiv(hub.scenes.get("app_allein")) is True
     finally:
         await hub.stop()
+
+
+# ── Nachprüfung: Lücken der zweiten Mutationsprobe (hub1-N2, hub2-T1) ──────
+
+
+def danach_mit_rampe(basis: dict) -> dict:
+    """Eine Szene mit Übergangszeit, deren «Danach» eine Helligkeit setzt."""
+    return {
+        **basis,
+        "transition": 20,
+        "exit_actions": [{"entity_id": DECKE, "command": "set_brightness", "data": {"brightness": 40}}],
+    }
+
+
+async def test_das_danach_einer_restore_szene_schaltet_sofort_auch_mit_uebergang() -> None:
+    # Der Weg «Rückweg, dann Danach» (``_zuruecknehmen``) ist ein anderer
+    # als der des Ausgangs «Alles ausschalten»: derselbe Fehler, eine
+    # Rampe über zwanzig Sekunden im «Danach», liesse sich dort einschleppen,
+    # ohne dass der Test des anderen Wegs es merkt.
+    hub = await hub_mit([danach_mit_rampe(RESTORE)])
+    try:
+        await hub.scenes.toggle("app_kino")
+        await beenden_moeglich(hub)
+        await asyncio.wait_for(hub.scenes.toggle("app_kino"), 5)
+        assert hub.registry.get(DECKE).state.get("brightness") == 40
+        assert hub.scenes._fades == set()
+    finally:
+        await hub.stop()
+
+
+async def test_das_danach_nach_der_selbst_ausschalt_uhr_schaltet_sofort_auch_mit_uebergang() -> None:
+    hub = await hub_mit([danach_mit_rampe({**RESTORE, "auto_off": 30})])
+    try:
+        await hub.scenes.toggle("app_kino")
+        szene = hub.scenes.get("app_kino")
+        eintrag = next(e for e in hub.scenes._undo_lesen() if e.get("scene") == "app_kino")
+        # Die Uhr selbst klingelt erst nach einer halben Stunde - hier ihr Handgriff.
+        await asyncio.wait_for(hub.scenes._auto_aus(szene, eintrag), 5)
+        assert hub.registry.get(DECKE).state.get("brightness") == 40
+        assert hub.scenes._fades == set()
+    finally:
+        await hub.stop()
+
+
+async def test_wer_die_szene_beendet_stoppt_auch_ihre_selbst_ausschalt_uhr() -> None:
+    hub = await hub_mit([{**ZOCKEN, "auto_off": 30}])
+    try:
+        await hub.scenes.toggle("app_zocken")
+        assert "app_zocken" in hub.scenes._uhren
+        await beenden_moeglich(hub)
+        await hub.scenes.toggle("app_zocken")
+        # Sonst klingelte sie später an einer Szene, die längst aus ist.
+        assert "app_zocken" not in hub.scenes._uhren
+    finally:
+        await hub.stop()
+
+
+async def test_das_nachruesten_sagt_der_ablage_dass_sich_die_szenen_geaendert_haben(hub) -> None:
+    # Die Szenen werden an Ort und Stelle ergänzt - ohne ``data.set`` bliebe
+    # es im Speicher und ginge mit dem nächsten Neustart verloren.
+    from .test_spielszenen_ausgang import alte_szene, haus_einrichten
+
+    await haus_einrichten(hub)
+    hub.data.set("scenes", [alte_szene("buero_ps_zocken", "PS zocken")])
+    hub.data.set("einmalig", [{"id": spielszenen.MERKER}])
+    geschrieben: list[tuple[str, list[dict]]] = []
+    echt = hub.data.set
+
+    def merken(schluessel: str, eintraege: list[dict]) -> None:
+        geschrieben.append((schluessel, copy.deepcopy(eintraege)))
+        echt(schluessel, eintraege)
+
+    hub.data.set = merken  # type: ignore[method-assign]
+
+    await spielszenen.nachruesten(hub)
+
+    szenen = [e for k, e in geschrieben if k == "scenes"]
+    assert szenen and szenen[-1][0]["exit_mode"] == "off"
+    vermerke = [e for k, e in geschrieben if k == "einmalig"]
+    assert vermerke and {"id": spielszenen.MERKER_AUSGANG} in vermerke[-1]
+
+
+async def test_nach_einem_neustart_rechnet_das_nachsehen_ab_dem_start_nicht_ab_dem_alten_ausloesen(tmp_path) -> None:
+    daten = str(tmp_path / "daten.json")
+    nur_konsole = {**ZOCKEN, "actions": [{"entity_id": KONSOLE, "command": "turn_on"}], "exit_actions": []}
+    hub = await hub_nach_ausloesen(nur_konsole, daten)
+    # Ausgelöst vor einer Stunde (vor dem nächtlichen Update).
+    hub.scenes._merker_setzen("app_zocken", time.time() - 3600)
+    await hub.stop()
+
+    neu = Hub(make_config(data_file=daten))
+    await neu.start()
+    try:
+        szene = neu.scenes.get("app_zocken")
+        neu.scenes._jetzt = Uhr(neu.started_at + 5)
+        # Die Konsole meldet sich nach dem Start noch nicht: Der Anlauf zählt
+        # ab dem Start. Ab dem alten Auslösen gerechnet wäre er längst um, der
+        # Knopf ginge sofort aus und die App sähe nie wieder nach.
+        assert neu.scenes.nachsehen_in(szene) == pytest.approx(szenenausgang.ANLAUF - 5, abs=1)
+    finally:
+        await neu.stop()
+
+
+async def hub_nach_ausloesen(szene: dict, daten: str):
+    hub = await hub_mit([szene], data_file=daten)
+    await hub.scenes.toggle(szene["id"])
+    return hub
+
+
+def test_die_zahlen_des_ausgangs_stehen_wie_in_der_doku() -> None:
+    # Die Doku (docs/szenen-ausgang.md) nennt diese Zahlen; wer eine ändert,
+    # ändert dort den Satz mit - und merkt, dass die Geräte im Haus damit
+    # anders umgehen müssen (der Beamer braucht gut eine halbe Minute).
+    assert szenenausgang.ANLAUF == 180.0
+    assert szenenausgang.LEER_DAUER == 60.0
+    assert szenenausgang.RUHE_NACH_DRUCK == 2.0
+    assert szenenausgang.WAECHTER_TAKT == 30.0
+    assert szenenausgang.WAECHTER_NACHSCHLAG == 0.5
+    assert szenenausgang.MAX_EXIT_ACTIONS == 40
+
+
+def test_der_waechter_schaut_eine_halbe_sekunde_nach_dem_ende_der_frist_nach() -> None:
+    assert szenenausgang.naechstes_nachsehen(10.0) == pytest.approx(10.5)
+    # Nie später als der Takt.
+    assert szenenausgang.naechstes_nachsehen(500.0) == szenenausgang.WAECHTER_TAKT
+    assert szenenausgang.naechstes_nachsehen(None) == szenenausgang.WAECHTER_TAKT

@@ -493,7 +493,9 @@ async def test_ein_zweiter_druck_waehrend_der_ausgang_laeuft_tut_nichts() -> Non
         erster = asyncio.create_task(hub.scenes.toggle("app_zocken"))
         await asyncio.sleep(0.05)
 
-        zweiter = await hub.scenes.toggle("app_zocken")
+        # Mit Frist: Ohne Sperre liefe der zweite Druck selbst in den Ausgang und
+        # wartete ewig am Tor - der Test hinge, statt rot zu werden.
+        zweiter = await asyncio.wait_for(hub.scenes.toggle("app_zocken"), 3)
 
         assert zweiter["busy"] is True and zweiter["failed"] == []
         assert "reverted" not in zweiter
@@ -520,7 +522,7 @@ async def test_ein_zweiter_druck_waehrend_das_ausloesen_laeuft_tut_nichts() -> N
         hub.integrations.dispatch_command = langsam
         erster = asyncio.create_task(hub.scenes.toggle("app_zocken"))
         await asyncio.sleep(0.05)
-        zweiter = await hub.scenes.toggle("app_zocken")
+        zweiter = await asyncio.wait_for(hub.scenes.toggle("app_zocken"), 3)
         assert zweiter["busy"] is True
         tor.set()
         await erster
