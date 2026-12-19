@@ -150,6 +150,7 @@ homepilot/core/sessions.py
 homepilot/core/snapshots.py
 homepilot/core/source.py
 homepilot/core/spaeter.py
+homepilot/core/spielszenen.py
 homepilot/core/sprachnotiz.py
 homepilot/core/stand.py
 homepilot/core/store.py
@@ -159,6 +160,7 @@ homepilot/core/sturmvorwarnung.py
 homepilot/core/suggest.py
 homepilot/core/supabase.py
 homepilot/core/supabase_auth.py
+homepilot/core/szenenausgang.py
 homepilot/core/szenenrueckweg.py
 homepilot/core/terminkontext.py
 homepilot/core/throttle.py

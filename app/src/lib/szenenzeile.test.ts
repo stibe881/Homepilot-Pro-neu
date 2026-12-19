@@ -1,5 +1,14 @@
 import { Scene } from '../api/types';
-import { aktionenText, laeuft, tippAktion, tippLabel, unterzeile } from './szenenzeile';
+import {
+  aktionenText,
+  aktivWort,
+  beendetMitAus,
+  knopfLabel,
+  laeuft,
+  tippAktion,
+  tippLabel,
+  unterzeile,
+} from './szenenzeile';
 
 const szene = (patch: Partial<Scene> = {}): Scene => ({
   id: 'kino',
@@ -78,5 +87,51 @@ describe('tippLabel', () => {
   it('sagt Vorlesegeräten, was passiert', () => {
     expect(tippLabel(szene())).toBe('Kino starten');
     expect(tippLabel(szene({ active: true }))).toBe('Kino zurücknehmen');
+  });
+});
+
+describe('Szenen mit Ausgang (Punkt 791)', () => {
+  const buero = (patch: Partial<Scene> = {}) =>
+    szene({ name: 'PS zocken', exit_mode: 'off', active: true, ...patch });
+
+  it('der zweite Druck auf «Alles ausschalten» heisst beenden, nicht zurücknehmen', () => {
+    expect(tippAktion(buero())).toBe('beenden');
+    expect(tippLabel(buero())).toBe('PS zocken beenden');
+  });
+
+  it('eine Szene mit «Zurück wie vorher» wird weiter zurückgenommen', () => {
+    expect(tippAktion(szene({ active: true, exit_mode: 'restore' }))).toBe('zuruecknehmen');
+    expect(tippAktion(szene({ active: true }))).toBe('zuruecknehmen');
+  });
+
+  it('eine Szene, die nicht aktiv ist, wird gestartet – auch mit Ausgang', () => {
+    expect(tippAktion(buero({ active: false }))).toBe('starten');
+    expect(tippLabel(buero({ active: false }))).toBe('PS zocken starten');
+  });
+
+  it('«Löst nur aus» kennt kein Beenden, auch wenn ein altes Feld daliegt', () => {
+    expect(tippAktion(buero({ toggles: false }))).toBe('starten');
+  });
+
+  it('beendetMitAus erkennt nur «off»', () => {
+    expect(beendetMitAus(buero())).toBe(true);
+    expect(beendetMitAus(szene())).toBe(false);
+    expect(beendetMitAus(szene({ exit_mode: 'restore' }))).toBe(false);
+  });
+
+  it('knopfLabel sagt dem Vorlesegerät, was der nächste Druck tut', () => {
+    expect(knopfLabel(szene())).toBe('Szene Kino');
+    expect(knopfLabel(szene({ active: true }))).toBe('Szene Kino zurücknehmen');
+    expect(knopfLabel(buero())).toBe('Szene PS zocken beenden');
+  });
+
+  it('knopfLabel nennt auf der Raumkarte den Raum', () => {
+    expect(knopfLabel(szene(), 'Büro')).toBe('Szene Kino in Büro');
+    expect(knopfLabel(buero(), 'Büro')).toBe('Szene PS zocken in Büro beenden');
+  });
+
+  it('die Liste sagt «läuft» bei Ausgang und «steht» sonst', () => {
+    expect(aktivWort(buero())).toBe('läuft');
+    expect(aktivWort(szene({ active: true }))).toBe('steht');
   });
 });

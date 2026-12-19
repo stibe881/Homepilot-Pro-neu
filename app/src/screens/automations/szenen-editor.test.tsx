@@ -9,11 +9,15 @@ import React from 'react';
 import { ReactTestRenderer, act, create } from 'react-test-renderer';
 
 import { Entity } from '../../api/types';
-import { SceneDevices } from './szenen-editor';
+import { SceneDevices, SceneDraft, SceneEditor } from './szenen-editor';
 
 // Die Symbolschrift zieht das halbe Expo-Font-Paket nach; hier zählt,
 // was an Text und Knöpfen dasteht.
-jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
+jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null, MaterialCommunityIcons: () => null }));
+// Der Rahmen des Editors liest die Sicherheitsabstände; ohne App-Wurzel gäbe es keine.
+jest.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+}));
 
 const lampe = {
   id: 'demo.licht',
@@ -318,5 +322,80 @@ describe('Die Hue Sync Box im Editor (Punkt 751)', () => {
     const gesehen = texte(bauenMitBox([{ entity_id: lampe.id, command: 'turn_on' }]).baum);
     expect(gesehen).not.toContain('Von welchem Eingang?');
     expect(gesehen).not.toContain('In welchem Modus?');
+  });
+});
+
+describe('Das «Danach» im Szenen-Editor (Punkt 791)', () => {
+  // Die Vorgabe «ein» sitzt an der Verdrahtung im Editor, nicht an der
+  // reinen Funktion: Fehlt dort `neueAktion`, steht das dunkle Deckenlicht
+  // unter «Danach» auf «aus» - und die Szene schaltet am Ende das Licht aus,
+  // das sie anschalten sollte. `danachAktion` selbst prüft szenenausgang.test.ts.
+  const entwurf: SceneDraft = {
+    name: 'Zocken',
+    icon: 'bulb-outline',
+    toggles: true,
+    exitMode: 'off',
+    actions: [],
+    exitActions: [],
+  };
+
+  function editorBauen(draft: SceneDraft) {
+    const onChange = jest.fn();
+    let baum!: ReactTestRenderer;
+    act(() => {
+      baum = create(
+        <SceneEditor
+          draft={draft}
+          entities={[lampe]}
+          categories={[]}
+          onChange={onChange}
+          onSave={jest.fn()}
+          onCancel={jest.fn()}
+        />
+      );
+    });
+    return { baum, onChange };
+  }
+
+  // Jede Zeile kommt als mehrere Knoten im Baum (Pressable und was darunter
+  // sitzt): gezählt wird, was beim Tippen etwas tut, je Funktion einmal.
+  const zeilen = (baum: ReactTestRenderer): { onPress: () => void }[] => {
+    const knoepfe = baum.root
+      .findAll(
+        (knoten) =>
+          knoten.props.accessibilityLabel === 'Licht Wohnzimmer, Licht' &&
+          typeof knoten.props.onPress === 'function'
+      )
+      .map((knoten) => knoten.props as { onPress: () => void });
+    return knoepfe.filter((k, i) => knoepfe.findIndex((andere) => andere.onPress === k.onPress) === i);
+  };
+  const waehlen = (baum: ReactTestRenderer, nr: number) => zeilen(baum)[nr];
+
+  it('nimmt ein dunkles Licht unter «Danach» auf «ein», in der Szene selbst aber mit seinem Zustand', () => {
+    const { baum, onChange } = editorBauen(entwurf);
+    // Zwei Listen derselben Bauart: erst die Geräte der Szene, dann das «Danach».
+    act(() => {
+      waehlen(baum, 1).onPress();
+    });
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange.mock.calls[0][0].exitActions).toMatchObject([
+      { entity_id: lampe.id, command: 'turn_on' },
+    ]);
+    expect(onChange.mock.calls[0][0].actions).toEqual([]);
+
+    onChange.mockClear();
+    act(() => {
+      waehlen(baum, 0).onPress();
+    });
+    expect(onChange.mock.calls[0][0].actions).toMatchObject([
+      { entity_id: lampe.id, command: 'turn_off' },
+    ]);
+    expect(onChange.mock.calls[0][0].exitActions).toEqual([]);
+  });
+
+  it('zeigt das «Danach» nicht bei einer Szene, die nur auslöst', () => {
+    const { baum } = editorBauen({ ...entwurf, toggles: false });
+    expect(texte(baum)).not.toContain('Danach');
+    expect(zeilen(baum)).toHaveLength(1);
   });
 });

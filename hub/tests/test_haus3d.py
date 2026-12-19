@@ -1071,6 +1071,35 @@ def test_a_scene_that_arms_the_alarm_never_comes_into_the_3d_house():
     assert h.szene_erlaubt(SCHARF, ALLE) is False
 
 
+def test_a_scene_whose_exit_steps_touch_a_lock_never_comes_into_the_3d_house():
+    # «Danach» einer Szene mit Ausgang (Punkt 791): Beenden schaltet es mit.
+    harmlos_aber_danach_schloss = {
+        **KINO, "exit_actions": [{"entity_id": "nuki.123456789", "command": "unlock", "data": {}}],
+    }
+    assert h.szene_erlaubt(harmlos_aber_danach_schloss, ALLE) is False
+
+
+def test_a_lock_listed_only_in_exit_entity_ids_also_keeps_a_scene_out_of_the_3d_house():
+    nur_liste = {**KINO, "exit_entity_ids": ["nuki.123456789"]}
+    assert h.szene_erlaubt(nur_liste, ALLE) is False
+
+
+def test_a_child_does_not_get_a_scene_whose_exit_steps_touch_a_device_it_can_not_see():
+    danach = {**KINO, "exit_actions": [{"entity_id": "demo.light_bedroom", "command": "turn_on", "data": {}}]}
+    assert h.szene_erlaubt(danach, ALLE) is True
+    assert h.szene_erlaubt(danach, KIND_SIEHT) is False
+
+
+def test_a_scene_whose_exit_steps_name_a_device_that_no_longer_exists_is_not_allowed():
+    abgebaut = {**KINO, "exit_actions": [{"entity_id": "demo.gibt_es_nicht", "command": "turn_on", "data": {}}]}
+    assert h.szene_erlaubt(abgebaut, ALLE) is False
+
+
+def test_a_wait_step_in_the_exit_steps_is_not_a_device_either():
+    mit_pause = {**KINO, "exit_actions": [{"command": "wait", "data": {"seconds": 5}}]}
+    assert h.szene_erlaubt(mit_pause, ALLE) is True
+
+
 def test_a_scene_with_the_fire_alarm_panel_is_not_allowed_either():
     quittieren = {"id": "ruhe", "name": "Ruhe", "actions": [{"entity_id": "brand.anlage", "command": "stumm"}]}
     assert h.szene_erlaubt(quittieren, ALLE) is False

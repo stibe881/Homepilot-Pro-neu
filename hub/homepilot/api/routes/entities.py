@@ -873,8 +873,11 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         betroffen: dict[str, int] = {}
 
         szenen = hub.data.get("scenes")
+        # Auch das «Danach» der Szenen (Punkt 791): Es schaltet Geräte
+        # wie die Aktionen und zeigt nach einem Austausch genauso ins Leere.
         treffer = sum(
             replace_module.swap_in_actions(szene.get("actions") or [], old_id, new_id)
+            + replace_module.swap_in_actions(szene.get("exit_actions") or [], old_id, new_id)
             for szene in szenen
         )
         if treffer:

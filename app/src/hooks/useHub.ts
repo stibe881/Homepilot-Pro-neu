@@ -9,6 +9,7 @@ import { failed, tapped, triggered } from '../lib/haptics';
 import { absageSatz, szenenAbsageSatz, zurueckgesetzt } from '../lib/kachelstand';
 import { UndoOffer, undoCommand, undoLabel } from '../lib/rueckgaengig';
 import { beruehrtSzene, szenenEntitaetenMenge } from '../lib/szenenabgleich';
+import { naechstesNachsehen } from '../lib/szenenausgang';
 import {
   CODE_ABGEMELDET,
   CODE_FENSTER_ZU,
@@ -178,6 +179,11 @@ export function useHub(url: string | null, token: string | null) {
   }, [scenes]);
   const reloadScenesRef = useRef<() => void>(() => {});
   const szenenAbgleichTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Das eine Nachsehen, das der Hub für eine aktive Szene mit Ausgang
+  // nennt (`recheck_in`, Punkt 791): Schweigen die Geräte, kommt keine
+  // Meldung, die zum Nachfragen anstösst - und der Knopf bliebe nach dem
+  // Ausschalten von Hand stehen. Immer höchstens einer, kein Takt.
+  const szenenFristTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Beim Öffnen sofort den letzten bekannten Stand zeigen, statt auf die
   // Verbindung zu warten – der Start fühlt sich dadurch augenblicklich an.
@@ -614,6 +620,15 @@ export function useHub(url: string | null, token: string | null) {
       .then((liste) => {
         setScenes(liste);
         setScenesGeladen(true);
+        if (szenenFristTimer.current != null) clearTimeout(szenenFristTimer.current);
+        szenenFristTimer.current = null;
+        const warten = Array.isArray(liste) ? naechstesNachsehen(liste) : null;
+        if (warten != null) {
+          szenenFristTimer.current = setTimeout(() => {
+            szenenFristTimer.current = null;
+            reloadScenesRef.current();
+          }, warten);
+        }
       })
       // Kein Netz heisst nicht «keine Szenen»: Was vorher dastand,
       // bleibt stehen. Vorher leerte ein einziger verlorener Abruf die
@@ -628,6 +643,14 @@ export function useHub(url: string | null, token: string | null) {
   useEffect(() => {
     reloadScenesRef.current = reloadScenes;
   }, [reloadScenes]);
+  // Beim Schliessen kein Nachsehen mehr gegen einen toten Zustand.
+  useEffect(
+    () => () => {
+      if (szenenFristTimer.current != null) clearTimeout(szenenFristTimer.current);
+      if (szenenAbgleichTimer.current != null) clearTimeout(szenenAbgleichTimer.current);
+    },
+    []
+  );
 
   // Szenen und Strompreis kommen über REST – sie ändern sich nicht laufend.
   useEffect(() => {
@@ -805,6 +828,13 @@ export function useHub(url: string | null, token: string | null) {
           throw new Error(`Hub antwortet mit ${response.status}`);
         }
         const result = await response.json();
+        // «busy»: Auslösen oder Ausgang laufen noch, der Hub hat diesen
+        // Druck übergangen (Punkt 791). Nichts umschalten - der Knopf
+        // sagt sonst etwas, das nicht geschehen ist -, nur nachsehen.
+        if (result?.busy) {
+          setTimeout(() => reloadScenes(), 1200);
+          return;
+        }
         // Sofort umschalten, damit der Knopf nicht eine Sekunde lang
         // lügt - und kurz darauf beim Hub nachfragen, der es genau
         // weiss. Ein Gerät, das nicht reagiert hat, korrigiert sich so
@@ -821,6 +851,12 @@ export function useHub(url: string | null, token: string | null) {
           )
         );
         setTimeout(() => reloadScenes(), 1200);
+        // Beamer und Konsole melden sich verzögert: Bei einer Szene mit
+        // Ausgang sieht die App nach einigen Sekunden noch einmal nach -
+        // der vorhandene Weg, kein neuer Zeitgeber im Leerlauf.
+        if (result.ended || result.scene?.exit_mode === 'off') {
+          setTimeout(() => reloadScenes(), 6000);
+        }
         if (result.failed?.length) {
           failed();
           setError(szenenAbsageSatz(result.failed, (id) => entitiesRef.current[id]?.name));

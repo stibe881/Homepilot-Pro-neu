@@ -24,3 +24,23 @@ export function szenensymbolLesen(icon: string | null | undefined, ersatz = 'spa
   }
   return { satz: 'ion', name: roh || ersatz };
 }
+
+/**
+ * Das Ionicons-Zeichen für eine Szene, die kein eigenes trägt - nach dem Namen
+ * (rein, testbar).
+ *
+ * Für die Schnellaktionen der Startseite, die kein «mdi:»-Zeichen malen
+ * können (dort steht nur der Ionicons-Satz). «Spotify Büro» (Punkt 793) bekam
+ * dort das allgemeine Funkeln, weil sein Name zu keinem Muster passte; die
+ * Notenschlüssel stehen vor dem Kino, damit «Kino-Musik» ein Ton bleibt, und
+ * hinter dem Controller («Switch zocken» bleibt der Controller).
+ */
+export function symbolNachName(name: string): string {
+  if (/zocken|spiel|switch|playstation/i.test(name)) return 'game-controller-outline';
+  if (/spotify|musik/i.test(name)) return 'musical-notes-outline';
+  if (/kino|film|tv/i.test(name)) return 'film-outline';
+  if (/schlaf|nacht|bett/i.test(name)) return 'moon-outline';
+  if (/morgen|aufstehen/i.test(name)) return 'sunny-outline';
+  if (/essen|dinner/i.test(name)) return 'restaurant-outline';
+  return 'sparkles-outline';
+}

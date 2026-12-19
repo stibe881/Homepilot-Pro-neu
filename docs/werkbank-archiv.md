@@ -11013,3 +11013,251 @@ Schalter, mit einem Satz warum.
   die den Browser öffnet - dort wirkt die Funktion im Browser.
 
 Stellen: `hub/homepilot/core/haus3dfolgen.py`, `hub/homepilot/core/haus3dfolgendienst.py`, `hub/homepilot/core/raumbelegung.py`, `hub/homepilot/core/befehlsweg.py`, `hub/homepilot/core/ton.py` (`traeger_fuer`), `hub/homepilot/core/haus3dklang.py` (`traeger_waehlen`), `hub/homepilot/core/haus3ddienst.py` (`folgen`), `hub/homepilot/api/routes/haus3dklang.py`, `hub/homepilot/api/routes/entities.py`, `hub/homepilot/haus3d/klang.js`, `hub/tests/test_haus3dfolgen.py`, `hub/tests/test_haus3dfolgendienst.py`, `hub/tests/test_haus3dfolgenrouten.py`, `hub/tests/test_befehlsweg.py`, `hub/tests/test_raumbelegung.py`, `hub/tests/folgenwelt.py`, `hub/tests/test_ton.py`, `hub/tests/test_haus3d_klang.py`, `hub/tests/js/klang_harness.mjs`; Übersicht in `docs/haus3d.md` («Musik folgt der Bewegung im 3D-Haus»)
+
+### 791. Szenen mit Ausgang: aktiv bleiben, zweiter Druck schaltet alles aus ✓ erledigt
+
+Der Wunsch aus dem Haus: «PS zocken», «Switch zocken», «Kino Büro» und «Arbeiten»
+sollen **aktiv bleiben** - und man soll es sehen; der zweite Druck beendet die
+Szene: alle Lichter der Szene aus, beim Zocken Beamer und Konsole in den Standby,
+und das Deckenlicht im Büro geht an. Der Rückweg «wie vorher» (Punkt 769) trug das
+schlecht: «aktiv» hing allein am gemessenen Zustand aller Felder, und der Hub
+beendet das Lichtspiel der Sync Box selbst, wenn kein Bild kommt (die Switch lässt
+sich nicht einschalten), der Beamer meldet sich kurz als aus, eine Cast-Box wechselt
+den Zustand. Dann leuchtete der Knopf nicht, und der nächste Druck löste neu aus.
+Dazu wollte der Nutzer einen **festen** Ausgang, nicht «wie vorher».
+
+- **Zwei Felder an der gewöhnlichen Szene** (`core/scenes.py`, rein in
+  `core/szenenausgang.py`, in `mypy-sauber.txt`): `exit_mode` (`restore`, Standard,
+  oder `off` «Alles ausschalten») und `exit_actions` («Danach», dieselbe Form und
+  Prüfung wie `actions` samt Warte-Schritt, höchstens 40). Nur bei «Bleibt aktiv»;
+  bei «Löst nur aus» verwirft der Hub sie bei der Eingabe und ignoriert sie beim
+  Laden. Szenen ohne die Felder verhalten sich byte-genau wie vorher (keine Sperre,
+  keine Ruhe nach dem Druck); `restore` mit «Danach» führt es nach dem Rückweg aus.
+- **Das automatische Aus** (`ausgang_befehle`, rein): Ziele sind die Geräte, die die
+  Szene am Ende eingeschaltet oder gesetzt hinterlässt (zuletzt zählt, auch Lampen
+  einer Bridge-Szene), nie die, die sie ausschaltet. Nur Licht, Schalter,
+  Mediaplayer; nie Schloss, Store, Alarm, Kamera, Sauger, Szene. `turn_off`, sonst
+  `pause`, **nie `stop`**; umgekehrte Reihenfolge; Geräte ohne Befehl bleiben
+  unberührt und stehen in der Antwort (`untouched`). Jeder Schritt einzeln
+  abgesichert.
+- **Der Aktiv-Merker** (nur `off`): `hub.data["scene_active"]` mit Zeitstempel, vom
+  ersten gelungenen Schritt an, überlebt den Neustart, wird mit der Szene
+  aufgeräumt. **Verlassen** ist die Szene erst, wenn kein von ihr eingeschaltetes
+  Gerät mehr läuft (offline zählt als aus) **und** 180 s Anlauf (der Beamer braucht
+  eine gute halbe Minute) und 60 s Leerdauer nach der letzten Änderung vorbei sind;
+  ein Neustart des Hubs zählt wie ein neues Auslösen. Von Hand eingeschaltet ohne
+  Szene macht nichts aktiv. Damit der Knopf nach dem Ausschalten von Hand nicht
+  stehen bleibt, nennt `GET /api/scenes` `recheck_in`, und die App sieht **einmal**
+  dann nach - kein Zeitgeber im Leerlauf.
+- **Der zweite Druck** (`toggle`/`revert`/`auto_off`): bei `off` der Ausgang (Aus,
+  dann «Danach»), Antwort wie `revert` plus `ended: true`, Quelle «\<Name\> beendet».
+  Pro Szene eine Sperre und 2 s Ruhe nach einem Druck: ein Doppeltipp tut **nichts**
+  und meldet `busy` (200, kein 4xx). Merker, Rückweg und Uhr fallen zuerst, damit der
+  Knopf ausgeht, während das «Danach» noch wartet.
+- **Rechte:** `exit_entity_ids` zählen bei Gast-Filter und `_szene_erlaubt` mit (ein
+  Gast sieht, löst und beendet die Szene nur, wenn er **alle** Geräte sehen darf);
+  `/activate` benutzt die Prüfung jetzt auch. Das Gerät-ersetzen schreibt auch
+  `exit_actions` um; das 3D-Haus kennt die Geräte des «Danach».
+- **Die Büro-Abläufe** (`core/spielszenen.py`): «Danach» = 5 s warten (die Bridge
+  setzt die Lampen nach dem Lichtspiel selbst zurück) → Lampen des
+  Entertainment-Bereichs aus → die Deckenleuchten an, die die Szene ausgeschaltet
+  hat. `nachruesten(hub)` (Marker `spielszenen-buero-ausgang`) bringt das an die
+  schon bestehenden Abläufe, ergänzt nur fehlende Felder, rührt nie eine Szene mit
+  `exit_mode` an; dazu die Szene «Arbeiten» des Nutzers (drei Zweige: Lampen, die sie
+  selbst ausschaltet / Büro-Lampen mit «decke» im Namen / leer mit Logzeile).
+- **App** (`lib/szenenausgang.ts`, `lib/szenenzeile.ts`, Editor, `useHub.ts`): im
+  Szenen-Editor «Beim zweiten Druck» und «Danach»; Beschriftung «beenden» statt
+  «zurücknehmen»; die gefüllte Anzeige jetzt auch bei den **Schnellaktionen der
+  Startseite** und an der Fernbedienung (dort war der Zustand nie zu sehen);
+  `busy` wird nicht als Erfolg gemeldet; nach einem Druck ein zweites Nachsehen nach
+  6 s.
+- **Gegen die Spezifikation verbogen:** keines. Offen bleibt, was am Gerät geschieht:
+  Standby des Beamers (`KEYCODE_POWER`) und Ruhemodus der Konsole sind aus dem Code
+  gelesen, nicht gemessen; die Switch kann der Hub nicht ausschalten.
+- **Tests.** Reine Funktionen (`test_szenenausgang.py`), Dienst mit Demo-Geräten und
+  ersetzter Uhr (`test_szenen_ausgang_dienst.py`: Ablauf, Reihenfolge, Pause im
+  «Danach», Fehler eines Geräts, Doppeltipp, Neustart, Hand-Aus, `auto_off`),
+  Routen (`test_szenen_ausgang_routen.py`: CRUD, 422/400, Fassungen, Gast mit
+  verstecktem «Danach»-Gerät), Büro (`test_spielszenen_ausgang.py`, Nachrüsten mit
+  den drei «Arbeiten»-Zweigen und Idempotenz); App: `szenenausgang.test.ts`,
+  `szenenzeile.test.ts`, `szenen.test.ts`, `TvRemote.test.tsx`. **Mutationen:** 37
+  Hub-Mutationen im Wegwerf-Worktree (Regeln, Dienst, Sperre, Merker, Nachrüsten,
+  Route, Modell) und 9 App-Mutationen; 35 + 8 waren auf Anhieb rot. Zwei überlebten
+  (der Neustart zählt als neues Auslösen - der Test hatte den Merker nur
+  Millisekunden vor dem Start; die Wartepause im «Danach» steht nur als Konstante
+  im Test): beide haben seither einen Test und sind nachgemessen rot. Die
+  App-Mutation an `TvRemote` lief erst nach dem Kopieren der noch nicht
+  eingecheckten Datei in den Worktree und war dann rot.
+- **Gemessen** (Chromium, Wegwerf-Hub mit Demo-Geräten, iPad- und iPhone-Breite,
+  Zugriffe am Hub nachgesehen): erster Druck → Knopf «beenden», Geräte an, Doppeltipp
+  → `busy`, 2. Druck nach der Ruhe → alles aus, Danach-Lampe an, Knopf leer;
+  Neustart des Hubs dazwischen → Szene bleibt aktiv; alle Geräte von Hand aus → der
+  Knopf ging nach 180 s von allein aus, ohne Neuladen, mit **einer** Nachfrage beim
+  Hub; Szenen-Editor ohne Überlauf. Die Browser-Probe misst «Szene bleibt aktiv bis
+  zum zweiten Druck» (iPad und iPhone, Szene wird angelegt und gelöscht; in drei
+  vollständigen Läufen jedes Mal grün - ein vierter Lauf scheiterte nur daran, dass
+  der Port des vorigen noch belegt war). Rot bleibt in der Probe «iPhone ·
+  Ablauf-Editor: nichts steht ausserhalb seines Kastens»: dasselbe Ergebnis ohne
+  diesen Punkt auf `main` (2158f76), also älter; ein einzelner Lauf zeigte zudem
+  «Der eingesteckte Fühler lässt sich antippen» rot, in den anderen grün.
+- **Nachgebessert nach der Prüfung** (zwei unabhängige Prüfer, 65 Mutationen im
+  Hub): *Der Merker räumt sich von selbst auf* - ein Wächter (`call_later`, 30 s
+  oder genau zum Ende der Frist, nur solange eine Szene läuft) sieht nach, auch wenn
+  niemand fragt; vorher leuchtete am nächsten Morgen eine Szene, die niemand
+  ausgelöst hatte. *Ausfall zählt als Änderung*: `last_availability_change` an der
+  Entität, von der Registry gestempelt; ein Gerät, das nur «nicht erreichbar»
+  meldet (Sync Box, Lampe), zählt erst nach 60 s als aus. *Nachrüsten wartet auf die
+  Bridge*: antwortet sie nicht, bleibt der Marker aus. *`data` ist immer ein
+  Wörterbuch*: Ein Text darin liess `GET /api/scenes` für alle mit 500 antworten.
+  *Mitbeendet*: Szenen mit gemeinsamen Geräten beenden sich beim Ausgang der einen
+  gegenseitig. App: gefüllter Knopf auch in der Kinderansicht; «Danach» unter den
+  Geräten, mit «ein» als Vorgabe; Hinweis bei einer Szene, die nichts einschaltet;
+  «Szene beenden» meldet bei `busy` nichts; die Zweige von `activateScene`
+  (busy, 6 s, Frist) haben einen Hook-Test mit Fake-Timern. Neue Hub-Tests:
+  `test_szenen_ausgang_nachbesserung.py` (jede Zeile rot, wenn man ihren Code
+  herausnimmt - gemessen mit 18 Mutationen).
+- **Nachgebessert, zweite Runde** (fünf Befunde zu Testlücken; im Code war jeweils
+  nichts falsch, ausser einem Rest): Das «Danach» lief an zwei Stellen (`_danach` und
+  inline im Ausgang) - jetzt an einer, und drei Tests halten «sofort, ohne Rampe» auf
+  allen Wegen (zweiter Druck bei `off`, `restore`, Selbst-Ausschalt-Uhr). Neu im Hub:
+  der Aufruf von `nachruesten` beim Start und dessen `data.set`, der gestoppte
+  Zeitgeber beim Beenden, `nachsehen_in` nach einem Neustart (rechnet ab Start, nicht
+  ab dem alten Auslösen), alle Zahlen des Ausgangs als Zahlen (`180/60/2/30/0.5/40`),
+  das 3D-Haus mit Schloss, fremdem und fehlendem Gerät im «Danach», der Gast mit einem
+  Gerät im «Danach», das es nicht mehr gibt. Die Prüf-Tests der Sperre bekamen eine
+  Frist: ohne Sperre hingen sie, statt rot zu werden. App: der Editor wählt unter
+  «Danach» wirklich «ein» (Render-Test des Editors), `szeneDruecken`/`szeneBeenden`
+  statt Inline-Code im Bildschirm, und `helligkeitZahl` - dabei zeigte sich eine
+  echte Abweichung: `Number(null)` und `Number('')` ergaben 0, der Editor warnte
+  «schaltet nichts ein» vor einer Szene, die der Hub für aktiv hält. Jede dieser
+  Zeilen ist am alten Stand rot (über 20 Mutationen im Wegwerf-Worktree).
+- **Offen:** die Zahlen im Haus abstimmen; Standby von Beamer und Konsole prüfen.
+  Übersicht: `docs/szenen-ausgang.md`.
+
+Stellen: `hub/homepilot/core/szenenausgang.py`, `hub/homepilot/core/scenes.py`, `hub/homepilot/core/spielszenen.py`, `hub/homepilot/core/hub.py`, `hub/homepilot/core/entity.py`, `hub/homepilot/core/registry.py`, `hub/homepilot/core/szenenrueckweg.py`, `hub/tests/test_szenen_ausgang_nachbesserung.py`, `app/src/components/KidsView.tsx`, `app/src/hooks/useHubSzenen.test.tsx`, `hub/homepilot/core/haus3d.py`, `hub/homepilot/api/models.py`, `hub/homepilot/api/routes/automations.py`, `hub/homepilot/api/routes/entities.py`, `hub/tests/test_szenenausgang.py`, `hub/tests/test_szenen_ausgang_dienst.py`, `hub/tests/test_szenen_ausgang_routen.py`, `hub/tests/test_spielszenen_ausgang.py`, `app/src/lib/szenenausgang.ts`, `app/src/lib/szenenzeile.ts`, `app/src/lib/szenen.ts`, `app/src/screens/automations/szenen-editor.tsx`, `app/src/screens/AutomationsScreen.tsx`, `app/src/screens/OverviewScreen.tsx`, `app/src/components/SceneRow.tsx`, `app/src/components/RoomCard.tsx`, `app/src/components/TvRemote.tsx`, `app/src/hooks/useHub.ts`, `scripts/probe.mjs`; Übersicht in `docs/szenen-ausgang.md`
+
+### 792. PS5: Remote-Play-Sitzung sauber und sofort trennen ✓ erledigt
+
+Gemeldet aus dem Haus: Die PS5 verweigert Spotify, solange eine Remote-Play-Sitzung
+besteht; im Protokoll der Konsole stand zwölf Minuten nach der letzten Szene noch ein
+«PC» als verbunden, nach einem Hub-Neustart und kurzer Pause ging es wieder. Im Log des
+Hubs: zwei Tastenfolgen zu je 14 Tasten um 15:02 und 15:15, dazwischen weder
+«… offen» noch «… getrennt (keine Taste mehr)» - dieselbe Sitzung, zwölf Minuten lang.
+
+- **Ursache 1, der Hub:** Die Tastenfolge (`_folge`) trennte am Ende nie selbst,
+  sondern verliess sich auf den Leerlauf (`session_idle`, 120 s); bei `session_idle: 0`
+  («nie trennen») - die wahrscheinlichste Einstellung im Haus - gab es ihn nicht. Die
+  Anmeldung nach dem Wecken liess ihre Sitzung genauso offen.
+- **Ursache 2, die Bibliothek:** `pyremoteplay` 0.7.6 setzt in `Session.stop()` zuerst
+  das Stop-Ereignis und ruft dann `RPStream.stop()` - das das Disconnect-Paket nur
+  sendet, wenn dasselbe Ereignis noch nicht gesetzt ist. Die Konsole bekommt nie einen
+  Abschied und hält die Sitzung bis zu ihrer eigenen Zeitüberwachung. Am Quelltext der
+  Bibliothek gelesen **und** mit ihren echten Klassen gegen einen UDP-Empfänger
+  gemessen: `device.disconnect()` allein → 0 Pakete, `sauber_trennen` → 1.
+- **`sauber_trennen(device)`** (`integrations/playstation.py`, mit Attrappe testbar):
+  Controller-Worker anhalten → `RPStream._disconnect()` → `device.disconnect()`, jeder
+  Schritt für sich abgesichert. Der private Griff über `getattr`; fehlt er, bleibt es
+  beim alten Verhalten und das Protokoll warnt einmal.
+- **Wann getrennt wird:** Eine Tastenfolge trennt **sofort** am Ende (Erfolg, Fehler in
+  der Mitte, verworfen, Abbruch, Neustart), unabhängig von `session_idle`. Einzeltasten
+  behalten den Leerlauf (man tippt durch Menüs). Der Standby trennt wie bisher, nun mit
+  Abschied. Die Anmeldung nach dem Wecken hält ihre Sitzung höchstens 20 s
+  (`ANMELDEN_HALTEN`), wenn weder Folge noch Taste folgen; eine Taste stellt den
+  gewöhnlichen Leerlauf wieder ein. `teardown` trennt offene Sitzungen mit Abschied.
+- **Sperre je Konsole:** Zwei Folgen laufen nie zugleich (die zweite wartet am
+  Schloss), und eine fertige schliesst nie die Sitzung unter einer laufenden zweiten.
+  Während eine Folge läuft oder wartet, lässt der Leerlauf-Wecker die Sitzung in Ruhe.
+  Ein Standby (der Ausgang einer Szene) bricht laufende und wartende Folgen **und** die
+  Anmeldung nach dem Wecken ab - auch an einer Konsole, die noch hochfährt -, nutzt die
+  offene Sitzung weiter, sendet und trennt.
+- **Sichtbar:** Jedes Trennen schreibt «Remote-Play-Sitzung mit \<Adresse\> getrennt
+  (\<Grund\>)», das Öffnen weiter «… offen». `session_idle` ≤ 0 bekommt beim Start eine
+  Warnung (`leerlauf_warnung`, rein). `health()` meldet `sitzung_offen` je Konsole und
+  `session_idle`.
+- **Gegen die Spezifikation verbogen:** Das Feld «session» an der Kachel (A7) gibt es
+  nicht - jede Änderung am Zustand läuft als Meldung durch Abläufe und App, und ein
+  Wechsel bei jeder Taste wäre Rauschen. Stattdessen `health()`.
+- **Nachbesserung nach der unabhängigen Prüfung:** (1) Ein **abgebrochener Aufbau**
+  (`CancelledError` in `_sitzung_aufbauen`, etwa weil der Standby die Anmeldung nach dem
+  Wecken abbricht) trennt das halb aufgebaute Gerät jetzt mit `sauber_trennen` - die
+  Bibliothek führt die Sitzung nach dem Verbinden schon als «läuft»; dasselbe für einen
+  Aufbau, der nicht «bereit» wird (vorher nur `device.disconnect()`). (2) `turn_off`
+  trennt in einem `finally` eine übrig gebliebene Sitzung (Kachel schon «aus», Prüfung
+  lehnt ab), sofern keine neue Folge läuft. (3) Ein Standby, der kommt, **während** die
+  Folge noch weckt (bis 8 s, noch kein Task), verwirft sie über `_standby_zaehler`, bevor
+  sie tastet. (4) `disconnect_senden` warnt nicht mehr bei einer Sitzung ohne Datenstrom
+  (die Bibliotheksversion ist dann in Ordnung). (5) Testlücken geschlossen: Folge länger
+  als `session_idle` wird nicht mitten drin getrennt, der Wecker einer Einzeltaste
+  schneidet eine danach beginnende Folge nicht ab, Wecker nach gescheitertem Wecken wird
+  neu gestellt, Standby bricht die Anmeldung ab - je mit Mutation rot (die beiden
+  Wächter gegen das Abschneiden decken sich gegenseitig: erst beide entfernt macht den
+  Test rot).
+- **Nachbesserung nach der zweiten Prüfung:** (1) Die Anmeldung nach dem Wecken wird
+  abgebrochen, sobald eine Folge oder Taste eine Sitzung öffnet (`_anmeldung_erledigt`
+  in `_sitzung`): Jede Sitzung meldet das Konto an, und die spät kommende Anmeldung
+  hätte nach einer kurzen Folge noch einmal 20 s lang eine zweite Sitzung geöffnet - und
+  nach einer Einzeltaste deren Leerlauf auf 20 s gekürzt. (2) `sauber_trennen` beendet
+  auch eine Sitzung im Zustand INIT über `session.stop()` (`RPDevice.disconnect()` stoppt
+  nur laufende). (3) `datenstrom_schliessen` schliesst den UDP-Anschluss des Datenstroms
+  nach dem Paket: Die Bibliothek tut es wegen des gesetzten Ereignisses nie, je Sitzung
+  blieb ein Dateibeschreiber offen (mit den echten Klassen: 20 Sitzungen → 20 mehr, jetzt 0;
+  das Paket geht trotzdem hinaus). (4) Die Bedingung «eine neu begonnene Folge behält ihre
+  Sitzung» im `finally` des Standby ist jetzt durch einen Test gehalten. Je Punkt eine
+  Mutation rot.
+- **Tests:** `hub/tests/test_playstation_sitzung.py` (46; davon 23 der ersten Fassung): eine nachgebaute Bibliothek
+  mit der echten Reihenfolge (Ereignis zuerst), Paket-vor-Schliessen, Rückfall ohne den
+  privaten Griff (einmal warnen), Fehler im Paket, Folge trennt bei Fehler/verworfen/
+  Neustart, Einzeltaste bis zum Leerlauf (auch `0`), zwei Folgen nacheinander, Standby
+  während einer Folge und an einer hochfahrenden Konsole, `teardown`, Anmeldung nach dem
+  Wecken mit `0`, `health`. Sechs Mutationen (Paket weg, Reihenfolge vertauscht, Folge
+  trennt nicht, kein Schloss, Standby bricht nicht ab, Anmeldung ohne Haltezeit) sind
+  rot. Die bestehenden PlayStation-Tests blieben unverändert grün.
+- **Offen:** am Gerät prüfen, ob die PS5 Spotify auch dann ablehnt, wenn der Druck, der
+  die App startet, noch **innerhalb** der Sitzung des Hubs geschieht (siehe 793); ob
+  der Abschied die Konsole sofort aus der Liste der verbundenen Geräte nimmt, ist nicht
+  gemessen. Übersicht: `docs/playstation.md`, Abschnitt «Die Remote-Play-Sitzung».
+
+Stellen: `hub/homepilot/integrations/playstation.py`, `hub/tests/test_playstation_sitzung.py`, `docs/playstation.md`, `CLAUDE.md`.
+
+### 793. Szene «Spotify Büro»: Kino mit Spotify auf der PS5 ✓ erledigt
+
+Der Wunsch aus dem Haus: dasselbe wie «Kino Büro» (PS5 als Bildquelle über die Hue Sync
+Box zum Beamer), aber mit Spotify - die Musik läuft **auf der PS5** (Spotify-App,
+Ton über HDMI). Aktiv bleiben, zweiter Druck beendet alles (Beamer und Konsole in den
+Standby, Lichtspiel aus) und schaltet die Deckenleuchten an (Ausgang aus 791).
+
+- **`spotify_szene(kino, zimmer)`** (`core/spielszenen.py`, rein): tiefe Kopie von «Kino
+  Büro», Kennung `<zimmer>_spotify`, Name «Spotify \<Zimmer\>», Symbol `mdi:spotify`;
+  Sync Box im Modus `music` (Eingang bleibt); Tastenfolgen der Konsole entfallen, dort
+  steht `turn_on`; `exit_mode` `off` und das «Danach» des Kinos; alle übrigen Felder wie
+  das Kino. `None`, wenn es nichts zu kopieren gibt (keine Aktionen, keine Konsole).
+- **`spotify_einrichten(hub)`:** einmal beim Start (Marker `spielszenen-spotify-buero`),
+  **nach** `einrichten` und `nachruesten` (ein Test hält die Reihenfolge im Start fest).
+  «Noch nicht» ohne Marker: kein Kino, Kino noch ohne Ausgang, Kino ohne Konsole. «Schon
+  da» (Kennung oder Name+Zimmer) mit Marker, ohne etwas anzulegen. Gelöscht heisst
+  gelöscht. Eine Szene des Nutzers ändert er nie.
+- **Die Tastenfolge für Spotify erfindet der Hub nicht:** Sie hängt an der Stelle der
+  App auf dem Startbildschirm; der Nutzer trägt sie im Szeneneditor ein (Konsole →
+  Tastenfolge). Das Protokoll sagt es beim Anlegen.
+- **App:** `mdi:spotify` gibt es in der mitgelieferten Schrift (Glyphe 984263; ein
+  Test liest die Glyphentabelle), gezeichnet über `SzenenSymbol` wie das Nintendo-Zeichen
+  von 769. Die Schnellaktionen der Startseite können kein «mdi:» zeichnen und wählen nach
+  dem Namen (`symbolNachName` in `lib/szenensymbol.ts`): «Spotify»/«Musik» bekommen die
+  Noten statt des Funkelns.
+- **Offen und ehrlich:** Nichts am Gerät gemessen. Ob die PS5 den Start der Spotify-App
+  aus einer Hub-Sitzung zulässt, ist unbekannt - die Sitzung endet sofort und sauber
+  (792), und `warten:N` am Ende der Tastenfolge gibt der Konsole Zeit. Rückfall wäre
+  Spotify Connect auf einer Cast-Box (`play_playlist`); der ist **nicht** gebaut.
+  Übersicht: `docs/spotify-buero.md`.
+- **Nachbesserung nach der Prüfung:** Mehrere Tastenfolgen des Kinos an der Konsole werden
+  zu **einem** `turn_on`; `on_start` und `category` des Kinos wandern mit (in der Doku
+  genannt); vier Testlücken geschlossen (Ausgang erzwingen, Vorrang der Kennung
+  `buero_kino`, Szenen aus der `config.yaml`, `set_mode` an der Sync Box), je mit Mutation
+  rot.
+- **Tests:** `hub/tests/test_spielszenen_spotify.py` (24; davon 19 der ersten Fassung: Kopie tief, Modus, Konsole,
+  Ausgang, Idempotenz, Marker, kein Kino, schon da, gelöscht, Reihenfolge nach
+  `nachruesten`, Gast-Geräte, Start); App: `szenensymbol.test.ts` um `mdi:spotify` und die
+  Glyphe. Fünf Mutationen am Hub (flache Kopie, Modus, Tastenfolge bleibt, Ausgangsprüfung
+  weg, Reihenfolge im Start vertauscht) sind rot.
+
+Stellen: `hub/homepilot/core/spielszenen.py`, `hub/homepilot/core/hub.py`, `hub/tests/test_spielszenen_spotify.py`, `app/src/lib/szenensymbol.test.ts`, `docs/spotify-buero.md`, `docs/szenen-ausgang.md`, `CLAUDE.md`.

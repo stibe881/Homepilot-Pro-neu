@@ -340,6 +340,8 @@ class EntityRegistry:
 
         entity.state = new_state
         if available is not None:
+            if availability_changed:
+                entity.last_availability_change = time.time()
             entity.available = available
 
         await self.bus.publish(

@@ -56,6 +56,8 @@ import {
 import { DurchsagePrefs } from '../hooks/usePrefs';
 import { DURCHSAGE_ID, favoritenOrdnen } from '../lib/favoritenordnung';
 import { haustuerZeile } from '../lib/klingel';
+import { symbolNachName } from '../lib/szenensymbol';
+import { knopfLabel, laeuft } from '../lib/szenenzeile';
 import {
   KalenderGruppe,
   geburtstagsListe,
@@ -850,6 +852,8 @@ export function OverviewScreen({
                 label={scene.name}
                 icon={sceneIcon(scene)}
                 accent
+                aktiv={scene.toggles === false ? undefined : laeuft(scene)}
+                ansage={laeuft(scene) ? knopfLabel(scene) : undefined}
                 width={schnellBreite}
                 onPress={() => onActivateScene(scene.id)}
               />
@@ -2088,15 +2092,9 @@ function sceneIcon(scene: { name: string; icon?: string }): keyof typeof Ionicon
   if (scene.icon && scene.icon in Ionicons.glyphMap) {
     return scene.icon as keyof typeof Ionicons.glyphMap;
   }
-  // Vor «Kino»: Ein Symbol aus dem zweiten Zeichensatz («mdi:», das
-  // Nintendo-Zeichen) kann diese Stelle nicht zeichnen - dann der
-  // Controller statt des allgemeinen Funkelns.
-  if (/zocken|spiel|switch|playstation/i.test(scene.name)) return 'game-controller-outline';
-  if (/kino|film|tv/i.test(scene.name)) return 'film-outline';
-  if (/schlaf|nacht|bett/i.test(scene.name)) return 'moon-outline';
-  if (/morgen|aufstehen/i.test(scene.name)) return 'sunny-outline';
-  if (/essen|dinner/i.test(scene.name)) return 'restaurant-outline';
-  return 'sparkles-outline';
+  // Ein Symbol aus dem zweiten Zeichensatz («mdi:», Nintendo, Spotify)
+  // kann diese Stelle nicht zeichnen - dann das Zeichen nach dem Namen.
+  return symbolNachName(scene.name) as keyof typeof Ionicons.glyphMap;
 }
 
 /** Eine Schnellaktions-Kachel: Sinnbild in der Scheibe, Name darunter.
@@ -2110,6 +2108,8 @@ function Schnellaktion({
   icon,
   onPress,
   accent,
+  aktiv,
+  ansage,
   disabled,
   width,
   styles,
@@ -2118,6 +2118,10 @@ function Schnellaktion({
   icon: keyof typeof Ionicons.glyphMap;
   onPress: () => void;
   accent?: boolean;
+  /** Die Szene läuft (Punkt 791): Der Kreis ist gefüllt. */
+  aktiv?: boolean;
+  /** Was ein Vorlesegerät sagt, wenn es nicht der Name allein sein soll. */
+  ansage?: string;
   disabled?: boolean;
   width: number | `${number}%`;
   styles: OverviewStyles;
@@ -2127,8 +2131,9 @@ function Schnellaktion({
     <Pressable
       onPress={onPress}
       disabled={disabled}
-      accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityRole={aktiv !== undefined ? 'switch' : 'button'}
+      accessibilityState={aktiv !== undefined ? { checked: aktiv } : undefined}
+      accessibilityLabel={ansage ?? label}
       style={({ pressed }) => [
         styles.schnellKachel,
         { width },
@@ -2136,8 +2141,18 @@ function Schnellaktion({
         disabled && { opacity: 0.4 },
       ]}
     >
-      <View style={[styles.schnellKreis, accent && styles.schnellKreisAkzent]}>
-        <Ionicons name={icon} size={19} color={accent ? colors.accent : colors.ink} />
+      <View
+        style={[
+          styles.schnellKreis,
+          accent && styles.schnellKreisAkzent,
+          aktiv && styles.schnellKreisAn,
+        ]}
+      >
+        <Ionicons
+          name={icon}
+          size={19}
+          color={aktiv ? colors.onAccent : accent ? colors.accent : colors.ink}
+        />
       </View>
       <Text style={styles.schnellText} numberOfLines={2}>
         {label}
@@ -2450,6 +2465,7 @@ const makeStyles = (colors: Colors) =>
       backgroundColor: colors.surfaceStrong,
     },
     schnellKreisAkzent: { backgroundColor: `${colors.accent}2E` },
+    schnellKreisAn: { backgroundColor: colors.accent },
     schnellText: {
       color: colors.ink,
       fontSize: 12,

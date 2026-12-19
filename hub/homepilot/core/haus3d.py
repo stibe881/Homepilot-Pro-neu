@@ -1074,10 +1074,14 @@ def _szenen_geraete(szene: dict[str, Any]) -> list[str]:
     """Die Hub-Kennungen aller Geräte, die eine Szene anfasst."""
     kennungen = [
         str(aktion.get("entity_id") or "")
-        for aktion in szene.get("actions") or []
+        for aktion in [*(szene.get("actions") or []), *(szene.get("exit_actions") or [])]
         if isinstance(aktion, dict)
     ]
     kennungen += [str(k or "") for k in szene.get("entity_ids") or []]
+    # Das «Danach» einer Szene mit Ausgang (Punkt 791) schaltet auch
+    # Geräte: Eine Szene, die dabei ein Schloss anfasst, gehört nicht ins
+    # 3D-Haus, selbst wenn ihre Aktionen harmlos sind.
+    kennungen += [str(k or "") for k in szene.get("exit_entity_ids") or []]
     return list(dict.fromkeys(k for k in kennungen if k))
 
 

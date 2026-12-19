@@ -6,11 +6,12 @@ Herausgelöst aus server.py (Punkt 16 der Werkbank).
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..core import guestpass
+from ..core.szenenausgang import MAX_EXIT_ACTIONS
 from ..core.users import Role
 
 
@@ -172,6 +173,15 @@ class SceneRequest(BaseModel):
     # Nach so vielen Sekunden nimmt sich die Szene von selbst zurück
     # (0 = nie). Wirkt nur zusammen mit toggles.
     auto_off: int = 0
+    # Was der zweite Druck tut (Punkt 791): «restore» stellt den Zustand
+    # von vorher her, «off» schaltet alles aus, was die Szene eingeschaltet
+    # hat. Ein anderer Wert ist ein Fehler (422) - beim Laden alter Daten
+    # gilt still «restore», bei der Eingabe nicht. Ältere Clients kennen
+    # das Feld nicht und senden es nicht: Es fehlt, also «restore».
+    exit_mode: Literal["restore", "off"] = "restore"
+    # «Danach»: Schritte nach dem Rückweg beziehungsweise dem Aus, dieselbe
+    # Form wie actions. Beides wirkt nur zusammen mit toggles.
+    exit_actions: list[dict[str, Any]] = Field(default_factory=list, max_length=MAX_EXIT_ACTIONS)
 
 
 class HomeRequest(BaseModel):

@@ -1,4 +1,5 @@
 import { Entity, Scene } from '../api/types';
+import { syncDaten } from './syncbox';
 import { WARTE_KOMMANDO, neueWarteId } from './szenenwarten';
 
 /**
@@ -338,6 +339,141 @@ export function sceneActionsToDraft(
   return result;
 }
 
+
+/** Eine Aktion, wie der Hub sie in einer Szene führt. */
+export interface SzenenAktion {
+  entity_id?: string;
+  command: string;
+  data?: Record<string, unknown>;
+}
+
+/**
+ * Die Aktionen einer Szene im Entwurf als das, was der Hub speichert
+ * (rein, testbar).
+ *
+ * Herausgelöst aus dem Speichern der Szene (AutomationsScreen), weil sie
+ * seit Punkt 791 zweimal gebraucht wird: für die Aktionen und für das
+ * «Danach» - beide haben dieselbe Form und dieselbe Prüfung, und zwei
+ * Abschriften würden auseinanderlaufen.
+ */
+export function entwurfZuAktionen(actions: SceneActionDraft[]): SzenenAktion[] {
+  return actions
+    .filter((action) => action.entity_id)
+    // flatMap, weil aus einem Eintrag zwei Aktionen werden können:
+    // Helligkeit und Farbe sind zwei Befehle an dasselbe Licht.
+    .flatMap(
+      ({
+        entity_id,
+        command,
+        rooms,
+        position,
+        brightness,
+        color,
+        transition,
+        volume,
+        temperature,
+        playlist,
+        station,
+        app,
+        device,
+        shuffle,
+        text,
+        keys,
+        seconds,
+        syncInput,
+        syncMode,
+      }): SzenenAktion[] => {
+      // Ein Warte-Schritt hat keine Entität - seine lokale
+      // Kennung (szenenwarten.ts, `neueWarteId`) ist nur dazu da,
+      // ihn im Editor anzufassen, und gehört nicht zum Hub.
+      if (command === 'wait') {
+        return [{ command, data: { seconds: Math.max(0, Number(seconds) || 0) } }];
+      }
+      // Kamera und Lautsprecher kennen je einen Befehl, dessen
+      // Richtung in unsichtbaren Zusatzdaten steckt. In der Auswahl
+      // sind es zwei Chips.
+      const richtung = richtungBefehl(command);
+      if (richtung) {
+        return [{ entity_id, command: richtung.command, data: richtung.data }];
+      }
+      // Durchsage: der Text, und die Lautstärke nur, wenn eine
+      // gewählt wurde - sonst gilt die übliche (core/say.py).
+      if (command === 'announce') {
+        return [
+          {
+            entity_id,
+            command,
+            data: {
+              text: (text ?? '').trim(),
+              ...(volume ? { volume } : {}),
+            },
+          },
+        ];
+      }
+      // Die Tastenfolge der PlayStation geht als Text zum Hub; lesen
+      // und prüfen tut er (`tastenfolge` in playstation.py).
+      if (command === 'key_sequence') {
+        return [{ entity_id, command, data: { keys: (keys ?? '').trim() } }];
+      }
+      if (command === 'set_volume') {
+        return [{ entity_id, command, data: { volume: volume ?? 30 } }];
+      }
+      // Die Zieltemperatur des Grills – ohne diesen Zweig stünde in
+      // der Szene ein set_temperature ohne Zahl.
+      if (command === 'set_temperature') {
+        return [{ entity_id, command, data: { temperature: temperature ?? 120 } }];
+      }
+      // «Musik an» mit gewählter Playlist wird zu play_playlist: Der
+      // Hub sucht sie über ihren Namen, weckt die Ziel-Box notfalls
+      // über das Cast-Protokoll und stellt die Reihenfolge ein.
+      const musik = musikBefehl(command, { playlist, device, shuffle });
+      if (musik) {
+        return [{ entity_id, command: musik.command, data: musik.data }];
+      }
+      // Radio: der Sendername, und wenn gewählt die Box. Ohne Box
+      // spielt der Hub dort, wo zuletzt Radio lief – in einer Szene
+      // ist das eine Wette, deshalb steht die Wahl im Editor.
+      if (command === 'play_radio') {
+        return [
+          {
+            entity_id,
+            command,
+            data: { station: station ?? '', ...(device ? { device } : {}) },
+          },
+        ];
+      }
+      if (command === 'launch_app') {
+        return [{ entity_id, command, data: { app: app ?? '' } }];
+      }
+      // Hue Sync Box: «ein» mit Eingang und Modus, oder nur eines
+      // davon (Punkt 751). Ohne Wahl bleibt es beim blossen Befehl.
+      const sync = syncDaten(command, { syncInput, syncMode });
+      if (sync) {
+        return [{ entity_id, command, data: sync }];
+      }
+      if (command === 'clean_rooms') {
+        return [{ entity_id, command, data: { rooms: rooms ?? [] } }];
+      }
+      if (command === 'set_position') {
+        return [{ entity_id, command, data: { position: position ?? 50 } }];
+      }
+      if (command === 'set_brightness') {
+        return [
+          {
+            entity_id,
+            command,
+            data: {
+              brightness: brightness ?? 50,
+              ...(transition !== undefined ? { transition } : {}),
+            },
+          },
+          ...(color ? [{ entity_id, command: 'set_color', data: { color } }] : []),
+        ];
+      }
+      return [{ entity_id, command }];
+    }
+    );
+}
 
 /** Ein Befehl, der einen Zustand von vorher wiederherstellt. */
 export interface RueckwegBefehl {

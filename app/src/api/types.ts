@@ -154,6 +154,20 @@ export interface Scene {
   toggles?: boolean;
   /** Nach so vielen Sekunden nimmt sich die Szene von selbst zurück (0 = nie). */
   auto_off?: number;
+  /** Was der zweite Druck tut (Punkt 791): «restore» stellt den Zustand von
+   *  vorher her, «off» schaltet alles aus, was die Szene eingeschaltet hat.
+   *  Fehlt das Feld (ältere Hubs), gilt «restore». */
+  exit_mode?: 'restore' | 'off';
+  /** «Danach»: Schritte, die nach dem Rückweg beziehungsweise dem Aus
+   *  laufen - zum Beispiel das Deckenlicht einschalten. */
+  exit_actions?: { entity_id?: string; command: string; data?: CommandData }[];
+  /** Die Geräte des «Danach» - getrennt von entity_ids, damit die Szene
+   *  nicht in weitere Zimmer wandert. */
+  exit_entity_ids?: string[];
+  /** In so vielen Sekunden lohnt ein Nachsehen: Dann kann der Hub die
+   *  Szene von selbst als verlassen betrachten, ohne dass sich ein Gerät
+   *  meldet. Nur bei aktiven Szenen mit «Alles ausschalten». */
+  recheck_in?: number | null;
 }
 
 export interface User {

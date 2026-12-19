@@ -281,6 +281,10 @@ class Hub:
         # Start nicht aufhalten.
         try:
             await spielszenen.einrichten(self)
+            # Für Häuser, in denen sie schon stehen: der Ausgang (Punkt 791).
+            await spielszenen.nachruesten(self)
+            # Zuletzt, denn sie kopiert «Kino Büro» samt Ausgang (Punkt 793).
+            await spielszenen.spotify_einrichten(self)
         except Exception:
             log.exception("Die Abläufe fürs Büro liessen sich nicht anlegen")
         self.scenes.load(self.config.scenes, self.data.get("scenes"))
@@ -982,6 +986,7 @@ class Hub:
         await self.konsolenwache.stop()
         await self.lautplan.stop()
         await self.automations.stop()
+        self.scenes.stop()
         await self.integrations.teardown_all()
         if self.store:
             await self.store.stop()

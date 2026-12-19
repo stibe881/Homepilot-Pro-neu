@@ -26,12 +26,14 @@ Licht von Hand anschaltet, hat sie verlassen.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import time
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from . import szenenrueckweg
+from . import szenenausgang, szenenrueckweg
 from .entity import EntityKind
 from .errors import ConfigError, HomePilotError
 from .source import as_source, scene_source
@@ -73,6 +75,16 @@ class Scene:
     # leuchten, nur weil beim Einschlafen niemand mehr drückt. Wirkt nur
     # bei Szenen, die aktiv bleiben - eine Handlung hat keinen Rückweg.
     auto_off: int = 0
+    # Was der zweite Druck tut (Punkt 791): «restore» stellt den Zustand
+    # von vorher her (das Verhalten jeder Szene bisher), «off» schaltet
+    # alles aus, was die Szene eingeschaltet hat - die Büro-Abläufe
+    # «PS zocken» und «Kino Büro» wollen keinen Zustand von vorher,
+    # sondern einen festen Ausgang. Nur bei Szenen, die aktiv bleiben.
+    exit_mode: str = szenenausgang.EXIT_RESTORE
+    # «Danach»: Schritte, die nach dem Rückweg beziehungsweise dem Aus
+    # laufen - zum Beispiel das Deckenlicht einschalten. Dieselbe Form
+    # wie ``actions``, in beiden Modi.
+    exit_actions: list[dict[str, Any]] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -90,6 +102,16 @@ class Scene:
             "transition": self.transition,
             "toggles": self.toggles,
             "auto_off": self.auto_off,
+            "exit_mode": self.exit_mode,
+            "exit_actions": self.exit_actions,
+            # Getrennt von entity_ids: Die App legt eine Szene in die
+            # Zimmer, deren Geräte sie schaltet - das «Danach» soll sie
+            # nicht in weitere Zimmer holen. Wer wissen will, welche
+            # Geräte eine Szene insgesamt anfasst (der Gast-Filter), liest
+            # beide Listen.
+            "exit_entity_ids": [
+                eid for a in self.exit_actions if (eid := a.get("entity_id"))
+            ],
         }
 
 
@@ -147,7 +169,7 @@ def transition_for(scene: Scene, action: dict[str, Any]) -> float:
     die Szene zurück, und mehr als MAX_TRANSITION ist kein Übergang mehr,
     sondern ein Ablauf.
     """
-    roh = (action.get("data") or {}).get("transition")
+    roh = szenenausgang.daten_von(action).get("transition")
     if roh is None:
         return float(scene.transition)
     try:
@@ -195,6 +217,26 @@ def parse_scenes(configs: list[dict[str, Any]], editable: bool = False) -> list[
                     f"Szene '{scene_id}': jede Aktion braucht 'entity_id' und 'command'"
                 )
         room = config.get("room")
+        # Vorgabe an: Der Umschalter ist das nützlichere Verhalten,
+        # und wer «Alles aus» baut, hakt es dort ab.
+        toggles = config.get("toggles", True) is not False
+        # Ausgang und «Danach» gibt es nur bei Szenen, die aktiv bleiben:
+        # Eine Handlung hat keinen zweiten Druck. Stehen die Felder trotzdem
+        # in der Datei (die Szene wurde nachträglich auf «löst nur aus»
+        # gestellt), werden sie ignoriert statt später überraschend zu laufen.
+        exit_mode = (
+            szenenausgang.exit_mode_lesen(config.get("exit_mode"))
+            if toggles
+            else szenenausgang.EXIT_RESTORE
+        )
+        roh_danach = config.get("exit_actions")
+        exit_actions = szenenausgang.exit_actions_lesen(roh_danach) if toggles else []
+        if isinstance(roh_danach, list) and toggles and len(exit_actions) != len(roh_danach):
+            log.warning(
+                "Szene '%s': %d «Danach»-Schritte unbrauchbar oder zu viele - ausgelassen",
+                scene_id,
+                len(roh_danach) - len(exit_actions),
+            )
         scenes.append(
             Scene(
                 id=scene_id,
@@ -206,10 +248,10 @@ def parse_scenes(configs: list[dict[str, Any]], editable: bool = False) -> list[
                 on_start=bool(config.get("on_start")),
                 category=str(config["category"]) if config.get("category") else None,
                 transition=max(0, min(MAX_TRANSITION, int(config.get("transition") or 0))),
-                # Vorgabe an: Der Umschalter ist das nützlichere Verhalten,
-                # und wer «Alles aus» baut, hakt es dort ab.
-                toggles=config.get("toggles", True) is not False,
+                toggles=toggles,
                 auto_off=max(0, min(MAX_AUTO_OFF, int(config.get("auto_off") or 0))),
+                exit_mode=exit_mode,
+                exit_actions=exit_actions,
             )
         )
     return scenes
@@ -222,6 +264,14 @@ class SceneManager:
         self._fades: set[asyncio.Task] = set()
         # Die laufenden Selbst-Ausschalt-Uhren, je Szene höchstens eine.
         self._uhren: dict[str, asyncio.Task] = {}
+        # Je Szene mit Ausgang eine Sperre (Punkt 791): Während sie
+        # auslöst oder ihren Ausgang geht, tut ein zweiter Druck nichts.
+        self._sperren: dict[str, asyncio.Lock] = {}
+        # Wann zuletzt gedrückt wurde - für die Ruhe nach dem Doppeltipp.
+        self._letzter_druck: dict[str, float] = {}
+        # Der Wächter (Punkt 791): je laufende Szene ein Zeitgeber, der von
+        # selbst nachsieht, ob sie verlassen wurde.
+        self._waechter: dict[str, asyncio.TimerHandle] = {}
         self.hub = hub
         self.scenes: list[Scene] = []
 
@@ -234,11 +284,17 @@ class SceneManager:
         self.scenes = parse_scenes(configs) + parse_scenes(stored or [], editable=True)
         if self.scenes:
             log.info("%d Szenen geladen", len(self.scenes))
+        self._merker_aufraeumen()
+        # Der Wächter für alles, was schon läuft: Nach einem Neustart oder
+        # einer Änderung an den Szenen steht nirgends ein Zeitgeber.
+        for laufende in self.scenes:
+            if self.merker_fuer(laufende.id) is not None:
+                self._waechter_stellen(laufende.id, szenenausgang.WAECHTER_TAKT)
         # Die Uhren neu stellen - auch nach einem Neustart: Der Rückweg
         # liegt auf der Platte und trägt den Auslöse-Zeitpunkt mit; eine
         # Szene mit Frist, die vor dem Neustart ausgelöst wurde, schaltet
         # trotzdem pünktlich zurück.
-        for eintrag in self._undo_lesen():
+        for eintrag in [*self._undo_lesen(), *self._merker_lesen()]:
             scene = self.get(str(eintrag.get("scene") or ""))
             if scene is None or scene.auto_off <= 0:
                 continue
@@ -267,8 +323,36 @@ class SceneManager:
                 "kind": str(getattr(entity.kind, "value", entity.kind)),
                 "commands": list(entity.commands),
                 "state": dict(entity.state),
+                # Für den Ausgang (Punkt 791): antwortet das Gerät, und
+                # wann hat es zuletzt wirklich gewechselt?
+                "available": entity.available,
+                # Der spätere von beiden: Ein Gerät, das nur «nicht erreichbar»
+                # meldet und seinen Zustand stehen lässt, hat seit diesem
+                # Augenblick aufgehört zu laufen (szenenausgang.laeuft).
+                "changed": max(
+                    entity.last_change or 0.0, entity.last_availability_change or 0.0
+                )
+                or None,
             }
         return stand
+
+    def _stand_fuer(self, actions: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+        """Der Stand aller Geräte einer Aktionsliste - samt der Lampen von Bridge-Szenen.
+
+        Eine Bridge-Szene ist selbst kein Gerät, das man ausschaltet; ihre
+        Lampen sind es (szenenausgang.einschalt_ziele). Deshalb gehören
+        sie mit in den Stand.
+        """
+        kennungen = [str(a.get("entity_id") or "") for a in actions]
+        for kennung in list(kennungen):
+            entity = self.hub.registry.get(kennung) if kennung else None
+            if entity is not None and entity.kind == EntityKind.SCENE:
+                kennungen += [str(x) for x in (entity.state.get("lights") or []) if str(x)]
+        return self._geraete_stand(kennungen)
+
+    def _jetzt(self) -> float:
+        """Die Uhr der Szenen mit Ausgang - ein Haken, an dem Tests sie ersetzen."""
+        return time.time()
 
     def _undo_lesen(self) -> list[dict[str, Any]]:
         roh = self.hub.data.get(self.UNDO_KEY)
@@ -304,25 +388,252 @@ class SceneManager:
         if not scene.toggles:
             # Eine Handlung hat keinen Zustand: «Alles aus» leuchtet nie.
             return False
+        if scene.exit_mode == szenenausgang.EXIT_OFF:
+            # Hier zählt nicht, ob jeder Schritt noch so steht, sondern ob
+            # die Szene läuft - und das merkt sich der Hub (Punkt 791).
+            return self._merker_gilt(scene)
         stand = self._geraete_stand(
             [str(a.get("entity_id") or "") for a in scene.actions]
         )
         return szenenrueckweg.szene_gilt_noch(scene.actions, stand)
+
+    # ── Aktiv-Merker (Punkt 791) ───────────────────────────────────────────
+
+    #: Wo steht, dass eine Szene mit Ausgang läuft: [{scene, at}]. Auf der
+    #: Platte, aus demselben Grund wie die Rückwege: Wer abends zockt und
+    #: um Mitternacht ein Update einspielt, will die Szene morgens noch
+    #: beenden können.
+    ACTIVE_KEY = "scene_active"
+
+    def _merker_lesen(self) -> list[dict[str, Any]]:
+        roh = self.hub.data.get(self.ACTIVE_KEY)
+        return [
+            eintrag
+            for eintrag in roh
+            if isinstance(eintrag, dict) and isinstance(eintrag.get("at"), (int, float))
+        ]
+
+    def merker_fuer(self, scene_id: str) -> float | None:
+        """Seit wann die Szene (mit Ausgang) läuft - None, wenn sie es nicht tut."""
+        for eintrag in self._merker_lesen():
+            if eintrag.get("scene") == scene_id:
+                return float(eintrag["at"])
+        return None
+
+    def _merker_setzen(self, scene_id: str, zeitpunkt: float | None) -> None:
+        andere = [e for e in self._merker_lesen() if e.get("scene") != scene_id]
+        if zeitpunkt is not None:
+            andere.append({"scene": scene_id, "at": zeitpunkt})
+        else:
+            self._waechter_stoppen(scene_id)
+        if andere != self._merker_lesen():
+            self.hub.data.set(self.ACTIVE_KEY, andere)
+
+    def _merker_aufraeumen(self) -> None:
+        """Merker verwaister Szenen entfernen.
+
+        Eine gelöschte Szene, oder eine, die nicht mehr aktiv bleibt oder
+        ihren Ausgang gewechselt hat, hinterlässt sonst einen Merker, der
+        nie wieder jemand liest - bis eine neue Szene dieselbe Kennung
+        trägt und sofort leuchtet.
+        """
+        gueltig = {
+            scene.id
+            for scene in self.scenes
+            if scene.toggles and scene.exit_mode == szenenausgang.EXIT_OFF
+        }
+        alle = self.hub.data.get(self.ACTIVE_KEY)
+        rest = [e for e in self._merker_lesen() if e.get("scene") in gueltig]
+        if len(rest) != len(alle):
+            self.hub.data.set(self.ACTIVE_KEY, rest)
+        for kennung in [k for k in self._waechter if k not in gueltig]:
+            self._waechter_stoppen(kennung)
+
+    def _merker_gilt(self, scene: Scene) -> bool:
+        """Läuft die Szene noch? Wenn nicht, wird der Merker aufgeräumt.
+
+        Aufgeräumt wird bei jeder Frage - und auch ohne sie, durch den
+        Wächter (``_waechter_stellen``): Wer abends alles von Hand
+        ausschaltet und am nächsten Tag den Beamer von Hand einschaltet,
+        hat die Szene verlassen, auch wenn dazwischen niemand die App
+        öffnete. Ohne den Wächter stünde der Merker bis zur nächsten
+        Frage da, und die Szene leuchtete, obwohl sie niemand ausgelöst hat.
+        """
+        ausgeloest = self.merker_fuer(scene.id)
+        if ausgeloest is None:
+            return False
+        # Nach einem Neustart melden sich die Geräte erst nach und nach:
+        # Ein Beamer, den der Hub noch nicht gesprochen hat, steht auf
+        # «aus». Darum zählt der Start wie ein neues Auslösen.
+        seit = max(ausgeloest, float(getattr(self.hub, "started_at", 0) or 0))
+        if szenenausgang.szene_laeuft_noch(
+            scene.actions, self._stand_fuer(scene.actions), self._jetzt(), seit
+        ):
+            return True
+        self._merker_setzen(scene.id, None)
+        self._uhr_stoppen(scene.id)
+        log.info("Szene '%s' verlassen - kein Gerät der Szene läuft mehr", scene.name)
+        return False
+
+    # ── Wächter (Punkt 791) ────────────────────────────────────────────────
+
+    def _waechter_stoppen(self, scene_id: str) -> None:
+        zeitgeber = self._waechter.pop(scene_id, None)
+        if zeitgeber is not None:
+            zeitgeber.cancel()
+
+    def _waechter_stellen(self, scene_id: str, in_sekunden: float) -> None:
+        """Den Wächter der Szene (neu) stellen - je Szene höchstens einer.
+
+        Ein Zeitgeber der Ereignisschleife und keine Aufgabe: Er tut nichts
+        als einen Blick in den Speicher, und eine Aufgabe, die im Leerlauf
+        schläft, bräuchte beim Beenden ihrerseits Pflege. Ohne laufende
+        Schleife (ein Test, der den Manager ohne Hub nutzt) gibt es keinen.
+        """
+        self._waechter_stoppen(scene_id)
+        try:
+            schleife = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        self._waechter[scene_id] = schleife.call_later(
+            max(0.0, in_sekunden), self._waechter_blick, scene_id
+        )
+
+    def _waechter_blick(self, scene_id: str) -> None:
+        """Ein Blick des Wächters: verlassen? Sonst zur rechten Zeit wieder.
+
+        Der Blick ist derselbe wie bei jeder Frage (``_merker_gilt``) und
+        räumt auf, wenn die Szene vorbei ist. Läuft sie noch, stellt er den
+        nächsten: genau zum Ende der Frist, wenn eine läuft, sonst nach
+        einem Takt.
+        """
+        self._waechter.pop(scene_id, None)
+        scene = self.get(scene_id)
+        if scene is None or not (scene.toggles and scene.exit_mode == szenenausgang.EXIT_OFF):
+            return
+        try:
+            if not self._merker_gilt(scene):
+                return
+            warten = szenenausgang.naechstes_nachsehen(
+                self.nachsehen_in(scene), szenenausgang.WAECHTER_TAKT
+            )
+        except Exception:
+            # Ein Wächter, der stirbt, lässt den Merker stehen - der Takt
+            # läuft darum auch nach einem Fehler weiter.
+            log.exception("Szene '%s': Wächter konnte nicht nachsehen", scene.name)
+            warten = szenenausgang.WAECHTER_TAKT
+        self._waechter_stellen(scene_id, warten)
+
+    def stop(self) -> None:
+        """Alle Zeitgeber anhalten - beim Beenden des Hubs."""
+        for kennung in list(self._waechter):
+            self._waechter_stoppen(kennung)
+
+    def nachsehen_in(self, scene: Scene) -> float | None:
+        """Wann sich das Urteil «aktiv» von allein ändern kann (Sekunden) - sonst None.
+
+        Die App fragt den Hub bei jeder Meldung eines Geräts der Szene
+        neu. Was sie nicht merkt: dass die Leerdauer verstreicht, ohne
+        dass sich ein Gerät meldet - wer Beamer und Konsole von Hand
+        ausschaltet, hört von ihnen danach nichts mehr, und der Knopf
+        bliebe stehen, bis zufällig etwas anderes die Liste auffrischt.
+        Darum nennt der Hub den Zeitpunkt, zu dem ein einziges Nachsehen
+        sich lohnt - kein Takt im Leerlauf.
+        """
+        if not (scene.toggles and scene.exit_mode == szenenausgang.EXIT_OFF):
+            return None
+        ausgeloest = self.merker_fuer(scene.id)
+        if ausgeloest is None:
+            return None
+        seit = max(ausgeloest, float(getattr(self.hub, "started_at", 0) or 0))
+        return szenenausgang.verlassen_fruehestens(
+            scene.actions, self._stand_fuer(scene.actions), self._jetzt(), seit
+        )
+
+    def umkehrbar(self, scene: Scene, aktiv: bool) -> bool:
+        """Nimmt ein Druck die Szene gerade zurück (statt sie auszulösen)?
+
+        Bei «Alles ausschalten» hängt das allein daran, dass sie läuft;
+        sonst daran, dass es einen gespeicherten Rückweg gibt.
+        """
+        if scene.toggles and scene.exit_mode == szenenausgang.EXIT_OFF:
+            return aktiv
+        return bool(self.undo_fuer(scene.id))
+
+    def _uhr_stoppen(self, scene_id: str) -> None:
+        """Die Selbst-Ausschalt-Uhr anhalten - ausser, sie ruft gerade selbst an."""
+        uhr = self._uhren.pop(scene_id, None)
+        if uhr is not None and uhr is not asyncio.current_task():
+            uhr.cancel()
+
+    # ── Drücken ────────────────────────────────────────────────────────────
+
+    @contextlib.asynccontextmanager
+    async def _gesperrt(self, scene: Scene) -> AsyncIterator[None]:
+        """Die Sperre der Szene halten - nur, wenn sie einen Ausgang hat."""
+        if not szenenausgang.hat_ausgang(scene.exit_mode, scene.exit_actions):
+            yield
+            return
+        async with self._sperren.setdefault(scene.id, asyncio.Lock()):
+            yield
+
+    async def _mit_sperre(
+        self,
+        scene: Scene,
+        arbeit: Callable[[], Awaitable[dict[str, Any]]],
+        druck: bool = False,
+    ) -> dict[str, Any]:
+        """Eine Arbeit an der Szene tun - oder nichts, wenn schon eine läuft.
+
+        Drückt jemand, während die Szene auslöst oder ihren Ausgang geht,
+        tut der zweite Druck **nichts** und meldet «busy»: kein Fehler,
+        denn die App würde sonst bei jedem Doppeltipp rot. ``druck``:
+        zusätzlich die Ruhe nach dem letzten Druck - der Doppeltipp, der
+        erst eintrifft, wenn die Sperre schon wieder offen ist.
+
+        Szenen ohne Ausgang laufen unverändert durch: für sie gilt weder
+        Sperre noch Ruhe.
+        """
+        if not szenenausgang.hat_ausgang(scene.exit_mode, scene.exit_actions):
+            return await arbeit()
+        sperre = self._sperren.setdefault(scene.id, asyncio.Lock())
+        zu_frueh = druck and szenenausgang.zu_frueh(
+            self._letzter_druck.get(scene.id), self._jetzt()
+        )
+        if sperre.locked() or zu_frueh:
+            log.info("Szene '%s': Druck ignoriert (läuft noch)", scene.name)
+            return {"scene": scene.as_dict(), "failed": [], "busy": True}
+        async with sperre:
+            try:
+                return await arbeit()
+            finally:
+                self._letzter_druck[scene.id] = self._jetzt()
 
     async def toggle(self, scene_id: str) -> dict[str, Any]:
         """Auslösen oder zurücknehmen – je nachdem, was gerade gilt."""
         scene = self.get(scene_id)
         if scene is None:
             raise HomePilotError(f"Unbekannte Szene: {scene_id}")
-        if self.ist_aktiv(scene) and self.undo_fuer(scene_id):
-            return await self.revert(scene_id)
-        return await self.activate(scene_id)
+
+        async def arbeit() -> dict[str, Any]:
+            if scene.toggles and scene.exit_mode == szenenausgang.EXIT_OFF:
+                # Für «Alles ausschalten» gibt es keinen Rückweg und
+                # braucht es keinen: Läuft die Szene, geht der Ausgang.
+                if self.ist_aktiv(scene):
+                    return await self._ausgang_gehen(scene)
+                return await self._ausloesen(scene)
+            if self.ist_aktiv(scene) and self.undo_fuer(scene_id):
+                return await self._zuruecknehmen(scene)
+            return await self._ausloesen(scene)
+
+        return await self._mit_sperre(scene, arbeit, druck=True)
 
     async def revert(self, scene_id: str) -> dict[str, Any]:
         """Die Szene zurücknehmen – nur, was sie geändert hat.
 
         Der Rückweg wurde beim Auslösen berechnet, nicht jetzt: Nur
-        damals war noch bekannt, wie es vorher aussah.
+        damals war noch bekannt, wie es vorher aussah. Bei «Alles
+        ausschalten» gibt es nichts anderes als den Ausgang - er läuft.
         """
         scene = self.get(scene_id)
         if scene is None:
@@ -331,6 +642,12 @@ class SceneManager:
             raise HomePilotError(
                 f"'{scene.name}' löst nur aus und lässt sich nicht zurücknehmen"
             )
+        return await self._mit_sperre(scene, lambda: self._zuruecknehmen(scene))
+
+    async def _zuruecknehmen(self, scene: Scene) -> dict[str, Any]:
+        if scene.exit_mode == szenenausgang.EXIT_OFF:
+            return await self._ausgang_gehen(scene)
+        scene_id = scene.id
         befehle = self.undo_fuer(scene_id)
         if not befehle:
             raise HomePilotError(
@@ -339,13 +656,103 @@ class SceneManager:
         failed = await self._rueckweg_gehen(scene.id, scene.name, befehle)
         self._undo_setzen(scene_id, None)
         # Eine noch laufende Uhr hat nichts mehr zu tun.
-        uhr = self._uhren.pop(scene_id, None)
-        if uhr is not None:
-            uhr.cancel()
+        self._uhr_stoppen(scene_id)
+        # «Danach» läuft erst, wenn der Rückweg durch ist.
+        if scene.exit_actions:
+            failed += await self._danach(scene)
         log.info(
             "Szene '%s' zurückgenommen (%d Geräte)", scene.name, len(befehle) - len(failed)
         )
         return {"scene": scene.as_dict(), "failed": failed, "reverted": True}
+
+    async def _danach(self, scene: Scene) -> list[dict[str, str]]:
+        """Die «Danach»-Schritte der Szene, einzeln abgesichert."""
+        with as_source(scene_source(scene.id, f"{scene.name} beendet")):
+            failed, _ = await self._aktionen_ausfuehren(
+                scene, scene.exit_actions, mit_uebergang=False
+            )
+        return failed
+
+    async def _ausgang_gehen(self, scene: Scene) -> dict[str, Any]:
+        """Der Ausgang von «Alles ausschalten» (Punkt 791).
+
+        Erst alles aus, was die Szene eingeschaltet hat (in umgekehrter
+        Reihenfolge, szenenausgang.ausgang_befehle), dann ihr «Danach».
+        Merker, Rückweg und Uhr fallen **zuerst**: Der Knopf soll
+        ausgehen, solange der Ausgang noch läuft, und eine
+        Warte-Pause im «Danach» (die Bridge setzt die Lampen nach dem
+        Lichtspiel von selbst zurück - erst danach aus) darf ihn nicht
+        mehrere Sekunden lang leuchten lassen.
+
+        Jeder Schritt einzeln abgesichert: Ein Beamer, der nicht antwortet,
+        hält die Konsole nicht davon ab, in den Ruhemodus zu gehen, und das
+        Deckenlicht geht trotzdem an.
+        """
+        befehle, unberuehrt = szenenausgang.ausgang_befehle(
+            scene.actions, self._stand_fuer(scene.actions)
+        )
+        self._merker_setzen(scene.id, None)
+        self._undo_setzen(scene.id, None)
+        self._uhr_stoppen(scene.id)
+        failed: list[dict[str, str]] = []
+        ausgeschaltet: set[str] = set()
+        with as_source(scene_source(scene.id, f"{scene.name} beendet")):
+            for befehl in befehle:
+                try:
+                    await self.hub.integrations.dispatch_command(
+                        befehl["entity_id"], befehl["command"], {}
+                    )
+                    ausgeschaltet.add(befehl["entity_id"])
+                except Exception as err:
+                    log.warning(
+                        "Szene '%s' beenden: %s ging nicht (%s)",
+                        scene.name,
+                        befehl["entity_id"],
+                        err,
+                    )
+                    failed.append({"entity_id": befehl["entity_id"], "error": str(err)})
+                await asyncio.sleep(0)
+        # Dasselbe «Danach» wie bei «Wiederherstellen» und der Uhr: ein Weg,
+        # damit «sofort, ohne Rampe» an einer Stelle gilt (hub2-T1).
+        failed += await self._danach(scene)
+        self._mitbeendete_loesen(scene, ausgeschaltet)
+        log.info(
+            "Szene '%s' beendet (%d Geräte aus, %d Schritte danach, %d unberührt, %d fehlgeschlagen)",
+            scene.name,
+            len(befehle),
+            len(scene.exit_actions),
+            len(unberuehrt),
+            len(failed),
+        )
+        return {
+            "scene": scene.as_dict(),
+            "failed": failed,
+            "reverted": True,
+            "ended": True,
+            # Was die Szene eingeschaltet hat und der Ausgang nicht
+            # ausschalten kann - nicht still übergehen.
+            "untouched": unberuehrt,
+        }
+
+    def _mitbeendete_loesen(self, scene: Scene, ausgeschaltet: set[str]) -> None:
+        """Andere laufende Szenen, die an denselben Geräten hingen, sind mit vorbei.
+
+        Siehe ``szenenausgang.mitbeendet``. Nur Szenen mit Merker: Was nicht
+        läuft, hat nichts zu verlieren.
+        """
+        for andere in self.scenes:
+            if andere.id == scene.id or self.merker_fuer(andere.id) is None:
+                continue
+            if szenenausgang.mitbeendet(
+                andere.actions, self._stand_fuer(andere.actions), ausgeschaltet
+            ):
+                self._merker_setzen(andere.id, None)
+                self._uhr_stoppen(andere.id)
+                log.info(
+                    "Szene '%s' mit beendet - ihre Geräte hat '%s' ausgeschaltet",
+                    andere.name,
+                    scene.name,
+                )
 
     async def _rueckweg_gehen(
         self, scene_id: str, name: str, befehle: list[dict[str, Any]]
@@ -364,7 +771,7 @@ class SceneManager:
                     await self.hub.integrations.dispatch_command(
                         befehl["entity_id"],
                         befehl["command"],
-                        befehl.get("data") or {},
+                        szenenausgang.daten_von(befehl),
                     )
                 except Exception as err:
                     log.warning(
@@ -449,12 +856,16 @@ class SceneManager:
         scene = self.get(scene_id)
         if scene is None:
             raise HomePilotError(f"Unbekannte Szene: {scene_id}")
+        return await self._mit_sperre(scene, lambda: self._ausloesen(scene))
+
+    async def _ausloesen(self, scene: Scene) -> dict[str, Any]:
+        scene_id = scene.id
 
         # Vor dem Schalten festhalten, wie es aussah - danach ist es weg.
         # Gespeichert wird nur, was die Szene wirklich verändert: Ein
         # Fernseher, der schon aus war, gehört nicht in den Rückweg,
         # sonst ginge er beim zweiten Druck an.
-        if scene.toggles:
+        if scene.toggles and scene.exit_mode != szenenausgang.EXIT_OFF:
             vorher = self._geraete_stand(
                 [str(a.get("entity_id") or "") for a in scene.actions]
             )
@@ -488,43 +899,35 @@ class SceneManager:
         else:
             # Kein Rückweg, und ein alter wird verworfen: Wer die Szene
             # nachträglich auf «löst nur aus» stellt, soll nicht beim
-            # nächsten Druck einen Rückweg von gestern auslösen.
+            # nächsten Druck einen Rückweg von gestern auslösen. Dasselbe
+            # bei «Alles ausschalten»: Der zweite Druck schaltet aus und
+            # stellt nichts her, ein Rückweg wäre ein Zustand, den
+            # niemand mehr will (Punkt 791).
             self._undo_setzen(scene_id, None)
+
+        # «Alles ausschalten»: Gemerkt wird, sobald **eine** Aktion
+        # gelungen ist - nicht erst am Ende, denn eine Szene mit
+        # Warte-Schritt soll nicht Sekunden lang dunkel bleiben, obwohl
+        # das Licht längst brennt. Ist keine gelungen, war nichts, was
+        # man beenden könnte.
+        def gemerkt() -> None:
+            zeitpunkt = self._jetzt()
+            self._merker_setzen(scene_id, zeitpunkt)
+            self._waechter_stellen(scene_id, szenenausgang.WAECHTER_TAKT)
+            if scene.auto_off > 0:
+                self._uhr_stellen(scene, zeitpunkt)
 
         failed: list[dict[str, str]] = []
         with as_source(scene_source(scene.id, scene.name)):
-            for action in scene.actions:
-                try:
-                    # Mit Übergangszeit werden Helligkeiten angefahren statt
-                    # gesetzt. Alles andere (an, aus, Storen) bleibt sofort:
-                    # Ein Schalter, der «langsam» schaltet, gibt es nicht.
-                    #
-                    # `data.transition` je Aktion sticht die Szene: Beim
-                    # Lichtwecker soll das Licht über zwanzig Minuten
-                    # kommen, die Nachttischlampe aber sofort an – vorher
-                    # galt die eine Zahl pauschal für jede Lampe.
-                    uebergang = transition_for(scene, action)
-                    if uebergang > 0 and action["command"] == "set_brightness":
-                        await self._fade(scene, action, uebergang)
-                        continue
-                    if action["command"] == "announce":
-                        await self._announce(action)
-                        continue
-                    if action["command"] == "wait":
-                        await self._warten(action)
-                        continue
-                    await self.hub.integrations.dispatch_command(
-                        action["entity_id"], action["command"], action.get("data") or {}
-                    )
-                except Exception as err:
-                    log.warning(
-                        "Szene '%s': %s konnte nicht geschaltet werden: %s",
-                        scene.name,
-                        action["entity_id"],
-                        err,
-                    )
-                    failed.append({"entity_id": action["entity_id"], "error": str(err)})
-                await asyncio.sleep(0)
+            failed, _ = await self._aktionen_ausfuehren(
+                scene,
+                scene.actions,
+                bei_erstem_erfolg=(
+                    gemerkt
+                    if scene.toggles and scene.exit_mode == szenenausgang.EXIT_OFF
+                    else None
+                ),
+            )
 
         log.info(
             "Szene '%s' ausgelöst (%d von %d Aktionen erfolgreich)",
@@ -533,6 +936,62 @@ class SceneManager:
             len(scene.actions),
         )
         return {"scene": scene.as_dict(), "failed": failed}
+
+    async def _aktionen_ausfuehren(
+        self,
+        scene: Scene,
+        actions: list[dict[str, Any]],
+        mit_uebergang: bool = True,
+        bei_erstem_erfolg: Callable[[], None] | None = None,
+    ) -> tuple[list[dict[str, str]], int]:
+        """Eine Aktionsliste der Szene ausführen - die Aktionen und das «Danach».
+
+        Zurück: was nicht geklappt hat, und wie viele Geräte-Aktionen
+        gelangen (Warte-Schritte zählen nicht). Herausgelöst, damit das
+        «Danach» denselben Weg geht wie die Szene selbst: dieselben Befehle,
+        derselbe Warte-Schritt, dieselbe Durchsage.
+
+        ``mit_uebergang=False``: Helligkeiten sofort setzen, auch wenn die
+        Szene eine Übergangszeit hat - das «Danach» soll nicht auf einer
+        Rampe warten.
+        """
+        failed: list[dict[str, str]] = []
+        gelungen = 0
+        for action in actions:
+            try:
+                # Mit Übergangszeit werden Helligkeiten angefahren statt
+                # gesetzt. Alles andere (an, aus, Storen) bleibt sofort:
+                # Ein Schalter, der «langsam» schaltet, gibt es nicht.
+                #
+                # `data.transition` je Aktion sticht die Szene: Beim
+                # Lichtwecker soll das Licht über zwanzig Minuten
+                # kommen, die Nachttischlampe aber sofort an – vorher
+                # galt die eine Zahl pauschal für jede Lampe.
+                uebergang = transition_for(scene, action) if mit_uebergang else 0.0
+                if uebergang > 0 and action["command"] == "set_brightness":
+                    await self._fade(scene, action, uebergang)
+                elif action["command"] == "announce":
+                    await self._announce(action)
+                elif action["command"] == "wait":
+                    await self._warten(action)
+                    continue
+                else:
+                    await self.hub.integrations.dispatch_command(
+                        action["entity_id"], action["command"], szenenausgang.daten_von(action)
+                    )
+                gelungen += 1
+                if gelungen == 1 and bei_erstem_erfolg is not None:
+                    bei_erstem_erfolg()
+            except Exception as err:
+                log.warning(
+                    "Szene '%s': %s konnte nicht geschaltet werden: %s",
+                    scene.name,
+                    action.get("entity_id"),
+                    err,
+                )
+                failed.append({"entity_id": action.get("entity_id", ""), "error": str(err)})
+            await asyncio.sleep(0)
+        return failed, gelungen
 
     def _uhr_stellen(self, scene: Scene, ausgeloest: float) -> None:
         """Die Selbst-Ausschalt-Uhr dieser Szene (neu) stellen.
@@ -552,12 +1011,16 @@ class SceneManager:
 
         async def klingeln() -> None:
             await asyncio.sleep(rest)
-            eintrag = next(
-                (e for e in self._undo_lesen() if e.get("scene") == scene.id), None
-            )
-            if eintrag is None or eintrag.get("at") != ausgeloest:
+            if scene.toggles and scene.exit_mode == szenenausgang.EXIT_OFF:
+                await self._auto_ausgang(scene, ausgeloest)
                 return
-            await self._auto_aus(scene, eintrag)
+            async with self._gesperrt(scene):
+                eintrag = next(
+                    (e for e in self._undo_lesen() if e.get("scene") == scene.id), None
+                )
+                if eintrag is None or eintrag.get("at") != ausgeloest:
+                    return
+                await self._auto_aus(scene, eintrag)
 
         task = asyncio.create_task(klingeln())
         self._uhren[scene.id] = task
@@ -603,11 +1066,33 @@ class SceneManager:
         # Die Szene ist damit vorbei - der alte Rückweg gälte einem
         # Zustand, den es nicht mehr gibt.
         self._undo_setzen(scene.id, None)
+        # Auch das «Danach» gehört zum Ende, ob jemand drückt oder die
+        # Frist abläuft.
+        if scene.exit_actions:
+            await self._danach(scene)
         log.info(
             "Szene '%s' nach %d Minuten ausgeschaltet (%d Geräte)",
             scene.name,
             scene.auto_off // 60,
             len(befehle),
+        )
+
+    async def _auto_ausgang(self, scene: Scene, ausgeloest: float) -> None:
+        """Nach der Frist: derselbe Ausgang wie beim zweiten Druck (Punkt 791).
+
+        Aus und «Danach», nicht nur das Aus: Wer «PS zocken» auf zwei
+        Stunden stellt, will nach den zwei Stunden das Deckenlicht
+        wieder, wie wenn er selbst gedrückt hätte. Hat in der Zwischenzeit
+        jemand die Szene beendet, neu ausgelöst oder von Hand verlassen,
+        tut die Uhr nichts: Sonst schaltete sie das Deckenlicht an, weil
+        jemand um acht alles abgestellt hat und um neun die Frist klingelt.
+        """
+        async with self._gesperrt(scene):
+            if self.merker_fuer(scene.id) != ausgeloest or not self.ist_aktiv(scene):
+                return
+            await self._ausgang_gehen(scene)
+        log.info(
+            "Szene '%s' nach %d Minuten beendet", scene.name, scene.auto_off // 60
         )
 
     async def _fade(
@@ -621,7 +1106,7 @@ class SceneManager:
         null und schaltet mit dem ersten Schritt ein.
         """
         entity_id = action["entity_id"]
-        target = int((action.get("data") or {}).get("brightness") or 0)
+        target = int(szenenausgang.daten_von(action).get("brightness") or 0)
         entity = self.hub.registry.get(entity_id)
         current = 0
         if entity is not None and entity.state.get("state") == "on":
@@ -664,7 +1149,7 @@ class SceneManager:
         """
         from . import say
 
-        data = action.get("data") or {}
+        data = szenenausgang.daten_von(action)
         text = str(data.get("text") or "").strip()
         if not text:
             raise HomePilotError("Durchsage braucht einen Text.")
@@ -686,6 +1171,6 @@ class SceneManager:
         Szene: Kein eigener Aktionstyp, sondern ein Kommando ohne
         Entität - die einzige Aktion einer Szene, die keine braucht.
         """
-        sekunden = warte_dauer(action.get("data") or {})
+        sekunden = warte_dauer(szenenausgang.daten_von(action))
         if sekunden > 0:
             await asyncio.sleep(sekunden)
