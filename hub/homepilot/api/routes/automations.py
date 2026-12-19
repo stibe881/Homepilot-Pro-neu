@@ -295,7 +295,10 @@ def register(app: FastAPI, ctx: ApiContext) -> None:
         # «aktiv» und «zurücknehmbar» je Szene: Der Knopf soll zeigen,
         # ob die Szene gerade gilt, und ob ein zweiter Druck sie
         # zurücknimmt oder erneut auslöst.
-        scenes = [
+        # Ausdrücklich beschriftet: Die Vereinigung mit dem Wörterbuch hätte
+        # sonst den Wert-Typ «object», und mypy lehnt das Entpacken von
+        # «exit_entity_ids» unten als «nicht iterierbar» ab.
+        scenes: list[dict[str, Any]] = [
             scene.as_dict()
             | {
                 "active": aktiv,

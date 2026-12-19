@@ -608,7 +608,9 @@ class StreamManager:
                 "Live-Bild über %s",
                 "mediamtx (Low-Latency-HLS)" if self._mediamtx else "ffmpeg (HLS)",
             )
-        return self._mediamtx
+        # Hier ist der Wert immer gesetzt (Antwort oder Fehler); «bool()» sagt
+        # das auch der Typprüfung, die ein Feld «bool | None» sonst bemängelt.
+        return bool(self._mediamtx)
 
     async def _ensure_path(self, entity_id: str, source: str) -> str:
         """Legt den Pfad in mediamtx an – oder zieht ihn nach, wenn sich die
