@@ -1009,6 +1009,10 @@ class AndroidTvIntegration(Integration):
                     entity.label,
                     command,
                 )
+                if command == "turn_off":
+                    # Ein Beamer, dessen Fernbedienung fehlt, kann trotzdem
+                    # laufen: ADB erreicht ihn auf einem zweiten Weg.
+                    await self._beamer_standby(entity)
                 return
             if gekoppelt and command in ("turn_on", "toggle") and self._wecker(entity):
                 return
@@ -1028,7 +1032,18 @@ class AndroidTvIntegration(Integration):
         if command in ("turn_on", "turn_off"):
             # Es gibt nur eine Power-Taste; nichts tun, wenn der Zustand schon stimmt.
             if (command == "turn_on") != bool(remote.is_on):
-                self._taste(entity.id, remote, "KEYCODE_POWER")
+                try:
+                    self._taste(entity.id, remote, "KEYCODE_POWER")
+                except ConnectionError:
+                    # Gemeldet (Punkt 795): «Beamer Büro: Fernseher nicht
+                    # erreichbar», und der Beamer lief weiter. Seine
+                    # Fernbedienungsleitung war zu, er selbst nicht. Nur
+                    # beim Ausschalten und nur beim Beamer gibt es den
+                    # zweiten Weg; jeder andere Fernseher behält seine
+                    # Absage - er bliebe im Standby im Netz, eine zu
+                    # gewesene Leitung wäre dort eine Störung.
+                    if command == "turn_on" or not await self._beamer_standby(entity):
+                        raise
             return
         if command == "launch_app":
             app = data.get("app")
@@ -1045,6 +1060,25 @@ class AndroidTvIntegration(Integration):
             await self._set_sleep(entity.id, data.get("minutes"))
             return
         self._taste(entity.id, remote, KEYMAP[command])
+
+    async def _beamer_standby(self, entity: Entity) -> bool:
+        """«Aus» für den Beamer über ADB, wenn seine Fernbedienung nicht kann.
+
+        ``True``: Der Beamer ist damit aus oder auf dem Weg dorthin - die
+        Absage der Kachel entfällt. ``False``: kein Beamer, die Absage
+        bleibt. Der Beamerdienst entscheidet, ob es «der Beamer» ist
+        (Adresse), und meldet auch einen Beamer, den ADB nicht mehr
+        erreicht, als erledigt: Ausgeschaltet ist er vom Netz.
+        """
+        geraet = self._geraete.get(entity.id) or {}
+        dienst = getattr(self.hub, "beamer", None)
+        standby = getattr(dienst, "standby_fuer", None)
+        if not callable(standby):
+            return False
+        antwort = await standby(
+            str(geraet.get("host") or ""), f"«{entity.label}» sollte ausgehen"
+        )
+        return antwort is not None
 
     def _wecker(self, entity: Entity, sicher: bool = True) -> bool:
         """Ein Gerät einschalten, das der Hub über das Netz nicht erreicht.

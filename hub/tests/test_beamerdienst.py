@@ -1166,3 +1166,128 @@ async def test_an_xgimi_without_a_tv_app_gets_its_own_hdmi_player_called_by_name
         "passthrough/com.xgimi.tvinput%2F.inputservice.Hdmi1TvInputService%2FHW1 -f 0x10000000"
     )
     assert dienst.sicht()["weck_zuletzt"]["text"].endswith("Auf HDMI gestellt (HW1).")
+
+
+# ── «Aus» über ADB, wenn die Fernbedienung nicht mehr kann (Punkt 795) ──
+
+
+class ZugeFernbedienung:
+    """Wie ein Beamer, der seine Fernbedienungsleitung hat fallen lassen.
+
+    Das Objekt gibt es noch, ihr Protokoll nicht mehr - dann verschwindet
+    jede Taste lautlos, und die Kachel sagt «nicht erreichbar».
+    """
+
+    is_on = True
+    _remote_message_protocol = None
+
+
+def _beamer_kachel(host: str = "192.168.1.80") -> Entity:
+    return Entity(
+        id=f"androidtv.{host.replace('.', '_')}", kind=EntityKind.MEDIA_PLAYER, name="Beamer Büro",
+        integration="androidtv", state={"state": "on"}, commands=["turn_on", "turn_off"],
+    )
+
+
+def _fernseher_integration(hub, *hosts: str):
+    from homepilot.integrations.androidtv import AndroidTvIntegration
+
+    tv = AndroidTvIntegration(hub, {})
+    for host in hosts:
+        eid = f"androidtv.{host.replace('.', '_')}"
+        tv._geraete[eid] = {"host": host}
+        tv._remotes[eid] = ZugeFernbedienung()
+    return tv
+
+
+async def test_a_projector_whose_remote_line_is_closed_is_still_put_to_standby_over_adb(dienst, hub):
+    """Gemeldet: Der zweite Druck auf «PS zocken» schaltete die Konsole aus,
+    am Beamer stand «Fernseher nicht erreichbar» - und er lief weiter."""
+    tv = _fernseher_integration(hub, "192.168.1.80")
+    await tv.handle_command(_beamer_kachel(), "turn_off", {})
+    assert dienst.pappe.befehle == ["input keyevent KEYCODE_SLEEP"]
+
+
+async def test_a_projector_without_any_remote_line_is_also_put_to_standby_over_adb(dienst, hub):
+    tv = _fernseher_integration(hub, "192.168.1.80")
+    tv._remotes.clear()
+    await tv.handle_command(_beamer_kachel(), "turn_off", {})
+    assert dienst.pappe.befehle == ["input keyevent KEYCODE_SLEEP"]
+
+
+async def test_an_ordinary_tv_with_a_closed_line_keeps_its_refusal_and_gets_no_adb_command(dienst, hub):
+    from homepilot.integrations.androidtv import NICHT_ERREICHBAR
+
+    tv = _fernseher_integration(hub, "192.168.1.80", "192.168.1.81")
+    with pytest.raises(ConnectionError) as absage:
+        await tv.handle_command(_beamer_kachel("192.168.1.81"), "turn_off", {})
+    assert str(absage.value) == NICHT_ERREICHBAR
+    assert dienst.pappe.befehle == []
+
+
+async def test_a_projector_that_adb_cannot_reach_either_counts_as_off_instead_of_stopping_the_scene(dienst, hub):
+    """Im Standby ist ein XGIMI vom Netz: Auch ADB erreicht ihn dann nicht,
+    und «mach ihn aus» ist ein erfüllter Wunsch."""
+    dienst.pappe.aus = True
+    tv = _fernseher_integration(hub, "192.168.1.80")
+    await tv.handle_command(_beamer_kachel(), "turn_off", {})
+    assert dienst.pappe.befehle == []
+
+
+class ConnectionClosed(Exception):
+    """Heisst wie die Ausnahme der Bibliothek: Die Integration erkennt sie am Namen."""
+
+
+class OffeneLeitungDieEinreisst:
+    """Die Leitung sieht offen aus, die Taste scheitert trotzdem."""
+
+    class _Transport:
+        @staticmethod
+        def is_closing() -> bool:
+            return False
+
+    class _Protokoll:
+        transport = None
+
+    def __init__(self, is_on: bool) -> None:
+        self.is_on = is_on
+        self._remote_message_protocol = self._Protokoll()
+        self._remote_message_protocol.transport = self._Transport()
+
+    def send_key_command(self, key: str) -> None:
+        raise ConnectionClosed("Called send_key_command after disconnect")
+
+
+async def test_a_key_that_fails_on_an_open_looking_line_is_also_caught_up_over_adb(dienst, hub):
+    tv = _fernseher_integration(hub, "192.168.1.80")
+    tv._remotes["androidtv.192_168_1_80"] = OffeneLeitungDieEinreisst(is_on=True)
+    await tv.handle_command(_beamer_kachel(), "turn_off", {})
+    assert dienst.pappe.befehle == ["input keyevent KEYCODE_SLEEP"]
+
+
+async def test_switching_a_projector_on_never_sends_standby_even_when_the_key_fails(dienst, hub):
+    """Der zweite Weg gilt nur dem Ausschalten: Wer «ein» will, bekommt
+    seine Absage, aber nie einen Befehl in die falsche Richtung."""
+    tv = _fernseher_integration(hub, "192.168.1.80")
+    tv._remotes["androidtv.192_168_1_80"] = OffeneLeitungDieEinreisst(is_on=False)
+    with pytest.raises(ConnectionError):
+        await tv.handle_command(_beamer_kachel(), "turn_on", {})
+    assert "input keyevent KEYCODE_SLEEP" not in dienst.pappe.befehle
+
+
+async def test_the_standby_waits_only_a_short_while_for_a_silent_projector(dienst, monkeypatch):
+    async def stumm(befehl: str) -> str:
+        await asyncio.sleep(30)
+        return ""
+
+    monkeypatch.setattr(dienst.pappe, "shell", stumm)
+    monkeypatch.setattr(beamerdienst, "STANDBY_FRIST", 0.05)
+    assert await dienst.standby_fuer("192.168.1.80", "«Beamer» sollte ausgehen") is False
+
+
+async def test_the_standby_question_is_not_answered_for_other_devices_or_without_an_address(dienst, hub):
+    assert await dienst.standby_fuer("192.168.1.99", "«Fernseher» sollte ausgehen") is None
+    assert await dienst.standby_fuer("", "«Fernseher» sollte ausgehen") is None
+    dienst.einstellungen_setzen({"host": ""})
+    assert await dienst.standby_fuer("192.168.1.80", "«Beamer» sollte ausgehen") is None
+    assert dienst.pappe.befehle == []
