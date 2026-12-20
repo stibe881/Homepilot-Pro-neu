@@ -11261,3 +11261,31 @@ Standby, Lichtspiel aus) und schaltet die Deckenleuchten an (Ausgang aus 791).
   weg, Reihenfolge im Start vertauscht) sind rot.
 
 Stellen: `hub/homepilot/core/spielszenen.py`, `hub/homepilot/core/hub.py`, `hub/tests/test_spielszenen_spotify.py`, `app/src/lib/szenensymbol.test.ts`, `docs/spotify-buero.md`, `docs/szenen-ausgang.md`, `CLAUDE.md`.
+
+### 794. Hintergrund-Ortung: Schrittweite 50 → 200 m ✓ erledigt
+
+Gemeldet aus dem Haus mit der iOS-Batterieansicht: HomePilot brauchte an Tagen mit viel
+Bewegung bis zu 32 % der Batterie bei über vier Stunden Hintergrund und einer Minute auf
+dem Bildschirm (Sa 19.12.: 4 h 14 min, iOS: «2 h 55 min länger als sonst»), an ruhigen
+Tagen 3-8 %. Die Hintergrundzeit stammt von der laufenden Standortaufgabe
+(`STANDORT_TASK`): Sie weckte die App alle `SCHRITT_METER` = 50 m, und jedes Mal lief das
+Programm an und ging eine Anfrage an den Hub hinaus.
+
+- **Geändert:** `SCHRITT_METER` 50 → 200 m, in `lib/ortungsschritt.ts` (rein, mit
+  Begründung; `useOrtung.ts` führt sie weiter aus). Auf einer Fahrt rund viermal weniger
+  Weckrufe. Der Schritt bleibt unter dem Durchmesser des Hauskreises (300 m), damit eine
+  Durchfahrt einen Punkt darin hat; die Ankunft selbst hängt an der Zonenüberwachung.
+- **Nicht geändert:** Genauigkeit (`Balanced`), `pausesUpdatesAutomatically: false` (iOS
+  darf die Aufgabe dann nie von sich aus anhalten; ob ein `true` Meldungen verpassen würde,
+  ist nicht gemessen, darum nicht angefasst), die Zonenüberwachung.
+- **Korrektur einer Annahme:** `deferredUpdatesInterval` soll iOS bündeln lassen - Apple
+  hat das mit iOS 13 abgekündigt, ob es noch wirkt, ist nicht gemessen. Der Kommentar in
+  `useOrtung.ts` sagt es jetzt so; Ruhe soll der grössere Schritt bringen, nicht das
+  Bündeln. Ebenso war «Stillstand kostet nichts» nie gemessen: Bei etwa 100 m Genauigkeit
+  liegt ein Filter von 50 m unter dem Rauschen und kann auch im Stillstand wecken.
+- **Offen und ehrlich:** Nichts am Gerät gemessen. Ob 200 m reicht, zeigt die
+  Batterieansicht nach ein paar Tagen; reicht es nicht, wäre der nächste Hebel die
+  Genauigkeit `Low` oder eine Mindestpause zwischen zwei Meldungen. Beides kann das
+  Heimkommen verzögern. Nur App (OTA), keine native Änderung, `runtimeVersion` bleibt.
+- **Tests:** `app/src/lib/ortungsschritt.test.ts` (drei: über dem Messrauschen, unter dem
+  Hauskreis, deutlich grösser als die alten 50 m).
