@@ -859,6 +859,11 @@ export interface StepDraft {
    *  der Türe ist; fünf Sekunden später steht sie im Bild. Das Bild
    *  entsteht beim Senden, wartet also mit. */
   notifyVerzoegerung: number;
+  /** Nur an Leute, die zuhause sind (Punkt 796). Wer ausdrücklich weg
+   *  ist, bekommt die Nachricht erst beim Heimkommen - und nur, wenn sie
+   *  dann noch gilt (die Maschine steht noch auf «fertig»). Der Fall:
+   *  «Waschmaschine fertig» im Zug, wo man sie nicht ausräumen kann. */
+  notifyNurZuhause: boolean;
   /** Wartezeit in Sekunden. */
   seconds: string;
   /** «Warten bis»: worauf, und wie lange höchstens. */
@@ -943,6 +948,7 @@ export const EMPTY_STEP: StepDraft = {
   notifyZiel: '',
   notifyKnoepfe: [],
   notifyVerzoegerung: 0,
+  notifyNurZuhause: false,
   seconds: '60',
   waitEntityId: '',
   waitOp: 'is',
@@ -2126,6 +2132,8 @@ export function stepToActions(step: StepDraft): BausteinConfig[] {
         ...(step.notifyZiel ? { open: step.notifyZiel } : {}),
         ...(knoepfe.length > 0 ? { buttons: knoepfe } : {}),
         ...(step.notifyVerzoegerung > 0 ? { delay: step.notifyVerzoegerung } : {}),
+        // Nur wenn gesetzt: «false» in jedem Ablauf wäre Ballast (wie bei delay).
+        ...(step.notifyNurZuhause ? { home_only: true } : {}),
       },
     ];
   }
@@ -2387,6 +2395,7 @@ export function actionsToSteps(actions: BausteinConfig[]): StepDraft[] {
         notifyTo: action.to && action.to !== 'all' ? String(action.to) : '',
         notifyZiel: typeof action.open === 'string' ? action.open : '',
         notifyVerzoegerung: Number(action.delay) > 0 ? Number(action.delay) : 0,
+        notifyNurZuhause: action.home_only === true,
         notifyKnoepfe: Array.isArray(action.buttons)
           ? action.buttons
               .filter((knopf: unknown) => !!knopf && typeof knopf === 'object')

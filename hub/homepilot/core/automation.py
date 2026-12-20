@@ -98,6 +98,7 @@ from . import (
     terminkontext,
     verwaist,
     wirkung,
+    zuhausemeldung,
 )
 from . import light as licht
 from . import push as push_service
@@ -624,9 +625,11 @@ def describe_action(action: dict[str, Any], name_of: Any = None) -> str:
         bild = " mit Kamerabild" if action.get("camera") else ""
         wartet = notify_verzoegerung(action)
         spaeter = f", {wartet:g} s später" if wartet else ""
+        # Punkt 796: Wer weg ist, bekommt sie erst beim Heimkommen.
+        daheim = ", nur wenn zuhause" if action.get("home_only") is True else ""
         return (
             f"Nachricht an {wer}: «{action.get('title') or action.get('body') or ''}»"
-            f"{bild}{spaeter}"
+            f"{bild}{spaeter}{daheim}"
         )
     if atype == "presence":
         richtung = str(action.get("event") or "enter").strip().lower()
@@ -4870,37 +4873,63 @@ class AutomationEngine:
             )
         ziel = str(action.get("open") or "").strip()
         knoepfe = pushziel.knoepfe_pruefen(action.get("buttons"))
+        kategorie = push_service.automation_key(automation.id)
         tokens = self.hub.push.recipients(
             self.hub.users.users,
             str(action.get("to", "all")),
             # Je Ablauf ein eigener Schalter im Profil: Wer die
             # Gefriertruhe nicht mehr gemeldet haben will, schaltete
             # früher «Jemand weint im Kinderzimmer» mit ab.
-            push_service.automation_key(automation.id),
+            kategorie,
         )
+        # Erst {raum}/{gerät} (kamera.fill), dann {termin}, zuletzt
+        # {entity_id}/{time} (Punkt 251) - jeder Schritt lässt
+        # stehen, was ihm nicht gehört, deshalb dürfen sie sich
+        # nacheinander denselben Text teilen.
+        titel = self._mit_platzhaltern(
+            self._mit_termin(kamera.fill(action.get("title") or automation.alias, quelle))
+        )
+        text = self._mit_platzhaltern(
+            self._mit_termin(kamera.fill(action.get("body") or "", quelle))
+        )
+        nutzdaten = {
+            "automation_id": automation.id,
+            **({"camera": camera} if camera else {}),
+            # Wohin der Tipp führt, und was er dort anbietet. Beides
+            # steht im Ablauf selbst: Ein Ablauf weiss, worum es geht -
+            # der Hub kann es ihm nicht ansehen (core/pushziel.py).
+            **({"ziel": ziel} if ziel else {}),
+            **({"knoepfe": knoepfe} if knoepfe else {}),
+        }
+        if action.get("home_only") is True and tokens:
+            # Punkt 796: «Waschmaschine fertig» braucht niemanden im Zug.
+            # Wer ausdrücklich weg ist, bekommt die Nachricht beim
+            # Heimkommen - sofern sie dann noch gilt (core/zuhausemeldung.py).
+            zustaende = self.hub.push.zustaende() if self.hub.push.zustaende else None
+            tokens, wartende = zuhausemeldung.trennen(
+                tokens,
+                {geraet.token: geraet.user for geraet in self.hub.push.devices},
+                zustaende,
+            )
+            if wartende:
+                self.hub.zuhausewache.merken(
+                    automation_id=automation.id,
+                    nutzer=wartende,
+                    title=titel,
+                    body=text,
+                    # Die Kamera bleibt zurück: Ein Bild von vor Stunden
+                    # hilft niemandem (Zuhausewache.merken).
+                    data={k: v for k, v in nutzdaten.items() if k != "camera"},
+                    category=kategorie,
+                    ausloeser=ausloeser,
+                )
+            if not tokens:
+                return
         await self.hub.push.send(
             tokens,
-            # Erst {raum}/{gerät} (kamera.fill), dann {termin}, zuletzt
-            # {entity_id}/{time} (Punkt 251) - jeder Schritt lässt
-            # stehen, was ihm nicht gehört, deshalb dürfen sie sich
-            # nacheinander denselben Text teilen.
-            title=self._mit_platzhaltern(
-                self._mit_termin(
-                    kamera.fill(action.get("title") or automation.alias, quelle)
-                )
-            ),
-            body=self._mit_platzhaltern(
-                self._mit_termin(kamera.fill(action.get("body") or "", quelle))
-            ),
-            data={
-                "automation_id": automation.id,
-                **({"camera": camera} if camera else {}),
-                # Wohin der Tipp führt, und was er dort anbietet. Beides
-                # steht im Ablauf selbst: Ein Ablauf weiss, worum es geht -
-                # der Hub kann es ihm nicht ansehen (core/pushziel.py).
-                **({"ziel": ziel} if ziel else {}),
-                **({"knoepfe": knoepfe} if knoepfe else {}),
-            },
+            title=titel,
+            body=text,
+            data=nutzdaten,
             image=await self._snapshot_url(camera),
             # Dieselbe Kategorie wie oben: Ein Ablauf, der meldet, meldet
             # dringend - auch wenn er «Gefriertruhe» heisst.

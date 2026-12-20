@@ -173,6 +173,39 @@ describe('Nachricht mit Verzögerung', () => {
   });
 });
 
+describe('Nachricht nur zuhause (Punkt 796)', () => {
+  it('lässt den Schalter bei «auch unterwegs» ganz weg', () => {
+    // Ein `home_only: false` in jedem Ablauf wäre Ballast in der Datei.
+    const [action] = stepToActions({ ...EMPTY_STEP, kind: 'notify', title: 'Hallo', body: '' });
+    expect(action.home_only).toBeUndefined();
+  });
+
+  it('trägt «nur zuhause» hin und zurück', () => {
+    // Der Fall: «Waschmaschine fertig» im Zug - ausräumen kann man erst,
+    // wenn man da ist.
+    const [action] = stepToActions({
+      ...EMPTY_STEP,
+      kind: 'notify',
+      title: 'Waschmaschine ist fertig',
+      body: 'Die Wäsche ist parat',
+      notifyNurZuhause: true,
+    });
+    expect(action.home_only).toBe(true);
+    expect(actionsToSteps([action])[0].notifyNurZuhause).toBe(true);
+  });
+
+  it('liest alte Abläufe ohne das Feld als «auch unterwegs»', () => {
+    expect(actionsToSteps([{ type: 'notify' }])[0].notifyNurZuhause).toBe(false);
+    // Nur ein echtes «true» zählt - ein Text aus einer Handschrift nicht.
+    expect(actionsToSteps([{ type: 'notify', home_only: 'ja' }])[0].notifyNurZuhause).toBe(false);
+  });
+
+  it('bleibt beim Kopieren des Schritts erhalten', () => {
+    const kopie = kopieSchritt({ ...EMPTY_STEP, kind: 'notify', notifyNurZuhause: true });
+    expect(kopie.notifyNurZuhause).toBe(true);
+  });
+});
+
 describe('Schritt «Ablauf» kann ruhen lassen, ein- und ausschalten (Punkt 597)', () => {
   it('lässt «starten» wie bisher ohne Feld, sonst mit do/minutes/until', () => {
     const start = { ...EMPTY_STEP, kind: 'automation' as const, automationId: 'flur' };

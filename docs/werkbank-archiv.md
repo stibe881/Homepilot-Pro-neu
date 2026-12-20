@@ -11362,3 +11362,42 @@ Standby), probierte niemand.
   auch ADB stumm gilt als aus, «ein» schickt nie Standby, Frist, fremdes Gerät. Vier
   Mutationen belegten sie rot (Rückfall entfernt, auch beim Einschalten, Adresse nicht
   geprüft, «nicht erreichbar» zählt nicht als aus).
+
+### 796. Nachricht «nur zuhause»: unterwegs warten, beim Heimkommen zustellen ✓ erledigt
+
+Gemeldet aus dem Haus, mit Bild: «Waschmaschine ist fertig» und «Geschirrspüler ist fertig»
+lagen als «Dringlich» auf dem Sperrbildschirm, während der Besitzer des Telefons nicht
+zuhause war - ausräumen kann man erst, wenn man da ist. Beide stammten aus selbst gebauten
+Abläufen (der Wächter «Haushaltgerät noch voll» formuliert anders), und der Schritt
+«Nachricht» ging an «Alle». Das Ziel «Wer zuhause ist» (599) gab es, aber es *verwirft*: Wer
+beim Fertigwerden unterwegs ist, bekommt die Meldung nie - und das war nicht gemeint. Gewollt:
+unterwegs nichts, beim Heimkommen die Meldung, **wenn sie dann noch gilt**.
+
+- **Neues Feld `home_only`** an der Aktion `notify` (Editor: «Auch unterwegs» / «Nur
+  zuhause» unter der Verzögerung, `notifyNurZuhause` in `screens/automations/entwurf.ts`).
+  Fehlt das Feld, ändert sich nichts.
+- **`core/zuhausemeldung.py` (rein):** `trennen` teilt die aufgelösten Empfänger in «sofort»
+  und «wartet». Zurückgehalten wird nur, wer *nachweislich* anderswo steht (`away` oder ein
+  benannter Ort) - unbekannt und keine Ortung gehen sofort raus, dieselbe Richtung wie
+  `push.anwesende`: Eine Meldung darf nicht an der Ortung scheitern. `vormerken` hält dieselbe
+  Meldung (Ablauf, Person, Auslöser) nur einmal vor und begrenzt die Ablage auf
+  `HOECHSTENS` = 100. `noch_aktuell` fällt in drei Fällen durch: älter als
+  `GUELTIG_SEKUNDEN` = 12 h, der Ablauf ist weg oder abgeschaltet, oder der Zustandswert
+  des Auslösers ist ein anderer als beim Auslösen (die Maschine läuft wieder).
+- **`core/zuhausewache.py`:** nimmt die Meldung beim Auslösen entgegen (`merken`, Ablage
+  `zuhause_meldungen` in `hub.data`, übersteht also einen Neustart) und sieht alle 20 s nach
+  (`tick`), ob jemand ausdrücklich `home` steht. Erst aus der Ablage nehmen, dann senden: Geht
+  der Versand schief, fehlt eine Nachricht - sie kommt nicht bei jedem Takt wieder. Zugestellt
+  wird über `push.recipients` mit der Kategorie des Ablaufs, also gelten Abbestellung und
+  Ruhezeit der Person wie sonst. In `Hub` angemeldet (`zuhausewache`, Start/Stopp neben der
+  Konsolenwache).
+- **Grenzen, ehrlich:** «Noch aktuell» misst nur den *Zustandswert* des Auslösers. Eine
+  Steckdosen-Waschmaschine, die auf «on» bleibt, gilt bis zum Ablauf der zwölf Stunden - der
+  Hub sieht nicht, ob jemand ausgeräumt hat. Ein Kamerabild entfällt bei der nachgereichten
+  Meldung (Standbild von vor Stunden). Wer von mehreren Personen weg ist, bekommt die Meldung
+  einzeln beim eigenen Heimkommen; die anderen bekamen sie schon.
+- **Tests:** `hub/tests/test_zuhausemeldung.py` (27): reine Regeln (Trennen, Vormerken,
+  Gültigkeit, Abfertigen) und vier Wege durch den Ablauf-Motor - unterwegs nichts, beim
+  Heimkommen genau einmal; Maschine wieder gestartet → nichts; Ablauf abgeschaltet → nichts;
+  ohne Schalter oder ohne Ortung wie bisher. Die Mutation «Schalter wird ignoriert» machte vier
+  davon rot. App: `entwurf.test.ts`, «Nachricht nur zuhause» (vier).

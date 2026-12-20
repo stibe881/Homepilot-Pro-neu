@@ -89,6 +89,7 @@ from .timers import KitchenTimers
 from .ton import Tonmeister
 from .users import Role, User, parse_users
 from .watchdog import Watchdog
+from .zuhausewache import Zuhausewache
 
 log = logging.getLogger(__name__)
 
@@ -166,6 +167,9 @@ class Hub:
         # Konsolenzeit der Kinder (core/konsolenwache.py): zählt, warnt und
         # legt die PlayStation schlafen.
         self.konsolenwache = Konsolenwache(self)
+        # Nachrichten aus Abläufen, die aufs Heimkommen warten
+        # (core/zuhausewache.py, Punkt 796).
+        self.zuhausewache = Zuhausewache(self)
         # Beamer-Ambiente (core/beamerdienst.py): Szenen auf der Wand,
         # und der sichere Rückweg des Beamers auf «Film».
         self.beamer = Beamerdienst(self)
@@ -306,6 +310,7 @@ class Hub:
         self.musik.start()
         self.lautplan.start()
         self.konsolenwache.start()
+        self.zuhausewache.start()
         self.beamer.start()
         self._backup_task = asyncio.create_task(self._backup_loop())
         # Gesammelte Schreibvorgänge nachholen: Der DataStore schreibt bei
@@ -984,6 +989,7 @@ class Hub:
         # zurückgelegte Plan schon auf der Platte (core/haus3ddienst.py).
         await self.haus3d.stop()
         await self.konsolenwache.stop()
+        await self.zuhausewache.stop()
         await self.lautplan.stop()
         await self.automations.stop()
         self.scenes.stop()

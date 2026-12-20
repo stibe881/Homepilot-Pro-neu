@@ -183,6 +183,7 @@ nicht `test_mode_2`.
 | --- | --- |
 | ein neues Gerät anbinden willst | `hub/homepilot/integrations/` – Anleitung in `hub/docs/neue-integration.md` |
 | an Abläufen arbeitest | `hub/homepilot/core/automation.py` + `app/src/screens/AutomationsScreen.tsx` |
+| dich fragst, warum eine Nachricht aus einem Ablauf unterwegs nicht (sofort) kommt (Punkt 796) | der Schalter «Nur zuhause» am Schritt «Nachricht» (`home_only`): Wer ausdrücklich weg ist, bekommt sie erst beim Heimkommen, und nur wenn sie noch gilt - Regeln rein in `hub/homepilot/core/zuhausemeldung.py`, Ablage und Takt in `core/zuhausewache.py` (`hub.data["zuhause_meldungen"]`), Editor in `screens/automations/schritte.tsx`. Wer **nie** unterwegs bekommen soll, nimmt das Ziel «Wer zuhause ist» - das verwirft; dieser Schalter stellt nach. Übersicht und Grenzen: Archiv der Werkbank, Punkt 796 |
 | eine Route brauchst | `hub/homepilot/api/server.py` |
 | etwas dauerhaft speichern willst | `hub.data` (`core/persistence.py`) – **nie** Geheimnisse ins Repo |
 | eine Push-Nachricht anlegst | `hub/homepilot/core/pushziel.py` – jede Kategorie braucht ein Ziel, ein Test hält das fest |
