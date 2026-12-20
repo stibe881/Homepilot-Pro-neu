@@ -58,7 +58,7 @@ Aus dem Code gelesen, **nicht** am Gerät geprüft:
 
 | Gerät | `turn_off` |
 | --- | --- |
-| Beamer / Android TV (`integrations/androidtv.py`) | `KEYCODE_POWER`, aber nur wenn `remote.is_on`; das ist beim Android TV der Standby. Ist das gekoppelte Gerät nicht erreichbar, gilt der Befehl als erledigt (steht im Log), damit ein Gerät, das schon aus ist, den Rest nicht aufhält |
+| Beamer / Android TV (`integrations/androidtv.py`) | `KEYCODE_POWER`, aber nur wenn `remote.is_on`; das ist beim Android TV der Standby. Ist das gekoppelte Gerät nicht erreichbar, gilt der Befehl als erledigt (steht im Log), damit ein Gerät, das schon aus ist, den Rest nicht aufhält. **Beim Beamer ein zweiter Weg (Punkt 795):** Fehlt die Fernbedienungsleitung oder scheitert die Taste, schickt der Beamerdienst `input keyevent KEYCODE_SLEEP` über ADB (`standby_fuer` in `core/beamerdienst.py`, höchstens 10 s); erreicht auch ADB ihn nicht, ist er vom Netz und damit aus. Ein gewöhnlicher Fernseher behält seine Absage |
 | PlayStation (`integrations/playstation.py`) | `_standby` - Ruhemodus; ist die Konsole schon aus, geschieht nichts |
 | Hue Sync Box (`integrations/hue_sync.py`) | `syncActive: false` - beendet das **Lichtspiel**. Die Box selbst bleibt an; sie geht in ihren Ruhezustand, wenn kein Bild mehr kommt. Die Bridge setzt die Lampen nach dem Ende des Lichtspiels **selbst** zurück - darum das «Warten» im «Danach» der Büro-Abläufe |
 | Nintendo Switch | **Der Hub kann sie weder ein- noch ausschalten** (`docs/nintendo.md`). «Switch zocken» schaltet darum Beamer und Sync Box aus, die Switch geht von allein in den Ruhemodus oder von Hand |

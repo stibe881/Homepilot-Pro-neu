@@ -11289,3 +11289,37 @@ Programm an und ging eine Anfrage an den Hub hinaus.
   Heimkommen verzögern. Nur App (OTA), keine native Änderung, `runtimeVersion` bleibt.
 - **Tests:** `app/src/lib/ortungsschritt.test.ts` (drei: über dem Messrauschen, unter dem
   Hauskreis, deutlich grösser als die alten 50 m).
+
+### 795. «Beamer aus» im Ausgang einer Szene: zweiter Weg über ADB ✓ erledigt
+
+Gemeldet aus dem Haus: Beim zweiten Druck auf die aktive Szene «PS zocken» ging die
+PlayStation aus, der Beamer nicht, in der App stand «Beamer Büro: Fernseher nicht
+erreichbar – ist er am Strom und im selben Netz?». Der Ausgang (791) schickt dem Beamer
+`turn_off` über seine Kachel, und die gehört der Android-TV-Integration: Sie kennt nur die
+Power-Taste ihrer Fernbedienung. Deren Leitung lässt ein Beamer fallen, ohne sich zu
+verabschieden - die Taste ging dann in `_taste` ins Leere und wurde zur Absage. Den zweiten
+Weg, den der Beamerdienst längst hat (ADB, damit stellt er seinen Sleep-Timer in den
+Standby), probierte niemand.
+
+- **`BeamerDienst.standby_fuer(host, anlass)`** (`core/beamerdienst.py`): ist `host` der
+  eingetragene Beamer, geht `input keyevent KEYCODE_SLEEP` über ADB hinaus - nicht die
+  Power-Taste, die wechselt hin und her, `SLEEP` tut bei einem schlafenden Beamer nichts.
+  `None`: nicht der Beamer (oder keine Adresse), die Kachel bleibt bei ihrer Absage.
+  `True`: Befehl gesendet. `False`: auch ADB erreicht ihn nicht - er ist im Standby vom
+  Netz und damit aus. Höchstens `STANDBY_FRIST` = 10 s, weil der Ablauf Schritt für Schritt
+  wartet.
+- **`AndroidTvIntegration._beamer_standby`**: ruft den Dienst, wenn `turn_off` an einem
+  gekoppelten Gerät ohne Fernbedienung ankommt **oder** die Taste scheitert (Leitung zu,
+  `ConnectionClosed`). Nur beim Ausschalten (ADB weckt keinen Beamer, und ein «ein» soll
+  nie einen Standby-Befehl auslösen) und nur beim Beamer: Ein gewöhnlicher Fernseher bleibt
+  im Standby im Netz, eine zu gewesene Leitung ist dort eine Störung und bleibt eine Absage.
+- **Offen und ehrlich:** Am Gerät nicht gemessen. Ob `KEYCODE_SLEEP` den XGIMI Halo+ in den
+  echten Standby bringt (und nicht bloss das Bild abstellt), steht nur an dem Sleep-Timer-
+  Weg fest, der denselben Befehl nutzt; ob ADB freigegeben ist, sagt «Beamer einrichten».
+  Bleibt er trotzdem an, steht im Hub-Protokoll eine Zeile «Beamer: … Standby über ADB
+  geschickt» oder «über ADB nicht erreichbar» - daran sieht man, welcher Weg es war.
+- **Tests:** `hub/tests/test_beamerdienst.py` (acht): Leitung zu, Leitung fehlt, Taste
+  scheitert auf offen aussehender Leitung, gewöhnlicher Fernseher bleibt bei der Absage,
+  auch ADB stumm gilt als aus, «ein» schickt nie Standby, Frist, fremdes Gerät. Vier
+  Mutationen belegten sie rot (Rückfall entfernt, auch beim Einschalten, Adresse nicht
+  geprüft, «nicht erreichbar» zählt nicht als aus).

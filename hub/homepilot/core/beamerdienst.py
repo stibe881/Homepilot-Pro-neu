@@ -49,6 +49,9 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+#: Wie lange «Beamer aus» über ADB höchstens wartet (Sekunden).
+STANDBY_FRIST = 10.0
+
 #: Wie oft der Dienst nachsieht (Sleep-Timer, Wachhund).
 TAKT = 2.0
 #: Wie oft der Wachhund den Vordergrund prüft (Sekunden).
@@ -896,6 +899,38 @@ class Beamerdienst:
         # `gleich`: Wer hier fragt, hat den Beamer schon vergeblich
         # gesucht - die Kachel ruft nur, wenn seine Leitung fehlt.
         self._weck_task = asyncio.create_task(self._aufwecken("", anlass, gleich=True))
+        return True
+
+    async def standby_fuer(self, host: str, anlass: str) -> bool | None:
+        """Jemand will das Gerät unter ``host`` ausschalten - ist es der Beamer?
+
+        Gemeldet (Punkt 795): Der zweite Druck auf «PS zocken» schaltete die
+        Konsole aus, am Beamer stand «Fernseher nicht erreichbar». Die Kachel
+        des Beamers gehört der Android-TV-Integration, und die kennt nur die
+        Power-Taste ihrer Fernbedienung - deren Leitung ein Beamer fallen
+        lässt, ohne sich zu verabschieden. Der Dienst hat einen zweiten Weg
+        zu ihm, ADB, und der drückt auch ohne Fernbedienung.
+
+        ``KEYCODE_SLEEP`` und nicht die Power-Taste: Jene wechselt hin und
+        her, diese tut bei einem Beamer, der schon schläft, nichts.
+
+        ``None``: nicht der Beamer (oder keine Adresse eingetragen) - die
+        Kachel bleibt bei ihrer Absage. ``True``: der Befehl ging hinaus.
+        ``False``: der Beamer, aber auch über ADB nicht zu erreichen - ein
+        Beamer im Standby ist vom Netz, und «mach ihn aus» ist dann ein
+        erfüllter Wunsch, kein Fehler.
+        """
+        einst = self.einstellungen()
+        if not host or einst["host"] != host or not beamer.eingerichtet(einst):
+            return None
+        try:
+            # Eine Obergrenze: Ein Beamer, der vom Netz ist, antwortet gar
+            # nicht, und der Ablauf wartet auf jeden Schritt einzeln.
+            await asyncio.wait_for(self._shell("input keyevent KEYCODE_SLEEP"), STANDBY_FRIST)
+        except (TimeoutError, HomePilotError) as err:
+            log.info("Beamer: %s - über ADB nicht erreichbar (%s), er gilt als aus", anlass, err)
+            return False
+        log.info("Beamer: %s - Standby über ADB geschickt", anlass)
         return True
 
     async def _aufwecken(self, name: str, anlass: str = "", gleich: bool = False) -> None:
