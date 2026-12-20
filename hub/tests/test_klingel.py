@@ -13,6 +13,7 @@ sähe, steht der Besucher wieder auf der Strasse.
 
 import asyncio
 
+from homepilot.core import watchdog as watchdog_modul
 from homepilot.core.config import ApiConfig, HubConfig
 from homepilot.core.entity import Entity, EntityKind
 from homepilot.core.hub import Hub
@@ -36,8 +37,8 @@ async def _hub_mit_klingel() -> tuple[Hub, Watchdog, list]:
     wache = Watchdog(hub)
     gemeldet: list = []
 
-    async def merken(title, body, category="outage", to=None, data=None):
-        gemeldet.append({"title": title, "category": category, "data": data})
+    async def merken(title, body, category="outage", to=None, data=None, entity_id=None, image=None):
+        gemeldet.append({"title": title, "category": category, "data": data, "image": image})
 
     wache._notify = merken  # type: ignore[method-assign]
     wache.start()
@@ -321,4 +322,168 @@ async def test_ohne_kamera_klingelt_es_trotzdem():
         assert len(gemeldet) == 1
     finally:
         await wache.stop()
+        await hub.stop()
+
+
+async def _mit_tuerkamera(hub: Hub, snapshot) -> None:
+    """Eine Kamera im selben Raum wie die Klingel, und eine öffentliche
+    Adresse - ohne die entsteht gar keine Bildadresse (core/snapshots.py)."""
+    hub.config.push = {"public_url": "https://haus.example"}
+    hub.registry.get("ring.haustuere").room = "Eingang"
+    await hub.registry.add(
+        Entity(
+            id="protect.tuerkamera",
+            kind=EntityKind.CAMERA,
+            name="Türkamera",
+            integration="protect",
+            room="Eingang",
+            state={"state": "online", "stream": True},
+            commands=[],
+        )
+    )
+
+    class FalscheIntegration:
+        name = "protect"
+
+        async def stream_url(self, entity):
+            return None
+
+        async def teardown(self):
+            return None
+
+    integration = FalscheIntegration()
+    integration.snapshot = snapshot  # type: ignore[attr-defined]
+    hub.integrations._integrations["protect"] = integration
+
+
+async def _bis_gemeldet(gemeldet: list, runden: int = 50) -> None:
+    for _ in range(runden):
+        if gemeldet:
+            return
+        await asyncio.sleep(0.01)
+
+
+def _token(adresse: str) -> str:
+    return adresse.rstrip("/").rsplit("/", 1)[-1].split(".")[0]
+
+
+async def test_die_klingel_push_traegt_das_bild_der_tuerkamera():
+    """Punkt 618: Die Paket-Push kam mit Bild, die Klingel-Push ohne -
+    obwohl der Hub die Kamera dazu im selben Moment schon anwarf. Wer
+    unterwegs liest, sah erst nach dem Tipp und 4-8 s Vorlauf, wer da
+    steht."""
+    hub, wache, gemeldet = await _hub_mit_klingel()
+    try:
+        gefragt: list[str] = []
+
+        async def liefert(entity):
+            gefragt.append(entity.id)
+            return b"\xff\xd8jpeg"
+
+        await _mit_tuerkamera(hub, liefert)
+        await hub.registry.update_state("ring.haustuere", {"ring": "on"})
+        await _bis_gemeldet(gemeldet)
+
+        assert len(gemeldet) == 1
+        bild = gemeldet[0]["image"]
+        assert bild and bild.startswith("https://haus.example/")
+        # Was das Telefon unter der Adresse abholt, ist das Bild der Türkamera.
+        assert await hub.snapshots.warten(_token(bild), geduld=1.0) == b"\xff\xd8jpeg"
+        assert "protect.tuerkamera" in gefragt
+    finally:
+        await wache.stop()
+        await hub.stop()
+
+
+async def test_die_klingel_push_wartet_nicht_auf_die_kamera():
+    """Gewünscht nach dem ersten Wurf: Die Push sofort, das Bild hinterher.
+
+    Der erste Wurf wartete bis zu vier Sekunden auf das Standbild - eine
+    Ring-Klingel muss für ein Bild erst geweckt werden. Jetzt trägt die
+    Nachricht nur die Adresse, und das Bild wird nachgereicht.
+    """
+    hub, wache, gemeldet = await _hub_mit_klingel()
+    try:
+        kamera_darf = asyncio.Event()
+
+        async def langsam(_entity):
+            await kamera_darf.wait()
+            return b"\xff\xd8spaet"
+
+        await _mit_tuerkamera(hub, langsam)
+        await hub.registry.update_state("ring.haustuere", {"ring": "on"})
+        await _bis_gemeldet(gemeldet)
+
+        # Die Push ist draussen, obwohl die Kamera noch kein Bild hat.
+        assert len(gemeldet) == 1
+        bild = gemeldet[0]["image"]
+        assert bild
+        kamera_darf.set()
+        assert await hub.snapshots.warten(_token(bild), geduld=1.0) == b"\xff\xd8spaet"
+    finally:
+        await wache.stop()
+        await hub.stop()
+
+
+async def test_eine_schweigende_kamera_laesst_die_adresse_nicht_haengen(monkeypatch):
+    """Kommt bis zur Frist kein Bild, wird der Platz leer gefüllt - das
+    Telefon soll nicht bis zur vollen Geduld auf ein Bild warten, das nie
+    kommt."""
+    monkeypatch.setattr(watchdog_modul, "KLINGEL_BILD_WARTEZEIT", 0.05)
+    hub, wache, gemeldet = await _hub_mit_klingel()
+    try:
+        async def schweigt(_entity):
+            await asyncio.sleep(10)
+            return b"zu spaet"
+
+        await _mit_tuerkamera(hub, schweigt)
+        await hub.registry.update_state("ring.haustuere", {"ring": "on"})
+        await _bis_gemeldet(gemeldet)
+
+        assert len(gemeldet) == 1
+        bild = gemeldet[0]["image"]
+        assert await hub.snapshots.warten(_token(bild), geduld=2.0) is None
+    finally:
+        await wache.stop()
+        await hub.stop()
+
+
+async def test_eine_kaputte_kamera_verschluckt_die_klingel_nicht():
+    hub, wache, gemeldet = await _hub_mit_klingel()
+    try:
+        async def kaputt(_entity):
+            raise RuntimeError("Kamera antwortet mit Unsinn")
+
+        await _mit_tuerkamera(hub, kaputt)
+        await hub.registry.update_state("ring.haustuere", {"ring": "on"})
+        await _bis_gemeldet(gemeldet)
+
+        assert len(gemeldet) == 1
+        bild = gemeldet[0]["image"]
+        assert await hub.snapshots.warten(_token(bild), geduld=1.0) is None
+    finally:
+        await wache.stop()
+        await hub.stop()
+
+
+async def test_das_bild_bleibt_auch_im_sammeleimer_der_runde_dabei():
+    """Klingelt es mitten in einer Runde des Wächters, sammelt `_notify`
+    erst - und das Bild darf dabei nicht abfallen."""
+    hub = Hub(HubConfig(api=ApiConfig(), integrations=[], automations=[]))
+    await hub.start()
+    wache = Watchdog(hub)
+    gesendet: list = []
+
+    async def senden(title, body, category="outage", to=None, data=None, entity_id=None, image=None):
+        gesendet.append(image)
+
+    wache._senden = senden  # type: ignore[method-assign]
+    try:
+        wache._eimer = []
+        await wache._notify("Es klingelt: Haustüre", "Jemand steht vor der Türe.", "doorbell",
+                            image="https://haus.example/bild")
+        eimer, wache._eimer = wache._eimer, None
+        await wache._eimer_leeren(eimer)
+        assert gesendet == ["https://haus.example/bild"]
+    finally:
         await hub.stop()

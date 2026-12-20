@@ -193,13 +193,20 @@ async def _bild(integration: Any, entity: Entity, wartezeit: float, wofuer: str)
 
 
 async def bild_adresse(
-    hub: Any, camera: str | None, wartezeit: float, wofuer: str
+    hub: Any, camera: str | None, wartezeit: float, wofuer: str, sofort: bool = False
 ) -> str | None:
     """Die Bildadresse für eine Push-Nachricht – oder ``None``.
 
     Der gemeinsame Weg für Abläufe und Alarmanlage. Er stand zweimal fast
     gleich da, und die Personenerkennung hätte er zweimal fast gleich
     bekommen.
+
+    ``sofort`` vergibt die Adresse auch bei einer Kamera ohne
+    Personenerkennung gleich und reicht das Bild nach (Punkt 618, die
+    Klingel): Dort wartete die Nachricht sonst bis zu ``wartezeit`` auf
+    das Standbild - und beim Klingeln zählt jede Sekunde mehr als das
+    Bild auf dem Sperrbildschirm. Ohne Bild bleibt die Adresse leer, und
+    das Telefon zeigt die Nachricht ohne.
 
     Ohne ``push.public_url`` in der config.yaml entsteht gar keine
     Adresse; warum, steht in ``core/snapshots.py``.
@@ -223,6 +230,15 @@ async def bild_adresse(
         wache = Personenwache(hub.bus, entity.id, dauer)
         aufgabe = asyncio.get_running_loop().create_task(
             _nachreichen(hub, entity, integration, token, wache, wartezeit, wofuer)
+        )
+        _laufende.add(aufgabe)
+        aufgabe.add_done_callback(_laufende.discard)
+        return snapshots.image_url(public_url, token)
+
+    if sofort:
+        token = hub.snapshots.reserve()
+        aufgabe = asyncio.get_running_loop().create_task(
+            _einmal_nachreichen(hub, entity, integration, token, wartezeit, wofuer)
         )
         _laufende.add(aufgabe)
         aufgabe.add_done_callback(_laufende.discard)
@@ -266,5 +282,27 @@ async def _nachreichen(
                 )
     except Exception as err:
         log.warning("Nachgereichtes Bild für %s fehlgeschlagen: %s", wofuer, err)
+    finally:
+        hub.snapshots.fuellen(token, bild)
+
+
+async def _einmal_nachreichen(
+    hub: Any,
+    entity: Entity,
+    integration: Any,
+    token: str,
+    wartezeit: float,
+    wofuer: str,
+) -> None:
+    """Ein Bild zur bereits verschickten Adresse - ohne auf eine Person zu warten.
+
+    Wie ``_nachreichen``, nur mit einem einzigen Bild: Die Kamera meldet
+    keine Personen, oder sie sieht schon eine. Das ``finally`` füllt den
+    Platz auch dann, wenn nichts kommt - sonst hielte die Auslieferung
+    das Telefon bis zur vollen Geduld hin.
+    """
+    bild: bytes | None = None
+    try:
+        bild = await _bild(integration, entity, wartezeit, wofuer)
     finally:
         hub.snapshots.fuellen(token, bild)

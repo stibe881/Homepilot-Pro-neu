@@ -30,7 +30,6 @@ vorkommt, prüft `scripts/werkbank.py` (und mit ihr der Prüflauf).
 | Aus früheren Runden | 4 | 223, 237, 268, 353 |
 | Nützlich im Alltag | 1 | 588 |
 | App und Hub | 1 | 589 |
-| Funktionalität | 1 | 618 |
 
 ## Aus früheren Runden
 
@@ -441,25 +440,6 @@ nicht den Moment des Überschreibens. Stellen:
 `hub/homepilot/core/persistence.py`, `hub/homepilot/core/hub.py`,
 `hub/tests/test_persistence.py`. Aufwand: mittel · Hub.
 
-### Funktionalität (614-618)
-
-**618. Die Klingel-Push kommt ohne Bild, obwohl der Hub die Kamera dazu
-schon anwirft.** `_melde_klingeln` (`watchdog.py:354`) schickt «Jemand
-steht vor der Türe.» ohne `image`; `_notify` hat den Parameter gar nicht
-(`:2797`). Drei Zeilen weiter startet `_waerme_livebild` über
-`kamera.camera_for()` den Strom genau dieser Kamera. Die Alarmanlage
-(`alarm.py:948`, `_snapshot_url`) und der Ablauf-Schritt hängen längst
-ein Bild an. Wer unterwegs die Push liest, sieht erst nach dem Tipp und
-4–8 s Vorlauf, wer da steht. Vorschlag: `_snapshot_url` aus `alarm.py`
-nach `core/kamera.py` verschieben, `_notify` bekommt `image`,
-`_melde_klingeln` hängt den Schnappschuss der Klingel-Kamera an - mit
-derselben Frist wie beim Alarm (4 s; kommt nichts, geht die Push ohne
-Bild, aber nicht später); dasselbe Bild in den Posteingang, damit «wer
-hat um 14:02 geklingelt» am Abend beantwortbar ist. Nähe: 215, 506, 518,
-519 - das Bild in der Klingel-Push selbst fehlt überall. Stellen:
-`hub/homepilot/core/watchdog.py`, `hub/homepilot/core/kamera.py`,
-`hub/homepilot/integrations/alarm.py`, `hub/homepilot/core/pushverlauf.py`.
-Aufwand: klein · Hub.
 ## Einundachtzig Vorschläge (659–739)
 
 Auf Zuruf erstellt, September 2026: zehn je Bereich für App allgemein,
