@@ -177,6 +177,8 @@ homepilot/core/widgetkarten.py
 homepilot/core/wirkung.py
 homepilot/core/wlanschein.py
 homepilot/core/zugriff.py
+homepilot/core/zuhausemeldung.py
+homepilot/core/zuhausewache.py
 homepilot/integrations/__init__.py
 homepilot/integrations/adaptive.py
 homepilot/integrations/demo.py

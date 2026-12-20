@@ -534,6 +534,27 @@ export function StepList({
                   hinter der Türe ist. Der Rest des Ablaufs wartet nicht mit.
                 </Text>
               ) : null}
+              {/* Punkt 796: «Waschmaschine fertig» braucht niemanden im
+                  Zug. Wer weg ist, bekommt sie beim Heimkommen - wenn es
+                  dann noch stimmt. */}
+              <Choice
+                options={[
+                  { key: '0', label: 'Auch unterwegs' },
+                  { key: '1', label: 'Nur zuhause' },
+                ]}
+                value={step.notifyNurZuhause ? '1' : '0'}
+                onSelect={(key) => setStep(index, { notifyNurZuhause: key === '1' })}
+              />
+              {step.notifyNurZuhause ? (
+                <Text style={styles.triggerNote}>
+                  Wer unterwegs ist, bekommt die Nachricht nicht gleich. Kommt
+                  er heim und gilt sie dann noch – die Maschine steht noch auf
+                  „fertig“, es sind höchstens zwölf Stunden vergangen –, geht
+                  sie in dem Moment raus. Ohne Ortung oder bei stummem Telefon
+                  kommt sie wie sonst sofort. Ein Kamerabild bleibt dabei
+                  zurück: Es wäre dann Stunden alt.
+                </Text>
+              ) : null}
               <NachrichtenZiel
                 ziel={step.notifyZiel}
                 onZiel={(notifyZiel) => setStep(index, { notifyZiel })}
