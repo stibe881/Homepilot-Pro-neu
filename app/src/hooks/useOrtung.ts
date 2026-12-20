@@ -36,6 +36,7 @@ import {
   unsichereOrte,
 } from '../lib/ortungsmeldung';
 import { positionMelden } from '../lib/ortungspuffer';
+import { SCHRITT_METER } from '../lib/ortungsschritt';
 
 /** Name der Hintergrund-Aufgabe. Muss über App-Starts hinweg gleich bleiben. */
 export const ORTUNG_TASK = 'homepilot-geofence';
@@ -45,16 +46,8 @@ export const ORTUNG_TASK = 'homepilot-geofence';
  * einmal vergeben ist, muss über App-Starts hinweg gleich bleiben.
  */
 export const STANDORT_TASK = 'homepilot-standort';
-/**
- * Nach wie vielen Metern Bewegung das Betriebssystem melden soll.
- *
- * Der Regler zwischen «weiss es sofort» und «Akku am Nachmittag leer».
- * 50 m ist enger als der kleinste sinnvolle Geofence-Radius (50 m) und
- * damit fein genug, dass eine Ankunft nicht erst in der Einfahrt auffällt
- * – aber grob genug, dass Stillstand nichts kostet: Wer sitzt, bewegt
- * sich nicht, und dann misst auch niemand.
- */
-export const SCHRITT_METER = 50;
+/** Nach wie vielen Metern Bewegung gemeldet wird – Begründung dort. */
+export { SCHRITT_METER };
 /** Wo Schalter, Pause und die Zugangsdaten für die Aufgabe liegen. */
 export const ORTUNG_KEY = 'homepilot.ortung';
 
@@ -328,18 +321,18 @@ export function useOrtung(settings: HubSettings, zone: string, erlaubt: boolean)
       // Und daneben die laufende Aktualisierung – das, was «live» heisst.
       //
       // Auf Bewegung, nicht auf Uhr: `distanceInterval` weckt die Aufgabe,
-      // sobald sich das Telefon um `SCHRITT_METER` bewegt hat. Wer
-      // stillsteht, erzeugt nichts und kostet nichts; wer heimfährt,
-      // meldet dicht genug, dass die Ankunft steht, bevor er in der
-      // Einfahrt ist.
+      // sobald sich das Telefon um `SCHRITT_METER` bewegt hat. Wie dicht
+      // das sein darf, steht in `lib/ortungsschritt.ts` - bei 50 m kostete
+      // sie an Fahrtagen ein Drittel der Batterie (Punkt 794).
       //
       // `Balanced` misst über WLAN und Funkzellen statt über GPS. Das ist
       // der Unterschied zwischen einer Ortung, die man laufen lässt, und
       // einer, die man nach einer Woche abschaltet.
       //
-      // `deferredUpdatesInterval` erlaubt iOS, mehrere Punkte zu bündeln,
-      // statt für jeden einzeln aufzuwachen. Die Aufgabe nimmt ohnehin
-      // nur den jüngsten.
+      // `deferredUpdatesInterval` bittet iOS, mehrere Punkte zu bündeln.
+      // Apple hat das mit iOS 13 abgekündigt; ob es noch wirkt, ist nicht
+      // gemessen - verlassen darf man sich darauf nicht, darum sorgt der
+      // grössere Schritt für die Ruhe und nicht das Bündeln.
       await Location.startLocationUpdatesAsync(STANDORT_TASK, {
         accuracy: Location.Accuracy.Balanced,
         distanceInterval: SCHRITT_METER,
