@@ -96,6 +96,24 @@ def test_ein_nimmt_eingang_und_modus_in_derselben_anfrage_mit():
     assert hue_sync.befehl_koerper("turn_off", {"input": "input2"}, {}) == {"syncActive": False}
 
 
+def test_standby_versetzt_die_box_selbst_in_den_ruhezustand_und_turn_off_nur_das_lichtspiel():
+    """Punkt 797: Das Aus am Ende einer Szene soll die Box ausschalten, nicht nur das Lichtspiel."""
+    an = {"state": "on", "sync_mode": "game"}
+    assert hue_sync.befehl_koerper("standby", {}, an) == {"mode": "powersave"}
+    assert hue_sync.befehl_koerper("turn_off", {}, an) == {"syncActive": False}
+    assert "standby" in hue_sync.BEFEHLE
+
+
+def test_aus_dem_ruhezustand_startet_ein_den_zuletzt_gespielten_modus_ausdruecklich():
+    ruhe = {"state": "off", "mode": "powersave", "sync_mode": "music"}
+    assert hue_sync.befehl_koerper("turn_on", {}, ruhe) == {"syncActive": True, "mode": "music"}
+    # Ohne gemerkten Modus: Video. Ein Modus aus der Szene gilt vor allem.
+    assert hue_sync.befehl_koerper("turn_on", {}, {"mode": "powersave"}) == {"syncActive": True, "mode": "video"}
+    assert hue_sync.befehl_koerper("turn_on", {"mode": "game"}, ruhe) == {"syncActive": True, "mode": "game"}
+    # Aus der Durchleitung bleibt es beim blossen Start, wie die Kachel ihn schickt.
+    assert hue_sync.befehl_koerper("turn_on", {}, {"mode": "passthrough", "sync_mode": "music"}) == {"syncActive": True}
+
+
 def test_a_nonsense_value_is_refused_with_what_would_work():
     for befehl, daten, satz in (
         ("select_input", {"input": "input7"}, "input1 bis input4"),
@@ -210,6 +228,11 @@ class Pappsitzung:
                     ausfuehrung[name] = wert
             if json.get("mode") in hue_sync.MODI:
                 ausfuehrung["syncActive"] = True
+                # Die echte Box merkt sich, was zuletzt lief.
+                ausfuehrung["lastSyncMode"] = json["mode"]
+            if json.get("mode") == "powersave":
+                # Im Ruhezustand spielt die Box nichts mehr (Punkt 797).
+                ausfuehrung["syncActive"] = False
         return Antwort(box, erlaubt)
 
     async def close(self) -> None:
@@ -266,6 +289,19 @@ async def test_a_command_reaches_the_box_it_was_meant_for_and_no_other(zwei):
     await hub.integrations.dispatch_command(W, "select_input", {"input": "input2"})
     assert haus[WOHNZIMMER].befehle == [{"hdmiSource": "input2"}]
     assert haus[BUERO].befehle == [{"syncActive": True}]
+
+
+async def test_standby_legt_die_box_schlafen_und_ein_weckt_sie_mit_dem_zuletzt_gespielten_modus(zwei):
+    """Punkt 797: Das Ende einer Szene schaltet die Box aus - und der nächste Start holt sie zurück."""
+    hub, haus = zwei
+    await hub.integrations.dispatch_command(B, "set_mode", {"mode": "music"})
+    await hub.integrations.dispatch_command(B, "standby", {})
+    assert haus[BUERO].befehle[-1] == {"mode": "powersave"}
+    zustand = hub.registry.get(B).state
+    assert zustand["state"] == "off" and zustand["mode"] == "powersave"
+    await hub.integrations.dispatch_command(B, "turn_on", {})
+    assert haus[BUERO].befehle[-1] == {"syncActive": True, "mode": "music"}
+    assert hub.registry.get(B).state["state"] == "on"
 
 
 async def test_zwei_eintraege_in_der_config_schalten_trotzdem_jede_kachel_ihre_eigene_box(tmp_path, haus):

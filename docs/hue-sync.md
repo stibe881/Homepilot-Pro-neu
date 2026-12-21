@@ -27,6 +27,14 @@ in dem sie spielt.
   (Video, Musik, Spiel), Helligkeit, Stärke.
 - **Szenen und Abläufe:** «ein» nimmt Eingang und Modus als Beilage mit;
   daneben «nur Eingang» und «nur Modus».
+- **Ruhezustand (Punkt 797):** Der Befehl `standby` legt die Box selbst
+  schlafen (`mode: powersave`), `turn_off` beendet nur das Lichtspiel -
+  die Box bleibt dann in der Durchleitung an und leuchtet. Das Ende einer
+  Szene (`docs/szenen-ausgang.md`) nimmt `standby`; die Kachel behält ihr
+  «Lichtspiel aus», denn dabei soll der Fernseher weiterlaufen. Aus dem
+  Ruhezustand schickt «ein» den zuletzt gespielten Modus ausdrücklich mit.
+  An einer echten Box nicht geprüft: ob sie `powersave` und das Aufwecken
+  so annimmt - sie meldet sonst «400», und das Protokoll nennt den Körper.
 
 ## Feierabend: wenn kein Bild mehr kommt
 

@@ -28,6 +28,10 @@ Was eine Kachel kann:
 
 - ``turn_on`` / ``turn_off`` / ``toggle``: das Lichtspiel an oder aus. Aus
   heisst Durchleitung - der Fernseher läuft weiter.
+- ``standby`` (Punkt 797): die Box selbst in den Ruhezustand (``powersave``),
+  wie der Ein/Aus-Knopf der Hue-App. Das Ende einer Szene nimmt diesen Weg,
+  denn ein Beamer im Standby braucht keine Box mehr, die sein Bild
+  durchreicht und dabei leuchtet.
 - ``select_input`` (``input``: ``input1`` … ``input4``): der HDMI-Eingang.
 - ``set_mode`` (``mode``: ``video``, ``music``, ``game``).
 - ``set_brightness`` (``brightness``: 0 … 100).
@@ -59,6 +63,8 @@ MODI = ("video", "music", "game")
 STAERKEN = ("subtle", "moderate", "high", "intense")
 BEFEHLE = [
     "turn_on", "turn_off", "toggle",
+    # Die Box selbst in den Ruhezustand (Punkt 797), nicht nur das Lichtspiel.
+    "standby",
     "select_input", "set_mode", "set_brightness", "set_intensity",
     "set_auto_off",
     # Die Hue Bridge führt nur ein Lichtspiel aufs Mal: das der anderen
@@ -174,12 +180,20 @@ def befehl_koerper(command: str, data: dict[str, Any], zustand: dict[str, Any]) 
         command = "turn_off" if zustand.get("state") == "on" else "turn_on"
     if command == "turn_off":
         return {"syncActive": False}
+    if command == "standby":
+        return {"mode": "powersave"}
     if command == "turn_on":
         # «Ein» nimmt Eingang und Modus gleich mit, in einer einzigen
         # Anfrage: Eine Szene «Kino» hat je Gerät genau eine Aktion, und
         # «starten, auf den Apple TV, im Videomodus» sind sonst drei. Ohne
         # Zusatz bleibt es beim blossen Start - wie die Kachel ihn schickt.
         koerper: dict[str, Any] = {"syncActive": True}
+        if zustand.get("mode") == "powersave" and not data.get("mode"):
+            # Aus dem Ruhezustand weckt ein blosses «syncActive» die Box
+            # nicht verlässlich: Der Modus gehört ausdrücklich dazu - der
+            # zuletzt gespielte, sonst Video.
+            gemerkt = zustand.get("sync_mode")
+            koerper["mode"] = gemerkt if gemerkt in MODI else "video"
         if data.get("input"):
             koerper["hdmiSource"] = eingang_lesen()
         if data.get("mode"):

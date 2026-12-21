@@ -127,6 +127,30 @@ class TestEinschaltZiele:
 
 
 class TestAusBefehl:
+    def test_die_sync_box_geht_in_den_ruhezustand_statt_nur_das_lichtspiel_zu_beenden(self) -> None:
+        # Punkt 797: «turn_off» der Box beendet nur das Lichtspiel, sie bliebe
+        # in der Durchleitung an und leuchtete weiter.
+        assert ausgang.aus_befehl(geraet("switch", ["turn_on", "turn_off", "standby"])) == "standby"
+
+    def test_ein_schalter_ohne_standby_bekommt_turn_off_wie_zuvor(self) -> None:
+        assert ausgang.aus_befehl(geraet("switch", ["turn_on", "turn_off"])) == "turn_off"
+
+    def test_der_ausgang_schickt_der_sync_box_standby_und_dem_beamer_turn_off(self) -> None:
+        stand = {
+            "hue_sync.box": geraet("switch", ["turn_on", "turn_off", "standby"], state="on"),
+            "androidtv.beamer": geraet("media_player", ["turn_on", "turn_off"], state="on"),
+        }
+        actions = [
+            {"entity_id": "androidtv.beamer", "command": "turn_on"},
+            {"entity_id": "hue_sync.box", "command": "turn_on"},
+        ]
+        befehle, unberuehrt = ausgang.ausgang_befehle(actions, stand)
+        assert befehle == [
+            {"entity_id": "hue_sync.box", "command": "standby"},
+            {"entity_id": "androidtv.beamer", "command": "turn_off"},
+        ]
+        assert unberuehrt == []
+
     def test_turn_off_vor_pause(self) -> None:
         assert ausgang.aus_befehl(geraet("media_player", ["pause", "turn_off"])) == "turn_off"
 

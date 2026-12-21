@@ -104,7 +104,7 @@ EIN_BEFEHLE = frozenset(
 
 #: Befehle, die ein Gerät ausschalten oder anhalten. Wer erst «aus» und
 #: später nichts mehr an einem Gerät tut, hat es nicht eingeschaltet.
-AUS_BEFEHLE = frozenset({"turn_off", "pause", "stop"})
+AUS_BEFEHLE = frozenset({"turn_off", "standby", "pause", "stop"})
 
 #: Zustände, in denen ein Gerät «läuft». «buffering» gehört dazu: Eine
 #: Cast-Box meldet es in den ersten Sekunden nach «play_url», und eine
@@ -241,7 +241,9 @@ def einschalt_ziele(
 def aus_befehl(info: dict[str, Any]) -> str | None:
     """Der Befehl, der dieses Gerät ausschaltet (rein, testbar).
 
-    ``turn_off``, sonst ``pause`` (eine Box, die nichts anderes kennt),
+    ``standby``, wo ein Gerät ihn kennt (die Sync Box, Punkt 797: ihr
+    ``turn_off`` beendet nur das Lichtspiel, die Box bliebe an und
+    leuchtete weiter), sonst ``turn_off``, sonst ``pause`` (eine Box, die nichts anderes kennt),
     **nie** ``stop``: Bei einer Store hielte es nur an, und bei
     Lautsprechern beendete es die Wiedergabe so, dass sie nicht mehr
     fortzusetzen ist. Kein passender Befehl: None - das Gerät bleibt, wie
@@ -250,6 +252,8 @@ def aus_befehl(info: dict[str, Any]) -> str | None:
     if str(info.get("kind") or "") not in AUSGANGS_ARTEN:
         return None
     befehle = list(info.get("commands") or [])
+    if "standby" in befehle:
+        return "standby"
     if "turn_off" in befehle:
         return "turn_off"
     if "pause" in befehle and info.get("kind") == "media_player":

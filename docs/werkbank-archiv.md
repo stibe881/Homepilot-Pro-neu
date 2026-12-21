@@ -11401,3 +11401,35 @@ unterwegs nichts, beim Heimkommen die Meldung, **wenn sie dann noch gilt**.
   Heimkommen genau einmal; Maschine wieder gestartet → nichts; Ablauf abgeschaltet → nichts;
   ohne Schalter oder ohne Ortung wie bisher. Die Mutation «Schalter wird ignoriert» machte vier
   davon rot. App: `entwurf.test.ts`, «Nachricht nur zuhause» (vier).
+
+### 797. Sync Box am Ende einer Szene wirklich ausschalten (Ruhezustand) ✓ erledigt
+
+Gemeldet aus dem Haus: Beim zweiten Druck auf «PS zocken», «Kino Büro» und die anderen
+Büro-Abläufe gingen die Ambilights und die HDMI Sync Box nicht aus. Der Ausgang (791)
+schickte der Box `turn_off`, und der heisst bei ihr `syncActive: false`: Das Lichtspiel
+endet, die Box bleibt aber in der **Durchleitung** an und leuchtet. Das war so beabsichtigt
+- für die Kachel, bei der der Fernseher weiterlaufen soll -, aber am Ende einer Szene, in
+der Beamer und Konsole schon im Standby sind, ist es nicht, was «aus» meint.
+
+- **`standby`** (`integrations/hue_sync.py`, `befehl_koerper`): `{"mode": "powersave"}`, der
+  Ruhezustand der Box, wie der Ein/Aus-Knopf der Hue-App. Ein neuer Befehl neben `turn_off`,
+  das unverändert bleibt.
+- **`aus_befehl`** (`core/szenenausgang.py`, rein): nimmt `standby`, wo ein Gerät ihn kennt,
+  sonst `turn_off`, sonst `pause`. Nur die Sync Box kennt ihn - Beamer, Lampen, Steckdosen
+  bekommen weiter `turn_off`. `standby` zählt wie `turn_off` als Aus-Befehl (`AUS_BEFEHLE`).
+- **Wieder einschalten:** Ein «ein» aus dem Ruhezustand schickt den zuletzt gespielten
+  Modus (sonst Video) ausdrücklich mit - ein blosses `syncActive` weckt die Box nicht
+  verlässlich. Aus der Durchleitung bleibt es beim blossen Start.
+- **Die Ambilights selbst:** Das «Danach» der Büro-Abläufe schaltet die Lampen des
+  Entertainment-Bereichs nach 5 s aus (`danach` in `core/spielszenen.py`) - **wenn** der Hub
+  den Bereich beim Anlegen kannte. Ob das im Haus zutrifft, hängt am gespeicherten «Danach»
+  jeder Szene und ist hier **nicht** belegt; die Ursache für sitzenbleibende Lampen ist offen
+  (Hub-Protokoll der Szene und das «Danach» im Szeneneditor würden es zeigen).
+- **Offen und ehrlich:** An einer echten Box nicht gemessen. Ob sie `powersave` ohne weiteres
+  annimmt und aus dem Ruhezustand mit `syncActive` plus Modus aufwacht, steht noch aus; lehnt
+  sie ab, steht im Hub-Protokoll «Sync Box … lehnt … ab» mit dem Körper.
+- **Tests:** `hub/tests/test_szenenausgang.py` (drei: Sync Box bekommt `standby`, ein
+  Schalter ohne ihn `turn_off`, der Ausgang schickt der Box `standby` und dem Beamer
+  `turn_off`), `hub/tests/test_hue_sync.py` (drei: Körper, Wecken mit Modus, ein Weg durch den
+  Hub mit der Attrappe der Box). Zwei Mutationen (Vorrang von `standby` entfernt, `standby`
+  als `syncActive: false`) machten sie rot.
