@@ -36,10 +36,9 @@ Kennung des Ablaufs, Ausführung in `AutomationEngine.ablauf_stellen`). Wie
 beim Schritt «Ablauf» in einem Ablauf wird der Zustand gespeichert; Abläufe aus
 der `config.yaml` gehören der Datei und sind nur zur Laufzeit aus.
 
-- **Nichts davon wird zurückgenommen.** Weder der Ausgang noch der Rückweg einer
-  Szene schalten den Ablauf wieder ein - darum lösen die Weihnachts-Szenen nur
-  aus (`toggles: false`). Wieder ein: im Editor eine Szene mit
-  `automation_enable` anlegen, oder den Ablauf in der App einschalten.
+- **Der Ausgang und der «Alles ausschalten»-Weg** schalten einen Ablauf nicht
+  zurück - die Weihnachts-Szenen brauchen sie nicht: Sie nehmen den **Stand von
+  vorhin** zurück (nächster Abschnitt).
 - **Im Szeneneditor** gibt es für den Schritt noch keine Eingabe. Die
   Weihnachts-Szenen lassen sich dort öffnen und speichern, ohne dass er
   verloren geht (`durchgereicht` in `app/src/lib/szenen.ts`), aber nicht
@@ -47,6 +46,35 @@ der `config.yaml` gehören der Datei und sind nur zur Laufzeit aus.
 - **Playlist:** `play_playlist` nimmt zusätzlich `uri`, `repeat` (`off`, `all`,
   `one`) und `volume` (0-100, nach dem Start, über Cast bei Gruppen). Alles
   Ungesetzte bleibt, wie es ist.
+
+## Aktiv bleiben und zurücknehmen (Punkt 799)
+
+Beide Szenen leuchten, solange das Haus so steht, wie sie es hinterlassen
+haben (Baum an, die Abläufe aus, die Lichter aus, die Musik läuft). Ein
+zweiter Druck stellt zurück, **was sie geändert haben** - und nur das:
+
+- **Lichter und Baum:** wie vorher. Was schon aus war, geht nicht an; war der
+  Baum schon an, bleibt er an.
+- **Abläufe:** war «Licht Gang» vorher an, geht er wieder an. War er schon aus,
+  bleibt er aus - sonst ginge etwas an, das vor der Szene schon ruhte.
+- **Musik:** lief vorher nichts (oder nur ein einzelner Titel), hält der Hub die
+  Weihnachtsmusik an. Lief eine andere Playlist, startet er **sie** wieder -
+  von vorn, mitten im Titel kann er es nicht. Mischen und Wiederholen stellt er
+  dabei auf den alten Wert; hielt er nur an, bleiben Mischen und Wiederholen,
+  wie die Szene sie setzte.
+- **Lautstärke:** die Box «Wohnung» kommt auf den Wert von vorhin zurück. Das
+  klappt, wenn die Box im Hub **genauso heisst** wie in der Szene; Spotify und
+  Cast nennen Geräte manchmal verschieden - dann bleibt sie auf 20 %.
+- **Von Hand eingegriffen** (jemand schaltet einen Ablauf oder ein Licht um,
+  pausiert die Musik): Die Szene gilt als verlassen, der Knopf leuchtet nicht
+  mehr, und der nächste Druck löst sie neu aus.
+- **Gemerkt wird auf der Platte** und überlebt einen Neustart. Abläufe aus der
+  `config.yaml` kommen nach einem Neustart aber ein - dann gilt die Szene als
+  verlassen.
+- **Szenen, die der Hub vor Punkt 799 angelegt hat,** standen auf «löst nur
+  aus». Beim ersten Start danach holt er das einmal nach (`nachruesten`, Vermerk
+  `weihnachtsszenen-rueckweg`): Er nimmt nur dieses eine Feld weg. Wer die Szene
+  danach wieder auf «löst nur aus» stellt, behält das.
 
 ## Noch nicht am Gerät geprüft
 

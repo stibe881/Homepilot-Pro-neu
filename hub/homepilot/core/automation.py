@@ -4607,6 +4607,15 @@ class AutomationEngine:
             self._depth.pop(ziel.id, None)
         return stellung_satz("run", ziel.alias, None)
 
+    def ablauf_stand(self, ref: str) -> bool | None:
+        """Ist der Ablauf eingeschaltet? None, wenn es ihn nicht (eindeutig) gibt.
+
+        Für den Rückweg einer Szene (Punkt 799): Sie merkt sich, wie der
+        Ablauf vorher stand, um ihn beim zweiten Druck so zu lassen.
+        """
+        ziel = ablauf_finden(self.automations, ref)
+        return None if ziel is None else bool(ziel.enabled)
+
     def ablauf_stellen(self, ref: str, do: str, von: str) -> str:
         """Einen Ablauf von aussen ein- oder ausschalten - für eine Szene (Punkt 798).
 

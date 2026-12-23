@@ -13,6 +13,11 @@ Deshalb wird nicht der Vorzustand aller beteiligten Geräte gespeichert,
 sondern nur der jener, die sich durch die Szene tatsächlich verändert
 haben. Was gleich blieb, taucht im Rückweg gar nicht erst auf.
 
+Seit Punkt 799 gehören auch **Abläufe** (Eintrag der Art «ablauf»: an/aus
+wie vorher), die **Playlist** (lief davor eine andere, startet sie wieder;
+sonst wird angehalten) und die **Lautstärke der Box** dazu, die
+``play_playlist`` in ihren Zusatzdaten setzt.
+
 Hier steht nur das Rechnen: Zustand rein, Befehle raus. Wer sie
 ausführt, ist der SceneManager.
 """
@@ -77,6 +82,12 @@ def zielzustand(action: dict[str, Any]) -> dict[str, Any]:
         # zusammenpassten (Punkt 644 der Werkbank).
         app = str(data.get("app") or "").strip()
         return {"app_id": app} if app else {}
+    if command in ("automation_enable", "automation_disable"):
+        # Ein Ablauf (Punkt 798/799): kein Gerät, aber dieselbe Frage - steht
+        # er noch so, wie die Szene ihn gestellt hat, und wie stand er davor?
+        # Der Hub trägt ihn als Eintrag der Art «ablauf» in den Stand ein
+        # (scenes.py, _geraete_stand).
+        return {"ablauf": "an" if command == "automation_enable" else "aus"}
     if command == "activate":
         # Eine Szene der Bridge (hue.py, demo.py) - sie meldet sich nach
         # dem Aufruf mit `state: "active"`, ohne dass ein zweiter Befehl
@@ -166,7 +177,7 @@ def hat_sich_geaendert(vorher: dict[str, Any], ziel: dict[str, Any]) -> bool:
 
 
 def rueckbefehl(
-    kind: str, commands: list[str], vorher: dict[str, Any]
+    kind: str, commands: list[str], vorher: dict[str, Any], aktion: str = ""
 ) -> dict[str, Any] | None:
     """Der Befehl, der den Zustand von vorher wiederherstellt (rein, testbar).
 
@@ -178,6 +189,16 @@ def rueckbefehl(
     if kind in OHNE_RUECKWEG:
         return None
     zustand = str(vorher.get("state") or "")
+
+    if kind == "ablauf":
+        # Ein Ablauf kennt nur an und aus. Eine Ruhezeit (quiet_until) gehört
+        # nicht dazu - die liest der Hub nicht als «aus», und sie wird auch
+        # nicht zurückgestellt.
+        if vorher.get("ablauf") == "an":
+            return {"command": "automation_enable"}
+        if vorher.get("ablauf") == "aus":
+            return {"command": "automation_disable"}
+        return None
 
     if kind == "cover":
         position = _zahl(vorher.get("position"))
@@ -197,6 +218,26 @@ def rueckbefehl(
         return None
 
     if kind == "media_player":
+        if aktion == "play_playlist" and zustand == "playing":
+            # Die Szene hat eine andere Playlist über die gelaufene gelegt
+            # (plane_rueckweg: Wechsel des Kontexts zählt als Änderung). «play»
+            # liesse unsere Musik einfach weiterlaufen. Also die frühere
+            # Playlist wieder starten - von vorn, mitten im Titel kann Spotify
+            # das von aussen nicht. Lief davor nichts Wiederherstellbares
+            # (ein einzelner Titel, die Warteschlange), bleibt nur anhalten.
+            kontext = str(vorher.get("context_uri") or "").strip()
+            if kontext and "play_playlist" in commands:
+                daten: dict[str, Any] = {"uri": kontext}
+                if vorher.get("device"):
+                    daten["device"] = str(vorher["device"])
+                if isinstance(vorher.get("shuffle"), bool):
+                    daten["shuffle"] = vorher["shuffle"]
+                if vorher.get("repeat") in ("off", "all", "one"):
+                    daten["repeat"] = vorher["repeat"]
+                return {"command": "play_playlist", "data": daten}
+            if "pause" in commands:
+                return {"command": "pause"}
+            return None
         # Vor dem blossen «ein»: Lief vorher eine bestimmte App, gehört
         # die zurück - sonst käme man aus «Zocken» in einen Fernseher,
         # der zwar an ist, aber noch das Spiel zeigt (Punkt 644).
@@ -228,6 +269,66 @@ def rueckbefehl(
     return None
 
 
+def wechselt_playlist(action: dict[str, Any], vorher: dict[str, Any]) -> bool:
+    """Legt die Aktion eine andere Playlist über die, die gerade läuft? (rein, testbar)
+
+    «Läuft» ist hier gleich vor und nach dem Start - der Zustandsvergleich
+    allein sähe darin keine Änderung, und der zweite Druck liesse die
+    Weihnachtsmusik dann weiterspielen, weil vorher schon etwas lief. Nur
+    für eine Kennung der Form ``spotify:…``: Eine Adresse oder einen Namen
+    kann der Hub nicht mit dem laufenden Kontext vergleichen.
+    """
+    if str(action.get("command") or "") != "play_playlist":
+        return False
+    uri = str(daten_von(action).get("uri") or "").strip()
+    if not uri.startswith("spotify:"):
+        return False
+    return str(vorher.get("state") or "") == "playing" and (
+        str(vorher.get("context_uri") or "") != uri
+    )
+
+
+def lautstaerke_rueckweg(
+    actions: list[dict[str, Any]], boxen: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Die Lautstärke der Box wieder auf den Stand von vorhin (rein, testbar).
+
+    ``play_playlist`` setzt die Lautstärke **in** seinen Zusatzdaten, nicht
+    als eigenen Schritt - der Rückweg einer Szene sieht sie deshalb nicht,
+    und nach der Weihnachtsmusik auf 20 % bliebe die Gruppe leise. Hier
+    wird sie nachgeholt, für die Box, die der Schritt beim Namen nennt.
+
+    ``boxen``: [{id, name, volume}] der Boxen, die sich einstellen lassen
+    (Name wie in den Zusatzdaten, gross und klein egal). Eine Box, die der
+    Hub unter diesem Namen nicht kennt, bleibt, wie sie ist - Spotify nennt
+    seine Geräte oft anders als Cast, und Raten wäre hier schlimmer.
+    """
+    befehle: list[dict[str, Any]] = []
+    gesehen: set[str] = set()
+    for action in actions:
+        if str(action.get("command") or "") != "play_playlist":
+            continue
+        daten = daten_von(action)
+        name = str(daten.get("device") or "").strip().casefold()
+        ziel = _zahl(daten.get("volume"))
+        if not name or ziel is None:
+            continue
+        for box in boxen:
+            kennung = str(box.get("id") or "")
+            if not kennung or kennung in gesehen:
+                continue
+            if str(box.get("name") or "").strip().casefold() != name:
+                continue
+            frueher = _zahl(box.get("volume"))
+            gesehen.add(kennung)
+            if frueher is None or frueher == ziel:
+                continue
+            befehle.append(
+                {"entity_id": kennung, "command": "set_volume", "data": {"volume": frueher}}
+            )
+    return befehle
+
+
 def plane_rueckweg(
     actions: list[dict[str, Any]], geraete: dict[str, dict[str, Any]]
 ) -> list[dict[str, Any]]:
@@ -256,10 +357,16 @@ def plane_rueckweg(
         if not info:
             continue
         vorher = dict(info.get("state") or {})
-        if not hat_sich_geaendert(vorher, zielzustand(action)):
+        if not (
+            hat_sich_geaendert(vorher, zielzustand(action))
+            or wechselt_playlist(action, vorher)
+        ):
             continue
         befehl = rueckbefehl(
-            str(info.get("kind") or ""), list(info.get("commands") or []), vorher
+            str(info.get("kind") or ""),
+            list(info.get("commands") or []),
+            vorher,
+            str(action.get("command") or ""),
         )
         if befehl is None:
             continue

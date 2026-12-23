@@ -38,6 +38,12 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 MERKER = "weihnachtsszenen"
+#: Zweiter Vermerk (Punkt 799): Die beiden Szenen halten seitdem den Zustand
+#: und nehmen ihn zurück. Häuser, die sie vorher bekamen, tragen sie noch als
+#: «löst nur aus» (``toggles: false``) - ``nachruesten`` holt das einmal nach.
+MERKER_RUECKWEG = "weihnachtsszenen-rueckweg"
+ID_WEIHNACHTEN = "weihnachten"
+ID_BESCHERUNG = "bescherung"
 
 #: Wie die Dinge im Haus heissen.
 BAUM_NAME = "Weihnachtsbaum"
@@ -181,14 +187,14 @@ def weihnachtsszenen(
         ]
 
     weihnachten = {
-        "id": "weihnachten",
+        "id": ID_WEIHNACHTEN,
         "name": "Weihnachten",
         "icon": SYMBOL_WEIHNACHTEN,
         "room": None,
         "on_start": True,
-        # Ein Zustand, den niemand zurücknimmt: Der Ablauf bliebe aus, und
-        # «Wie vorher» liesse die Musik nicht verstummen. Es ist eine Handlung.
-        "toggles": False,
+        # Kein «toggles: False»: Die Szene bleibt aktiv, und der zweite Druck
+        # stellt den Stand von vorhin her - Licht, Ablauf, Musik und
+        # Lautstärke (Punkt 799, core/szenenrueckweg.py).
         # Der Ablauf zuerst: Schaltete man erst das Licht aus, könnte er es
         # in dem Augenblick wieder einschalten.
         "actions": [
@@ -200,12 +206,11 @@ def weihnachtsszenen(
     }
     # Erst alles aus, dann der Baum an: Er zählt selbst als Licht.
     bescherung = {
-        "id": "bescherung",
+        "id": ID_BESCHERUNG,
         "name": "Bescherung",
         "icon": SYMBOL_BESCHERUNG,
         "room": None,
         "on_start": True,
-        "toggles": False,
         "actions": [
             *({"entity_id": k, "command": "turn_off"} for k in alle_lichter(geraete, {baum})),
             baum_an,
@@ -241,6 +246,46 @@ async def einrichten(hub: Hub) -> list[dict[str, Any]]:
     dazu = fehlende(szenen, [*vorhanden, *hub.config.scenes])
     if dazu:
         hub.data.set("scenes", [*vorhanden, *dazu])
-    hub.data.set("einmalig", [*hub.data.get("einmalig"), {"id": MERKER}])
+    # Beide Vermerke: Eine frisch angelegte Szene trägt den Rückweg schon, und
+    # was jemand später im Editor auf «löst nur aus» stellt, gilt.
+    hub.data.set(
+        "einmalig", [*hub.data.get("einmalig"), {"id": MERKER}, {"id": MERKER_RUECKWEG}]
+    )
     log.info("Weihnachts-Szenen angelegt: %s", ", ".join(s["name"] for s in dazu) or "keine neuen")
     return dazu
+
+
+async def nachruesten(hub: Hub) -> list[str]:
+    """Aus «löst nur aus» wird «bleibt aktiv, nimmt zurück» (Punkt 799).
+
+    Gedacht für Häuser, die die Szenen vor Punkt 799 bekamen: Dort steht
+    ``toggles: false`` in der Ablage, und ``einrichten`` legt nichts mehr an.
+    Entfernt wird **nur dieses eine Feld** an den beiden Szenen - Name,
+    Symbol und Schritte bleiben, wie sie jemand eingestellt hat. Einmal: Wer
+    sie danach im Editor wieder auf «löst nur aus» stellt, behält das.
+
+    Ohne den Vermerk von ``einrichten`` geschieht nichts - dann legt es die
+    Szenen gleich mit Rückweg an. Antwort: die Namen der geänderten Szenen.
+    """
+    einmalig = hub.data.get("einmalig")
+    if any(e.get("id") == MERKER_RUECKWEG for e in einmalig):
+        return []
+    if not any(e.get("id") == MERKER for e in einmalig):
+        return []
+    geaendert: list[str] = []
+    neu: list[Any] = []
+    for szene in hub.data.get("scenes"):
+        if (
+            isinstance(szene, dict)
+            and szene.get("id") in (ID_WEIHNACHTEN, ID_BESCHERUNG)
+            and szene.get("toggles") is False
+        ):
+            geaendert.append(str(szene.get("name") or szene.get("id")))
+            szene = {k: v for k, v in szene.items() if k != "toggles"}
+        neu.append(szene)
+    if geaendert:
+        hub.data.set("scenes", neu)
+    hub.data.set("einmalig", [*einmalig, {"id": MERKER_RUECKWEG}])
+    if geaendert:
+        log.info("Weihnachts-Szenen nehmen jetzt zurück: %s", ", ".join(geaendert))
+    return geaendert

@@ -297,6 +297,9 @@ class Hub:
         # aufhalten.
         try:
             await weihnachtsszenen.einrichten(self)
+            # Häuser, die sie schon haben, bekommen den Rückweg nachgereicht
+            # (Punkt 799).
+            await weihnachtsszenen.nachruesten(self)
         except Exception:
             log.exception("Die Weihnachts-Szenen liessen sich nicht anlegen")
         self.scenes.load(self.config.scenes, self.data.get("scenes"))

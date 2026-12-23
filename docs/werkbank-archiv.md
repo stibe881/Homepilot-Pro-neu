@@ -11474,3 +11474,37 @@ weder Wiederholung noch Lautstärke.
   `play_playlist` mit einer aufzeichnenden Attrappe; App `szenen.test.ts` (vier). Zwei
   Mutationen (Szenenschritt entfernt, Wiederholung entfernt; in der App `repeat` nicht
   durchgereicht) machten sie rot.
+
+### 799. «Weihnachten» und «Bescherung» bleiben aktiv und stellen den Stand von vorhin her ✓ erledigt
+
+Gewünscht aus dem Haus: «Beide Szenen sollen aktiv bleiben, und wenn man sie deaktiviert, soll es
+den Zustand von vorhin übernehmen (Lichter, Musik, Abläufe usw.).» Punkt 798 hatte sie als
+«löst nur aus» angelegt, weil ein Ablauf sich nicht zurückschalten liess und die Musik nicht
+verstummte - genau diese beiden Lücken schliesst 799, und das Feld `toggles: false` fällt weg.
+
+- **Abläufe im Rückweg** (`core/szenenrueckweg.py`, `core/scenes.py`): Ein Ablauf steht im Stand
+  als Eintrag der Art «ablauf» (`_ablauf_eintrag`, `AutomationEngine.ablauf_stand`); `zielzustand`
+  kennt `automation_enable/disable` als `{"ablauf": "an"/"aus"}`. Damit gilt dieselbe Regel wie bei
+  Geräten: Nur was die Szene wirklich geändert hat, kommt zurück - ein Ablauf, der schon aus war,
+  bleibt aus. Der Rückweg führt ihn über `ablauf_stellen` aus (`_rueckweg_gehen`), nicht über ein
+  Gerät. Handeingriff (Ablauf wieder an) = Szene verlassen, der Knopf leuchtet nicht mehr.
+- **Musik:** Lief vorher dieselbe Playlist, ist nichts zu ändern. Lief eine **andere**
+  (`wechselt_playlist`: ein Wechsel des Kontexts zählt, obwohl der Zustand «playing» gleich
+  bleibt), startet der Rückweg sie wieder (`play_playlist` mit Gerät, Mischen, Wiederholen;
+  von vorn). Sonst - nichts, ein Titel, Pause - hält er an. Der Zweig gilt nur für
+  `play_playlist`: ein gewöhnliches «pause» einer Szene wird weiter mit «play» zurückgenommen.
+- **Lautstärke** (`lautstaerke_rueckweg`): `play_playlist` setzt sie in seinen Zusatzdaten, nicht
+  als Schritt - der Rückweg sah sie nicht. Er liest jetzt die Box, die der Schritt beim Namen nennt
+  (`_boxen`, Name ohne Rücksicht auf Gross/Klein), und stellt ihren Wert von vorhin wieder her.
+- **Bestehende Häuser:** `weihnachtsszenen.nachruesten` (Vermerk `weihnachtsszenen-rueckweg`)
+  nimmt den beiden alten Szenen **nur** `toggles: false` ab, einmal; neu angelegte tragen beide
+  Vermerke. Nach dem ersten Start mit diesem Stand leuchten sie.
+- **Offen und ehrlich:** Nichts am Gerät geprüft. Die alte Playlist startet von vorn, nicht mitten
+  im Titel; hielt der Rückweg nur an, bleiben Mischen und Wiederholen, wie die Szene sie setzte.
+  Heisst die Box bei Spotify anders als bei Cast, bleibt die Lautstärke auf 20 %. Abläufe aus der
+  `config.yaml` kommen nach einem Neustart wieder ein - dann gilt die Szene als verlassen.
+- **Tests:** `hub/tests/test_weihnachtsszenen.py` (40, 19 neu): Rückweg der Abläufe, Playlist
+  (wechselt, wiederherstellen, anhalten, gleiche Playlist, gewöhnliches Pause bleibt), Lautstärke,
+  zwei Wege durch den Hub (Licht + zwei Abläufe; Musik + Gruppe im Demo-Haus), Nachrüsten.
+  Fünf Mutationen machten sie rot (Ablauf nicht im Stand, Ablauf-Rückbefehl nicht ausgeführt,
+  Lautstärke nicht verdrahtet, Playlist-Wechsel zählt nicht, frühere Playlist nicht gestartet).

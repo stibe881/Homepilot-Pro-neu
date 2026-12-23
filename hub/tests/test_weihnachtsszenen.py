@@ -113,15 +113,25 @@ def test_der_baum_geht_in_der_bescherung_nie_mit_aus_obwohl_er_ein_licht_ist() -
     assert baum_schritte == [{"entity_id": BAUM["id"], "command": "turn_on"}]
 
 
-def test_beide_szenen_stehen_auf_der_startseite_und_loesen_nur_aus() -> None:
+def test_beide_szenen_stehen_auf_der_startseite_und_bleiben_aktiv() -> None:
     szenen, _ = weihnachtsszenen.weihnachtsszenen(HAUS, ABLAEUFE)
     assert [s["name"] for s in szenen] == ["Weihnachten", "Bescherung"]
     for szene in szenen:
         assert szene["on_start"] is True
-        # Ein ausgeschalteter Ablauf geht nicht von selbst wieder an: ein
-        # zweiter Druck dürfte darum nichts «zurücknehmen».
-        assert szene["toggles"] is False
+        # Punkt 799: kein «löst nur aus» mehr - der zweite Druck stellt den
+        # Stand von vorhin her.
+        assert "toggles" not in szene and "exit_mode" not in szene
         assert szene["room"] is None
+
+
+def test_gelesen_halten_beide_szenen_den_zustand_und_nehmen_ihn_zurueck() -> None:
+    from homepilot.core import szenenausgang
+    from homepilot.core.scenes import parse_scenes
+
+    szenen, _ = weihnachtsszenen.weihnachtsszenen(HAUS, ABLAEUFE)
+    for szene in parse_scenes(szenen):
+        assert szene.toggles is True
+        assert szene.exit_mode == szenenausgang.EXIT_RESTORE
 
 
 def test_ohne_baum_gibt_es_keine_szenen() -> None:
@@ -392,3 +402,256 @@ async def test_ohne_wunsch_bleiben_wiederholung_und_lautstaerke_unberuehrt(monke
     )
     assert not any("repeat" in pfad or "volume" in pfad for _m, pfad in fake.anrufe)
     assert fake.lautstaerke == []
+
+
+# ── Der Rückweg (Punkt 799) ────────────────────────────────────────────────
+
+from homepilot.core import szenenrueckweg  # noqa: E402
+
+PLAYLIST = "spotify:playlist:3kP8EhF3mMqOcUX2jlAzM3"
+ALTE_PLAYLIST = "spotify:playlist:alt"
+
+
+def _stand(kennung: str, kind: str, befehle: list[str], **zustand) -> dict:
+    return {kennung: {"kind": kind, "commands": befehle, "state": zustand}}
+
+
+def test_ein_ablauf_der_vorher_an_war_wird_beim_zweiten_druck_wieder_eingeschaltet() -> None:
+    aktionen = [{"entity_id": "a1", "command": "automation_disable"}]
+    stand = _stand("a1", "ablauf", ["automation_enable", "automation_disable"], ablauf="an")
+    assert szenenrueckweg.plane_rueckweg(aktionen, stand) == [
+        {"entity_id": "a1", "command": "automation_enable"}
+    ]
+
+
+def test_ein_ablauf_der_schon_aus_war_bleibt_beim_zweiten_druck_aus() -> None:
+    aktionen = [{"entity_id": "a1", "command": "automation_disable"}]
+    stand = _stand("a1", "ablauf", ["automation_enable", "automation_disable"], ablauf="aus")
+    assert szenenrueckweg.plane_rueckweg(aktionen, stand) == []
+
+
+def test_eine_szene_gilt_nicht_mehr_wenn_jemand_den_ablauf_von_hand_einschaltet() -> None:
+    aktionen = [{"entity_id": "a1", "command": "automation_disable"}]
+    aus = _stand("a1", "ablauf", [], ablauf="aus")
+    an = _stand("a1", "ablauf", [], ablauf="an")
+    assert szenenrueckweg.szene_gilt_noch(aktionen, aus) is True
+    assert szenenrueckweg.szene_gilt_noch(aktionen, an) is False
+
+
+def test_eine_andere_playlist_ueber_der_laufenden_zaehlt_als_aenderung() -> None:
+    aktion = {"entity_id": "spotify.konto", "command": "play_playlist", "data": {"uri": PLAYLIST}}
+    laeuft_anders = {"state": "playing", "context_uri": ALTE_PLAYLIST}
+    assert szenenrueckweg.wechselt_playlist(aktion, laeuft_anders) is True
+    # Dieselbe Playlist läuft schon: nichts zu ändern, nichts zurückzunehmen.
+    assert szenenrueckweg.wechselt_playlist(aktion, {"state": "playing", "context_uri": PLAYLIST}) is False
+    # Eine Adresse oder ein Name lässt sich nicht mit dem Kontext vergleichen.
+    assert szenenrueckweg.wechselt_playlist(
+        {"command": "play_playlist", "data": {"uri": "https://open.spotify.com/playlist/x"}}, laeuft_anders
+    ) is False
+    assert szenenrueckweg.wechselt_playlist(
+        {"command": "play", "data": {"uri": PLAYLIST}}, laeuft_anders
+    ) is False
+
+
+SPOTIFY_BEFEHLE = ["play", "pause", "play_playlist", "set_volume"]
+
+
+def test_lief_vorher_eine_playlist_startet_der_zweite_druck_sie_wieder() -> None:
+    aktion = {"entity_id": "spotify.konto", "command": "play_playlist", "data": {"uri": PLAYLIST}}
+    vorher = {
+        "state": "playing", "context_uri": ALTE_PLAYLIST, "device": "Küche",
+        "shuffle": False, "repeat": "off",
+    }
+    rueck = szenenrueckweg.plane_rueckweg(
+        [aktion], {"spotify.konto": {"kind": "media_player", "commands": SPOTIFY_BEFEHLE, "state": vorher}}
+    )
+    assert rueck == [{
+        "entity_id": "spotify.konto", "command": "play_playlist",
+        "data": {"uri": ALTE_PLAYLIST, "device": "Küche", "shuffle": False, "repeat": "off"},
+    }]
+
+
+@pytest.mark.parametrize(
+    "vorher",
+    [
+        {"state": "standby", "context_uri": None},  # nichts lief
+        {"state": "paused", "context_uri": ALTE_PLAYLIST},  # lag auf Pause
+        {"state": "playing", "context_uri": None},  # ein einzelner Titel: nicht wiederherzustellen
+    ],
+)
+def test_lief_vorher_nichts_wiederherstellbares_wird_die_weihnachtsmusik_angehalten(vorher) -> None:
+    aktion = {"entity_id": "spotify.konto", "command": "play_playlist", "data": {"uri": PLAYLIST}}
+    rueck = szenenrueckweg.plane_rueckweg(
+        [aktion], {"spotify.konto": {"kind": "media_player", "commands": SPOTIFY_BEFEHLE, "state": vorher}}
+    )
+    assert rueck == [{"entity_id": "spotify.konto", "command": "pause"}]
+
+
+def test_lief_schon_dieselbe_playlist_gibt_es_nichts_zurueckzunehmen() -> None:
+    aktion = {"entity_id": "spotify.konto", "command": "play_playlist", "data": {"uri": PLAYLIST}}
+    stand = _stand("spotify.konto", "media_player", SPOTIFY_BEFEHLE, state="playing", context_uri=PLAYLIST)
+    assert szenenrueckweg.plane_rueckweg([aktion], stand) == []
+
+
+def test_ein_gewoehnliches_play_nach_pause_setzt_die_wiedergabe_fort_wie_bisher() -> None:
+    """Der Zweig für play_playlist darf den Rückweg anderer Szenen nicht verändern."""
+    aktion = {"entity_id": "spotify.konto", "command": "pause"}
+    stand = _stand("spotify.konto", "media_player", SPOTIFY_BEFEHLE, state="playing", context_uri=PLAYLIST)
+    assert szenenrueckweg.plane_rueckweg([aktion], stand) == [
+        {"entity_id": "spotify.konto", "command": "play"}
+    ]
+
+
+BOXEN = [
+    {"id": "cast.wohnung", "name": "Wohnung", "volume": 55},
+    {"id": "cast.kueche", "name": "Küche", "volume": 30},
+]
+LAUT = {"entity_id": "spotify.konto", "command": "play_playlist", "data": {"uri": PLAYLIST, "device": "wohnung", "volume": 20}}
+
+
+def test_die_lautstaerke_der_gruppe_kommt_auf_den_stand_von_vorhin_zurueck() -> None:
+    assert szenenrueckweg.lautstaerke_rueckweg([LAUT], BOXEN) == [
+        {"entity_id": "cast.wohnung", "command": "set_volume", "data": {"volume": 55}}
+    ]
+
+
+def test_die_lautstaerke_bleibt_wenn_sie_schon_stimmte_oder_die_box_unbekannt_ist() -> None:
+    gleich = [{"id": "cast.wohnung", "name": "Wohnung", "volume": 20}]
+    assert szenenrueckweg.lautstaerke_rueckweg([LAUT], gleich) == []
+    assert szenenrueckweg.lautstaerke_rueckweg([LAUT], [BOXEN[1]]) == []
+    ohne_wunsch = {**LAUT, "data": {"uri": PLAYLIST, "device": "Wohnung"}}
+    assert szenenrueckweg.lautstaerke_rueckweg([ohne_wunsch], BOXEN) == []
+
+
+async def test_der_zweite_druck_stellt_ablauf_und_licht_wieder_her_und_der_knopf_leuchtet_dazwischen(
+    hub_mit_ablaeufen,
+) -> None:
+    hub = hub_mit_ablaeufen
+    hub.scenes.load(
+        [
+            {
+                "id": "x",
+                "name": "X",
+                "actions": [
+                    {"entity_id": "demo.light_livingroom", "command": "turn_off"},
+                    {"entity_id": "licht_gang", "command": "automation_disable"},
+                    {"entity_id": "licht_eingang", "command": "automation_disable"},
+                ],
+            }
+        ],
+        [],
+    )
+    # Der Eingang war schon aus: Die Szene ändert dort nichts, also bleibt er es.
+    hub.automations.ablauf_stellen("licht_eingang", "disable", "Test")
+    await hub.integrations.dispatch_command("demo.light_livingroom", "turn_on")
+    szene = hub.scenes.get("x")
+    gang = next(a for a in hub.automations.automations if a.id == "licht_gang")
+    eingang = next(a for a in hub.automations.automations if a.id == "licht_eingang")
+
+    await hub.scenes.activate("x")
+    assert gang.enabled is False and eingang.enabled is False
+    assert hub.registry.get("demo.light_livingroom").state["state"] == "off"
+    assert hub.scenes.ist_aktiv(szene) is True
+
+    antwort = await hub.scenes.toggle("x")
+    assert antwort["failed"] == []
+    assert gang.enabled is True
+    assert eingang.enabled is False
+    assert hub.registry.get("demo.light_livingroom").state["state"] == "on"
+    assert hub.scenes.ist_aktiv(szene) is False
+
+
+async def test_schaltet_jemand_den_ablauf_von_hand_ein_hat_er_die_szene_verlassen(
+    hub_mit_ablaeufen,
+) -> None:
+    hub = hub_mit_ablaeufen
+    hub.scenes.load(
+        [{"id": "x", "name": "X", "actions": [{"entity_id": "licht_gang", "command": "automation_disable"}]}],
+        [],
+    )
+    await hub.scenes.activate("x")
+    assert hub.scenes.ist_aktiv(hub.scenes.get("x")) is True
+    hub.automations.ablauf_stellen("licht_gang", "enable", "Test")
+    assert hub.scenes.ist_aktiv(hub.scenes.get("x")) is False
+
+
+async def test_die_musik_wird_angehalten_und_die_gruppe_kommt_auf_ihre_lautstaerke_zurueck(
+    hub_mit_ablaeufen,
+) -> None:
+    """Der ganze Weg im Demo-Haus: Playlist an, Lautstärke 20 %, zweiter Druck."""
+    hub = hub_mit_ablaeufen
+    hub.scenes.load(
+        [
+            {
+                "id": "x",
+                "name": "X",
+                "actions": [
+                    {
+                        "entity_id": "demo.music",
+                        "command": "play_playlist",
+                        "data": {"uri": PLAYLIST, "device": "Ganze Wohnung", "volume": 20},
+                    }
+                ],
+            }
+        ],
+        [],
+    )
+    await hub.scenes.activate("x")
+    # Das tut Spotify nach dem Start - das Demo-Haus kennt «volume» nicht.
+    await hub.integrations.dispatch_command("demo.speaker_group", "set_volume", {"volume": 20})
+    assert hub.registry.get("demo.speaker_group").state["volume"] == 20
+
+    gespeichert = hub.scenes.undo_fuer("x")
+    assert {"entity_id": "demo.speaker_group", "command": "set_volume", "data": {"volume": 30}} in gespeichert
+
+    antwort = await hub.scenes.toggle("x")
+    assert antwort["failed"] == []
+    assert hub.registry.get("demo.speaker_group").state["volume"] == 30
+    assert hub.registry.get("demo.music").state["state"] != "playing"
+
+
+# ── Häuser, die die Szenen vor Punkt 799 bekamen ───────────────────────────
+
+
+async def test_nachruesten_nimmt_den_beiden_alten_szenen_nur_das_loest_nur_aus_ab(hub_mit_ablaeufen) -> None:
+    hub = hub_mit_ablaeufen
+    alt = [
+        {"id": "weihnachten", "name": "Weihnachten", "toggles": False, "icon": "mdi:x", "actions": [{"entity_id": "a", "command": "turn_on"}]},
+        {"id": "bescherung", "name": "Bescherung", "toggles": False, "actions": []},
+        {"id": "eigene", "name": "Eigene", "toggles": False, "actions": []},
+    ]
+    hub.data.set("scenes", alt)
+    hub.data.set("einmalig", [{"id": weihnachtsszenen.MERKER}])
+
+    assert await weihnachtsszenen.nachruesten(hub) == ["Weihnachten", "Bescherung"]
+    szenen = {s["id"]: s for s in hub.data.get("scenes")}
+    assert "toggles" not in szenen["weihnachten"] and "toggles" not in szenen["bescherung"]
+    # Sonst nichts angefasst: weder Symbol und Schritte noch fremde Szenen.
+    assert szenen["weihnachten"]["icon"] == "mdi:x"
+    assert szenen["weihnachten"]["actions"] == [{"entity_id": "a", "command": "turn_on"}]
+    assert szenen["eigene"]["toggles"] is False
+
+
+async def test_nachruesten_laeuft_nur_einmal_und_nie_ohne_die_alte_anlage(hub_mit_ablaeufen) -> None:
+    hub = hub_mit_ablaeufen
+    hub.data.set("scenes", [{"id": "weihnachten", "name": "Weihnachten", "toggles": False, "actions": []}])
+    # Nie angelegt: nichts zu tun, und nichts vermerkt (einrichten legt es später neu an).
+    hub.data.set("einmalig", [])
+    assert await weihnachtsszenen.nachruesten(hub) == []
+    assert not any(e["id"] == weihnachtsszenen.MERKER_RUECKWEG for e in hub.data.get("einmalig"))
+
+    hub.data.set("einmalig", [{"id": weihnachtsszenen.MERKER}])
+    await weihnachtsszenen.nachruesten(hub)
+    # Danach stellt jemand die Szene bewusst wieder auf «löst nur aus» - das gilt.
+    hub.data.set("scenes", [{"id": "weihnachten", "name": "Weihnachten", "toggles": False, "actions": []}])
+    assert await weihnachtsszenen.nachruesten(hub) == []
+    assert hub.data.get("scenes")[0]["toggles"] is False
+
+
+async def test_eine_frisch_angelegte_szene_wird_nie_nachgeruestet(hub_mit_ablaeufen) -> None:
+    hub = hub_mit_ablaeufen
+    await haus(hub)
+    await weihnachtsszenen.einrichten(hub)
+    ids = {e["id"] for e in hub.data.get("einmalig")}
+    assert {weihnachtsszenen.MERKER, weihnachtsszenen.MERKER_RUECKWEG} <= ids
+    assert await weihnachtsszenen.nachruesten(hub) == []
