@@ -318,6 +318,13 @@ class SceneManager:
         for entity_id in entity_ids:
             entity = self.hub.registry.get(entity_id)
             if entity is None:
+                # Kein Gerät - vielleicht ein Ablauf (Szenenschritt «Ablauf
+                # ein/aus», Punkt 798). Er steht als Eintrag der Art «ablauf»
+                # im Stand, damit Rückweg und «gilt noch» ihn wie ein Gerät
+                # behandeln (Punkt 799).
+                ablauf = self._ablauf_eintrag(entity_id)
+                if ablauf is not None:
+                    stand[entity_id] = ablauf
                 continue
             stand[entity_id] = {
                 "kind": str(getattr(entity.kind, "value", entity.kind)),
@@ -335,6 +342,35 @@ class SceneManager:
                 or None,
             }
         return stand
+
+    def _ablauf_eintrag(self, ref: str) -> dict[str, Any] | None:
+        """Der Stand eines Ablaufs in der Form der Geräte (None: gibt es nicht)."""
+        automations = getattr(self.hub, "automations", None)
+        if not ref or automations is None or not hasattr(automations, "ablauf_stand"):
+            return None
+        an = automations.ablauf_stand(ref)
+        if an is None:
+            return None
+        return {
+            "kind": "ablauf",
+            "commands": list(szenenausgang.ABLAUF_BEFEHLE),
+            "state": {"ablauf": "an" if an else "aus"},
+            "available": True,
+            "changed": None,
+        }
+
+    def _boxen(self) -> list[dict[str, Any]]:
+        """Die Boxen, deren Lautstärke sich stellen lässt - für den Rückweg (rein lesend)."""
+        boxen = []
+        for entity in self.hub.registry.all():
+            if "set_volume" not in entity.commands:
+                continue
+            lautstaerke = entity.state.get("volume")
+            if isinstance(lautstaerke, (int, float)) and not isinstance(lautstaerke, bool):
+                boxen.append(
+                    {"id": entity.id, "name": entity.name, "volume": lautstaerke}
+                )
+        return boxen
 
     def _stand_fuer(self, actions: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         """Der Stand aller Geräte einer Aktionsliste - samt der Lampen von Bridge-Szenen.
@@ -768,11 +804,19 @@ class SceneManager:
         with as_source(scene_source(scene_id, f"{name} zurück")):
             for befehl in befehle:
                 try:
-                    await self.hub.integrations.dispatch_command(
-                        befehl["entity_id"],
-                        befehl["command"],
-                        szenenausgang.daten_von(befehl),
-                    )
+                    if befehl["command"] in szenenausgang.ABLAUF_BEFEHLE:
+                        # Ein Ablauf, kein Gerät (Punkt 799).
+                        self.hub.automations.ablauf_stellen(
+                            str(befehl["entity_id"]),
+                            szenenausgang.ABLAUF_BEFEHLE[befehl["command"]],
+                            f"Szene «{name}» zurück",
+                        )
+                    else:
+                        await self.hub.integrations.dispatch_command(
+                            befehl["entity_id"],
+                            befehl["command"],
+                            szenenausgang.daten_von(befehl),
+                        )
                 except Exception as err:
                     log.warning(
                         "Szene '%s' zurücknehmen: %s ging nicht (%s)",
@@ -879,6 +923,9 @@ class SceneManager:
             # als aktiv stehen, ein zweiter Druck nahm aber nichts von
             # dem zurück, was die Bridge-Szene an den Lampen verändert
             # hatte (Punkt 656 der Werkbank).
+            # Die Lautstärke, die ``play_playlist`` selbst setzt: zuletzt,
+            # damit die Musik schon steht, wenn die Box wieder leiser/lauter wird.
+            rueckweg.extend(szenenrueckweg.lautstaerke_rueckweg(scene.actions, self._boxen()))
             for action in scene.actions:
                 if str(action.get("command") or "") != "activate":
                     continue
