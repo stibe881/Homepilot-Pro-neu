@@ -102,6 +102,7 @@ from . import (
 )
 from . import light as licht
 from . import push as push_service
+from .errors import HomePilotError
 from .source import as_source, automation_source
 
 if TYPE_CHECKING:
@@ -520,6 +521,26 @@ def parse_automation_do(value: Any) -> str:
     """
     text = str(value or "run").strip().lower()
     return text if text in AUTOMATION_DOS else "run"
+
+
+def ablauf_finden(automations: list[Any], ref: Any) -> Any | None:
+    """Der Ablauf zu einer Kennung **oder** einem Namen (rein, testbar).
+
+    Eine Szene (Punkt 798) nennt ihn beim Namen, wie man ihn in der App
+    liest - «Licht Eingang» -, nicht bei einer Kennung, die dort nirgends
+    steht. Die Kennung gilt zuerst, dann der Name ohne Rücksicht auf
+    Gross- und Kleinschreibung. Heissen zwei gleich, ist es keiner: Ein
+    Schritt, der den falschen Ablauf abschaltet, wäre schlimmer als einer,
+    der sagt, dass er nicht weiss, welchen.
+    """
+    text = str(ref or "").strip()
+    if not text:
+        return None
+    nach_kennung = [a for a in automations if getattr(a, "id", None) == text]
+    if nach_kennung:
+        return nach_kennung[0]
+    nach_name = [a for a in automations if str(getattr(a, "alias", "")).strip().casefold() == text.casefold()]
+    return nach_name[0] if len(nach_name) == 1 else None
 
 
 def ruhe_bis(action: dict[str, Any], jetzt: datetime) -> float | None:
@@ -4561,7 +4582,7 @@ class AutomationEngine:
             return f"Ablauf «{ziel_id or '?'}» gibt es nicht"
         do = parse_automation_do(action.get("do"))
         if do != "run":
-            return self._ablauf_stellen(automation, ziel, do, action)
+            return self._ablauf_stellen(automation.alias, ziel, do, action)
         if ziel.id == automation.id:
             # Ein Ablauf, der sich selbst aufruft, läuft bis der Speicher
             # voll ist. Lieber hier abfangen als im Haus.
@@ -4586,8 +4607,25 @@ class AutomationEngine:
             self._depth.pop(ziel.id, None)
         return stellung_satz("run", ziel.alias, None)
 
+    def ablauf_stellen(self, ref: str, do: str, von: str) -> str:
+        """Einen Ablauf von aussen ein- oder ausschalten - für eine Szene (Punkt 798).
+
+        ``ref``: Kennung oder Name. ``von``: wer es tut, für das Protokoll.
+        Nur «enable» und «disable»: Ein Ruhen braucht eine Dauer, und das
+        «Ausführen» gehört dem Ablauf selbst. Wirft, wenn es den Ablauf
+        nicht gibt oder der Name nicht eindeutig ist - eine Szene meldet
+        das Gerät dann als «nicht geschaltet», statt still etwas anderes zu
+        tun.
+        """
+        if do not in ("enable", "disable"):
+            raise HomePilotError(f"Ein Ablauf lässt sich ein- oder ausschalten, nicht «{do}»")
+        ziel = ablauf_finden(self.automations, ref)
+        if ziel is None:
+            raise HomePilotError(f"Ablauf «{ref}» gibt es nicht oder der Name ist nicht eindeutig")
+        return self._ablauf_stellen(von, ziel, do, {})
+
     def _ablauf_stellen(
-        self, automation: Automation, ziel: Automation, do: str, action: dict[str, Any]
+        self, von: str, ziel: Automation, do: str, action: dict[str, Any]
     ) -> str:
         """Einen anderen Ablauf ruhen lassen, ein- oder ausschalten (Punkt 597).
 
@@ -4609,7 +4647,7 @@ class AutomationEngine:
             if bis is None:
                 log.warning(
                     "Automation '%s': «%s» ruhen lassen ohne minutes/until",
-                    automation.alias,
+                    von,
                     ziel.alias,
                 )
                 return stellung_satz(do, ziel.alias, None)
@@ -4634,7 +4672,7 @@ class AutomationEngine:
             except Exception:
                 log.debug("Stellung von '%s' nicht schreibbar", ziel.alias, exc_info=True)
         satz = stellung_satz(do, ziel.alias, bis)
-        log.info("Automation '%s': %s", automation.alias, satz)
+        log.info("Automation '%s': %s", von, satz)
         return satz
 
     async def _verzweigung(

@@ -106,6 +106,13 @@ EIN_BEFEHLE = frozenset(
 #: später nichts mehr an einem Gerät tut, hat es nicht eingeschaltet.
 AUS_BEFEHLE = frozenset({"turn_off", "standby", "pause", "stop"})
 
+#: Szenenschritte, die einen **Ablauf** statt eines Geräts schalten
+#: (Punkt 798): Befehl → was der Motor tut (``automation.ablauf_stellen``).
+#: In ``entity_id`` steht der Name oder die Kennung des Ablaufs. Der
+#: Ausgang und der Rückweg einer Szene lassen sie unberührt - ein
+#: ausgeschalteter Ablauf geht nicht von selbst wieder an.
+ABLAUF_BEFEHLE = {"automation_enable": "enable", "automation_disable": "disable"}
+
 #: Zustände, in denen ein Gerät «läuft». «buffering» gehört dazu: Eine
 #: Cast-Box meldet es in den ersten Sekunden nach «play_url», und eine
 #: Szene, die dann als verlassen gälte, wäre es, bevor sie begann.

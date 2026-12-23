@@ -149,6 +149,10 @@ export interface SceneActionDraft {
   offAfter?: number;
   /** Ziel-Lautstärke in Prozent, wenn das Kommando 'set_volume' ist. */
   volume?: number;
+  /** Die Beilage eines Schritts, den der Editor (noch) nicht selbst
+   *  bearbeitet - unverändert durchgereicht, damit Öffnen und Speichern
+   *  ihn nicht verstümmelt (Punkt 798, `durchgereicht`). */
+  daten?: Record<string, unknown>;
   /** Zieltemperatur, wenn das Kommando 'set_temperature' ist – beim Grill
    *  in seiner eigenen Einheit (°C oder °F). */
   temperature?: number;
@@ -247,6 +251,30 @@ export function snapshotCommand(entity: Entity): string {
 }
 
 /**
+ * Schritte, die der Editor nicht selbst bearbeitet und darum **unverändert**
+ * durchreicht (rein, testbar; Punkt 798).
+ *
+ * Die Weihnachts-Szenen (Hub: `core/weihnachtsszenen.py`) tragen Schritte, für
+ * die es im Editor keine Eingabe gibt: einen Ablauf ausschalten, eine
+ * Playlist über ihre Kennung starten, die Wiederholung einstellen. Ohne
+ * dieses Durchreichen machte das Öffnen und Speichern daraus ein blosses
+ * `play` oder `repeat` ohne Beilage - und `repeat` ohne Beilage schaltet
+ * Spotify nur um, statt «alles» zu setzen.
+ *
+ * Eine Playlist **mit Namen** gehört dem Editor (`musikSchluessel`).
+ */
+export function durchgereicht(
+  command: string,
+  data: Record<string, unknown> | undefined
+): Record<string, unknown> | undefined {
+  if (!data || Object.keys(data).length === 0) return undefined;
+  if (command === 'automation_enable' || command === 'automation_disable') return data;
+  if (command === 'repeat') return data;
+  if (command === 'play_playlist' && data.uri && !data.name) return data;
+  return undefined;
+}
+
+/**
  * Gespeicherte Szenen-Aktionen zurück in die Entwurfsform (rein, testbar).
  *
  * Zwei Dinge, die beim Bearbeiten sonst verloren gehen:
@@ -312,10 +340,12 @@ export function sceneActionsToDraft(
     const richtung = richtungSchluessel(action.command, action.data);
     // Gespeichert steht play_playlist, im Editor leuchtet «Musik an» mit
     // der Playlist als Beilage – sonst leuchtete beim Öffnen gar nichts.
-    const musik = musikSchluessel(action.command, action.data);
+    const daten = durchgereicht(action.command, action.data as Record<string, unknown> | undefined);
+    const musik = daten ? null : musikSchluessel(action.command, action.data);
     result.push({
       entity_id: action.entity_id ?? '',
       command: musik?.command ?? richtung ?? action.command,
+      daten,
       rooms: action.data?.rooms,
       position: action.data?.position,
       brightness: action.data?.brightness,
@@ -382,12 +412,17 @@ export function entwurfZuAktionen(actions: SceneActionDraft[]): SzenenAktion[] {
         seconds,
         syncInput,
         syncMode,
+        daten,
       }): SzenenAktion[] => {
       // Ein Warte-Schritt hat keine Entität - seine lokale
       // Kennung (szenenwarten.ts, `neueWarteId`) ist nur dazu da,
       // ihn im Editor anzufassen, und gehört nicht zum Hub.
       if (command === 'wait') {
         return [{ command, data: { seconds: Math.max(0, Number(seconds) || 0) } }];
+      }
+      // Ein Schritt, den der Editor nicht selbst kennt: wie gespeichert.
+      if (daten) {
+        return [{ entity_id, command, data: daten }];
       }
       // Kamera und Lautsprecher kennen je einen Befehl, dessen
       // Richtung in unsichtbaren Zusatzdaten steckt. In der Auswahl
