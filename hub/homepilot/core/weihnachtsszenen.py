@@ -3,11 +3,13 @@
 Der Wunsch aus dem Haus: Zwei Knöpfe auf der Startseite.
 
 * **Weihnachten** - Weihnachtsbaum an, der Ablauf «Licht Eingang» aus (sonst
-  geht das Licht im Eingang an, sobald jemand vorbeiläuft), die
+  geht das Licht im Eingang an, sobald jemand vorbeiläuft) und das Licht im
+  Eingang selbst aus, die
   Weihnachts-Playlist in der Lautsprechergruppe «Wohnung», gemischt, in
   Wiederholung, auf 20 Prozent.
-* **Bescherung** - alle Lichter aus, der Weihnachtsbaum an, und die Abläufe
-  «Licht Gang» und «Licht Eingang» ruhen, damit das Haus dunkel bleibt.
+* **Bescherung** - alle Lichter aus (auch Eingang und Gang, nur nicht der
+  Baum), der Weihnachtsbaum an, und die Abläufe «Licht Gang» und «Licht
+  Eingang» ruhen, damit das Haus dunkel bleibt.
 
 Der Hub legt sie beim Start **einmal** an, wie die Büro-Abläufe
 (``spielszenen.py``): Danach sind es gewöhnliche Szenen in ``hub.data``, die
@@ -94,21 +96,36 @@ def spotify_finden(geraete: list[dict[str, Any]]) -> str | None:
 
 
 def alle_lichter(geraete: list[dict[str, Any]], ausser: set[str]) -> list[str]:
-    """Jede Lampe, die sich ausschalten lässt (rein, testbar).
+    """Jedes Licht, das sich ausschalten lässt (rein, testbar).
 
-    Einzelne Lampen, keine Gruppen: Eine Gruppe ginge ohnehin mit ihren
-    Lampen aus, und doppelt zu schalten ist nur Lärm im Verlauf.
-    ``ausser``: was nicht ausgehen darf - der Weihnachtsbaum, der selbst
-    als Licht gilt.
+    **Mit** den Gruppen: Im Haus sind «Eingang» und «Gang» Gruppen, und eine
+    Liste nur der Einzellampen hätte beide stehen lassen. Eine Gruppe und ihre
+    Lampen doppelt auszuschalten kostet nur zwei Zeilen im Verlauf.
+    ``ausser``: was nicht ausgehen darf - der Weihnachtsbaum, der selbst als
+    Licht gilt.
     """
     return [
         str(g["id"])
         for g in geraete
         if g.get("kind") == "light"
-        and g.get("integration") != "group"
         and "turn_off" in (g.get("commands") or [])
         and str(g["id"]) not in ausser
     ]
+
+
+def eingang_lichter(geraete: list[dict[str, Any]], ausser: set[str]) -> list[str]:
+    """Die Lichter im Eingang (rein, testbar): im Zimmer «Eingang» oder mit «Eingang» im Namen.
+
+    Gesucht, nicht geraten: Was weder im Zimmer steht noch so heisst, bleibt
+    an - und die Szene sagt im Log, dass sie nichts fand.
+    """
+    treffer = []
+    for g in alle_lichter(geraete, ausser):
+        info = next(x for x in geraete if str(x["id"]) == g)
+        zimmer = {str(z).casefold() for z in [info.get("room"), *(info.get("rooms") or [])] if z}
+        if "eingang" in zimmer or "eingang" in str(info.get("name") or "").casefold():
+            treffer.append(g)
+    return treffer
 
 
 def weihnachtsszenen(
@@ -132,6 +149,9 @@ def weihnachtsszenen(
         return [{"entity_id": kennung, "command": "automation_disable"}]
 
     baum_an = {"entity_id": baum, "command": "turn_on"}
+    eingang = eingang_lichter(geraete, {baum})
+    if not eingang:
+        fehlt.append("Lichter im Eingang")
 
     musik: list[dict[str, Any]] = []
     spotify = spotify_finden(geraete)
@@ -169,7 +189,14 @@ def weihnachtsszenen(
         # Ein Zustand, den niemand zurücknimmt: Der Ablauf bliebe aus, und
         # «Wie vorher» liesse die Musik nicht verstummen. Es ist eine Handlung.
         "toggles": False,
-        "actions": [baum_an, *ablauf(ABLAUF_EINGANG), *musik],
+        # Der Ablauf zuerst: Schaltete man erst das Licht aus, könnte er es
+        # in dem Augenblick wieder einschalten.
+        "actions": [
+            baum_an,
+            *ablauf(ABLAUF_EINGANG),
+            *({"entity_id": k, "command": "turn_off"} for k in eingang),
+            *musik,
+        ],
     }
     # Erst alles aus, dann der Baum an: Er zählt selbst als Licht.
     bescherung = {

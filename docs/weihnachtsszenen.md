@@ -7,8 +7,8 @@ löscht, bekommt sie nicht wieder.
 
 | Szene | Was sie tut |
 | --- | --- |
-| **Weihnachten** | Weihnachtsbaum an · Ablauf «Licht Eingang» aus · die Playlist in der Lautsprechergruppe «Wohnung», gemischt, in Wiederholung, auf 20 % |
-| **Bescherung** | alle Lampen aus · Weihnachtsbaum an · Abläufe «Licht Gang» und «Licht Eingang» aus |
+| **Weihnachten** | Weihnachtsbaum an · Ablauf «Licht Eingang» aus · das Licht im Eingang aus · die Playlist in der Lautsprechergruppe «Wohnung», gemischt, in Wiederholung, auf 20 % |
+| **Bescherung** | alle Lichter aus, auch Eingang und Gang (nur nicht der Baum) · Weihnachtsbaum an · Abläufe «Licht Gang» und «Licht Eingang» aus |
 
 ## Woran es hängt
 
@@ -20,8 +20,12 @@ löscht, bekommt sie nicht wieder.
   Gross-/Kleinschreibung egal). In die Szene kommt ihre **Kennung** - eine
   Umbenennung entwertet sie nicht. Fehlt einer, entsteht die Szene ohne den
   Schritt, und das Hub-Protokoll sagt es («Weihnachts-Szenen ohne: …»).
+- **Die Lichter** sind alle Lichter, die sich ausschalten lassen, **samt
+  Gruppen** (Eingang und Gang sind meist Gruppen). Das Licht im Eingang ist, was
+  im Zimmer «Eingang» steht oder «Eingang» im Namen trägt; findet der Hub keines,
+  steht es im Protokoll.
 - **Die Musik** braucht die Spotify-Anbindung und eine Box oder Gruppe, die
-  Spotify als Gerät kennt (Google-Home-Gruppen «Wohnung»). Die Playlist steht
+  Spotify als Gerät kennt (Google-Home-Gruppe «Wohnung»). Die Playlist steht
   als Kennung in `core/weihnachtsszenen.py` (`PLAYLIST_URI`).
 
 ## Der neue Szenenschritt «Ablauf ein/aus»

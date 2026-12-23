@@ -11437,9 +11437,11 @@ der Beamer und Konsole schon im Standby sind, ist es nicht, was «aus» meint.
 ### 798. Szenen «Weihnachten» und «Bescherung» + Szenenschritt «Ablauf ein/aus» ✓ erledigt
 
 Gewünscht aus dem Haus: Zwei Knöpfe auf der Startseite. **Weihnachten:** Weihnachtsbaum
-(Twinkly) an, der Ablauf «Licht Eingang» aus, die Weihnachts-Playlist in der Gruppe «Wohnung»,
-gemischt, in Wiederholung, auf 20 %. **Bescherung:** Baum an, die Abläufe «Licht Gang» und
-«Licht Eingang» aus, alle Lampen aus. Zwei Lücken: Eine Szene konnte keinen **Ablauf**
+(Twinkly) an, der Ablauf «Licht Eingang» **und das Licht im Eingang** aus, die Playlist in der
+Gruppe «Wohnung», gemischt, in Wiederholung, auf 20 %. **Bescherung:** Baum an, die Abläufe
+«Licht Gang» und «Licht Eingang» aus, alle Lichter aus - **Eingang und Gang eingeschlossen,
+nur der Baum nicht** (beide sind Gruppen; `alle_lichter` nimmt darum die Gruppen mit,
+`eingang_lichter` sucht im Zimmer «Eingang» oder am Namen). Zwei Lücken: Eine Szene konnte keinen **Ablauf**
 schalten (nur ein Ablauf konnte das, über den Schritt «Ablauf»), und `play_playlist` kannte
 weder Wiederholung noch Lautstärke.
 
@@ -11467,7 +11469,7 @@ weder Wiederholung noch Lautstärke.
 - **Offen und ehrlich:** Nichts am Gerät geprüft. Ein Editor-Schritt «Ablauf ein/aus» fehlt;
   wer die Szenen ändern will, ändert die vorhandenen Schritte. Die Playlist-Kennung steht fest
   im Code (`PLAYLIST_URI`). Übersicht: `docs/weihnachtsszenen.md`.
-- **Tests:** `hub/tests/test_weihnachtsszenen.py` (19): Suchen, beide Szenen, Anlegen mit und
+- **Tests:** `hub/tests/test_weihnachtsszenen.py` (21): Suchen, beide Szenen, Anlegen mit und
   ohne Baum, der Szenenschritt (Name, Kennung, unbekannt, zweideutig), die Wünsche und
   `play_playlist` mit einer aufzeichnenden Attrappe; App `szenen.test.ts` (vier). Zwei
   Mutationen (Szenenschritt entfernt, Wiederholung entfernt; in der App `repeat` nicht

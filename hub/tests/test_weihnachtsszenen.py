@@ -30,6 +30,8 @@ HAUS = [
     SPOTIFY,
     geraet("hue.flur"),
     geraet("hue.decke"),
+    {**geraet("hue.diele", name="Diele"), "room": "Eingang"},
+    geraet("group.gang", name="Gang"),
     geraet("group.alle"),
     geraet("homematic.lueftung", "switch"),
 ]
@@ -72,6 +74,8 @@ def test_weihnachten_schaltet_den_baum_ein_den_eingang_aus_und_startet_die_musik
     assert weihnachten["actions"] == [
         {"entity_id": "twinkly.192_168_1_9", "command": "turn_on"},
         {"entity_id": "a1", "command": "automation_disable"},
+        # Der Ablauf zuerst, dann das Licht - sonst schaltete er es wieder ein.
+        {"entity_id": "hue.diele", "command": "turn_off"},
         {
             "entity_id": "spotify.konto",
             "command": "play_playlist",
@@ -92,6 +96,10 @@ def test_bescherung_macht_erst_alle_lampen_aus_dann_den_baum_an_und_laesst_beide
     assert bescherung["actions"] == [
         {"entity_id": "hue.flur", "command": "turn_off"},
         {"entity_id": "hue.decke", "command": "turn_off"},
+        {"entity_id": "hue.diele", "command": "turn_off"},
+        # «Eingang» und «Gang» sind Gruppen: Auch sie gehen aus.
+        {"entity_id": "group.gang", "command": "turn_off"},
+        {"entity_id": "group.alle", "command": "turn_off"},
         {"entity_id": "twinkly.192_168_1_9", "command": "turn_on"},
         {"entity_id": "a2", "command": "automation_disable"},
         {"entity_id": "a1", "command": "automation_disable"},
@@ -126,8 +134,24 @@ def test_fehlt_ein_ablauf_oder_spotify_entsteht_die_szene_ohne_den_schritt_und_n
         [g for g in HAUS if g is not SPOTIFY], [a for a in ABLAEUFE if a["id"] != "a1"]
     )
     weihnachten = next(s for s in szenen if s["id"] == "weihnachten")
-    assert weihnachten["actions"] == [{"entity_id": "twinkly.192_168_1_9", "command": "turn_on"}]
+    assert weihnachten["actions"] == [
+        {"entity_id": "twinkly.192_168_1_9", "command": "turn_on"},
+        {"entity_id": "hue.diele", "command": "turn_off"},
+    ]
     assert fehlt == ["Ablauf «Licht Eingang»", "Spotify"]
+
+
+def test_eingang_lichter_werden_am_zimmer_oder_am_namen_gefunden_und_der_baum_nie() -> None:
+    nach_name = geraet("group.eingang", name="Licht Eingang")
+    haus = [*HAUS, nach_name, {**BAUM, "room": "Eingang"}]
+    assert weihnachtsszenen.eingang_lichter(haus, {BAUM["id"]}) == ["hue.diele", "group.eingang"]
+    assert weihnachtsszenen.eingang_lichter([BAUM, geraet("hue.flur")], {BAUM["id"]}) == []
+
+
+def test_findet_sich_kein_licht_im_eingang_sagt_die_szene_es() -> None:
+    ohne = [g for g in HAUS if g["id"] != "hue.diele"]
+    szenen, fehlt = weihnachtsszenen.weihnachtsszenen(ohne, ABLAEUFE)
+    assert "Lichter im Eingang" in fehlt
 
 
 # ── Das Anlegen ────────────────────────────────────────────────────────────
