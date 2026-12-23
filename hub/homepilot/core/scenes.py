@@ -975,6 +975,15 @@ class SceneManager:
                 elif action["command"] == "wait":
                     await self._warten(action)
                     continue
+                elif action["command"] in szenenausgang.ABLAUF_BEFEHLE:
+                    # Ein Ablauf statt eines Geräts (Punkt 798): «Licht Eingang»
+                    # soll an Weihnachten nicht von selbst angehen. In
+                    # ``entity_id`` steht sein Name oder seine Kennung.
+                    self.hub.automations.ablauf_stellen(
+                        str(action["entity_id"]),
+                        szenenausgang.ABLAUF_BEFEHLE[action["command"]],
+                        f"Szene «{scene.name}»",
+                    )
                 else:
                     await self.hub.integrations.dispatch_command(
                         action["entity_id"], action["command"], szenenausgang.daten_von(action)

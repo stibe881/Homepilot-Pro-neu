@@ -55,6 +55,7 @@ from . import (
     spielszenen,
     stromrueckkehr,
     watchrules,
+    weihnachtsszenen,
 )
 from . import push as push_service
 from . import users as users_module
@@ -291,6 +292,13 @@ class Hub:
             await spielszenen.spotify_einrichten(self)
         except Exception:
             log.exception("Die Abläufe fürs Büro liessen sich nicht anlegen")
+        # «Weihnachten» und «Bescherung» (Punkt 798): einmal, sobald der
+        # Weihnachtsbaum da ist. Auch hier darf ein Fehler den Start nicht
+        # aufhalten.
+        try:
+            await weihnachtsszenen.einrichten(self)
+        except Exception:
+            log.exception("Die Weihnachts-Szenen liessen sich nicht anlegen")
         self.scenes.load(self.config.scenes, self.data.get("scenes"))
         await self.automations.start(
             self.config.automations, self.data.get("automations")

@@ -11433,3 +11433,42 @@ der Beamer und Konsole schon im Standby sind, ist es nicht, was «aus» meint.
   `turn_off`), `hub/tests/test_hue_sync.py` (drei: Körper, Wecken mit Modus, ein Weg durch den
   Hub mit der Attrappe der Box). Zwei Mutationen (Vorrang von `standby` entfernt, `standby`
   als `syncActive: false`) machten sie rot.
+
+### 798. Szenen «Weihnachten» und «Bescherung» + Szenenschritt «Ablauf ein/aus» ✓ erledigt
+
+Gewünscht aus dem Haus: Zwei Knöpfe auf der Startseite. **Weihnachten:** Weihnachtsbaum
+(Twinkly) an, der Ablauf «Licht Eingang» aus, die Weihnachts-Playlist in der Gruppe «Wohnung»,
+gemischt, in Wiederholung, auf 20 %. **Bescherung:** Baum an, die Abläufe «Licht Gang» und
+«Licht Eingang» aus, alle Lampen aus. Zwei Lücken: Eine Szene konnte keinen **Ablauf**
+schalten (nur ein Ablauf konnte das, über den Schritt «Ablauf»), und `play_playlist` kannte
+weder Wiederholung noch Lautstärke.
+
+- **Szenenschritt `automation_enable` / `automation_disable`** (`core/szenenausgang.py`:
+  `ABLAUF_BEFEHLE`; `core/scenes.py`; `AutomationEngine.ablauf_stellen` und rein
+  `ablauf_finden` in `core/automation.py`): `entity_id` ist Name oder Kennung des Ablaufs.
+  Dieselbe Schreibweise wie der Ablauf-Schritt («Ablauf» → `_ablauf_stellen`, jetzt mit einem
+  Absender-Text statt des aufrufenden Ablaufs). Zwei gleich heissende Abläufe sind keiner -
+  der Schritt meldet sich als nicht geschaltet, die Szene läuft weiter. Ausgang und Rückweg
+  einer Szene fassen ihn **nicht** an.
+- **`play_playlist`** (`integrations/spotify.py`): zusätzlich `repeat` und `volume`, beides
+  vor dem Start geprüft (`repeat_wunsch`, `lautstaerke_wunsch`), damit eine Vertippung nicht
+  nach dem Start scheitert. Wiederholung gleich nach dem Start auf der Ziel-Box, Lautstärke
+  `LAUTSTAERKE_PAUSE` = 3 s später über den vorhandenen Weg (Cast bei Gruppen, sonst Spotify).
+- **`core/weihnachtsszenen.py`** (rein: `weihnachtsszenen`, `baum_finden`, `ablauf_finden`,
+  `alle_lichter`; Anlegen: `einrichten`, im Hub-Start nach den Büro-Abläufen, Marker
+  `weihnachtsszenen`): Baum und Abläufe werden am Namen gesucht, nicht geraten; ohne Baum
+  geschieht nichts und nichts wird vermerkt. Die Szenen lösen nur aus (`toggles: false`), auf
+  der Startseite (`on_start`), ohne Zimmer. In der Bescherung steht der Baum **nach** dem
+  Aus aller Lampen, denn er gilt selbst als Licht.
+- **App:** Der Szeneneditor hat für die neuen Schritte keine Eingabe, reicht sie aber
+  unverändert durch (`durchgereicht` in `lib/szenen.ts`, Feld `daten`). Ohne das hätte Öffnen
+  und Speichern aus `repeat` ein `repeat` ohne Beilage gemacht - und das schaltet Spotify nur
+  um - und aus der Playlist ein blosses `play`.
+- **Offen und ehrlich:** Nichts am Gerät geprüft. Ein Editor-Schritt «Ablauf ein/aus» fehlt;
+  wer die Szenen ändern will, ändert die vorhandenen Schritte. Die Playlist-Kennung steht fest
+  im Code (`PLAYLIST_URI`). Übersicht: `docs/weihnachtsszenen.md`.
+- **Tests:** `hub/tests/test_weihnachtsszenen.py` (19): Suchen, beide Szenen, Anlegen mit und
+  ohne Baum, der Szenenschritt (Name, Kennung, unbekannt, zweideutig), die Wünsche und
+  `play_playlist` mit einer aufzeichnenden Attrappe; App `szenen.test.ts` (vier). Zwei
+  Mutationen (Szenenschritt entfernt, Wiederholung entfernt; in der App `repeat` nicht
+  durchgereicht) machten sie rot.

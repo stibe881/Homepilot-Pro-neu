@@ -8,6 +8,7 @@ import { Entity } from '../api/types';
 import {
   PRIVATSPHAERE_AUS,
   entwurfZuAktionen,
+  durchgereicht,
   PRIVATSPHAERE_EIN,
   STUMM_AUS,
   STUMM_EIN,
@@ -567,5 +568,45 @@ describe('entwurfZuAktionen (Punkt 791: Aktionen und «Danach» teilen sich eine
 
   it('eine leere Liste bleibt leer', () => {
     expect(entwurfZuAktionen([])).toEqual([]);
+  });
+});
+
+describe('Schritte, die der Editor nicht selbst bearbeitet (Punkt 798)', () => {
+  // Die Weihnachts-Szenen des Hubs: ein Ablauf aus, eine Playlist über ihre
+  // Kennung mit Reihenfolge, Wiederholung und Lautstärke.
+  const weihnachten = [
+    { entity_id: 'twinkly.baum', command: 'turn_on' },
+    { entity_id: 'licht_eingang', command: 'automation_disable' },
+    {
+      entity_id: 'spotify.konto',
+      command: 'play_playlist',
+      data: {
+        uri: 'spotify:playlist:abc',
+        device: 'Wohnung',
+        shuffle: true,
+        repeat: 'all',
+        volume: 20,
+      },
+    },
+  ];
+
+  it('öffnen und speichern verändern sie nicht', () => {
+    const zurueck = entwurfZuAktionen(sceneActionsToDraft(weihnachten));
+    expect(zurueck).toEqual(weihnachten);
+  });
+
+  it('eine Wiederholung ohne Beilage würde Spotify nur umschalten - sie bleibt erhalten', () => {
+    const schritt = [{ entity_id: 'spotify.konto', command: 'repeat', data: { mode: 'all' } }];
+    expect(entwurfZuAktionen(sceneActionsToDraft(schritt))).toEqual(schritt);
+  });
+
+  it('eine Playlist mit Namen gehört weiter dem Editor', () => {
+    expect(durchgereicht('play_playlist', { name: 'Party', uri: 'spotify:playlist:abc' })).toBeUndefined();
+    expect(durchgereicht('play_playlist', { uri: 'spotify:playlist:abc' })).toBeDefined();
+  });
+
+  it('gewöhnliche Schritte bleiben, wie sie sind', () => {
+    expect(durchgereicht('turn_on', { transition: 3 })).toBeUndefined();
+    expect(durchgereicht('automation_disable', undefined)).toBeUndefined();
   });
 });

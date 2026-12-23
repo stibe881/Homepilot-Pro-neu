@@ -30,10 +30,11 @@ dieselbe Mechanik wie «Spotcast» in Home Assistant. Dafür braucht der
 refresh_token die Scopes streaming/user-read-email/user-read-private
 (im Anmelde-Helfer enthalten) und Spotify Premium.
 
-`play_playlist` nimmt drei Zusatzdaten: `name` (die Playlist), `device`
-(auf welcher Box) und `shuffle` (zufällig oder der Reihe nach). Fehlt
-`shuffle`, bleibt die Reihenfolge, wie sie ist – eine Szene soll die
-Einstellung des Kontos nicht heimlich umstellen.
+`play_playlist` nimmt Zusatzdaten: `name` (die Playlist) oder `uri` (ihre
+Kennung), `device` (auf welcher Box), `shuffle` (zufällig oder der Reihe
+nach), `repeat` (off/all/one) und `volume` (0-100, nach dem Start). Fehlt
+eines davon, bleibt die Einstellung, wie sie ist – eine Szene soll die
+Einstellungen des Kontos nicht heimlich umstellen.
 
 `play_queue` springt an einen Titel der Warteschlange (`uri`). Die App
 zeigt die Liste seit Längerem an; man konnte sie nur lesen, nicht
@@ -190,6 +191,46 @@ def pick_device(
     if active and active in device_ids:
         return device_ids[active]
     return next(iter(device_ids.values()), None)
+
+
+#: Wie lange ``play_playlist`` nach dem Start wartet, bevor es eine
+#: gewünschte Lautstärke setzt (Sekunden): Eine schlafende Box kennt Spotify
+#: erst nach einem Moment als aktiv, und davor ginge der Regler ins Leere.
+LAUTSTAERKE_PAUSE = 3.0
+
+
+def lautstaerke_wunsch(data: dict[str, Any]) -> int | None:
+    """Steht in den Zusatzdaten eine Lautstärke? (rein, testbar)
+
+    ``None``: nicht angerührt - eine Szene, die bloss eine Playlist
+    startet, stellt die Lautstärke des Hauses nicht um. Sonst eine Zahl von
+    0 bis 100; was keine Zahl ist, wirft - lieber vor dem Start als eine
+    Playlist in voller Lautstärke, weil sich jemand vertippt hat.
+    """
+    wert = data.get("volume")
+    if wert is None or wert == "":
+        return None
+    try:
+        zahl = int(float(wert))
+    except (TypeError, ValueError):
+        raise ValueError(f"Unbekannte Lautstärke '{wert}' - erwartet 0 bis 100") from None
+    return max(0, min(100, zahl))
+
+
+def repeat_wunsch(data: dict[str, Any]) -> str | None:
+    """Steht in den Zusatzdaten ein Wiederholmodus? (rein, testbar)
+
+    ``None``: nicht angerührt. Sonst das Wort, das Spotify für
+    ``/me/player/repeat`` annimmt (``repeat_api``); Unbekanntes wirft - vor
+    dem Start, aus demselben Grund wie bei der Lautstärke.
+    """
+    wert = data.get("repeat")
+    if wert is None or wert == "":
+        return None
+    mode = repeat_api(wert)
+    if mode is None:
+        raise ValueError(f"Unbekannter Wiederholmodus '{wert}'")
+    return mode
 
 
 def shuffle_wunsch(data: dict[str, Any]) -> bool | None:
@@ -978,6 +1019,9 @@ class SpotifyIntegration(Integration):
                     "ist; sonst einmal die Spotify-App im selben Netz öffnen."
                 )
             mischen = shuffle_wunsch(data)
+            # Beides prüft sich vor dem Start (siehe die Wunsch-Funktionen).
+            wiederholen = repeat_wunsch(data)
+            lautstaerke = lautstaerke_wunsch(data)
             if mischen is not None:
                 # Zweimal, und das mit Absicht. Vor dem Start gilt der
                 # Wunsch für die Playlist selbst – sonst beginnt «Party»
@@ -1000,6 +1044,16 @@ class SpotifyIntegration(Integration):
                     **({"shuffle": mischen} if mischen is not None else {}),
                 }
             )
+            if wiederholen is not None:
+                # «Alles» heisst bei Spotify «context»: die Playlist von
+                # vorn, nicht ein einzelner Titel (Punkt 798).
+                await self._call(
+                    "PUT", f"/me/player/repeat?state={wiederholen}&device_id={device_id}"
+                )
+                await self._announce({"repeat": repeat_name(wiederholen)})
+            if lautstaerke is not None:
+                await asyncio.sleep(LAUTSTAERKE_PAUSE)
+                await self.handle_command(entity, "set_volume", {"volume": lautstaerke})
             return
 
         if command == "play_queue":
