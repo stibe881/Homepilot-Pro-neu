@@ -11548,3 +11548,27 @@ verstummte - genau diese beiden Lücken schliesst 799, und das Feld `toggles: fa
   zwei Wege durch den Hub (Licht + zwei Abläufe; Musik + Gruppe im Demo-Haus), Nachrüsten.
   Fünf Mutationen machten sie rot (Ablauf nicht im Stand, Ablauf-Rückbefehl nicht ausgeführt,
   Lautstärke nicht verdrahtet, Playlist-Wechsel zählt nicht, frühere Playlist nicht gestartet).
+
+### 800. Hintergrundbild für die Startseite ✓ erledigt
+
+Nutzerwunsch: «kannst du dieses bild als hintergrund machen?» (ein Landschaftsfoto). Auf Rückfrage:
+hinter die **Startseite**, gespeichert **im Hub für alle Geräte**. Das Foto selbst liegt nicht im
+Repository (öffentlich, das Bild gehört dem Nutzer); die Tests benutzen erfundene Bytes.
+
+- **Hub** (`core/hintergrundbild.py`, `api/routes/hintergrund.py`): eine Datei neben der Datendatei in
+  einem eigenen Ordner `hintergrund/` (nicht bei den Zimmerfotos, deren Aufräumer sie wegwürfe),
+  `GET/PUT/DELETE /api/hintergrund` und `GET /api/hintergrund/image`. Regeln, Formate und Fehlertexte
+  von `raumbilder.entpacke`. Setzen/Entfernen: `edit_devices`.
+- **App** (`lib/hintergrundbild.ts`, `components/HintergrundBild.tsx`, `components/Hintergrundwahl.tsx`):
+  Foto unter dem halb durchsichtigen Verlauf des Designs, nur hinter «Start». **Die Stärke des
+  Schleiers wird je Design gerechnet** (`schleierDeckkraft`: kleinste Deckkraft, bei der Schrift vor
+  einem ganz weissen und einem ganz schwarzen Foto lesbar bleibt). Ein fester Wert 0.7, den ich
+  zuerst nahm, liess die dunklen Designs vor einem weissen Foto durchfallen (3.9 statt 4.5) - 0.85
+  hielt, hätte aber die hellen Designs ohne Not zugedeckt.
+- **Tests:** `hub/tests/test_hintergrundbild.py` (11), `app/src/lib/hintergrundbild.test.ts` (37, für
+  alle sieben Paletten), `app/src/components/Hintergrundwahl.test.tsx` (9). Zehn Mutationen machten sie
+  rot (Ordner bei den Zimmerfotos, altes Format bleibt, Gast darf setzen, kein Zwischenspeicher, Bild
+  in anderen Reitern, Schleier immer am Minimum, kein Token in der Adresse, Stand nicht aus der
+  Antwort, Absage des Hubs ignoriert, Bildschicht fängt Tipps ab).
+- **Offen und ehrlich:** Nichts am Gerät geprüft; gemessen ist der Kontrast, nicht der Eindruck. Ein
+  Bild für alle.

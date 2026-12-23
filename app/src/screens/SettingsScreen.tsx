@@ -78,6 +78,14 @@ interface Props {
    * die schreiben sich gegenseitig zu.
    */
   sicherheit?: React.ReactNode;
+  /**
+   * Die Wahl des Hintergrundbilds der Startseite (Punkt 800).
+   *
+   * Von aussen, weil Stand und Rückruf an der Verbindung zum Hub hängen,
+   * die dieser Bildschirm in der Ersteinrichtung noch nicht hat. Ohne
+   * Angabe bleibt die Zeile weg.
+   */
+  hintergrund?: React.ReactNode;
   /** Was sonst noch zu diesem Gerät gehört (die Türkarte). */
   geraet?: React.ReactNode;
   /** Was ganz unten steht, vor dem Abmelden (Benachrichtigungen). */
@@ -155,6 +163,7 @@ export function SettingsScreen({
   hausStartWahl = null,
   stand = 'connected',
   sicherheit,
+  hintergrund,
   geraet,
   weiteres,
 }: Props) {
@@ -670,6 +679,11 @@ export function SettingsScreen({
               : 'Wirkt sofort. Das Wechseln übernimmt iOS – es meldet es einmal kurz. Gespeichert ist es schon.'}
         </Text>
       </View>
+
+      {/* Das Bild hinter der Startseite (Punkt 800). Es gilt für alle im
+          Haus und liegt beim Hub - deshalb nur, wo die Seite eine Wahl
+          mitbringt (nicht in der Ersteinrichtung, nicht für Gäste). */}
+      {hintergrund ? <View style={styles.field}>{hintergrund}</View> : null}
 
       {/* Nicht doppelt: Für Personen steht das Feld im Profil - hier
           bleibt es fürs Panel (Anrede) und für die Ersteinrichtung. */}

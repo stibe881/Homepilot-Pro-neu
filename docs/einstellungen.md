@@ -58,6 +58,13 @@ waren nach jedem neuen Build weg. Sie werden beim ersten Öffnen einmalig
 übernommen – wer sie eingestellt hat, findet sie wieder vor und merkt vom
 Umzug nichts.
 
+## Auf dem Hub, als eigene Datei
+
+Das **Hintergrundbild der Startseite** (Punkt 800) und die **Zimmerfotos** liegen als Dateien neben
+der Datendatei (`hintergrund/`, `raumbilder/`) - ein Foto in der Datendatei machte Schreiben und
+Lesen bei jedem Start zäh. Sie überleben Neustart und Update wie die Datendatei selbst. Übersicht:
+`docs/hintergrundbild.md`.
+
 ## Auf dem Hub, in eigenen Listen
 
 Benutzer und ihre Rechte · Abläufe samt Lauf-Verlauf · Szenen ·
