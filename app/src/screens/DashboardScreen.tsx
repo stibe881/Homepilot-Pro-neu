@@ -2,18 +2,15 @@ import { Ionicons } from '@expo/vector-icons';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Linking,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
   useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { LinearGradient } from 'expo-linear-gradient';
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -33,7 +30,6 @@ import {
   siehtBereich,
 } from '../lib/einstellungsmenue';
 import { alarmPlakette, brandPlakette } from '../lib/einstellungsgruppen';
-import { DraggableList } from '../components/DraggableList';
 import { CellLayout, DragCell, reorderByDrop } from '../components/DragGrid';
 import { EntityCard } from '../components/EntityCard';
 import { skyFromIcon } from '../components/CoverVisual';
@@ -49,27 +45,12 @@ import { persoenlichSetzen, persoenlichWert } from '../lib/persoenlich';
 import { AllOff } from '../components/AllOff';
 import { BesuchScreen } from './BesuchScreen';
 import { BabysitterStand, modusZeile } from '../lib/babysitter';
-import { Leerzustand } from '../components/Leerzustand';
 import { SorgenBlatt } from '../components/SorgenBlatt';
-import { DeviceHealth } from '../components/DeviceHealth';
-import { RoomTabs } from '../components/RoomTabs';
-import { RoomCard } from '../components/RoomCard';
 import { Raumbild } from '../components/Raumbild';
 import { HintergrundBild } from '../components/HintergrundBild';
-import { Hintergrundwahl } from '../components/Hintergrundwahl';
 import { hintergrundUrl, standAusAntwort, zeigtHintergrund } from '../lib/hintergrundbild';
-import {
-  klimaGeraeteImRaum,
-  raumSchleier,
-  raumTon,
-  raumaktionen,
-  waehlbareGeraete,
-} from '../lib/raumkarte';
-import { SceneRow } from '../components/SceneRow';
+import { raumTon, raumaktionen, waehlbareGeraete } from '../lib/raumkarte';
 import { GlobalSearch } from '../components/GlobalSearch';
-import { Grundriss } from '../components/Grundriss';
-import { LiveTuerSchalter } from '../components/LiveTuerSchalter';
-import { PushPrefs } from '../components/PushPrefs';
 import { ActivityCard, MediaPanel, SidePanel } from '../components/SidePanel';
 import { useMusikwahl } from '../hooks/useMusikwahl';
 import { Meldungsband } from '../components/Toast';
@@ -81,14 +62,13 @@ import { useLiveAktivitaet } from '../hooks/useLiveAktivitaet';
 import { useWatchSync } from '../hooks/useWatchSync';
 import { useTuerKnopf } from '../hooks/useTuerKnopf';
 import { usePushRegistration } from '../hooks/usePushRegistration';
-import { breakpoints, space, type, useColors, useTyp } from '../theme';
+import { breakpoints, type, useColors, useTyp } from '../theme';
 import {
   KAMERA_MINDEST,
   breiteFuer,
   doppeltBreit,
   hoechstSpalten,
   kachelBreite,
-  raumSpalten,
   spalten,
 } from '../lib/raster';
 import { warnungSchonOben } from '../lib/warnzeile';
@@ -107,27 +87,23 @@ import {
   musikboxenImRaum,
   pickPlayer,
 } from '../lib/geraeteart';
-import { bewegungImRaum, bewegungsSignal } from '../lib/bewegung';
+import { bewegungImRaum } from '../lib/bewegung';
 import { rueckangebot } from '../lib/rueckgriff';
 import { oberstes } from '../lib/blattstapel';
 import { darfZurueck, rueckkehrWechsel } from '../lib/rueckkehr';
 import { gemerkteAktion, menuLabel } from '../lib/doppeltipp';
-import { leerbild } from '../lib/leerzustand';
 import { reihenfolge as nutzungsReihenfolge } from '../lib/raumnutzung';
 import { sorgen, sorgenSatz } from '../lib/sorgen';
-import { raumSzenen, szeneGeraet, szenenFuerKachel } from '../lib/szenen';
+import { raumSzenen, szeneGeraet } from '../lib/szenen';
 import {
   GeraeteFilter,
   GeraeteSortierung,
-  SORTIERUNGEN,
   passtFilter,
   sortiereGeraete,
-  sortierungsWort,
 } from '../lib/geraetefilter';
 import { tasterBelegung, verweisText, verweiseAuf } from '../lib/verweise';
 import { pausenSatz } from '../lib/verbindungsstand';
 import {
-  alphabetisch,
   imRaum,
   istKueche,
   raeumeSortiert,
@@ -150,7 +126,6 @@ import {
 } from '../lib/bereichsriegel';
 import { schleier } from '../lib/nachtabsenkung';
 import { Einrichtungshilfe } from '../components/Einrichtungshilfe';
-import { GeraeteHolen } from '../components/GeraeteHolen';
 import { Geraeteliste } from '../components/Geraeteliste';
 import { EinstellungsKopf } from '../components/einstellungen/Kopf';
 import { EinstellungsUebersicht } from '../components/einstellungen/Uebersicht';
@@ -161,7 +136,6 @@ import { nachBewegung } from '../lib/kameraordnung';
 import { jetzigerAbschnitt, lohntSich } from '../lib/tageszeit';
 import { HubFehler, hubClient, onHubFehler } from '../api/client';
 import { Auffangnetz } from '../components/Auffangnetz';
-import { Abschnitt } from '../components/Abschnitt';
 import { BesuchKarte } from '../components/BesuchKarte';
 import { GaesteWlanKarte } from '../components/GaesteWlan';
 import { Auftritt } from '../components/Auftritt';
@@ -170,18 +144,9 @@ import { BereichRiegel } from '../components/BereichRiegel';
 import { BeamerScreen } from './BeamerScreen';
 import { Haus3dScreen } from './Haus3dScreen';
 import { Haus3dBleibt } from './dashboard/Haus3dBleibt';
-import { reiterOrdnungMerken } from '../lib/reiterordnung';
-import {
-  hausAusweg,
-  hausGibtEs,
-  hausHeimat,
-  hausImRahmen,
-  hausOrt,
-  hausStartAngebot,
-} from '../lib/haus3d';
+import { hausAusweg, hausHeimat, hausImRahmen, hausOrt } from '../lib/haus3d';
 import { FamilyScreen } from './FamilyScreen';
 import { OverviewScreen } from './OverviewScreen';
-import { SettingsScreen } from './SettingsScreen';
 import { VerbindungenScreen } from './VerbindungenScreen';
 import { AlarmScreen } from './AlarmScreen';
 import { BrandScreen } from './BrandScreen';
@@ -202,8 +167,6 @@ import { Einfuehrung } from '../components/Einfuehrung';
 import { Hilfeblatt } from '../components/Hilfeblatt';
 import { Seitenhilfe } from '../components/Seitenhilfe';
 import { alsGezeigtVermerken, hilfeFuer, hilfeGehtVonSelbstAuf } from '../lib/seitenhilfe';
-import { LightGroups } from '../components/LightGroups';
-import { DeviceTools } from '../components/DeviceTools';
 import { SceneSuggestion } from '../components/SceneSuggestion';
 import { SzeneAufnehmen } from '../components/SzeneAufnehmen';
 import { PersonenScreen } from './PersonenScreen';
@@ -211,9 +174,6 @@ import { UsersScreen } from './UsersScreen';
 import { confirm as confirmBiometrie, needsCheck } from '../lib/biometrie';
 import { type HeimgrussStand } from '../lib/heimgruss';
 import { mayOpenDirectly } from '../lib/tuerbestaetigung';
-import { BioLock } from '../components/BioLock';
-import { KontoBlatt } from '../components/KontoBlatt';
-import { TuerRueckfrage } from '../components/TuerRueckfrage';
 import { Widgets } from '../components/Widgets';
 import { syncAuto } from '../lib/autoablage';
 import { Ablage, syncWidget } from '../lib/widget';
@@ -252,9 +212,18 @@ import { CameraFullscreen } from './dashboard/Kameravollbild';
 import { DoorbellOverlay } from './dashboard/Klingelvollbild';
 import { usePanelMode } from './dashboard/panelmodus';
 import { AlarmPinAsk, LockConfirm } from './dashboard/Rueckfragen';
+import { ALL_ROOMS, NO_ROOM } from './dashboard/raumnamen';
+import { Geraeteseitenfuss } from './dashboard/Geraeteseitenfuss';
+import { Raumkategorien } from './dashboard/Raumkategorien';
+import { Raumuebersicht } from './dashboard/Raumuebersicht';
+import { Raumkopf } from './dashboard/Raumkopf';
+import { RaeumeOrdnen } from './dashboard/RaeumeOrdnen';
+import { Reihenfolgeblatt } from './dashboard/Reihenfolgeblatt';
+import { Kameraschalter } from './dashboard/Kameraschalter';
+import { Geraetesuche } from './dashboard/Geraetesuche';
+import { Kontobereich } from './dashboard/Kontobereich';
 import { makeStyles } from './dashboard/stile';
 
-const ALL_ROOMS = 'Alle';
 /** Befehle, die ein gesperrtes Gerät nur nach Rückfrage annimmt. Lesende
  *  Befehle und Lautstärke gehören nicht dazu – gesperrt ist der Herd, nicht
  *  die Fernbedienung. */
@@ -296,8 +265,6 @@ const SWITCHING = new Set([
   'stop',
   'unlock',
 ]);
-// Pseudo-Raum für Geräte ohne Zuordnung – als Kachel und Ansicht öffenbar.
-const NO_ROOM = 'Weitere';
 // Gerätearten mit eigenem Verlauf (Tipp auf die Kachel unter Geräte).
 // Sensoren öffnen stattdessen ihre Messwert-Kurve, Kameras das Livebild.
 // Wofür der Hub überhaupt ein Protokoll führt (hub: core/eventlog.py).
@@ -3334,117 +3301,34 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
     if (section === 'account') {
       return (
         <View style={styles.spalte}>
-          {/* Die Reihenfolge der Seite entsteht im SettingsScreen - er
-              hält den Zustand (Name, Thema, Ortung), und zwei Fassungen
-              davon nebeneinander schrieben sich gegenseitig zu. Was
-              hier steht, sind die Karten, die anderswo wohnen und dort
-              in ihren Block gereicht werden. */}
-          <SettingsScreen
-            initial={settings}
-            onSave={onSaveSettings}
+          <Kontobereich
+            benutzerNeuLaden={benutzerNeuLaden}
+            eigenePrefs={eigenePrefs}
+            hausAusgeblendet={hausAusgeblendet}
+            hausLage={hausLage}
+            hausRahmen={hausRahmen}
+            hiddenSections={hiddenSections}
+            istBesitzer={istBesitzer}
+            onSaveSettings={onSaveSettings}
+            prefs={prefs}
+            setBioLock={setBioLock}
+            setDoorConfirm={setDoorConfirm}
+            setHaus3dAus={setHaus3dAus}
+            setLiveAus={setLiveAus}
+            setLiveTuer={setLiveTuer}
+            setRaumNutzung={setRaumNutzung}
+            setReiterOrder={setReiterOrder}
+            setTageszeit={setTageszeit}
+            settings={settings}
+            setTuerKnopf={setTuerKnopf}
             user={user}
-            embedded
-            nur="konto"
-            onRenamed={benutzerNeuLaden}
-            // Die zwei Reihenfolge-Schalter standen auf der Räume-Seite
-            // selbst - zwei breite Zeilen über den Raumkacheln, dort,
-            // wo man ein Zimmer sucht und nichts einstellt. Sie liegen
-            // im Gerätespeicher der Person, darum gehen Wert und
-            // Rückruf von hier aus mit (hooks/usePrefs.ts).
-            tageszeit={!!eigenePrefs.tageszeit}
-            onTageszeit={setTageszeit}
-            raumNutzung={!!eigenePrefs.raumNutzung}
-            onRaumNutzung={setRaumNutzung}
-            // Die Reihenfolge der Reiter (Punkt 670): dieselbe Ablage wie
-            // die zwei Schalter darüber, nur für die Haupt-Leiste statt
-            // die Kacheln darunter.
-            reiter={sichtbareBereiche(
-              user?.capabilities ?? [],
-              hiddenSections,
-              eigenePrefs.reiterOrder
-            ).map((key) => ({ id: key, name: SECTION_LABEL[key] }))}
-            // Zusammen mit dem, was auf diesem Gerät nicht zu sehen ist:
-            // Wer am Telefon ordnet, soll dem 3D-Haus am iPad nicht die
-            // Stelle nehmen (lib/reiterordnung.ts).
-            onReiterOrder={(keys) =>
-              setReiterOrder(reiterOrdnungMerken(eigenePrefs.reiterOrder, keys))
-            }
-            // «3D-Haus anzeigen» (Punkt 782). Der Rückruf hängt daran, ob
-            // es das Haus für diese Person überhaupt gibt (Gast,
-            // Kindermodus) - **nicht** an `hausPlatz`: Der ist auch dann
-            // leer, wenn sie es selbst ausgeblendet hat, und genau dann
-            // braucht sie den Schalter, um es zurückzuholen.
-            haus3dZeigen={!hausAusgeblendet}
-            onHaus3dZeigen={
-              hausGibtEs(hausLage) ? (an: boolean) => setHaus3dAus(!an) : undefined
-            }
-            // «Mit dem 3D-Haus öffnen»: nur wo das Haus in der App selbst
-            // steht, und ausgegraut, solange es ausgeblendet ist
-            // (lib/haus3d.ts, `hausStartAngebot`).
-            hausStartWahl={hausStartAngebot({
-              ...hausLage,
-              imRahmen: hausRahmen,
-              ausgeblendet: hausAusgeblendet,
-            })}
-            // Das Bild hinter der Startseite (Punkt 800): wer hier wohnt
-            // (edit_devices), wie beim Foto eines Zimmers.
-            hintergrund={
-              darfAnpassen ? (
-                <Hintergrundwahl
-                  settings={settings}
-                  stand={hintergrundStand}
-                  onChanged={setHintergrundStand}
-                />
-              ) : undefined
-            }
-            sicherheit={
-              <Abschnitt
-                titel="Anmeldung und Sicherheit"
-                hinweis="Wer mit deinem Konto ins Haus kommt - und womit."
-              >
-                {/* Punkt 244 der Werkbank: Passwort wechseln und «Meine
-                    Geräte» - beides beantwortet dieselbe Frage. */}
-                <KontoBlatt settings={settings} user={user} />
-                <BioLock enabled={!!prefs.bioLock} onChange={setBioLock} />
-                {/* Nur für die Besitzerin: Die Hürde vor der Haustüre gilt
-                    fürs ganze Haus, ihr Abräumen ist keine Ansichtssache. */}
-                {istBesitzer ? (
-                  <TuerRueckfrage enabled={prefs.doorConfirm} onChange={setDoorConfirm} />
-                ) : null}
-              </Abschnitt>
-            }
-            geraet={
-              // Nur für Menschen mit eigenem iPhone - am Wandpanel und für
-              // Gäste hätte die Karte keinen Ort.
-              !user?.shared && user?.role !== 'gast' ? (
-                <LiveTuerSchalter
-                  settings={settings}
-                  enabled={eigenePrefs.liveTuer !== false}
-                  onChange={setLiveTuer}
-                  aus={eigenePrefs.liveAus ?? []}
-                  onAus={setLiveAus}
-                  tuerKnopf={eigenePrefs.tuerKnopf === true}
-                  onTuerKnopf={setTuerKnopf}
-                />
-              ) : null
-            }
-            // Ohne Abschnitts-Überschrift: Die Karte heisst selbst
-            // «Benachrichtigungen» und sagt darunter, worum es geht -
-            // die Überschrift stand nur zwei Zeilen darüber noch
-            // einmal dasselbe.
-            weiteres={
-              <PushPrefs
-                settings={settings}
-                // Der Posteingang führt dorthin, wo die Meldung
-                // hingehört (Punkt 472 der Werkbank) - über denselben
-                // Weg wie ein Tipp auf die Mitteilung selbst, damit
-                // es nicht zwei Wege zu demselben Ort gibt.
-                onZiel={(schluessel) => {
-                  const ziel = zielAus({ ziel: schluessel });
-                  if (ziel) zumZiel.current?.(ziel);
-                }}
-              />
-            }
+            zumZiel={zumZiel}
+            // Das Bild hinter der Startseite (Punkt 800): Die Wahl steht in
+            // der Kontoseite, Stand und Rückruf bleiben hier, weil auch die
+            // Bildschicht der Startseite sie liest.
+            darfAnpassen={darfAnpassen}
+            hintergrundStand={hintergrundStand}
+            setHintergrundStand={setHintergrundStand}
           />
         </View>
       );
@@ -3550,137 +3434,20 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
     return (
       <View style={hasSidePanel ? styles.split : styles.stack}>
         <View style={hasSidePanel ? styles.main : undefined}>
-          {section === 'devices' ? (
-            <View style={styles.searchRow}>
-              <Ionicons name="search" size={16} color={colors.inkFaint} />
-              <TextInput
-                style={styles.searchInput}
-                value={query}
-                onChangeText={setQuery}
-                placeholder="Gerät, Raum oder Gruppe suchen …"
-                placeholderTextColor={colors.inkFaint}
-                autoCorrect={false}
-                autoCapitalize="none"
-                returnKeyType="search"
-                clearButtonMode="never"
-              />
-              {query ? (
-                <Pressable
-                  onPress={() => setQuery('')}
-                  hitSlop={10}
-                  accessibilityRole="button"
-                  accessibilityLabel="Suche löschen"
-                >
-                  <Ionicons name="close-circle" size={18} color={colors.inkFaint} />
-                </Pressable>
-              ) : null}
-            </View>
-          ) : null}
-          {section === 'devices' ? (
-            <>
-              {/* Die vier Fragen, mit denen man diese Seite öffnet – als
-                  Knöpfe statt als Scrollarbeit. Die Zahl sagt gleich, ob
-                  sich das Antippen lohnt. */}
-              <View style={styles.filterRow}>
-                {(
-                  [
-                    ['offline', 'Nicht erreichbar'],
-                    ['batterie', 'Batterie'],
-                    ['ohne-raum', 'Ohne Raum'],
-                    ['ausgeblendet', 'Ausgeblendet'],
-                  ] as const
-                ).map(([key, label]) => {
-                  const anzahl = shown.filter((entity) =>
-                    passtFilter(entity, key, hidden)
-                  ).length;
-                  const an = deviceFilter === key;
-                  if (anzahl === 0 && !an) return null;
-                  return (
-                    <Pressable
-                      key={key}
-                      onPress={() => setDeviceFilter(an ? '' : key)}
-                      accessibilityRole="switch"
-                      accessibilityState={{ checked: an }}
-                      style={[styles.filterChip, an && styles.filterChipOn]}
-                    >
-                      <Text style={[styles.filterChipText, an && styles.filterChipTextOn]}>
-                        {label} · {anzahl}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-              {/* Die Sortierung in eigener Zeile. Sie stand bisher in
-                  derselben Reihe, nach hinten geschoben von einem
-                  `flex: 1`-Abstandhalter - und die Reihe bricht um: Bei
-                  vier Filtern lagen «Ausgeblendet · 7» und «eigene
-                  Reihenfolge» in der zweiten Zeile an den beiden Enden,
-                  mit einer Handbreit Leere dazwischen. Das sah nach
-                  Fehler aus. Rechts und für sich ist sie ausserdem
-                  ehrlicher: Sie filtert nichts, sie ordnet.
-
-                  Und sie zählt nicht mehr durch: Der Knopf sprang zur
-                  nächsten von vier Reihenfolgen, und was es überhaupt zu
-                  holen gibt, sah man nie - man tippte, bis das Richtige
-                  dastand, und wer eins zu weit kam, tippte dreimal
-                  weiter. Jetzt geht eine Liste auf, in der die vier mit
-                  einem Satz dabeistehen. */}
-              <Pressable
-                onPress={() => setSortOffen(true)}
-                accessibilityRole="button"
-                accessibilityLabel={`Sortierung: ${sortierungsWort(deviceSort)}. Ändern`}
-                style={[styles.filterChip, { alignSelf: 'flex-end' }]}
-              >
-                <Ionicons name="swap-vertical" size={12} color={colors.ink} />
-                <Text style={styles.filterChipText}>{sortierungsWort(deviceSort)}</Text>
-              </Pressable>
-              <Modal
-                visible={sortOffen}
-                transparent
-                animationType="fade"
-                onRequestClose={() => setSortOffen(false)}
-              >
-                <Pressable
-                  style={styles.sortHintergrund}
-                  onPress={() => setSortOffen(false)}
-                >
-                  <Pressable style={styles.sortBlatt} onPress={() => {}}>
-                    <Text style={styles.sortTitel}>Reihenfolge</Text>
-                    {SORTIERUNGEN.map((eintrag) => {
-                      const an = deviceSort === eintrag.key;
-                      return (
-                        <Pressable
-                          key={eintrag.key}
-                          onPress={() => {
-                            setDeviceSort(eintrag.key);
-                            setSortOffen(false);
-                          }}
-                          accessibilityRole="radio"
-                          accessibilityState={{ selected: an }}
-                          style={({ pressed }) => [
-                            styles.sortZeile,
-                            pressed && { opacity: 0.7 },
-                          ]}
-                        >
-                          <Ionicons
-                            name={an ? 'radio-button-on' : 'radio-button-off'}
-                            size={18}
-                            color={an ? colors.accent : colors.inkFaint}
-                          />
-                          <View style={{ flex: 1, minWidth: 0 }}>
-                            <Text style={[styles.sortWort, an && { color: colors.accent }]}>
-                              {eintrag.label}
-                            </Text>
-                            <Text style={styles.sortHinweis}>{eintrag.hinweis}</Text>
-                          </View>
-                        </Pressable>
-                      );
-                    })}
-                  </Pressable>
-                </Pressable>
-              </Modal>
-            </>
-          ) : null}
+          <Geraetesuche
+            deviceFilter={deviceFilter}
+            deviceSort={deviceSort}
+            hidden={hidden}
+            query={query}
+            section={section}
+            setDeviceFilter={setDeviceFilter}
+            setDeviceSort={setDeviceSort}
+            setQuery={setQuery}
+            setSortOffen={setSortOffen}
+            shown={shown}
+            sortOffen={sortOffen}
+            styles={styles}
+          />
           {/* «Noch einzurichten» steht wieder oben (Punkt 759) - aber
               zugeklappt, als eine Zeile. Nach unten gewandert war die
               Karte mit Punkt 550, weil sie offen stand und bei achtzig
@@ -3703,108 +3470,26 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
                 : `${rest.length} ${rest.length === 1 ? 'Gerät' : 'Geräte'} gefunden`}
             </Text>
           ) : null}
-          {/* Bei sechs Kameras ist die feste Reihenfolge die richtige,
-              solange nichts los ist - man greift nach der Kamera, von
-              der man weiss, wo sie steht. Sobald etwas los ist, ist sie
-              die falsche. Deshalb umschaltbar, und zwar je Person: Am
-              Wandpanel im Flur will man etwas anderes als auf dem
-              Telefon. */}
-          {section === 'cameras' && rest.length > 1 && !editing ? (
-            <Pressable
-              onPress={() => setWandOffen(true)}
-              accessibilityRole="button"
-              accessibilityLabel="Alle Kameras nebeneinander zeigen"
-              style={({ pressed }) => [styles.kameraSort, pressed && { opacity: 0.8 }]}
-            >
-              <Ionicons name="grid-outline" size={18} color={colors.onGradientSoft} />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.reorderText}>Alle nebeneinander</Text>
-                <Text style={styles.kameraSortHint}>
-                  Standbilder, die sich von selbst auffrischen – antippen zeigt eine gross
-                  und live.
-                </Text>
-              </View>
-              <Ionicons name="chevron-forward" size={22} color={colors.inkFaint} />
-            </Pressable>
-          ) : null}
-          {section === 'cameras' && rest.length > 1 && !editing ? (
-            <Pressable
-              onPress={() => setKameraDynamisch(!eigenePrefs.kameraDynamisch)}
-              accessibilityRole="switch"
-              accessibilityState={{ checked: !!eigenePrefs.kameraDynamisch }}
-              accessibilityLabel={
-                eigenePrefs.kameraDynamisch
-                  ? 'Kameras wieder in fester Reihenfolge zeigen'
-                  : 'Kameras nach Bewegung sortieren'
-              }
-              style={({ pressed }) => [styles.kameraSort, pressed && { opacity: 0.8 }]}
-            >
-              <Ionicons
-                name={eigenePrefs.kameraDynamisch ? 'walk' : 'list-outline'}
-                size={18}
-                color={eigenePrefs.kameraDynamisch ? colors.accent : colors.onGradientSoft}
-              />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.reorderText}>
-                  {eigenePrefs.kameraDynamisch ? 'Bewegung zuerst' : 'Feste Reihenfolge'}
-                </Text>
-                <Text style={styles.kameraSortHint}>
-                  {eigenePrefs.kameraDynamisch
-                    ? 'Was gerade meldet, steht oben – danach das eben Gewesene. Gilt nur für dich.'
-                    : 'Immer dieselbe Reihenfolge, egal was gerade passiert.'}
-                </Text>
-              </View>
-              <Ionicons
-                name={eigenePrefs.kameraDynamisch ? 'toggle' : 'toggle-outline'}
-                size={30}
-                color={eigenePrefs.kameraDynamisch ? colors.accent : colors.inkFaint}
-              />
-            </Pressable>
-          ) : null}
-          {/* Die zwei Schalter für die Reihenfolge - Kacheln nach
-              Tageszeit und Räume nach Nutzung - standen hier, als zwei
-              breite Zeilen über den Raumkacheln. Sie wohnen jetzt in
-              den Kontoeinstellungen unter «Kacheln»: Eine Reihenfolge
-              stellt man einmal ein, und bis dahin nahmen sie auf der
-              Seite, auf der man ein Zimmer sucht, den Platz von zwei
-              Raumkacheln weg. Was sie bewirken, steht unverändert in
-              lib/tageszeit.ts und in der Sortierung der Raumliste. */}
-          <Modal
-            visible={reorderOpen}
-            animationType="slide"
-            onRequestClose={() => setReorderOpen(false)}
-          >
-            <View style={styles.reorderSheet}>
-              <View style={styles.reorderHead}>
-                <Text style={styles.reorderTitle}>Reihenfolge</Text>
-                <Pressable
-                  onPress={() => setReorderOpen(false)}
-                  accessibilityLabel="Fertig"
-                >
-                  <Ionicons name="checkmark" size={26} color={colors.ink} />
-                </Pressable>
-              </View>
-              <Text style={styles.reorderHint}>
-                Am Griff ☰ ziehen, um die Kacheln umzusortieren. Die Reihenfolge gilt für
-                diese Ansicht und wird bei deinem Benutzer gespeichert – sie erscheint so
-                auf allen deinen Geräten.
-              </Text>
-              <ScrollView
-                contentContainerStyle={{ paddingBottom: 40 }}
-                scrollEnabled={!ordnenZieht}
-              >
-                <DraggableList
-                  onDragging={setOrdnenZieht}
-                  // Bewusst die ungefilterte Liste: sortiert wird immer über
-                  // alle Geräte der Ansicht, auch wenn gerade gesucht wurde.
-                  items={[...shown]
-                    .sort(byOrder)
-                    .map((entity) => ({ id: entity.id, name: entity.name }))}
-                  onReorder={(ids) => (orderScope ? setOrder(orderScope, ids) : undefined)}
-                />
-              </ScrollView>
-            </View>
-          </Modal>
+          <Kameraschalter
+            editing={editing}
+            eigenePrefs={eigenePrefs}
+            rest={rest}
+            section={section}
+            setKameraDynamisch={setKameraDynamisch}
+            setWandOffen={setWandOffen}
+            styles={styles}
+          />
+          <Reihenfolgeblatt
+            byOrder={byOrder}
+            orderScope={orderScope}
+            ordnenZieht={ordnenZieht}
+            reorderOpen={reorderOpen}
+            setOrder={setOrder}
+            setOrdnenZieht={setOrdnenZieht}
+            setReorderOpen={setReorderOpen}
+            shown={shown}
+            styles={styles}
+          />
           {/* Im „Alle“-Modus alle Szenen, im Raum nur dessen Szenen. */}
           {section === 'home' && room === ALL_ROOMS ? (
             <>
@@ -3832,287 +3517,44 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
               />
             </>
           ) : null}
-          {section === 'home' && editing && rooms.length > 0 ? (
-            <>
-              <RoomTabs rooms={rooms} active={room} onSelect={setRoom} />
-              <Pressable
-                onPress={() => setRoomsReorderOpen(true)}
-                accessibilityRole="button"
-                style={({ pressed }) => [styles.reorderButton, pressed && { opacity: 0.8 }]}
-              >
-                <Ionicons name="swap-vertical" size={16} color={colors.onGradient} />
-                <Text style={styles.reorderText}>Räume ordnen</Text>
-              </Pressable>
-              <Modal
-                visible={roomsReorderOpen}
-                animationType="slide"
-                onRequestClose={() => setRoomsReorderOpen(false)}
-              >
-                <View style={styles.reorderSheet}>
-                  <View style={styles.reorderHead}>
-                    <Text style={styles.reorderTitle}>Räume ordnen</Text>
-                    <Pressable
-                      onPress={() => setRoomsReorderOpen(false)}
-                      accessibilityLabel="Fertig"
-                    >
-                      <Ionicons name="checkmark" size={26} color={colors.ink} />
-                    </Pressable>
-                  </View>
-                  <Text style={styles.reorderHint}>
-                    Am Griff ☰ ziehen – am besten in der Reihenfolge, in der man durch die
-                    Wohnung geht. Gilt für alle im Haus; ohne eigene Reihenfolge zählt die
-                    aus der config.yaml.
-                  </Text>
-                  {/* Wer siebzehn Räume von Hand sortiert hat und einen
-                      sucht, will einmal Ordnung nach dem Alphabet - statt
-                      siebzehnmal zu ziehen. Danach lässt sich weiter von
-                      Hand schieben; es ist ein Anfang, kein Modus. */}
-                  <Pressable
-                    onPress={() =>
-                      setOrder(
-                        'raeume',
-                        alphabetisch(rooms.filter((name) => name !== ALL_ROOMS))
-                      )
-                    }
-                    accessibilityRole="button"
-                    style={({ pressed }) => [
-                      styles.alphabetKnopf,
-                      pressed && { opacity: 0.75 },
-                    ]}
-                  >
-                    <Ionicons name="text-outline" size={15} color={colors.ink} />
-                    <Text style={styles.alphabetText}>Nach Alphabet</Text>
-                  </Pressable>
-                  <ScrollView
-                    contentContainerStyle={{ paddingBottom: 40 }}
-                    scrollEnabled={!ordnenZieht}
-                  >
-                    <DraggableList
-                      onDragging={setOrdnenZieht}
-                      items={rooms
-                        .filter((name) => name !== ALL_ROOMS)
-                        .map((name) => ({ id: name, name }))}
-                      onReorder={(names) => setOrder('raeume', names)}
-                    />
-                  </ScrollView>
-                </View>
-              </Modal>
-            </>
-          ) : null}
-          {/* Der Raumkopf als Bühne (nach der gewählten Stiltafel):
-              «‹ Räume» und ···-Menü in einer schmalen Zeile, darunter der
-              Raumname gross mit dem Klima rechts daneben, darunter eine
-              Faktenzeile. Dazu das Raumlicht: ein warmer Schein, solange
-              im Raum Licht brennt, und das Raumsymbol als Wasserzeichen -
-              beides nur Anblick, nie im Weg (pointerEvents none).
-              Der Titel bleibt auch im Anpassen-Modus stehen: Gerade dort
-              darf man sich nicht im Zimmer irren. */}
-          {section === 'home' && room !== ALL_ROOMS ? (
-            <View style={styles.raumBuehne}>
-              {/* Der Farbton des Zimmers, derselbe wie auf seiner Kachel
-                  in der Übersicht (lib/raumkarte.ts). Er zieht sich damit
-                  durch: Man weiss beim Hinsehen, wo man ist, bevor man
-                  den Namen liest. Ganz blass, denn darüber steht weisse
-                  Schrift. */}
-              <LinearGradient
-                colors={raumSchleier(room)}
-                style={styles.raumSchein}
-                pointerEvents="none"
-              />
-              {raumSchein ? (
-                <LinearGradient
-                  colors={['rgba(255, 192, 97, 0.20)', 'rgba(255, 192, 97, 0)']}
-                  style={styles.raumSchein}
-                  pointerEvents="none"
-                />
-              ) : null}
-              <Ionicons
-                name={raumSymbol(room)}
-                size={150}
-                color={colors.onGradient}
-                style={styles.raumWasserzeichen}
-                pointerEvents="none"
-              />
-              {!editing ? (
-                <View style={styles.raumKopfzeile}>
-                  <Pressable
-                    onPress={() => setRoom(ALL_ROOMS)}
-                    accessibilityRole="button"
-                    accessibilityLabel="Zurück zu Räume"
-                    style={styles.backRow}
-                  >
-                    <Ionicons name="chevron-back" size={18} color={colors.onGradient} />
-                    <Text style={styles.backText}>Räume</Text>
-                  </Pressable>
-                  {/* Die Nachbarzimmer als sichtbarer Weg (Punkt 583) -
-                      das Wischen dazu sieht niemand. Mit Namen, damit
-                      man weiss, wohin es geht, und leiser als «Räume»:
-                      Das ist der Abzweig, nicht der Rückweg. */}
-                  {zimmerDavor || zimmerDanach ? (
-                    <View style={styles.raumNachbarn}>
-                      {zimmerDavor ? (
-                        <Pressable
-                          onPress={() => setRoom(zimmerDavor)}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Voriges Zimmer: ${zimmerDavor}`}
-                          hitSlop={6}
-                          style={styles.raumNachbar}
-                        >
-                          <Ionicons
-                            name="chevron-back"
-                            size={14}
-                            color={colors.onGradientSoft}
-                          />
-                          <Text style={styles.raumNachbarText} numberOfLines={1}>
-                            {zimmerDavor}
-                          </Text>
-                        </Pressable>
-                      ) : null}
-                      {zimmerDanach ? (
-                        <Pressable
-                          onPress={() => setRoom(zimmerDanach)}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Nächstes Zimmer: ${zimmerDanach}`}
-                          hitSlop={6}
-                          style={styles.raumNachbar}
-                        >
-                          <Text style={styles.raumNachbarText} numberOfLines={1}>
-                            {zimmerDanach}
-                          </Text>
-                          <Ionicons
-                            name="chevron-forward"
-                            size={14}
-                            color={colors.onGradientSoft}
-                          />
-                        </Pressable>
-                      ) : null}
-                    </View>
-                  ) : null}
-                  {/* «Anpassen» und «Reihenfolge» braucht man einmal im
-                      Jahr - sie stehen hinter dem ···, nicht vor den
-                      Kacheln. */}
-                  {darfAnpassen || (orderScope && !searching && rest.length > 1) ? (
-                    <Pressable
-                      onPress={() => setRaumMenue((value) => !value)}
-                      accessibilityRole="button"
-                      accessibilityLabel="Raum einrichten"
-                      accessibilityState={{ expanded: raumMenue }}
-                      style={styles.raumMenueKnopf}
-                    >
-                      <Ionicons
-                        name="ellipsis-horizontal"
-                        size={18}
-                        color={colors.onGradientSoft}
-                      />
-                    </Pressable>
-                  ) : null}
-                </View>
-              ) : null}
-              {/* Links Name, Klima, Fakten und Szenen - rechts der
-                  Medienplayer, in dem Feld, das neben dem Titel sonst
-                  leer blieb. Wird es eng (Telefon), wickelt die Reihe:
-                  Der Player rutscht unter die Szenen und nimmt die
-                  ganze Breite, statt den Titel zu quetschen. */}
-              <View style={styles.raumKopfReihe}>
-              <View style={styles.raumKopfLinks}>
-              {/* Steht rechts der Player (Punkt 755), gehört das Klima
-                  zum Namen und nicht an den rechten Rand der linken
-                  Hälfte: Dort stand «24,6°» unmittelbar neben «Radio»
-                  und «Spotify» und las sich wie ein Teil der Musik. */}
-              <View style={[styles.raumHeld, kopfSpieler && styles.raumHeldEng]}>
-                <Text
-                  style={[styles.raumTitel, { flexShrink: 1 }]}
-                  numberOfLines={1}
-                >
-                  {room}
-                </Text>
-                {klima ? (
-                  <View style={styles.raumKlimaBlock}>
-                    {klima.fuehler && klima.temp ? (
-                      <Pressable
-                        onPress={() => klimaAufklappen(klima.fuehler)}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Temperatur ${klima.temp}`}
-                      >
-                        <Text style={styles.raumKlimaTemp}>{klima.temp}</Text>
-                      </Pressable>
-                    ) : null}
-                    {klima.feuchte ? (
-                      <Pressable
-                        onPress={() =>
-                          klimaAufklappen(klima.feuchteFuehler ?? klima.fuehler)
-                        }
-                        accessibilityRole="button"
-                        accessibilityLabel={`Luftfeuchtigkeit ${klima.feuchte}`}
-                      >
-                        <Text
-                          style={
-                            klima.temp ? styles.raumKlimaSub : styles.raumKlimaTemp
-                          }
-                        >
-                          {klima.feuchte}
-                        </Text>
-                      </Pressable>
-                    ) : null}
-                  </View>
-                ) : null}
-              </View>
-              {raumKopf || raumBewegung ? (
-                <View style={styles.raumFaktenZeile}>
-                  {raumKopf ? <Text style={styles.raumFakten}>{raumKopf}</Text> : null}
-                  {raumBewegung ? (
-                    <View
-                      accessibilityRole="image"
-                      accessibilityLabel="Bewegung im Raum"
-                      style={styles.raumBewegung}
-                    >
-                      <Ionicons name="walk" size={15} color={bewegungsSignal(colors).farbe} />
-                    </View>
-                  ) : null}
-                </View>
-              ) : null}
-              {/* Die Szenen des Zimmers gehören hierher, nicht unter die
-                  Kacheln: Sie sind der erste Griff beim Betreten
-                  («Kino», «Sternenhimmel»), und man soll ihn nicht
-                  suchen. Bisher lagen sie an zwei Stellen weiter unten -
-                  die Szenen des Hubs als Gruppe, die Lichtszenen der
-                  Bridge als eigene Kategorie hinter allen Geräten. */}
-              {roomScenes.length > 0 ? (
-                <View style={styles.raumUnterzeile}>
-                  <View style={styles.raumSzenen}>
-                    <SceneRow scenes={roomScenes} onActivate={szeneAusloesen} />
-                  </View>
-                </View>
-              ) : null}
-              </View>
-              {/* Der komplette Medienplayer - im Kopf selbst, nicht als
-                  eigene Karte darunter: Wer ein Zimmer öffnet, will die
-                  Musik dort sehen und bedienen, wo Name und Szenen
-                  stehen. Dieselbe Karte, die früher rechts in der Spalte
-                  stand (Playlist, Sender, Box, Warteschlange,
-                  Lautstärke), nur ohne Kartenrand und ohne zweiten
-                  Raumnamen (imKopf). */}
-              {kopfSpieler ? (
-                <View style={styles.raumMusikkarte}>
-                  <MediaPanel
-                    entity={kopfSpieler}
-                    players={musik.players}
-                    titel={room}
-                    activeDevice={musik.activeDevice}
-                    // Dieselbe Wahl wie auf der Startseite: Kennt die
-                    // gezeigte Quelle die angetippte Box, zieht die
-                    // Musik dorthin um - sonst wechselt nur die Ansicht
-                    // (lib/musikwahl.ts).
-                    onSelect={musik.waehlen}
-                    onCommand={guardedCommand}
-                    wunschBox={musik.wunschBox}
-                    imKopf
-                  />
-                </View>
-              ) : null}
-              </View>
-            </View>
-          ) : null}
+          <RaeumeOrdnen
+            editing={editing}
+            ordnenZieht={ordnenZieht}
+            room={room}
+            rooms={rooms}
+            roomsReorderOpen={roomsReorderOpen}
+            section={section}
+            setOrder={setOrder}
+            setOrdnenZieht={setOrdnenZieht}
+            setRoom={setRoom}
+            setRoomsReorderOpen={setRoomsReorderOpen}
+            styles={styles}
+          />
+          <Raumkopf
+            darfAnpassen={darfAnpassen}
+            editing={editing}
+            guardedCommand={guardedCommand}
+            klima={klima}
+            klimaAufklappen={klimaAufklappen}
+            kopfSpieler={kopfSpieler}
+            musik={musik}
+            orderScope={orderScope}
+            raumBewegung={raumBewegung}
+            raumKopf={raumKopf}
+            raumMenue={raumMenue}
+            raumSchein={raumSchein}
+            rest={rest}
+            room={room}
+            roomScenes={roomScenes}
+            searching={searching}
+            section={section}
+            setRaumMenue={setRaumMenue}
+            setRoom={setRoom}
+            styles={styles}
+            szeneAusloesen={szeneAusloesen}
+            zimmerDanach={zimmerDanach}
+            zimmerDavor={zimmerDavor}
+          />
           {/* Kacheln anpassen heisst: verschieben, ausblenden, sperren,
               Gruppen vergeben. Es prägt die Ansicht für alle im Haus -
               aber genau darum steht es auch Mitbewohnern zu: Wer hier
@@ -4237,221 +3679,47 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
               ? running.map((entity) => renderCard(entity))
               : null}
           </View>
-
-          {/* Der Grundriss über den Raumkacheln - nur wenn dieses Gerät
-              ihn eingeschaltet hat (Einstellungen, beim App-Symbol).
-              Zusätzlich statt anstelle der Kacheln: Der Plan beantwortet
-              «was brennt da hinten?», die Kacheln bleiben der Weg in
-              die volle Raumansicht. */}
-          {roomTiles && gridWidth > 0 && settings.grundriss ? (
-            <Grundriss
-              settings={settings}
-              entities={shown}
-              darfAnpassen={darfAnpassen}
-              onCommand={(entityId, command) => guardedCommand(entityId, command)}
-              width={gridWidth}
-            />
-          ) : null}
-
-          {/* «Räume»: eine Kachel je Raum mit den Geräten darin. */}
-          {roomTiles && gridWidth > 0 ? (
-            <View style={[styles.grid, { marginTop: 8 }]}>
-              {rooms
-                .filter((name) => name !== ALL_ROOMS)
-                .map((name) => ({
-                  name,
-                  items: shown.filter((entity) => imRaum(entity, name)),
-                  // Temperatur und Feuchte aus allen Geräten des
-                  // Zimmers, nicht nur den gezeigten: Wer den Fühler
-                  // ausblendet, hat ihn nicht aus dem Raum genommen.
-                  klima: klimaGeraeteImRaum(entities, name),
-                }))
-                .concat(
-                  shown.some((entity) => !entity.room)
-                    ? [
-                        {
-                          name: NO_ROOM,
-                          items: shown.filter((entity) => !entity.room),
-                          klima: klimaGeraeteImRaum(entities, null),
-                        },
-                      ]
-                    : []
-                )
-                .filter((tile) => tile.items.length > 0)
-                .map((tile) => (
-                  <RoomCard
-                    key={tile.name}
-                    name={tile.name}
-                    items={tile.items}
-                    klimaGeraete={tile.klima}
-                    width={kachelBreite(gridWidth, raumSpalten(gridWidth, hasRail), space.gap)}
-                    imageUri={raumbildUrl(tile.name)}
-                    onOpen={() => setRoom(tile.name)}
-                    // Wer hier wohnt, darf das Bild setzen - dieselbe
-                    // Fähigkeit wie beim Namen eines Geräts. «Weitere»
-                    // ist kein Zimmer und bekommt darum keines.
-                    onLongPress={
-                      darfAnpassen && tile.name !== NO_ROOM
-                        ? () => setBildFuer(tile.name)
-                        : undefined
-                    }
-                    onAction={(aktion) => {
-                      // Musik schaltet nicht mehr blind Play/Pause: Der
-                      // Knopf öffnet den Player der Startseite, mit der
-                      // Box dieses Raums vorgewählt (MusikBlatt.tsx).
-                      if (aktion.art === 'musik') {
-                        setMusikBlattRaum(tile.name);
-                        return;
-                      }
-                      // Und der Fernseher öffnet die Fernbedienung -
-                      // aus demselben Grund: Wer ihn antippt, will
-                      // umschalten, nicht bloss einschalten. Beim
-                      // Cast-Zwilling ist es die Fernbedienung des
-                      // Android-TV-Geräts daneben (lib/raumkarte.ts:
-                      // fernbedienungFuer).
-                      const fernbedienung = aktion.fernbedienungId ?? aktion.id;
-                      if (aktion.oeffnet === 'fernbedienung' && fernbedienung) {
-                        setRemoteFuer(fernbedienung);
-                        return;
-                      }
-                      aktion.befehle.forEach((befehl) =>
-                        guardedCommand(befehl.entityId, befehl.command)
-                      );
-                    }}
-                    scenes={szenenFuerKachel(scenes, entities, tile.name)}
-                    onScene={activateScene}
-                    knoepfeAuswahl={prefs.raumKnoepfe?.[tile.name]}
-                  />
-                ))}
-            </View>
-          ) : null}
+          <Raumuebersicht
+            activateScene={activateScene}
+            darfAnpassen={darfAnpassen}
+            entities={entities}
+            gridWidth={gridWidth}
+            guardedCommand={guardedCommand}
+            hasRail={hasRail}
+            prefs={prefs}
+            raumbildUrl={raumbildUrl}
+            rooms={rooms}
+            roomTiles={roomTiles}
+            scenes={scenes}
+            setBildFuer={setBildFuer}
+            setMusikBlattRaum={setMusikBlattRaum}
+            setRemoteFuer={setRemoteFuer}
+            setRoom={setRoom}
+            settings={settings}
+            shown={shown}
+            styles={styles}
+          />
 
           {/* Der Küchen-Timer gehört in die Küche - dort steht man, wenn
               die Nudeln aufgesetzt sind, und nicht in der Raumübersicht. */}
           {section === 'home' && room !== ALL_ROOMS && istKueche(room) ? (
             <KitchenTimer settings={settings} />
           ) : null}
-          {/* Ein Raum: nach Kategorien (Beleuchtung, Store, Medien …). */}
-          {categorized ? (
-            <>
-              {/* Temperatur und Faktenzeile stehen jetzt oben im
-                  Raumkopf (raumBuehne) - hier bleiben die übrigen
-                  Messwerte als Chips und die aufgeklappte Fühlerkarte. */}
-              {/* Nur wenn wirklich etwas darin steht (Punkt 761): Mit
-                  Klima im Kopf und keinem weiteren Fühler war das ein
-                  leerer Kasten - null Punkte hoch, aber mit dem Abstand
-                  des Behälters davor und danach, also eine leere Zeile
-                  zwischen Raumkopf und Kacheln. */}
-              {messwerte.length > 0 ||
-              (klima &&
-                expanded !== null &&
-                (klima.fuehler?.id === expanded || klima.feuchteFuehler?.id === expanded)) ? (
-                <View style={styles.raumKopf}>
-                  {messwerte.length > 0 ? (
-                    <View style={styles.filterRow}>
-                      {messwerte.map((fuehler) => {
-                        const auf = expanded === fuehler.id;
-                        return (
-                          <Pressable
-                            key={fuehler.id}
-                            onPress={() =>
-                              setExpanded((current) =>
-                                current === fuehler.id ? null : fuehler.id
-                              )
-                            }
-                            accessibilityRole="button"
-                            accessibilityState={{ expanded: auf }}
-                            accessibilityLabel={`${fuehler.name}: ${fuehler.state.state}${fuehler.state.unit ?? ''}`}
-                            style={[styles.filterChip, auf && styles.filterChipOn]}
-                          >
-                            <Text
-                              style={[
-                                styles.filterChipText,
-                                auf && styles.filterChipTextOn,
-                              ]}
-                            >
-                              {fuehler.name} {String(fuehler.state.state ?? '–')}
-                              {fuehler.state.unit ?? ''}
-                            </Text>
-                          </Pressable>
-                        );
-                      })}
-                    </View>
-                  ) : null}
-                  {(() => {
-                    // Auch der Klimafühler klappt hier auf - er steht
-                    // zwar gross im Kopf, seine Karte (Verlauf) gehört
-                    // aber zu den anderen Fühlern.
-                    const auf = [
-                      ...messwerte,
-                      ...(klima?.fuehler ? [klima.fuehler] : []),
-                      ...(klima?.feuchteFuehler ? [klima.feuchteFuehler] : []),
-                    ].find((fuehler) => fuehler.id === expanded);
-                    return auf && cardWidth ? renderCard(auf) : null;
-                  })()}
-                </View>
-              ) : null}
-              <View style={styles.filterRow}>
-                <AllOff
-                  entities={inRoom}
-                  locked={locked}
-                  onCommand={guardedCommand}
-                  onRecordUndo={merkeGriff}
-                  compact
-                />
-                {inRoom.some(
-                  (entity) => entity.kind === 'cover' && entity.commands.includes('open')
-                ) ? (
-                  <>
-                    <Pressable
-                      onPress={() =>
-                        inRoom
-                          .filter((entity) => entity.kind === 'cover')
-                          .forEach((entity) => guardedCommand(entity.id, 'open'))
-                      }
-                      accessibilityRole="button"
-                      style={styles.filterChip}
-                    >
-                      <Ionicons name="arrow-up" size={13} color={colors.ink} />
-                      <Text style={styles.filterChipText}>Storen hoch</Text>
-                    </Pressable>
-                    <Pressable
-                      onPress={() =>
-                        inRoom
-                          .filter((entity) => entity.kind === 'cover')
-                          .forEach((entity) => guardedCommand(entity.id, 'close'))
-                      }
-                      accessibilityRole="button"
-                      style={styles.filterChip}
-                    >
-                      <Ionicons name="arrow-down" size={13} color={colors.ink} />
-                      <Text style={styles.filterChipText}>Storen runter</Text>
-                    </Pressable>
-                  </>
-                ) : null}
-              </View>
-              {categories.map((group) => (
-                <View key={group.key} style={styles.group}>
-                  <Text style={styles.groupLabel}>
-                    {group.label}
-                    {group.items.length > 1 ? (
-                      <Text style={styles.groupZahl}>  {group.items.length}</Text>
-                    ) : null}
-                  </Text>
-                  <View style={styles.grid}>
-                    {/* `imRaumblock`: Man steht in einem Zimmer, jede
-                        Kachel darin gehört dazu. Ohne das stand unter
-                        jedem der sechs Bürolichter noch einmal «Büro» -
-                        sechsmal dieselbe Auskunft, und die einzige Stelle
-                        im Bild, die den Raum überhaupt nannte. */}
-                    {cardWidth
-                      ? group.items.map((entity) => renderCard(entity, true))
-                      : null}
-                  </View>
-                </View>
-              ))}
-            </>
-          ) : null}
+          <Raumkategorien
+            cardWidth={cardWidth}
+            categories={categories}
+            categorized={categorized}
+            expanded={expanded}
+            guardedCommand={guardedCommand}
+            inRoom={inRoom}
+            klima={klima}
+            locked={locked}
+            merkeGriff={merkeGriff}
+            messwerte={messwerte}
+            renderCard={renderCard}
+            setExpanded={setExpanded}
+            styles={styles}
+          />
 
           {/* Der Hinweis gehört dorthin, wo gezogen werden kann - auch
               über die nach Zimmern gruppierte Ansicht, in der es bisher
@@ -4535,121 +3803,35 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
           ) : !grouped && !categorized && !roomTiles ? (
             <View style={styles.grid}>{cardWidth ? rest.map(renderCell) : null}</View>
           ) : null}
-          {/* Das Blatt eines Geräts: dieselbe Kachel wie im Raum, mit
-              der Zeile «Anpassen» darunter. */}
-          {section === 'devices' && geraetBlatt ? (
-            <Modal
-              visible
-              transparent
-              animationType="fade"
-              onRequestClose={() => setGeraetOffen(null)}
-            >
-              <Pressable style={styles.sortHintergrund} onPress={() => setGeraetOffen(null)}>
-                <Pressable style={styles.geraetBlatt} onPress={() => {}}>
-                  <View style={styles.geraetBlattKopf}>
-                    <Text style={styles.sortTitel} numberOfLines={1}>
-                      {geraetBlatt.room ?? 'Ohne Raum'}
-                    </Text>
-                    <Pressable
-                      onPress={() => setGeraetOffen(null)}
-                      accessibilityRole="button"
-                      accessibilityLabel="Schliessen"
-                      hitSlop={10}
-                    >
-                      <Ionicons name="close" size={24} color={colors.ink} />
-                    </Pressable>
-                  </View>
-                  {renderCard(geraetBlatt, false, Math.min(400, width - 84))}
-                </Pressable>
-              </Pressable>
-            </Modal>
-          ) : null}
-
-          {/* Leer ist auch ein Zimmer, in dem zwar etwas hängt, aber
-              nichts davon eine Kachel bekommt: Fühler und
-              Bewegungsmelder stehen im Raumkopf. Ohne diesen Fall
-              stünde dort eine weisse Fläche - und die sieht aus wie ein
-              Fehler, nicht wie eine Auskunft. */}
-          {inRoom.length === 0 || ohneKachel ? (
-            <Leerzustand
-              bild={leerbild(
-                section,
-                section === 'home' && room !== ALL_ROOMS && room !== NO_ROOM ? room : null,
-                status === 'connected',
-                ohneKachel
-              )}
-              // Im Zimmer öffnet der Knopf die Liste zum Hereinholen -
-              // «oder gleich hier» stand schon lange im Text, nur gab
-              // es den Weg nicht: Der Knopf sprang zur Geräteseite.
-              onAktion={() =>
-                darfAnpassen && echterRaum ? setHolenOffen(true) : setSection('devices')
-              }
-            />
-          ) : null}
-          {echterRaum ? (
-            <GeraeteHolen
-              visible={holenOffen}
-              raum={room}
-              entities={entities}
-              onHolen={(ids) => {
-                ids.forEach((id) => setEntityRoom(id, [room]));
-                setNote(
-                  ids.length === 1
-                    ? `1 Gerät steht jetzt in «${room}»`
-                    : `${ids.length} Geräte stehen jetzt in «${room}»`
-                );
-              }}
-              onClose={() => setHolenOffen(false)}
-            />
-          ) : null}
-
-          {/* Was man selten braucht, steht unter der Liste (Punkt 759):
-              Batterien und Funk, Lampen zusammenfassen, Werkzeuge. */}
-          {section === 'devices' && !searching ? (
-            <>
-              {/* Batterien und Stumme im Detail – vorher unter System,
-                  also auf dem Bildschirm für den Hub statt dem für die
-                  Geräte. */}
-              <DeviceHealth
-                entities={entities}
-                offen={batterienOffen}
-                onOffen={setBatterienOffen}
-              />
-            </>
-          ) : null}
-          {/* Leuchten zusammenfassen prägt die Ansicht für alle im Haus
-              und ist damit Einrichtung, nicht Bedienung: Die Karte
-              bleibt bei der Besitzerin. Ohne diese Bedingung stand sie
-              auch vor Mitbewohnern - mit Knöpfen, die der Hub mit
-              «keine Berechtigung» abweist. */}
-          {section === 'devices' && istBesitzer && !searching ? (
-            <LightGroups
-              settings={settings}
-              headers={{ Authorization: `Bearer ${settings.token}` }}
-              entities={entities}
-              rooms={roomOrder}
-            />
-          ) : null}
-
-          {/* Auch im Anpassen-Modus und beim Suchen da: genau die beiden
-              Lagen, aus denen heraus man die Werkzeuge braucht. Wer eine
-              Kachel anpasst, richtet ein; wer sucht, hat das Gerät
-              gerade gefunden, um das es geht. */}
-          {section === 'devices' && istBesitzer ? (
-            <DeviceTools
-              settings={settings}
-              headers={{ Authorization: `Bearer ${settings.token}` }}
-              entities={shown}
-              // Ersetzen braucht den ganzen Bestand: Das neue Gerät heisst
-              // fast nie wie das alte, und wer nach «nuki» sucht, findet
-              // ein «Smart Lock Pro» nicht - hätte es dann aber auch nicht
-              // zur Auswahl.
-              alle={entities}
-              rooms={roomOrder}
-              groups={groupNames}
-              onDone={reloadScenes}
-            />
-          ) : null}
+          <Geraeteseitenfuss
+            batterienOffen={batterienOffen}
+            darfAnpassen={darfAnpassen}
+            echterRaum={echterRaum}
+            entities={entities}
+            geraetBlatt={geraetBlatt}
+            groupNames={groupNames}
+            holenOffen={holenOffen}
+            inRoom={inRoom}
+            istBesitzer={istBesitzer}
+            ohneKachel={ohneKachel}
+            reloadScenes={reloadScenes}
+            renderCard={renderCard}
+            room={room}
+            roomOrder={roomOrder}
+            searching={searching}
+            section={section}
+            setBatterienOffen={setBatterienOffen}
+            setEntityRoom={setEntityRoom}
+            setGeraetOffen={setGeraetOffen}
+            setHolenOffen={setHolenOffen}
+            setNote={setNote}
+            setSection={setSection}
+            settings={settings}
+            shown={shown}
+            status={status}
+            styles={styles}
+            width={width}
+          />
         </View>
 
         {/* Im Zimmer bleibt die Spalte ganz weg: Wetter und die Musik

@@ -91,6 +91,12 @@ Der Schnitt, der wirklich teilt, sind die Zweige von `content()` – je
 Bereich ein Bauteil. Er geht nicht ohne vorheriges Bündeln der
 Requisiten, sonst tauscht man 4000 Zeilen gegen 4000 Zeilen Requisiten.
 
+Stufe 1 erledigt (5410 → 4598 Zeilen): Teile der Geräteseite und
+«Konto» als Bauteile in `screens/dashboard/` (`Raumkopf`,
+`Geraetesuche` …), ohne Verhaltensänderung. Offen: die Ableitung der
+Ansicht (`shown`, `rest`, `groups` …) als Hook, die Überlagerungen,
+zuletzt `content()` als Verteiler.
+
 Stellen: `app/src/screens/dashboard/blaetter.ts`, `app/src/screens/DashboardScreen.tsx`
 
 ### 353. Der Lauftext misst je nach Zahl der Aufbauten anders ○ offen
