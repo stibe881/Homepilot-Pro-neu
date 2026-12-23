@@ -99,6 +99,9 @@ from .routes import (
     haus3d as routes_haus3d,
 )
 from .routes import (
+    hintergrund as routes_hintergrund,
+)
+from .routes import (
     huesync as routes_huesync,
 )
 from .routes import (
@@ -406,6 +409,7 @@ def create_app(hub: Hub) -> FastAPI:
         routes_personen.register,
         routes_medien.register,
         routes_raeume.register,
+        routes_hintergrund.register,
         routes_rueckblick.register,
         routes_verbindungen.register,
         routes_funk.register,

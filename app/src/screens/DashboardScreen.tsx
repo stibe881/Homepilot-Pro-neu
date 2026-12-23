@@ -55,6 +55,9 @@ import { DeviceHealth } from '../components/DeviceHealth';
 import { RoomTabs } from '../components/RoomTabs';
 import { RoomCard } from '../components/RoomCard';
 import { Raumbild } from '../components/Raumbild';
+import { HintergrundBild } from '../components/HintergrundBild';
+import { Hintergrundwahl } from '../components/Hintergrundwahl';
+import { hintergrundUrl, standAusAntwort, zeigtHintergrund } from '../lib/hintergrundbild';
 import {
   klimaGeraeteImRaum,
   raumSchleier,
@@ -1167,6 +1170,29 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status, settings.url, settings.token]);
+
+  // Das Hintergrundbild der Startseite (Punkt 800): nur der Stand, einmal
+  // beim Verbinden. Das Bild selbst holt die Bildschicht über die Adresse.
+  const [hintergrundStand, setHintergrundStand] = useState<number | null>(null);
+  useEffect(() => {
+    if (status !== 'connected') return;
+    let abgebrochen = false;
+    hub
+      .get<{ stand?: number | null }>('/api/hintergrund', {
+        fallback: { stand: null },
+        still: true,
+      })
+      .then((antwort) => {
+        if (!abgebrochen) setHintergrundStand(standAusAntwort(antwort));
+      });
+    return () => {
+      abgebrochen = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status, settings.url, settings.token]);
+  const hintergrundAdresse = zeigtHintergrund(section, hintergrundStand)
+    ? hintergrundUrl(settings, hintergrundStand)
+    : null;
 
   /**
    * Die Adresse des Raumfotos – oder nichts, wenn es keines gibt.
@@ -3360,6 +3386,17 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
               imRahmen: hausRahmen,
               ausgeblendet: hausAusgeblendet,
             })}
+            // Das Bild hinter der Startseite (Punkt 800): wer hier wohnt
+            // (edit_devices), wie beim Foto eines Zimmers.
+            hintergrund={
+              darfAnpassen ? (
+                <Hintergrundwahl
+                  settings={settings}
+                  stand={hintergrundStand}
+                  onChanged={setHintergrundStand}
+                />
+              ) : undefined
+            }
             sicherheit={
               <Abschnitt
                 titel="Anmeldung und Sicherheit"
@@ -4648,6 +4685,9 @@ export function DashboardScreen({ settings, onSaveSettings }: Props) {
         onTouchStart={beruehrt}
         {...zurueckWischen}
       >
+        {/* Das Foto hinter der Startseite (Punkt 800) - ganz unten, vor
+            allem anderen, und ohne Berührung. */}
+        {hintergrundAdresse ? <HintergrundBild url={hintergrundAdresse} /> : null}
         {/* Auch links und rechts (Punkt 523): Im Querformat liegt die
             Aussparung des iPhones seitlich, und ohne diese Ränder sass
             die Leiste unter ihr. */}
