@@ -334,6 +334,35 @@ def _surrogate_ersetzen(wert: Any) -> None:
                 _surrogate_ersetzen(inhalt)
 
 
+def rettungsmeldung(rettung: dict[str, Any]) -> tuple[str, str]:
+    """Titel und Text der Meldung nach einer unlesbaren Datendatei. (rein, testbar)
+
+    Punkt 589: Sie sagt, was jetzt gilt (welcher Stand geladen ist) und
+    was fehlt - die Tage seit der Sicherung. Eine Meldung «Fehler beim
+    Laden» liesse offen, ob etwas verloren ist."""
+    sicherung = rettung.get("sicherung")
+    if rettung.get("gesperrt"):
+        text = (
+            "Die Datendatei ist unlesbar und liess sich nicht beiseitelegen. "
+            "Bis das behoben ist, speichert der Hub nichts."
+        )
+        if sicherung:
+            text += f" Geladen ist die Sicherung {sicherung}."
+    elif sicherung:
+        text = (
+            f"Die Datendatei war unlesbar. Geladen ist die Sicherung {sicherung} - "
+            "was seither geändert wurde, fehlt. Neue Sicherungen ruhen bis zum nächsten Neustart."
+        )
+    else:
+        text = (
+            "Die Datendatei war unlesbar, und keine Sicherung liess sich lesen. "
+            "Der Hub läuft ohne Benutzer und Abläufe aus der App."
+        )
+    if rettung.get("kaputt"):
+        text += f" Die alte Datei liegt als {rettung['kaputt']} daneben."
+    return "Daten aus Sicherung geladen" if sicherung else "Datendatei unlesbar", text
+
+
 class DataStore:
     def __init__(self, path: str | Path | None) -> None:
         # Ohne Pfad läuft alles nur im Speicher – so legen Tests und
@@ -345,15 +374,29 @@ class DataStore:
         self._data: dict[str, Any] = dict(EMPTY)
         self._dirty = False
         self._last_write = 0.0
+        # Punkt 589: Was beim Laden gerettet werden musste - None im
+        # Normalfall. Solange es gesetzt ist, läuft der Hub im Notlauf:
+        # keine neue Sicherung, also auch nichts nach Supabase.
+        self.rettung: dict[str, Any] | None = None
+        # Liess sich die unlesbare Datei nicht beiseitelegen, darf nichts
+        # über sie geschrieben werden - lieber nur im Speicher laufen.
+        self._schreibsperre = False
+        # Der letzte gescheiterte Schreibvorgang, für den Status.
+        self.schreibfehler: dict[str, Any] | None = None
 
     def load(self) -> dict[str, Any]:
-        if self.path is None or not self.path.exists():
+        if self.path is None or self._schreibsperre or not self.path.exists():
             return self._data
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError) as err:
-            # Eine kaputte Datei darf den Hub nicht am Starten hindern.
-            log.warning("Gespeicherte Daten in %s unlesbar: %s", self.path, err)
+            if not isinstance(raw, dict):
+                raise ValueError(f"kein Objekt, sondern {type(raw).__name__}")
+        except (ValueError, OSError) as err:
+            # Eine kaputte Datei darf den Hub nicht am Starten hindern -
+            # sie darf aber auch nicht still durch eine leere ersetzt
+            # werden (Punkt 589). ValueError deckt kaputtes JSON und
+            # kaputtes UTF-8 zugleich.
+            self._retten(err)
             return self._data
         self._data = {**EMPTY, **raw}
         log.info(
@@ -362,6 +405,115 @@ class DataStore:
             len(self._data["automations"]),
         )
         return self._data
+
+    def _retten(self, grund: Exception) -> None:
+        """Die unlesbare Datei beiseite, die jüngste lesbare Sicherung laden.
+
+        Punkt 589 der Werkbank: Früher lieferte ``load()`` hier den leeren
+        Bestand, und das ``data.set("lauf", …)`` direkt nach dem Start
+        ersetzte die kaputte Datei per ``os.replace`` - Benutzer, Abläufe,
+        Gutscheine weg, obwohl vierzehn Tagessicherungen daneben lagen.
+        Die nächste Tagessicherung kopierte dann den leeren Stand, und
+        nach vierzehn Tagen war die letzte gute verdrängt.
+
+        Darum: Die Datei wandert nach ``<name>.kaputt-<Stempel>`` (wer sie
+        von Hand flicken kann, hat sie noch), der Bestand kommt aus der
+        jüngsten Sicherung, die sich lesen lässt, und ``rettung`` hält
+        den Notlauf fest, bis jemand eine Sicherung bewusst zurückspielt
+        oder der Hub neu startet.
+        """
+        assert self.path is not None
+        log.error("Gespeicherte Daten in %s unlesbar: %s", self.path, grund)
+        stamp = time.strftime("%Y-%m-%d_%H%M%S", time.localtime())
+        ziel = self.path.with_name(f"{self.path.name}.kaputt-{stamp}")
+        counter = 2
+        while ziel.exists():
+            ziel = self.path.with_name(f"{self.path.name}.kaputt-{stamp}-{counter}")
+            counter += 1
+        kaputt: Path | None = ziel
+        try:
+            os.replace(self.path, ziel)
+            log.error("Unlesbare Datei beiseitegelegt: %s", ziel.name)
+        except OSError as err:
+            # Dann bleibt sie, wo sie ist, und es wird nicht darüber
+            # geschrieben - der Hub läuft bis zum Eingreifen im Speicher.
+            log.error(
+                "Unlesbare Datei liess sich nicht beiseitelegen (%s) - "
+                "es wird nichts gespeichert, bis das behoben ist",
+                err,
+            )
+            self._schreibsperre = True
+            kaputt = None
+        sicherung = self._juengste_lesbare_sicherung()
+        if sicherung is not None:
+            name, payload = sicherung
+            self._data = {**EMPTY, **payload}
+            log.error(
+                "Daten aus der Sicherung %s geladen: %d Benutzer, %d Automationen",
+                name,
+                len(self._data["users"]),
+                len(self._data["automations"]),
+            )
+        else:
+            name = None
+            log.error("Keine lesbare Sicherung gefunden - der Hub startet ohne Daten")
+        self.rettung = {
+            "at": time.time(),
+            "grund": str(grund),
+            "kaputt": kaputt.name if kaputt else None,
+            "sicherung": name,
+            "gesperrt": self._schreibsperre,
+        }
+        # Gleich auf die Platte: Der Hub ruft load() beim Start zweimal,
+        # und der zweite Aufruf soll den geretteten Stand lesen, nicht
+        # eine fehlende Datei.
+        if not self._schreibsperre:
+            self._write()
+
+    def _juengste_lesbare_sicherung(self) -> tuple[str, dict[str, Any]] | None:
+        """Name und Inhalt der jüngsten Sicherung, die sich lesen lässt.
+
+        Ist die Datendatei kaputt, kann es die jüngste Sicherung auch sein
+        (dieselbe Platte) - also der Reihe nach rückwärts, bis eine taugt.
+        """
+        folder = self._backup_dir()
+        if folder is None:
+            return None
+        for eintrag in self.backups():
+            datei = folder / eintrag["name"]
+            try:
+                if datei.name.endswith(".tar.gz"):
+                    payload, _ = self._tar_lesen(datei)
+                else:
+                    payload = json.loads(datei.read_text(encoding="utf-8"))
+            except (ValueError, OSError) as err:
+                log.warning("Sicherung %s unlesbar: %s", datei.name, err)
+                continue
+            if isinstance(payload, dict):
+                return datei.name, payload
+            log.warning("Sicherung %s ist kein Objekt", datei.name)
+        return None
+
+    def kaputte_dateien(self) -> list[str]:
+        """Beiseitegelegte unlesbare Datendateien, jüngste zuerst.
+
+        Sie bleiben liegen, bis sie jemand wegräumt - so steht der Vorfall
+        auch nach einem Neustart noch im Status, wenn der Notlauf längst
+        vorbei ist."""
+        if self.path is None or not self.path.parent.exists():
+            return []
+        return sorted(
+            (datei.name for datei in self.path.parent.glob(f"{self.path.name}.kaputt-*")),
+            reverse=True,
+        )
+
+    def zustand(self) -> dict[str, Any]:
+        """Was der Status über die Datendatei wissen muss (Punkt 589)."""
+        return {
+            "rettung": self.rettung,
+            "schreibfehler": self.schreibfehler,
+            "kaputt": self.kaputte_dateien(),
+        }
 
     def get(self, key: str) -> list[dict[str, Any]]:
         return list(self._data.get(key, []))
@@ -398,7 +550,11 @@ class DataStore:
         """
         if self.path is None:
             return
-        self._dirty = False
+        if self._schreibsperre:
+            # Die unlesbare Datei liegt noch dort (Punkt 589) - wer jetzt
+            # schreibt, vernichtet sie. Vorgemerkt bleibt es trotzdem.
+            self._dirty = True
+            return
         self._last_write = time.monotonic()
         # Erst der ganze Text, dann die Datei: Scheitert das Umwandeln, liegt keine halbe
         # temporäre Datei herum.
@@ -407,8 +563,11 @@ class DataStore:
         except (TypeError, ValueError) as err:
             # Ein Wert, der sich nicht schreiben lässt, darf nicht jeden späteren Schreibvorgang
             # (und den Takt des Hubs, der ihn ruft) mitnehmen - vermerken, nicht werfen.
-            log.error("Konnte %s nicht speichern: %s", self.path, err)
+            # Nochmals versuchen hilft hier nicht, also auch nicht vormerken.
+            self._dirty = False
+            self._schreibfehler(err)
             return
+        temporary: str | None = None
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             with tempfile.NamedTemporaryFile(
@@ -419,15 +578,37 @@ class DataStore:
                 suffix=".tmp",
                 delete=False,
             ) as handle:
+                temporary = handle.name
                 handle.write(inhalt)
                 handle.flush()
                 os.fsync(handle.fileno())
-                temporary = handle.name
             os.replace(temporary, self.path)
             # Tokens stehen hier drin – niemand sonst muss sie lesen können.
             os.chmod(self.path, 0o600)
         except OSError as err:
+            # Vorgemerkt bleibt es (Punkt 589): Früher stand das
+            # Zurücksetzen vor dem Schreiben, und bei voller Platte war
+            # die Änderung bis zum nächsten set() still weg. So holt der
+            # Takt sie nach, sobald wieder Platz ist.
+            self._dirty = True
+            self._schreibfehler(err)
+            if temporary is not None:
+                try:
+                    Path(temporary).unlink(missing_ok=True)
+                except OSError:
+                    pass
+            return
+        self._dirty = False
+        if self.schreibfehler is not None:
+            log.info("%s wieder gespeichert", self.path)
+            self.schreibfehler = None
+
+    def _schreibfehler(self, err: Exception) -> None:
+        """Den Fehler vermerken - im Log nur beim ersten Mal, denn der
+        Takt versucht es jede Sekunde wieder."""
+        if self.schreibfehler is None or self.schreibfehler["error"] != str(err):
             log.error("Konnte %s nicht speichern: %s", self.path, err)
+        self.schreibfehler = {"at": time.time(), "error": str(err)}
 
     def _als_text(self) -> str:
         """Der Datenbestand als JSON-Text, der sich als UTF-8 schreiben lässt.
@@ -570,6 +751,12 @@ class DataStore:
         folder = self._backup_dir()
         if folder is None or self.path is None:
             return None
+        if self.rettung is not None:
+            # Notlauf (Punkt 589): Eine Sicherung des geretteten - oder gar
+            # leeren - Stands würde die ältesten guten verdrängen. Erst
+            # wieder, wenn jemand bewusst zurückgespielt oder neu gestartet hat.
+            log.warning("Notlauf nach unlesbarer Datendatei - keine neue Sicherung")
+            return None
         try:
             folder.mkdir(parents=True, exist_ok=True)
             stamp = time.strftime("%Y-%m-%d_%H%M%S", time.localtime())
@@ -676,6 +863,11 @@ class DataStore:
             raise ValueError("Die Sicherung ist beschädigt (kein Objekt).")
         self.backup()
         self._data = payload
+        # Bewusst zurückgespielt: Der Notlauf ist vorbei (Punkt 589), und
+        # wer die unlesbare Datei nicht beiseitelegen konnte, überschreibt
+        # sie hier mit Absicht.
+        self.rettung = None
+        self._schreibsperre = False
         # Direkt schreiben, nicht über save(): Das sammelt innerhalb der
         # Sammelsekunde nur vor, und der Neustart folgt in unter einer
         # Sekunde - ob der Flush davor noch feuerte, war Zufall (Punkt

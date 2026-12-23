@@ -1,13 +1,15 @@
 """Was in der App entsteht, muss einen Neustart überleben."""
 
 import json
+import os
 
 from fastapi.testclient import TestClient
 
 from homepilot.api import create_app
+from homepilot.core import persistence
 from homepilot.core.config import ApiConfig, HubConfig
 from homepilot.core.hub import Hub
-from homepilot.core.persistence import DataStore
+from homepilot.core.persistence import DataStore, rettungsmeldung
 
 OWNER = {"name": "Stefan", "role": "besitzer", "token": "t-owner"}
 
@@ -65,6 +67,202 @@ def test_broken_file_does_not_stop_the_hub(tmp_path):
     path = tmp_path / "kaputt.json"
     path.write_text("{kein json", encoding="utf-8")
     assert DataStore(path).load()["users"] == []
+
+
+# Punkt 589: Eine unlesbare Datendatei wurde beim ersten Schreiben durch
+# eine leere ersetzt - und die Tagessicherung kopierte danach den leeren
+# Stand, bis keine gute mehr übrig war.
+
+
+def _gute_sicherung(path, users, name="homepilot-data-2026-01-01_030000"):
+    """Eine echte Sicherung über den Store selbst - Archiv wie im Betrieb."""
+    store = DataStore(path)
+    store.set("users", users)
+    made = store.backup()
+    assert made is not None
+    folder = path.parent / "backups"
+    ziel = folder / f"{name}.tar.gz"
+    (folder / made["name"]).rename(ziel)
+    return ziel
+
+
+def test_unlesbare_datei_wird_beiseitegelegt_statt_ueberschrieben(tmp_path):
+    path = tmp_path / "homepilot-data.json"
+    path.write_text('{"users": [{"name": "Stefan"', encoding="utf-8")
+
+    store = DataStore(path)
+    store.load()
+    # Was der Start direkt danach tut (hub.py: data.set("lauf", …)).
+    store.set("lauf", [{"state": "laeuft"}])
+
+    kaputt = list(tmp_path.glob("homepilot-data.json.kaputt-*"))
+    assert len(kaputt) == 1
+    assert kaputt[0].read_text(encoding="utf-8") == '{"users": [{"name": "Stefan"'
+    assert store.zustand()["kaputt"] == [kaputt[0].name]
+
+
+def test_unlesbare_datei_laedt_die_juengste_lesbare_sicherung(tmp_path):
+    path = tmp_path / "homepilot-data.json"
+    _gute_sicherung(path, [{"name": "Alt", "token": "a"}], "homepilot-data-2026-01-01_030000")
+    _gute_sicherung(path, [{"name": "Neu", "token": "n"}], "homepilot-data-2026-01-02_030000")
+    # Die jüngste ist auf derselben Platte mitbeschädigt - dann eben die davor.
+    juengste = tmp_path / "backups" / "homepilot-data-2026-01-03_030000.json"
+    juengste.write_text("{halb", encoding="utf-8")
+    for alter, datei in enumerate(sorted((tmp_path / "backups").iterdir())):
+        os.utime(datei, (1_000_000 + alter, 1_000_000 + alter))
+    path.write_text("\x00\x00", encoding="utf-8")
+
+    store = DataStore(path)
+    assert [u["name"] for u in store.load()["users"]] == ["Neu"]
+    assert store.rettung is not None
+    assert store.rettung["sicherung"] == "homepilot-data-2026-01-02_030000.tar.gz"
+    # Gleich auf der Platte, damit der zweite load() beim Start ihn liest.
+    assert json.loads(path.read_text())["users"][0]["name"] == "Neu"
+    assert [u["name"] for u in store.load()["users"]] == ["Neu"]
+
+
+def test_kaputtes_utf8_und_fremde_form_gelten_auch_als_unlesbar(tmp_path):
+    for inhalt in (b"\xff\xfe{}", b"[1, 2]", b"null"):
+        ordner = tmp_path / str(len(list(tmp_path.iterdir())))
+        ordner.mkdir()
+        path = ordner / "homepilot-data.json"
+        path.write_bytes(inhalt)
+        store = DataStore(path)
+        assert store.load()["users"] == []
+        assert store.rettung is not None
+        assert list(ordner.glob("homepilot-data.json.kaputt-*"))
+
+
+def test_im_notlauf_entsteht_keine_neue_sicherung(tmp_path):
+    """Sonst verdrängt der gerettete - oder gar leere - Stand die ältesten guten."""
+    path = tmp_path / "homepilot-data.json"
+    _gute_sicherung(path, [{"name": "Stefan", "token": "s"}])
+    path.write_text("{kaputt", encoding="utf-8")
+    store = DataStore(path)
+    store.load()
+    vorher = sorted(p.name for p in (tmp_path / "backups").iterdir())
+
+    assert store.backup() is None
+    assert sorted(p.name for p in (tmp_path / "backups").iterdir()) == vorher
+
+
+def test_zurueckspielen_beendet_den_notlauf(tmp_path):
+    path = tmp_path / "homepilot-data.json"
+    sicherung = _gute_sicherung(path, [{"name": "Stefan", "token": "s"}])
+    path.write_text("{kaputt", encoding="utf-8")
+    store = DataStore(path)
+    store.load()
+
+    store.restore_backup(sicherung.name)
+    assert store.rettung is None
+    assert store.backup() is not None
+
+
+def test_ohne_lesbare_sicherung_startet_er_leer_und_meldet_es(tmp_path):
+    path = tmp_path / "homepilot-data.json"
+    path.write_text("{kaputt", encoding="utf-8")
+    store = DataStore(path)
+    assert store.load()["users"] == []
+    assert store.rettung is not None
+    assert store.rettung["sicherung"] is None
+    titel, text = rettungsmeldung(store.rettung)
+    assert titel == "Datendatei unlesbar"
+    assert "keine Sicherung" in text
+    assert store.rettung["kaputt"] in text
+
+
+def test_laesst_sie_sich_nicht_beiseitelegen_wird_nichts_darueber_geschrieben(
+    tmp_path, monkeypatch
+):
+    path = tmp_path / "homepilot-data.json"
+    path.write_text("{kaputt", encoding="utf-8")
+
+    def verweigert(*_args, **_kwargs):
+        raise PermissionError("nur lesbar")
+
+    monkeypatch.setattr(persistence.os, "replace", verweigert)
+    store = DataStore(path)
+    store.load()
+    monkeypatch.undo()
+
+    store.set("lauf", [{"state": "laeuft"}])
+    store.flush()
+    assert path.read_text(encoding="utf-8") == "{kaputt"
+    assert store.rettung is not None and store.rettung["gesperrt"] is True
+    assert "speichert der Hub nichts" in rettungsmeldung(store.rettung)[1]
+
+
+def test_ein_gescheiterter_schreibvorgang_bleibt_vorgemerkt(tmp_path, monkeypatch, caplog):
+    """Früher stand _dirty = False vor dem Schreiben: Bei voller Platte war
+    die Änderung bis zum nächsten set() still weg."""
+    path = tmp_path / "homepilot-data.json"
+    store = DataStore(path)
+    store.set("users", [{"name": "Alt", "token": "a"}])
+
+    echt = persistence.os.fsync
+
+    def voll(_fd):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(persistence.os, "fsync", voll)
+    store._last_write = 0.0
+    store.set("users", [{"name": "Neu", "token": "n"}])
+    store._last_write = 0.0
+    store.flush()
+    assert store.zustand()["schreibfehler"]["error"].endswith("No space left on device")
+    # Im Log nur einmal, obwohl der Takt es jede Sekunde wieder versucht.
+    assert sum("nicht speichern" in r.message for r in caplog.records) == 1
+    assert list(tmp_path.glob("*.tmp")) == []
+
+    monkeypatch.setattr(persistence.os, "fsync", echt)
+    store._last_write = 0.0
+    store.flush()
+    assert json.loads(path.read_text())["users"][0]["name"] == "Neu"
+    assert store.zustand()["schreibfehler"] is None
+
+
+def test_der_hub_meldet_die_rettung_den_besitzern(tmp_path):
+    import asyncio
+
+    path = tmp_path / "daten.json"
+    _gute_sicherung(path, [{"name": "Lina", "role": "bewohner", "token": "t-lina"}])
+    path.write_text("{kaputt", encoding="utf-8")
+    hub = Hub(make_config(path))
+    hub.data.load()
+    hub._load_stored_users()
+
+    gesendet: list[dict] = []
+    empfaenger: list[tuple] = []
+
+    def recipients(users, to="all", category=None):
+        empfaenger.append((to, category))
+        return ["tok"]
+
+    async def fake_send(tokens, title, body, data=None, category=None, **_):
+        gesendet.append({"title": title, "body": body, "category": category})
+
+    hub.push.recipients = recipients  # type: ignore[assignment]
+    hub.push.send = fake_send  # type: ignore[assignment]
+    asyncio.run(hub._melde_rettung())
+
+    assert empfaenger == [("besitzer", "data_rescue")]
+    assert gesendet[0]["title"] == "Daten aus Sicherung geladen"
+    assert gesendet[0]["category"] == "data_rescue"
+    assert hub.status()["data_store"]["rettung"]["sicherung"].endswith(".tar.gz")
+
+
+def test_ohne_rettung_meldet_der_hub_nichts(tmp_path):
+    import asyncio
+
+    hub = Hub(make_config(tmp_path / "daten.json"))
+    hub.data.load()
+
+    async def fake_send(*_args, **_kwargs):
+        raise AssertionError("keine Meldung erwartet")
+
+    hub.push.send = fake_send  # type: ignore[assignment]
+    asyncio.run(hub._melde_rettung())
+    assert hub.status()["data_store"] == {"rettung": None, "schreibfehler": None, "kaputt": []}
 
 
 def test_created_user_survives_a_restart(tmp_path):

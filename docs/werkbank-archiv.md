@@ -6152,6 +6152,46 @@ Mo–Fr und nur, wenn überhaupt geplant wird.
 
 Stellen: `app/src/lib/tagesgericht.ts`, `app/src/components/TopStrip.tsx`, `app/src/screens/DashboardScreen.tsx`, `hub/homepilot/core/familie.py`, `hub/homepilot/core/watchdog.py`
 
+### 589. Eine unlesbare Datendatei wird beim ersten Schreiben durch eine leere ersetzt - und dann gesichert ✓ erledigt
+
+*Befund:* `DataStore.load()` gibt bei
+kaputtem JSON nur eine Warnung aus und liefert `EMPTY`
+(`persistence.py:214`). Direkt danach schreibt der Start `data.set("lauf",
+…)` (`hub.py:184`), und `_write()` ersetzt die kaputte Datei per
+`os.replace` - Benutzer, Abläufe, Gutscheine, Familienlisten sind weg,
+obwohl 14 Tagessicherungen daneben liegen; die nächste Tagessicherung
+kopiert den leeren Stand, nach 14 Tagen ist die letzte gute Sicherung
+ausgerottet. Dazu setzt `_write()` `_dirty = False` *vor* dem Schreiben
+(`:261`): Schlägt es fehl (volle Platte), ist die Änderung bis zum
+nächsten `set()` still weg. Vorschlag: die unlesbare Datei nach
+`homepilot-data.json.kaputt-<Stempel>` verschieben, die jüngste lesbare
+Sicherung laden, im Status und als Push melden, im Notlauf keine neue
+Sicherung schreiben und nichts nach Supabase laden; das Dirty-Flag erst
+nach Erfolg zurücksetzen, den letzten Schreibfehler im Status ausweisen.
+Nähe: 6, 275, 492, 493 betreffen das Anlegen und Prüfen von Sicherungen,
+nicht den Moment des Überschreibens. Stellen:
+`hub/homepilot/core/persistence.py`, `hub/homepilot/core/hub.py`,
+`hub/tests/test_persistence.py`. Aufwand: mittel · Hub.
+
+Gebaut: `DataStore.load()` erkennt kaputtes JSON, kaputtes UTF-8 und eine
+Datei, die kein Objekt ist, und ruft `_retten`: Die Datei wandert nach
+`homepilot-data.json.kaputt-<Stempel>`, geladen wird die jüngste Sicherung,
+die sich lesen lässt (rückwärts, bis eine taugt - die jüngste kann auf
+derselben Platte mitbeschädigt sein), und der gerettete Stand steht gleich
+wieder auf der Platte, damit der zweite `load()` beim Start ihn liest.
+`rettung` hält den Notlauf fest: `backup()` schreibt dann nichts, also
+geht auch nichts nach Supabase. Er endet mit dem bewussten Zurückspielen
+einer Sicherung oder dem nächsten Neustart. Lässt sich die Datei nicht
+beiseitelegen, sperrt der Store das Schreiben ganz, statt über sie zu
+schreiben. Die Besitzer bekommen eine Push in der neuen Kategorie
+`data_rescue` (Ziel System, dringend; `rettungsmeldung` sagt, welche
+Sicherung geladen ist und dass Neueres fehlt). `_write()` setzt das
+Dirty-Flag erst nach Erfolg zurück, der letzte Schreibfehler steht unter
+`data_store` im Status und unter `datei` bei `/api/system/backups`,
+zusammen mit den beiseitegelegten Dateien. Tests in
+`hub/tests/test_persistence.py`. Noch nicht in der App angezeigt - die
+Felder liegen bereit.
+
 ### 590. Der Neustart-Knopf sieht für den Hub aus wie ein Stromausfall ✓ erledigt
 
 *Befund:* `/api/system/restart` und das Zurückspielen einer Sicherung beenden den

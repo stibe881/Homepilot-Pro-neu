@@ -32,6 +32,9 @@ ZIELE: dict[str, str] = {
     # läuft - und eine flatternde ist der Ausfall von morgen.
     "flattern": "bereich:system",
     "disk": "bereich:system",
+    # Unter System stehen die Sicherungen - dort spielt man eine andere
+    # zurück, wenn die geladene nicht die richtige war (Punkt 589).
+    "data_rescue": "bereich:system",
     # Was mit einem Gerät nicht stimmt, steht auf einem Blatt zusammen -
     # samt Quittieren.
     "device_down": "sorgen",
