@@ -76,7 +76,7 @@ def test_weihnachten_schaltet_den_baum_ein_den_eingang_aus_und_startet_die_musik
             "entity_id": "spotify.konto",
             "command": "play_playlist",
             "data": {
-                "uri": "spotify:playlist:0cy6DJ0CIg050McHHtRldr",
+                "uri": "spotify:playlist:3kP8EhF3mMqOcUX2jlAzM3",
                 "device": "Wohnung",
                 "shuffle": True,
                 "repeat": "all",

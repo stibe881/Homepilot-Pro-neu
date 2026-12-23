@@ -46,7 +46,7 @@ ABLAUF_GANG = "Licht Gang"
 MUSIK_GRUPPE = "Wohnung"
 #: Die Playlist, als Spotify-Kennung. Aus dem Link
 #: ``open.spotify.com/playlist/<Kennung>`` - eine Kennung, kein Geheimnis.
-PLAYLIST_URI = "spotify:playlist:0cy6DJ0CIg050McHHtRldr"
+PLAYLIST_URI = "spotify:playlist:3kP8EhF3mMqOcUX2jlAzM3"
 LAUTSTAERKE = 20
 
 SYMBOL_WEIHNACHTEN = "mdi:pine-tree"
