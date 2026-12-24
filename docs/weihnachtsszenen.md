@@ -94,3 +94,10 @@ Schritt, der nicht mehr stimmt:
 ```bash
 docker logs --since 5m homepilot-hub 2>&1 | grep "löst neu aus"
 ```
+
+## Aktiv, aber nichts zum Zurücknehmen (Punkt 803)
+
+«Vorhin» ist der Stand vor dem **ersten** Druck: Löst eine laufende Szene noch einmal aus, bleibt ihr
+Rückweg stehen. Ging er trotzdem verloren, nimmt der zweite Druck zurück, was sich eindeutig
+zurücknehmen lässt (Baum aus, Abläufe wieder ein, Musik an), statt die Szene neu zu starten
+(`ausgang_ohne_rueckweg`). Die Lichter bleiben dann, wie sie sind.

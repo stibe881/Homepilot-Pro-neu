@@ -829,3 +829,40 @@ async def test_nach_angehaltener_musik_beendet_der_zweite_druck_die_szene(hub_mi
     antwort = await hub.scenes.toggle("x")
     assert antwort.get("reverted") is True
     assert gang.enabled is True
+
+
+async def test_die_festgefahrene_szene_aktiv_ohne_rueckweg_laesst_sich_beenden(hub_mit_ablaeufen) -> None:
+    """Der Fall aus Punkt 803: Knopf immer «aktiv», der Druck startet nur neu."""
+    hub = hub_mit_ablaeufen
+    hub.scenes.load(
+        [{"id": "x", "name": "X", "actions": [{"entity_id": "licht_gang", "command": "automation_disable"}]}],
+        [],
+    )
+    gang = next(a for a in hub.automations.automations if a.id == "licht_gang")
+    await hub.scenes.activate("x")
+    # Der Rückweg ging verloren (früher: erneutes Auslösen rechnete ihn neu).
+    hub.scenes._undo_setzen("x", None)
+    assert hub.scenes.ist_aktiv(hub.scenes.get("x")) is True
+    assert gang.enabled is False
+
+    antwort = await hub.scenes.toggle("x")
+    assert antwort.get("reverted") is True
+    assert gang.enabled is True
+    assert hub.scenes.ist_aktiv(hub.scenes.get("x")) is False
+
+
+async def test_ein_zweites_activate_zerstoert_den_rueckweg_nicht(hub_mit_ablaeufen) -> None:
+    hub = hub_mit_ablaeufen
+    hub.scenes.load(
+        [{"id": "x", "name": "X", "actions": [{"entity_id": "licht_gang", "command": "automation_disable"}]}],
+        [],
+    )
+    gang = next(a for a in hub.automations.automations if a.id == "licht_gang")
+    await hub.scenes.activate("x")
+    erster = hub.scenes.undo_fuer("x")
+    assert erster
+    await hub.scenes.activate("x")
+    assert hub.scenes.undo_fuer("x") == erster
+    antwort = await hub.scenes.toggle("x")
+    assert antwort.get("reverted") is True
+    assert gang.enabled is True

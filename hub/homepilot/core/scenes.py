@@ -661,10 +661,38 @@ class SceneManager:
             aktiv = self.ist_aktiv(scene)
             if aktiv and self.undo_fuer(scene_id):
                 return await self._zuruecknehmen(scene)
+            if aktiv:
+                # Aktiv, aber ohne Rückweg (Punkt 803): Neu auslösen brächte
+                # nichts, und der Knopf stünde für immer auf «aktiv».
+                antwort = await self._verlassen_ohne_rueckweg(scene)
+                if antwort is not None:
+                    return antwort
             self._druck_begruendung(scene, aktiv)
             return await self._ausloesen(scene)
 
         return await self._mit_sperre(scene, arbeit, druck=True)
+
+    async def _verlassen_ohne_rueckweg(self, scene: Scene) -> dict[str, Any] | None:
+        """Eine aktive Szene verlassen, deren Rückweg verloren ging (Punkt 803).
+
+        ``None``, wenn sich aus ihren Schritten nichts eindeutig zurücknehmen
+        lässt - dann löst der Druck wie bisher neu aus.
+        """
+        stand = self._geraete_stand([str(a.get("entity_id") or "") for a in scene.actions])
+        befehle = szenenrueckweg.ausgang_ohne_rueckweg(scene.actions, stand)
+        if not befehle:
+            return None
+        failed = await self._rueckweg_gehen(scene.id, scene.name, befehle)
+        self._undo_setzen(scene.id, None)
+        self._uhr_stoppen(scene.id)
+        if scene.exit_actions:
+            failed += await self._danach(scene)
+        log.info(
+            "Szene '%s' verlassen ohne gespeicherten Rückweg (%d Schritte zurückgenommen)",
+            scene.name,
+            len(befehle) - len(failed),
+        )
+        return {"scene": scene.as_dict(), "failed": failed, "reverted": True}
 
     def _druck_begruendung(self, scene: Scene, aktiv: bool) -> None:
         """Ins Protokoll, warum ein Druck neu auslöst statt zurückzunehmen (Punkt 802).
@@ -933,7 +961,21 @@ class SceneManager:
         # Gespeichert wird nur, was die Szene wirklich verändert: Ein
         # Fernseher, der schon aus war, gehört nicht in den Rückweg,
         # sonst ginge er beim zweiten Druck an.
-        if scene.toggles and scene.exit_mode != szenenausgang.EXIT_OFF:
+        # Läuft die Szene schon und kennt ihren Rückweg, bleibt er: «Vorhin» ist
+        # der Stand vor dem **ersten** Druck. Wer ihn bei jedem erneuten
+        # Auslösen aus dem jetzigen Stand neu rechnet, ersetzt ihn durch den
+        # Stand der Szene selbst - der Rückweg wird leer, verschwindet, und die
+        # Szene steht für immer auf «aktiv», ohne etwas zurückzunehmen
+        # (Punkt 803).
+        if (
+            scene.toggles
+            and scene.exit_mode != szenenausgang.EXIT_OFF
+            and self.ist_aktiv(scene)
+            and self.undo_fuer(scene_id)
+        ):
+            if scene.auto_off > 0:
+                self._uhr_stellen(scene, self._jetzt())
+        elif scene.toggles and scene.exit_mode != szenenausgang.EXIT_OFF:
             vorher = self._geraete_stand(
                 [str(a.get("entity_id") or "") for a in scene.actions]
             )

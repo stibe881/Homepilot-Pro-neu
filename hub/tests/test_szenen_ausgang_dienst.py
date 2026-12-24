@@ -687,15 +687,64 @@ async def test_bei_restore_hat_das_danach_auch_nach_der_selbst_ausschalt_uhr_sei
         await hub.stop()
 
 
-async def test_bei_restore_ohne_gespeicherten_rueckweg_loest_der_druck_wieder_aus() -> None:
-    """Die Bedingung «es gibt einen Rückweg» gilt weiter - nur für restore."""
+async def test_bei_restore_ohne_gespeicherten_rueckweg_nimmt_der_druck_zurueck_was_sich_eindeutig_zuruecknehmen_laesst() -> None:
+    """Aktiv, aber ohne Rückweg (Punkt 803): Der Druck verlässt die Szene.
+
+    Früher löste er sie hier wieder aus - und der Knopf blieb für immer auf
+    «aktiv». Jetzt geht zurück, was ein eindeutiges Gegenteil hat (das Licht,
+    das die Szene eingeschaltet hat, geht aus), und das «Danach» läuft.
+    """
     hub = await hub_mit([{**RESTORE, "exit_actions": [{"entity_id": DECKE, "command": "turn_on"}]}])
     try:
+        await schalte(hub, LAMPE, "turn_off")
+        await schalte(hub, DECKE, "turn_off")
         await hub.scenes.toggle("app_kino")
+        assert zustand(hub, LAMPE) == "on"
         hub.scenes._undo_setzen("app_kino", None)
         await beenden_moeglich(hub)
         result = await hub.scenes.toggle("app_kino")
+        assert result.get("reverted") is True
+        assert zustand(hub, LAMPE) == "off"
+        assert zustand(hub, DECKE) == "on"
+    finally:
+        await hub.stop()
+
+
+async def test_bei_restore_ohne_rueckweg_und_ohne_eindeutiges_gegenteil_loest_der_druck_wieder_aus() -> None:
+    """Was sich nicht eindeutig zurücknehmen lässt, bleibt beim alten Verhalten."""
+    gedimmt = {
+        "id": "app_gedimmt",
+        "name": "Gedimmt",
+        "toggles": True,
+        "actions": [
+            {"entity_id": LAMPE, "command": "set_brightness", "data": {"brightness": 30}}
+        ],
+    }
+    hub = await hub_mit([gedimmt])
+    try:
+        await hub.scenes.toggle("app_gedimmt")
+        hub.scenes._undo_setzen("app_gedimmt", None)
+        await beenden_moeglich(hub)
+        result = await hub.scenes.toggle("app_gedimmt")
         assert "reverted" not in result
+    finally:
+        await hub.stop()
+
+
+async def test_ein_erneutes_ausloesen_laesst_den_rueckweg_der_laufenden_szene_stehen() -> None:
+    """Punkt 803: «Vorhin» ist der Stand vor dem ersten Druck, nicht der der Szene selbst."""
+    hub = await hub_mit([RESTORE])
+    try:
+        await schalte(hub, LAMPE, "turn_off")
+        await hub.scenes.activate("app_kino")
+        erster = hub.scenes.undo_fuer("app_kino")
+        assert erster
+        await hub.scenes.activate("app_kino")  # Szene läuft schon: nichts neu rechnen
+        assert hub.scenes.undo_fuer("app_kino") == erster
+        await beenden_moeglich(hub)
+        result = await hub.scenes.toggle("app_kino")
+        assert result.get("reverted") is True
+        assert zustand(hub, LAMPE) == "off"
     finally:
         await hub.stop()
 

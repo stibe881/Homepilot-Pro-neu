@@ -374,6 +374,48 @@ def plane_rueckweg(
     return list(reversed(befehle))
 
 
+#: Was einen Schritt ungeschehen macht, wenn man «vorhin» nicht mehr kennt.
+#: Bewusst klein: Nur Befehle, deren Gegenteil eindeutig ist. Ein Licht, das die
+#: Szene ausgeschaltet hat, bleibt aus - ob es vorher brannte, weiss hier niemand.
+GEGENBEFEHL = {
+    "turn_on": "turn_off",
+    "automation_disable": "automation_enable",
+    "automation_enable": "automation_disable",
+    "play": "pause",
+    "play_playlist": "pause",
+    "play_url": "pause",
+}
+
+
+def ausgang_ohne_rueckweg(
+    actions: list[dict[str, Any]], geraete: dict[str, dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Wie eine aktive Szene ohne gespeicherten Rückweg verlassen wird (rein, testbar).
+
+    Der Fall (Punkt 803): Die Szene gilt als aktiv, aber niemand weiss mehr,
+    wie es vorher aussah - der Rückweg ging verloren. Statt sie bei jedem
+    Druck neu zu starten, nimmt der Hub zurück, was sich eindeutig
+    zurücknehmen lässt: Baum und Geräte aus, Abläufe wieder ein, Musik
+    angehalten. Was die Szene ausgeschaltet oder gestellt hat, bleibt, wie es
+    ist - Raten wäre hier schlimmer als nichts tun.
+
+    Leer, wenn nichts davon geht; dann bleibt es beim erneuten Auslösen.
+    """
+    gesehen: set[str] = set()
+    befehle: list[dict[str, Any]] = []
+    for action in actions:
+        entity_id = str(action.get("entity_id") or "")
+        if not entity_id or entity_id in gesehen:
+            continue
+        gesehen.add(entity_id)
+        info = geraete.get(entity_id)
+        gegen = GEGENBEFEHL.get(str(action.get("command") or ""))
+        if not info or gegen is None or gegen not in (info.get("commands") or []):
+            continue
+        befehle.append({"entity_id": entity_id, "command": gegen})
+    return list(reversed(befehle))
+
+
 #: Befehle, deren Wirkung der Mensch im Lauf der Szene ständig ändert: Musik
 #: anhalten, überspringen, lauter drehen. Ihr Zustand sagt nichts darüber,
 #: ob jemand die Szene verlassen hat (Punkt 802).

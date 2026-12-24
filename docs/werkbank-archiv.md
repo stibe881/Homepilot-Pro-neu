@@ -11621,3 +11621,33 @@ startet einfach erneut.» (Punkt 799 sollte genau das beenden.)
   Begründung im Protokoll: `docker logs --since 5m homepilot-hub 2>&1 | grep "löst neu aus"`. Gibt es
   keine Zeile, steht die Szene auf «Löst nur aus» (Szeneneditor → «Nach dem Auslösen») oder es ist
   kein Rückweg gespeichert.
+
+### 803. Szene «Weihnachten» zeigt sich immer aktiv und nimmt nichts zurück ✓ erledigt
+
+Nutzerwunsch: «Es macht die Szene immer noch nicht rückgängig. Es zeigt sie immer als aktiv an.» (nach
+Punkt 802).
+
+- **Ursache (aus dem Code belegt, am Haus nicht gesehen):** Der Hub rechnete den Rückweg bei **jedem**
+  Auslösen neu aus dem jetzigen Stand. Löste eine Szene, die schon lief, noch einmal aus (zweiter
+  Druck bei zeitweise «verlassen», ein `activate` vom Widget), stand als «vorhin» der Stand der Szene
+  selbst da: Der Rückweg war leer, und ein leerer Rückweg wird nicht gespeichert, der alte also
+  gelöscht. Danach galt die Szene weiter als aktiv (Baum, Licht und Abläufe stehen ja so), hatte aber
+  nichts zum Zurücknehmen - und `toggle` löste bei «aktiv, kein Rückweg» **neu aus**, für immer.
+- **Behalten:** Läuft die Szene noch und kennt ihren Rückweg, bleibt er (`_ausloesen` in
+  `core/scenes.py`). «Vorhin» ist der Stand vor dem **ersten** Druck.
+- **Ausgang ohne Rückweg** (`ausgang_ohne_rueckweg` in `core/szenenrueckweg.py`, rein): Eine aktive
+  Szene ohne Rückweg nimmt zurück, was ein eindeutiges Gegenteil hat - Baum und Geräte aus, Abläufe
+  wieder ein, Musik angehalten (`GEGENBEFEHL`) -, dann das «Danach». Was die Szene ausgeschaltet oder
+  gestellt hat, bleibt: ob es vorher brannte, weiss der Hub nicht. Hat die Szene nichts mit
+  eindeutigem Gegenteil, löst der Druck wie bisher neu aus. Das holt auch ein Haus heraus, in dem eine
+  Szene schon festgefahren ist.
+- **Ein alter Test hielt das Gegenteil fest** (`test_bei_restore_ohne_gespeicherten_rueckweg_loest_der_
+  druck_wieder_aus`) und ist auf die neue Regel umgestellt; der Fall ohne eindeutiges Gegenteil hat
+  einen eigenen.
+- **Tests:** 7 neu (Hub: Rückweg bleibt, festgefahrene Szene lässt sich beenden, Szene ohne Gegenteil
+  löst neu aus; rein: Gegenbefehle, Reihenfolge, nur was das Gerät kann). Zwei Mutationen machten sie
+  rot (Rückweg wird überschrieben; Ausgang ohne Rückweg fehlt).
+- **Offen und ehrlich:** Am Haus nicht geprüft. Nach dem Update lässt sich «Weihnachten» einmal
+  beenden: Der Baum geht aus, die Abläufe kommen wieder, die Musik hält an. Der Stand «Lichter wie
+  vorhin» ist dabei nicht mehr zu holen, wenn der Rückweg schon verloren ging; ab dem nächsten Druck
+  stimmt er wieder.

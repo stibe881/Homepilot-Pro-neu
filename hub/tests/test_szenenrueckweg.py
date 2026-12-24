@@ -7,6 +7,7 @@ Rückweg ihn auch nicht einschalten.
 """
 
 from homepilot.core.szenenrueckweg import (
+    ausgang_ohne_rueckweg,
     hat_sich_geaendert,
     plane_rueckweg,
     rueckbefehl,
@@ -290,3 +291,50 @@ def test_eine_cast_box_meldet_nach_turn_off_nie_wirklich_aus() -> None:
     assert hat_sich_geaendert({"state": "idle"}, zielzustand(actions[0])) is False
     assert hat_sich_geaendert({"state": "standby"}, zielzustand(actions[0])) is False
     assert hat_sich_geaendert({"state": "playing"}, zielzustand(actions[0])) is True
+
+
+# ── Ausgang ohne gespeicherten Rückweg (Punkt 803) ─────────────────────────
+
+
+def _ausgangsstand(kennung: str, kind: str, befehle: list[str]) -> dict:
+    return {kennung: {"kind": kind, "commands": befehle, "state": {}}}
+
+
+def test_ohne_rueckweg_geht_zurueck_was_ein_eindeutiges_gegenteil_hat() -> None:
+    aktionen = [
+        {"entity_id": "twinkly.baum", "command": "turn_on"},
+        {"entity_id": "licht_gang", "command": "automation_disable"},
+        {"entity_id": "spotify.konto", "command": "play_playlist"},
+        {"entity_id": "hue.flur", "command": "turn_off"},
+        {"entity_id": "hue.decke", "command": "set_brightness"},
+    ]
+    stand = {
+        **_ausgangsstand("twinkly.baum", "light", ["turn_on", "turn_off"]),
+        **_ausgangsstand("licht_gang", "ablauf", ["automation_enable", "automation_disable"]),
+        **_ausgangsstand("spotify.konto", "media_player", ["play_playlist", "pause"]),
+        **_ausgangsstand("hue.flur", "light", ["turn_on", "turn_off"]),
+        **_ausgangsstand("hue.decke", "light", ["turn_on", "turn_off", "set_brightness"]),
+    }
+    # Umgekehrte Reihenfolge; ein ausgeschaltetes Licht und ein gestellter
+    # Dimmer haben kein eindeutiges Gegenteil und bleiben.
+    assert ausgang_ohne_rueckweg(aktionen, stand) == [
+        {"entity_id": "spotify.konto", "command": "pause"},
+        {"entity_id": "licht_gang", "command": "automation_enable"},
+        {"entity_id": "twinkly.baum", "command": "turn_off"},
+    ]
+
+
+def test_ohne_rueckweg_fragt_nach_dem_befehl_den_das_geraet_kann_und_nimmt_je_geraet_einen() -> None:
+    aktionen = [
+        {"entity_id": "hue.a", "command": "turn_on"},
+        {"entity_id": "hue.a", "command": "turn_on"},
+        {"entity_id": "hue.stumm", "command": "turn_on"},
+        {"entity_id": "unbekannt.x", "command": "turn_on"},
+    ]
+    stand = {
+        **_ausgangsstand("hue.a", "light", ["turn_off"]),
+        **_ausgangsstand("hue.stumm", "light", ["turn_on"]),
+    }
+    assert ausgang_ohne_rueckweg(aktionen, stand) == [
+        {"entity_id": "hue.a", "command": "turn_off"}
+    ]
