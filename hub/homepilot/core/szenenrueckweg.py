@@ -374,6 +374,78 @@ def plane_rueckweg(
     return list(reversed(befehle))
 
 
+#: Befehle, deren Wirkung der Mensch im Lauf der Szene ständig ändert: Musik
+#: anhalten, überspringen, lauter drehen. Ihr Zustand sagt nichts darüber,
+#: ob jemand die Szene verlassen hat (Punkt 802).
+WEICHE_BEFEHLE = frozenset({"play", "play_playlist", "play_url", "pause", "set_volume"})
+
+
+def pruefungen(
+    actions: list[dict[str, Any]], geraete: dict[str, dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Jeder prüfbare Schritt einer Szene mit Soll, Ist und Urteil (rein, testbar).
+
+    Die eine Rechnung hinter «gilt die Szene noch?»: ``szene_gilt_noch``
+    fragt nur, ob alle Urteile stimmen, und der Hub nennt im Protokoll die,
+    die nicht stimmen (Punkt 802). Vorher gab es nur das Ja oder Nein - und
+    wenn ein zweiter Druck neu auslöste, statt zurückzunehmen, sah man von
+    aussen nicht, an welchem Schritt es lag.
+
+    Aktionen, deren Wirkung sich nicht ablesen lässt, und Geräte, die der
+    Hub nicht kennt, kommen nicht vor.
+    """
+    liste: list[dict[str, Any]] = []
+    for action in actions:
+        ziel = zielzustand(action)
+        if not ziel:
+            continue
+        entity_id = str(action.get("entity_id") or "")
+        info = geraete.get(entity_id)
+        if not info:
+            continue
+        zustand = dict(info.get("state") or {})
+        for feld, wert in ziel.items():
+            if wert is None:
+                continue
+            ist = zustand.get(feld)
+            if feld in ("brightness", "position", "volume"):
+                zahl = _zahl(ist)
+                # Ein Prozentpunkt Abweichung ist kein Verlassen der
+                # Szene: Dimmer runden, und Storen kommen selten genau
+                # auf dem Wert zum Stehen.
+                stimmt = zahl is not None and abs(zahl - wert) <= 2
+            else:
+                stimmt = stimmt_ueberein(feld, wert, ist)
+            liste.append(
+                {
+                    "entity_id": entity_id,
+                    "command": str(action.get("command") or ""),
+                    "feld": feld,
+                    "soll": wert,
+                    "ist": ist,
+                    "stimmt": stimmt,
+                    "weich": str(action.get("command") or "") in WEICHE_BEFEHLE,
+                }
+            )
+    return liste
+
+
+def massgebend(geprueft: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Die Prüfungen, die über «gilt noch» entscheiden (rein, testbar).
+
+    Wiedergabe und Lautstärke zählen **nur dann**, wenn die Szene sonst
+    nichts Prüfbares hat. Wer mitten in der Bescherung die Musik anhält
+    oder lauter dreht, hat die Szene nicht verlassen - und ein zweiter
+    Druck soll sie dann beenden, nicht von vorn starten (Punkt 802). Licht,
+    Baum, Abläufe und Schalter bleiben das Mass.
+
+    Eine Szene, die *nur* Musik macht («Radio an»), hat sonst nichts, woran
+    man ihren Zustand läse: Dort entscheidet weiter die Wiedergabe.
+    """
+    harte = [p for p in geprueft if not p["weich"]]
+    return harte or geprueft
+
+
 def szene_gilt_noch(
     actions: list[dict[str, Any]], geraete: dict[str, dict[str, Any]]
 ) -> bool:
@@ -387,30 +459,30 @@ def szene_gilt_noch(
     Aktionen, deren Wirkung sich nicht ablesen lässt, zählen nicht mit.
     Bleibt gar nichts Prüfbares übrig, gilt die Szene als nicht aktiv:
     Lieber ein Knopf, der nicht leuchtet, als einer, der immer leuchtet.
+    Musik und Lautstärke zählen nur, wenn es sonst nichts zu prüfen gibt
+    (``massgebend``).
     """
-    geprueft = 0
-    for action in actions:
-        ziel = zielzustand(action)
-        if not ziel:
-            continue
-        info = geraete.get(str(action.get("entity_id") or ""))
-        if not info:
-            continue
-        zustand = dict(info.get("state") or {})
-        for feld, wert in ziel.items():
-            if wert is None:
-                continue
-            geprueft += 1
-            if feld in ("brightness", "position", "volume"):
-                ist = _zahl(zustand.get(feld))
-                # Ein Prozentpunkt Abweichung ist kein Verlassen der
-                # Szene: Dimmer runden, und Storen kommen selten genau
-                # auf dem Wert zum Stehen.
-                if ist is None or abs(ist - wert) > 2:
-                    return False
-            elif not stimmt_ueberein(feld, wert, zustand.get(feld)):
-                return False
-    return geprueft > 0
+    geprueft = massgebend(pruefungen(actions, geraete))
+    return bool(geprueft) and all(p["stimmt"] for p in geprueft)
+
+
+def abweichungen_text(
+    actions: list[dict[str, Any]], geraete: dict[str, dict[str, Any]]
+) -> str:
+    """Die Schritte, an denen «gilt noch» scheitert, als eine Zeile (rein, testbar).
+
+    Für das Protokoll: «Spotify: state soll playing, ist standby». Leer,
+    wenn alles stimmt; «nichts prüfbar», wenn es keinen prüfbaren Schritt
+    gibt - dann gilt eine Szene nie als aktiv.
+    """
+    geprueft = massgebend(pruefungen(actions, geraete))
+    if not geprueft:
+        return "nichts prüfbar"
+    return "; ".join(
+        f"{p['entity_id']} ({p['command']}): {p['feld']} soll {p['soll']}, ist {p['ist']}"
+        for p in geprueft
+        if not p["stimmt"]
+    )
 
 
 def aus_befehle(

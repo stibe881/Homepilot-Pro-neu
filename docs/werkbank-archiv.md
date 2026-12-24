@@ -11572,3 +11572,52 @@ Repository (öffentlich, das Bild gehört dem Nutzer); die Tests benutzen erfund
   Antwort, Absage des Hubs ignoriert, Bildschicht fängt Tipps ab).
 - **Offen und ehrlich:** Nichts am Gerät geprüft; gemessen ist der Kontrast, nicht der Eindruck. Ein
   Bild für alle.
+
+### 801. Ortung schonen: im Stillstand anhalten, «Laufende Ortung» abschaltbar ✓ erledigt
+
+Anlass: Die Batterieanzeige des iPhones zeigte HomePilot mit 35 % des Verbrauchs eines Tages, davon
+rund zwei Stunden «Hintergrund» bei vier Minuten auf dem Bildschirm. Gemessen ist das nicht auf die
+Ortung zurückgeführt - sie ist der einzige Hintergrundmodus der App und der naheliegende Grund.
+
+- **`pausesUpdatesAutomatically: true`** (`STANDORT_ABLAUF` in `lib/ortungsplan.ts`). Mit `false` durfte
+  iOS die laufende Aktualisierung im Stillstand nicht anhalten, obwohl der Erlaubnistext «im Stillstand
+  misst die App nichts» verspricht. Preis: Nach einer Pause setzt iOS nicht in jedem Fall sofort fort;
+  die Zonenüberwachung läuft daneben weiter und meldet Ankunft und Weggehen unabhängig davon.
+- **Schalter «Laufende Ortung»** (je Gerät, ab Werk an, nur sichtbar solange die Ortung läuft): Aus
+  beendet die laufende Aktualisierung und lässt die Zonenüberwachung stehen. Was dann fehlt, ist die
+  Entfernung zuhause zwischen zwei Orten («Wann ist er da?»). Die Regel ist rein
+  (`ortungsplan`: Pause und Ausschalten halten beides an), der Satz unter dem Schalter nennt auch,
+  was es kostet (`laufendHinweis`). Ein gespeicherter Stand aus der Zeit davor gilt als «an».
+- **Der falsche Satz in den Einstellungen** («kein laufender Standort, sonst wäre der Akku am
+  Nachmittag leer») ist ersetzt: Es gibt die laufende Aktualisierung seit Punkt 794.
+- Das Laden der nativen Module ist eine eigene Funktion (`lib/ortungsmodul.ts`): Ein `import()` im Hook
+  liess sich im Testlauf nicht ersetzen, und `--experimental-vm-modules` hätte den ganzen Aufbau
+  umgestellt. Verhalten in der App unverändert.
+- **Tests:** `lib/ortungsplan.test.ts` (12), `hooks/useOrtung.test.tsx` (12, die Hook-Wege: Start,
+  Schalter, Pause, Ausschalten, alter Stand).
+- **Offen und ehrlich:** Ob es die Batterie wirklich schont, zeigt erst die Anzeige des Telefons nach
+  ein paar Tagen. Eine OTA-Fassung genügt, kein neuer TestFlight-Build.
+
+### 802. Zweiter Druck auf «Weihnachten» startete neu: Musik zählt nicht als «verlassen» ✓ erledigt
+
+Nutzerwunsch: «Wenn ich erneut auf die Szene Weihnachten klicke, schaltet sie sich nicht aus. Sie
+startet einfach erneut.» (Punkt 799 sollte genau das beenden.)
+
+- **Ursache, soweit sie sich belegen lässt:** `szene_gilt_noch` verlangte, dass **jeder** prüfbare
+  Schritt noch so steht - auch die Wiedergabe der Playlist und die Lautstärke. Wer in der Bescherung
+  die Musik anhält oder lauter dreht, hatte die Szene damit «verlassen», und der zweite Druck löste
+  neu aus (und die Musik startete wieder). Ob das bei ihm der Grund war, ist **nicht** bestätigt;
+  darum nennt der Hub seit dieser Änderung den Grund.
+- **Regel (`massgebend` in `core/szenenrueckweg.py`):** Wiedergabe und Lautstärke (`WEICHE_BEFEHLE`)
+  entscheiden nur, wenn die Szene sonst nichts Prüfbares hat («Radio an»). Licht, Baum, Abläufe und
+  Schalter bleiben das Mass.
+- **Protokoll:** Löst ein Druck neu aus, obwohl ein Rückweg gespeichert ist, steht eine Zeile mit den
+  Schritten, die nicht mehr stimmen («Szene 'X': Druck löst neu aus … - gilt nicht mehr: …»,
+  `abweichungen_text`, `Scenes._druck_begruendung`). `szene_gilt_noch` und das Protokoll rechnen
+  über dieselben `pruefungen`, damit sie sich nie widersprechen.
+- **Tests:** 10 neu in `test_weihnachtsszenen.py` (Musik angehalten, Lautstärke geändert, hartes Mass,
+  Szene nur mit Musik, Protokollzeile, kein Lärm bei normalem Druck, ganzer Weg im Demo-Haus).
+- **Offen und ehrlich:** Nichts am Haus geprüft. Löst der zweite Druck weiter neu aus, steht die
+  Begründung im Protokoll: `docker logs --since 5m homepilot-hub 2>&1 | grep "löst neu aus"`. Gibt es
+  keine Zeile, steht die Szene auf «Löst nur aus» (Szeneneditor → «Nach dem Auslösen») oder es ist
+  kein Rückweg gespeichert.

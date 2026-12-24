@@ -655,3 +655,177 @@ async def test_eine_frisch_angelegte_szene_wird_nie_nachgeruestet(hub_mit_ablaeu
     ids = {e["id"] for e in hub.data.get("einmalig")}
     assert {weihnachtsszenen.MERKER, weihnachtsszenen.MERKER_RUECKWEG} <= ids
     assert await weihnachtsszenen.nachruesten(hub) == []
+
+
+# ── Warum ein Druck neu auslöst (Punkt 802) ────────────────────────────────
+#
+# Der Fall: Der Nutzer drückte «Weihnachten» ein zweites Mal, und die Szene
+# startete neu, statt sich zurückzunehmen. Von aussen war nicht zu sehen,
+# welcher Schritt nicht mehr so stand - jetzt nennt es das Protokoll.
+
+
+def test_pruefungen_nennen_je_schritt_soll_ist_und_urteil() -> None:
+    aktionen = [
+        {"entity_id": "twinkly.baum", "command": "turn_on"},
+        {"entity_id": "spotify.konto", "command": "play_playlist", "data": {"uri": PLAYLIST}},
+        {"entity_id": "licht_gang", "command": "automation_disable"},
+        {"entity_id": "unbekannt.gerät", "command": "turn_off"},
+        {"entity_id": "hue.flur", "command": "toggle"},
+    ]
+    stand = {
+        "twinkly.baum": _stand("twinkly.baum", "light", ["turn_on"], state="on")["twinkly.baum"],
+        "spotify.konto": _stand("spotify.konto", "media_player", ["pause"], state="standby")[
+            "spotify.konto"
+        ],
+        "licht_gang": {"kind": "ablauf", "commands": [], "state": {"ablauf": "aus"}},
+    }
+    geprueft = szenenrueckweg.pruefungen(aktionen, stand)
+    # Unbekanntes Gerät und «umschalten» lassen sich nicht ablesen und fehlen.
+    assert [(p["entity_id"], p["stimmt"]) for p in geprueft] == [
+        ("twinkly.baum", True),
+        ("spotify.konto", False),
+        ("licht_gang", True),
+    ]
+    musik = geprueft[1]
+    assert (musik["feld"], musik["soll"], musik["ist"]) == ("state", "playing", "standby")
+
+
+def test_szene_gilt_noch_und_pruefungen_sind_dieselbe_rechnung() -> None:
+    aktionen = [{"entity_id": "licht_gang", "command": "automation_disable"}]
+    aus = {"licht_gang": {"kind": "ablauf", "commands": [], "state": {"ablauf": "aus"}}}
+    an = {"licht_gang": {"kind": "ablauf", "commands": [], "state": {"ablauf": "an"}}}
+    assert szenenrueckweg.szene_gilt_noch(aktionen, aus) is True
+    assert szenenrueckweg.szene_gilt_noch(aktionen, an) is False
+    # Nichts Prüfbares: gilt nie als aktiv, wie bisher.
+    assert szenenrueckweg.szene_gilt_noch([], aus) is False
+
+
+def test_die_zeile_im_protokoll_nennt_nur_die_schritte_die_nicht_mehr_stimmen() -> None:
+    nur_musik = [{"entity_id": "spotify.konto", "command": "play_playlist", "data": {"uri": PLAYLIST}}]
+    stand = {
+        **_stand("twinkly.baum", "light", ["turn_on"], state="on"),
+        **_stand("spotify.konto", "media_player", ["pause"], state="paused"),
+    }
+    zeile = szenenrueckweg.abweichungen_text(nur_musik, stand)
+    assert "spotify.konto (play_playlist): state soll playing, ist paused" in zeile
+    assert "twinkly" not in zeile
+    assert szenenrueckweg.abweichungen_text([], stand) == "nichts prüfbar"
+
+
+async def test_ein_druck_der_neu_ausloest_nennt_im_protokoll_den_schritt_der_nicht_mehr_stimmt(
+    hub_mit_ablaeufen, caplog
+) -> None:
+    hub = hub_mit_ablaeufen
+    hub.scenes.load(
+        [
+            {
+                "id": "x",
+                "name": "X",
+                "actions": [
+                    {"entity_id": "demo.light_livingroom", "command": "turn_off"},
+                    {"entity_id": "licht_gang", "command": "automation_disable"},
+                ],
+            }
+        ],
+        [],
+    )
+    await hub.integrations.dispatch_command("demo.light_livingroom", "turn_on")
+    await hub.scenes.activate("x")
+    assert hub.scenes.undo_fuer("x")
+    # Jemand schaltet den Ablauf von Hand wieder ein: die Szene gilt nicht mehr.
+    hub.automations.ablauf_stellen("licht_gang", "enable", "Test")
+
+    with caplog.at_level("INFO", logger="homepilot.core.scenes"):
+        await hub.scenes.toggle("x")
+
+    zeilen = [r.getMessage() for r in caplog.records if "löst neu aus" in r.getMessage()]
+    assert len(zeilen) == 1
+    assert "licht_gang (automation_disable): ablauf soll aus, ist an" in zeilen[0]
+    assert "demo.light_livingroom" not in zeilen[0]
+
+
+async def test_ein_normaler_zweiter_druck_und_ein_erster_druck_schreiben_nichts(
+    hub_mit_ablaeufen, caplog
+) -> None:
+    hub = hub_mit_ablaeufen
+    hub.scenes.load(
+        [{"id": "x", "name": "X", "actions": [{"entity_id": "licht_gang", "command": "automation_disable"}]}],
+        [],
+    )
+    with caplog.at_level("INFO", logger="homepilot.core.scenes"):
+        await hub.scenes.toggle("x")  # erster Druck: löst aus
+        await hub.scenes.toggle("x")  # zweiter Druck: nimmt zurück
+    assert not [r for r in caplog.records if "löst neu aus" in r.getMessage()]
+
+
+MISCHSZENE = [
+    {"entity_id": "twinkly.baum", "command": "turn_on"},
+    {"entity_id": "licht_gang", "command": "automation_disable"},
+    {"entity_id": "spotify.konto", "command": "play_playlist", "data": {"uri": PLAYLIST}},
+]
+
+
+def _haus(musik: str, baum: str = "on", gang: str = "aus", lautstaerke: int | None = None) -> dict:
+    zustand = {"state": musik, **({"volume": lautstaerke} if lautstaerke is not None else {})}
+    return {
+        **_stand("twinkly.baum", "light", ["turn_on"], state=baum),
+        **_stand("spotify.konto", "media_player", ["pause"], **zustand),
+        "licht_gang": {"kind": "ablauf", "commands": [], "state": {"ablauf": gang}},
+    }
+
+
+def test_wer_die_musik_anhaelt_hat_die_szene_nicht_verlassen() -> None:
+    """Der Fall aus Punkt 802: Musik angehalten, zweiter Druck startete neu."""
+    assert szenenrueckweg.szene_gilt_noch(MISCHSZENE, _haus("playing")) is True
+    assert szenenrueckweg.szene_gilt_noch(MISCHSZENE, _haus("paused")) is True
+    assert szenenrueckweg.szene_gilt_noch(MISCHSZENE, _haus("standby")) is True
+
+
+def test_wer_die_lautstaerke_aendert_hat_die_szene_nicht_verlassen() -> None:
+    aktionen = [*MISCHSZENE, {"entity_id": "spotify.konto", "command": "set_volume", "data": {"volume": 20}}]
+    assert szenenrueckweg.szene_gilt_noch(aktionen, _haus("playing", lautstaerke=65)) is True
+
+
+def test_licht_baum_und_ablauf_bleiben_das_mass_auch_wenn_die_musik_stimmt() -> None:
+    assert szenenrueckweg.szene_gilt_noch(MISCHSZENE, _haus("playing", baum="off")) is False
+    assert szenenrueckweg.szene_gilt_noch(MISCHSZENE, _haus("playing", gang="an")) is False
+
+
+def test_eine_szene_nur_mit_musik_wird_weiter_an_der_wiedergabe_gemessen() -> None:
+    nur_musik = [MISCHSZENE[2]]
+    assert szenenrueckweg.szene_gilt_noch(nur_musik, _haus("playing")) is True
+    assert szenenrueckweg.szene_gilt_noch(nur_musik, _haus("paused")) is False
+
+
+def test_das_protokoll_nennt_bei_gemischter_szene_nicht_die_musik_sondern_den_harten_schritt() -> None:
+    zeile = szenenrueckweg.abweichungen_text(MISCHSZENE, _haus("paused", gang="an"))
+    assert "licht_gang" in zeile
+    assert "spotify" not in zeile
+
+
+async def test_nach_angehaltener_musik_beendet_der_zweite_druck_die_szene(hub_mit_ablaeufen) -> None:
+    hub = hub_mit_ablaeufen
+    hub.scenes.load(
+        [
+            {
+                "id": "x",
+                "name": "X",
+                "actions": [
+                    {"entity_id": "licht_gang", "command": "automation_disable"},
+                    {"entity_id": "demo.music", "command": "play_playlist", "data": {"uri": PLAYLIST}},
+                ],
+            }
+        ],
+        [],
+    )
+    await hub.scenes.activate("x")
+    gang = next(a for a in hub.automations.automations if a.id == "licht_gang")
+    assert gang.enabled is False
+    # Jemand hält die Musik an.
+    await hub.integrations.dispatch_command("demo.music", "pause")
+    assert hub.registry.get("demo.music").state["state"] != "playing"
+    assert hub.scenes.ist_aktiv(hub.scenes.get("x")) is True
+
+    antwort = await hub.scenes.toggle("x")
+    assert antwort.get("reverted") is True
+    assert gang.enabled is True

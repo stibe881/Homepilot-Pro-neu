@@ -82,3 +82,15 @@ Ob die Playlist in der Gruppe «Wohnung» sofort und in der richtigen Lautstärk
 anläuft - die Box schläft evtl. beim ersten Mal, deshalb wartet der Hub vor
 dem Regler drei Sekunden (`LAUTSTAERKE_PAUSE`). Ob Twinkly den Baum auf
 «ein» wirklich einschaltet, steht in `integrations/twinkly.py`.
+
+## Wann ein zweiter Druck zurücknimmt (Punkt 802)
+
+Der zweite Druck nimmt zurück, solange die Szene «gilt»: Baum, Lichter und Abläufe stehen noch so,
+wie sie sie hinterlassen hat. **Musik und Lautstärke zählen dabei nicht** - wer in der Bescherung die
+Musik anhält oder lauter dreht, hat die Szene nicht verlassen (`massgebend` in
+`core/szenenrueckweg.py`). Löst ein Druck trotz gespeichertem Rückweg neu aus, nennt das Protokoll den
+Schritt, der nicht mehr stimmt:
+
+```bash
+docker logs --since 5m homepilot-hub 2>&1 | grep "löst neu aus"
+```

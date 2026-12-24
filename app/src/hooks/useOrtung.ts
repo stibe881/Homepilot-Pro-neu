@@ -8,8 +8,11 @@
  *
  * Ehrlich zu den Kosten, und darum genau so gebaut:
  *
- *  - **Region Monitoring, kein laufendes GPS.** Das Betriebssystem weckt
+ *  - **Region Monitoring ist das erste Netz.** Das Betriebssystem weckt
  *    die App beim Übertreten einer Grenze; dazwischen misst niemand.
+ *    Daneben läuft eine laufende Aktualisierung auf Bewegung hin (für die
+ *    Entfernung zuhause), die iOS im Stillstand anhalten darf und die man
+ *    unter «Laufende Ortung» ganz abschalten kann (Punkt 801, `lib/ortungsplan.ts`).
  *    Alles andere hiesse: Akku am Nachmittag leer, Ortung abgeschaltet
  *    statt genutzt.
  *  - **Die Zonen kommen vom Hub** (/api/presence/zones). Damit ändert man
@@ -37,6 +40,8 @@ import {
 } from '../lib/ortungsmeldung';
 import { positionMelden } from '../lib/ortungspuffer';
 import { SCHRITT_METER } from '../lib/ortungsschritt';
+import { ortungsmodul } from '../lib/ortungsmodul';
+import { STANDORT_ABLAUF, ortungsplan } from '../lib/ortungsplan';
 
 /** Name der Hintergrund-Aufgabe. Muss über App-Starts hinweg gleich bleiben. */
 export const ORTUNG_TASK = 'homepilot-geofence';
@@ -56,6 +61,11 @@ export interface OrtungStand {
   aktiv: boolean;
   /** Pausiert bis zu diesem Zeitpunkt (ms), 0 = läuft. */
   pausiertBis: number;
+  /**
+   * Läuft neben der Zonenüberwachung auch die laufende Aktualisierung
+   * (Punkt 801)? Ab Werk ja; wer den Akku schonen will, schaltet sie ab.
+   */
+  laufend: boolean;
   /** Wie viele Orte überwacht werden. */
   orte: number;
   /** Warum es gerade nicht läuft – für die Zeile im Profil. */
@@ -75,6 +85,7 @@ export interface Ort {
 const AUS: OrtungStand = {
   aktiv: false,
   pausiertBis: 0,
+  laufend: true,
   orte: 0,
   hinweis: '',
   gemeldet: '',
@@ -95,6 +106,7 @@ export function ortungMoeglich(): boolean {
 export async function ortungLesen(): Promise<{
   aktiv: boolean;
   pausiertBis: number;
+  laufend: boolean;
   url: string;
   token: string;
   zone: string;
@@ -105,12 +117,15 @@ export async function ortungLesen(): Promise<{
     return {
       aktiv: !!stand.aktiv,
       pausiertBis: Number(stand.pausiertBis) || 0,
+      // Fehlt der Schlüssel (ein Stand aus der Zeit vor Punkt 801), läuft
+      // sie wie bisher: Wer nichts angefasst hat, soll nichts verlieren.
+      laufend: stand.laufend !== false,
       url: String(stand.url ?? ''),
       token: String(stand.token ?? ''),
       zone: String(stand.zone ?? ''),
     };
   } catch {
-    return { aktiv: false, pausiertBis: 0, url: '', token: '', zone: '' };
+    return { aktiv: false, pausiertBis: 0, laufend: true, url: '', token: '', zone: '' };
   }
 }
 
@@ -124,12 +139,13 @@ export function useOrtung(settings: HubSettings, zone: string, erlaubt: boolean)
   const [stand, setStand] = useState<OrtungStand>(AUS);
 
   const speichern = useCallback(
-    async (aktiv: boolean, pausiertBis: number) => {
+    async (aktiv: boolean, pausiertBis: number, laufend: boolean) => {
       await AsyncStorage.setItem(
         ORTUNG_KEY,
         JSON.stringify({
           aktiv,
           pausiertBis,
+          laufend,
           url: settings.url,
           token: settings.token,
           zone,
@@ -146,6 +162,7 @@ export function useOrtung(settings: HubSettings, zone: string, erlaubt: boolean)
         ...vorher,
         aktiv: gespeichert.aktiv,
         pausiertBis: gespeichert.pausiertBis,
+        laufend: gespeichert.laufend,
       }))
     );
   }, []);
@@ -278,19 +295,13 @@ export function useOrtung(settings: HubSettings, zone: string, erlaubt: boolean)
 
   /** Die Überwachung wirklich starten oder beenden. */
   const anwenden = useCallback(
-    async (aktiv: boolean, pausiertBis: number): Promise<string> => {
+    async (aktiv: boolean, pausiertBis: number, laufend: boolean): Promise<string> => {
       if (!ortungMoeglich()) return 'Auf diesem Gerät nicht verfügbar.';
       if (!erlaubt) return 'Für Gäste ist die Ortung aus.';
-      let Location: typeof import('expo-location');
-      try {
-        Location = await import('expo-location');
-        // Die Aufgabe muss registriert sein, bevor sie startet.
-        await import('../lib/ortungstask');
-      } catch {
-        return 'Die Ortung fehlt in diesem Build.';
-      }
-      const laeuft = aktiv && pausiertBis < Date.now();
-      if (!laeuft) {
+      const Location = await ortungsmodul();
+      if (!Location) return 'Die Ortung fehlt in diesem Build.';
+      const plan = ortungsplan(aktiv, pausiertBis, laufend, new Date());
+      if (!plan.zonen) {
         await Location.stopGeofencingAsync(ORTUNG_TASK).catch(() => {});
         await Location.stopLocationUpdatesAsync(STANDORT_TASK).catch(() => {});
         return '';
@@ -320,10 +331,18 @@ export function useOrtung(settings: HubSettings, zone: string, erlaubt: boolean)
       );
       // Und daneben die laufende Aktualisierung – das, was «live» heisst.
       //
+      // Nur, wenn sie gewählt ist (Punkt 801): Sie ist der Posten, der die
+      // Batterie kostet, und «Laufende Ortung: aus» lässt die Zonen
+      // stehen, damit Ankunft und Weggehen weiter gemeldet werden. Aus
+      // heisst hier wirklich beendet, nicht nur nicht neu gestartet - eine
+      // Aufgabe, die noch von vorher läuft, würde sonst weitermessen.
+      //
       // Auf Bewegung, nicht auf Uhr: `distanceInterval` weckt die Aufgabe,
       // sobald sich das Telefon um `SCHRITT_METER` bewegt hat. Wie dicht
       // das sein darf, steht in `lib/ortungsschritt.ts` - bei 50 m kostete
-      // sie an Fahrtagen ein Drittel der Batterie (Punkt 794).
+      // sie an Fahrtagen ein Drittel der Batterie (Punkt 794). Dass iOS sie
+      // im Stillstand anhalten darf, steht samt Begründung in
+      // `STANDORT_ABLAUF` (`lib/ortungsplan.ts`).
       //
       // `Balanced` misst über WLAN und Funkzellen statt über GPS. Das ist
       // der Unterschied zwischen einer Ortung, die man laufen lässt, und
@@ -333,22 +352,19 @@ export function useOrtung(settings: HubSettings, zone: string, erlaubt: boolean)
       // Apple hat das mit iOS 13 abgekündigt; ob es noch wirkt, ist nicht
       // gemessen - verlassen darf man sich darauf nicht, darum sorgt der
       // grössere Schritt für die Ruhe und nicht das Bündeln.
-      await Location.startLocationUpdatesAsync(STANDORT_TASK, {
-        accuracy: Location.Accuracy.Balanced,
-        distanceInterval: SCHRITT_METER,
-        deferredUpdatesInterval: 60000,
-        deferredUpdatesDistance: SCHRITT_METER,
-        // Der laufende blaue Balken wäre hier eine Warnung ohne Anlass:
-        // Die App meldet an den eigenen Hub, nicht an eine Wolke. Wer
-        // wissen will, dass es läuft, findet den Satz im Profil.
-        showsBackgroundLocationIndicator: false,
-        pausesUpdatesAutomatically: false,
-        activityType: Location.ActivityType.Other,
-        foregroundService: {
-          notificationTitle: 'HomePilot',
-          notificationBody: 'Meldet dem Hub zuhause, wenn du ankommst oder gehst.',
-        },
-      }).catch(() => {});
+      if (plan.laufend) {
+        await Location.startLocationUpdatesAsync(STANDORT_TASK, {
+          ...STANDORT_ABLAUF,
+          accuracy: Location.Accuracy.Balanced,
+          activityType: Location.ActivityType.Other,
+          foregroundService: {
+            notificationTitle: 'HomePilot',
+            notificationBody: 'Meldet dem Hub zuhause, wenn du ankommst oder gehst.',
+          },
+        }).catch(() => {});
+      } else {
+        await Location.stopLocationUpdatesAsync(STANDORT_TASK).catch(() => {});
+      }
       setStand((vorher) => ({ ...vorher, orte: orte.length }));
       // Und gleich sagen, wo wir jetzt sind: Sonst steht der Hub bis zum
       // nächsten Übertritt auf dem alten Stand - beim Einschalten im
@@ -365,8 +381,8 @@ export function useOrtung(settings: HubSettings, zone: string, erlaubt: boolean)
 
   const schalten = useCallback(
     async (aktiv: boolean) => {
-      const hinweis = await anwenden(aktiv, 0);
-      await speichern(aktiv && !hinweis, 0);
+      const hinweis = await anwenden(aktiv, 0, stand.laufend);
+      await speichern(aktiv && !hinweis, 0, stand.laufend);
       setStand((vorher) => ({
         ...vorher,
         aktiv: aktiv && !hinweis,
@@ -376,26 +392,42 @@ export function useOrtung(settings: HubSettings, zone: string, erlaubt: boolean)
       // Ein- oder Ausschalten hebt eine Pause auf - auch beim Hub.
       await pauseMelden(0);
     },
-    [anwenden, speichern, pauseMelden]
+    [anwenden, speichern, pauseMelden, stand.laufend]
   );
 
   const pausieren = useCallback(
     async (bis: Date) => {
       const zeit = bis.getTime();
-      await anwenden(stand.aktiv, zeit);
-      await speichern(stand.aktiv, zeit);
+      await anwenden(stand.aktiv, zeit, stand.laufend);
+      await speichern(stand.aktiv, zeit, stand.laufend);
       setStand((vorher) => ({ ...vorher, pausiertBis: zeit }));
       await pauseMelden(zeit);
     },
-    [anwenden, speichern, stand.aktiv, pauseMelden]
+    [anwenden, speichern, stand.aktiv, stand.laufend, pauseMelden]
   );
 
   const weiter = useCallback(async () => {
-    const hinweis = await anwenden(stand.aktiv, 0);
-    await speichern(stand.aktiv, 0);
+    const hinweis = await anwenden(stand.aktiv, 0, stand.laufend);
+    await speichern(stand.aktiv, 0, stand.laufend);
     setStand((vorher) => ({ ...vorher, pausiertBis: 0, hinweis }));
     await pauseMelden(0);
-  }, [anwenden, speichern, stand.aktiv, pauseMelden]);
+  }, [anwenden, speichern, stand.aktiv, stand.laufend, pauseMelden]);
+
+  /**
+   * «Laufende Ortung» ein- oder ausschalten (Punkt 801).
+   *
+   * Greift sofort und ändert nichts an Schalter und Pause: Aus lässt die
+   * Zonenüberwachung stehen, an startet die laufende Aktualisierung
+   * wieder - aber nur, wenn die Ortung gerade läuft (`ortungsplan`).
+   */
+  const laufendSchalten = useCallback(
+    async (an: boolean) => {
+      const hinweis = await anwenden(stand.aktiv, stand.pausiertBis, an);
+      await speichern(stand.aktiv, stand.pausiertBis, an);
+      setStand((vorher) => ({ ...vorher, laufend: an, hinweis }));
+    },
+    [anwenden, speichern, stand.aktiv, stand.pausiertBis]
+  );
 
   // Beim Öffnen den Stand der Pause vom Hub holen (Punkt 627): Was das
   // andere eigene Gerät gesetzt oder beendet hat, gilt auch hier. Nur
@@ -454,7 +486,7 @@ export function useOrtung(settings: HubSettings, zone: string, erlaubt: boolean)
       // Anmelden ist gutmütig: Läuft die Aufgabe schon, ersetzt sie sich
       // selbst. Und nach einer Erlaubnis wird nicht neu gefragt, solange
       // sie erteilt ist – der Schalter stünde sonst nicht auf «an».
-      anwenden(true, 0).then(
+      anwenden(true, 0, gespeichert.laufend).then(
         (hinweis) => setStand((vorher) => ({ ...vorher, hinweis })),
         () => {}
       );
@@ -558,6 +590,7 @@ export function useOrtung(settings: HubSettings, zone: string, erlaubt: boolean)
   return {
     stand,
     schalten,
+    laufendSchalten,
     pausieren,
     weiter,
     jetztMelden,

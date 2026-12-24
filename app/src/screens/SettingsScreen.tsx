@@ -25,6 +25,7 @@ import { HAUS_START_AUSGEBLENDET, type HausStartAngebot, panelHeimkehrWort } fro
 import { defaultHubUrl } from '../lib/origin';
 import { VERBINDUNGSWORT, verbindungsFarbe } from '../lib/verbindungsstand';
 import { PAUSEN, ortungsHinweis, pauseBis, pausiert } from '../lib/ortung';
+import { laufendHinweis } from '../lib/ortungsplan';
 import { ROLE_LABELS } from '../lib/rollen';
 import { zonenkennung } from '../lib/zonenkennung';
 import { SYMBOLE, Symbolwahl, gueltig } from '../lib/appsymbol';
@@ -970,10 +971,34 @@ export function SettingsScreen({
             </View>
           </Pressable>
           <Text style={styles.panelHint}>
-            Überwacht wird nur die Grenze der Orte, die im Hub stehen –
-            kein laufender Standort, sonst wäre der Akku am Nachmittag
-            leer. Wirkt sofort, ohne Speichern.
+            Überwacht wird die Grenze der Orte, die im Hub stehen. Wirkt
+            sofort, ohne Speichern.
           </Text>
+          {/* Die laufende Aktualisierung neben der Grenzüberwachung
+              (Punkt 801). Sie ist der Posten, der die Batterie kostet;
+              wer sie abschaltet, behält Ankunft und Weggehen. Nur
+              sichtbar, solange die Ortung überhaupt läuft - ein Schalter
+              für etwas, das aus ist, wäre eine Frage ohne Gegenstand. */}
+          {ortung.stand.aktiv ? (
+            <Pressable
+              onPress={() => ortung.laufendSchalten(!ortung.stand.laufend)}
+              accessibilityRole="switch"
+              accessibilityLabel="Laufende Ortung"
+              accessibilityState={{ checked: ortung.stand.laufend }}
+              style={({ pressed }) => [
+                { flexDirection: 'row', alignItems: 'center', gap: 12 },
+                pressed && { opacity: 0.7 },
+              ]}
+            >
+              <View style={{ flex: 1 }}>
+                <Text style={styles.label}>Laufende Ortung</Text>
+                <Text style={styles.panelHint}>{laufendHinweis(ortung.stand.laufend)}</Text>
+              </View>
+              <View style={[styles.switch, ortung.stand.laufend && styles.switchOn]}>
+                <View style={[styles.knob, ortung.stand.laufend && styles.knobOn]} />
+              </View>
+            </Pressable>
+          ) : null}
           {ortung.stand.hinweis ? (
             <Text style={[styles.panelHint, { color: colors.warnInk }]}>
               {ortung.stand.hinweis}

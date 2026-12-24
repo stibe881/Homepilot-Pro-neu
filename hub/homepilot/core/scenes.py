@@ -658,11 +658,35 @@ class SceneManager:
                 if self.ist_aktiv(scene):
                     return await self._ausgang_gehen(scene)
                 return await self._ausloesen(scene)
-            if self.ist_aktiv(scene) and self.undo_fuer(scene_id):
+            aktiv = self.ist_aktiv(scene)
+            if aktiv and self.undo_fuer(scene_id):
                 return await self._zuruecknehmen(scene)
+            self._druck_begruendung(scene, aktiv)
             return await self._ausloesen(scene)
 
         return await self._mit_sperre(scene, arbeit, druck=True)
+
+    def _druck_begruendung(self, scene: Scene, aktiv: bool) -> None:
+        """Ins Protokoll, warum ein Druck neu auslöst statt zurückzunehmen (Punkt 802).
+
+        Ein zweiter Druck, der die Szene noch einmal startet, sieht von aussen
+        wie ein Fehler aus und liess sich bisher nicht erklären: Es konnte an
+        einem einzigen Schritt liegen, der nicht mehr so steht (Musik
+        angehalten, ein Licht von Hand an), oder daran, dass es gar keinen
+        Rückweg gibt. Nur wenn die Szene überhaupt zurücknehmen könnte,
+        sonst wäre jeder erste Druck eine Zeile.
+        """
+        if not scene.toggles or not self.undo_fuer(scene.id):
+            return
+        if aktiv:
+            return
+        stand = self._geraete_stand([str(a.get("entity_id") or "") for a in scene.actions])
+        log.info(
+            "Szene '%s': Druck löst neu aus, obwohl ein Rückweg gespeichert ist - "
+            "gilt nicht mehr: %s",
+            scene.name,
+            szenenrueckweg.abweichungen_text(scene.actions, stand),
+        )
 
     async def revert(self, scene_id: str) -> dict[str, Any]:
         """Die Szene zurücknehmen – nur, was sie geändert hat.
