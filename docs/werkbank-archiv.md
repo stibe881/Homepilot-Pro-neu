@@ -11669,3 +11669,21 @@ angezeigt - auch über Muse, den Assistenten.
 - **Tests:** 8 neu, darunter zwei, die die echte Abfrage (`setup`, `_refresh`) mit einer gespielten Antwort
   durchlaufen. Drei Mutationen (Filter beim Abfragen weg, Konfiguration nicht gelesen, Schreibweise zählt)
   machten je genau den dazugehörigen Test rot.
+\n
+### 805. Prüfwerkzeug: Warum nimmt der zweite Druck die Szene nicht zurück? ✓ erledigt
+
+Nutzerwunsch: «Kontrolliere alle Szenen. Im Schlafzimmer lässt sich die Szene … nicht deaktivieren.» Von
+aussen sieht man nur den Knopf; es gibt fünf ganz verschiedene Gründe.
+
+- **Werkzeug:** `docker exec homepilot-hub python -m homepilot.szenencheck` (`szenencheck.py`) liest Szenen,
+  Geräte und Abläufe über die API und schaltet nichts. Je Szene: bleibt sie aktiv, gilt sie gerade, was tut
+  der zweite Druck; bei den auffälligen (`<-- !`) steht der Grund darunter, dazu Schritte ohne Gerät und
+  Schritte, die der Hub nicht ablesen kann.
+- **Regeln rein** in `core/szenenurteil.py` (`szenenurteil`, `geraete_stand`, `ablauf_eintraege`), mit
+  denselben Funktionen wie der Knopf (`szenenrueckweg`): «Löst nur aus» gestellt; **kein Schritt ablesbar**
+  (nur Farbe oder «umschalten» - die Szene gilt nie als aktiv, der zweite Druck löst jedes Mal neu aus); der
+  Raum steht nicht mehr so; aktiv ohne Rückweg und ohne eindeutiges Gegenteil (Punkt 803); Schritt ohne Gerät.
+- **Tests:** 12, darunter zwei, die das Urteil mit dem echten zweiten Druck auf einem Demo-Hub vergleichen.
+  Drei Mutationen machten je die zuständigen Tests rot.
+- **Offen:** Der Bericht beschreibt, was ist - er ändert keine Szene. Ob und wie man «nur Farbe» ablesbar
+  machen sollte (die Farbe der Lampe vergleichen), ist eine eigene Frage.
