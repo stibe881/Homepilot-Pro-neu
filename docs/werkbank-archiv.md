@@ -11651,3 +11651,21 @@ Punkt 802).
   beenden: Der Baum geht aus, die Abläufe kommen wieder, die Musik hält an. Der Stand «Lichter wie
   vorhin» ist dabei nicht mehr zu holen, wenn der Rückweg schon verloren ging; ab dem nächsten Druck
   stimmt er wieder.
+
+### 804. Plex-Kachel nur für das eigene Konto ✓ erledigt
+
+Nutzerwunsch: Die Kachel soll nur melden, was das eigene Konto («Fam.Gross») schaut. Auf dem Server liefen
+vier Sitzungen, die gemeldete war «Dune» eines fremden Kontos, mitten im eigenen Haus als «läuft»
+angezeigt - auch über Muse, den Assistenten.
+
+- **Ursache:** `/status/sessions` liefert die Sitzungen **aller** Konten des Servers. Die Kachel nahm die
+  erste spielende und zählte den Rest (`zustand`).
+- **Einstellung:** `user: Fam.Gross` oder `users: [A, B]` am Plex-Block der `config.yaml`
+  (`benutzer_liste`, `nur_benutzer` in `integrations/plex.py`, beide rein). Gross- und Kleinschreibung zählen
+  nicht, eine Sitzung ohne Konto gehört niemandem, ohne Angabe bleibt alles wie bisher. `sessions` zählt
+  danach nur noch die eigenen.
+- **Nur Anzeige:** Der Server liefert die fremden Sitzungen weiter; der Hub wirft sie vor dem Zustand weg.
+  Wer sie auch dem Server verbergen will, tut das bei Plex (Freigaben), nicht hier.
+- **Tests:** 8 neu, darunter zwei, die die echte Abfrage (`setup`, `_refresh`) mit einer gespielten Antwort
+  durchlaufen. Drei Mutationen (Filter beim Abfragen weg, Konfiguration nicht gelesen, Schreibweise zählt)
+  machten je genau den dazugehörigen Test rot.

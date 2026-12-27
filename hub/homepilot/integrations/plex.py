@@ -6,6 +6,8 @@ Konfiguration:
     port: 32400
     token: "${PLEX_TOKEN}"
     scan_interval: 30
+    user: Fam.Gross          # optional: nur Wiedergaben dieses Plex-Kontos
+    # users: [Fam.Gross, Maja]   # oder mehrere
 
 Den Token zeigt Plex selbst: in der Web-App ein Medium öffnen → «…» →
 «Informationen» → «XML anzeigen» - in der Adresse steht X-Plex-Token.
@@ -70,6 +72,36 @@ def sessions_lesen(payload: Any) -> list[dict[str, Any]]:
     return raus
 
 
+def benutzer_liste(wert: Any) -> list[str]:
+    """Die gewünschten Plex-Konten aus der Konfiguration (rein, testbar).
+
+    ``user: Name`` oder ``users: [A, B]`` - beides gilt, leere Einträge
+    zählen nicht. Leer heisst: alle Konten, wie bisher.
+    """
+    if wert is None:
+        return []
+    roh = [wert] if isinstance(wert, str) else list(wert) if isinstance(wert, (list, tuple)) else []
+    return [str(eintrag).strip() for eintrag in roh if str(eintrag).strip()]
+
+
+def nur_benutzer(
+    sessions: list[dict[str, Any]], benutzer: list[str]
+) -> list[dict[str, Any]]:
+    """Nur die Wiedergaben der gewünschten Konten (rein, testbar).
+
+    Ein Plex-Server mit geteilten Bibliotheken sieht jede Sitzung aller
+    Konten - der Schwager schaut «Dune» bei sich zuhause, und die Kachel
+    im eigenen Wohnzimmer meldete es als «läuft». Wer nur wissen will, was
+    im eigenen Haus läuft, nennt sein Konto. Gross- und Kleinschreibung
+    zählen nicht, ein leerer Name ist nie ein Treffer (eine Sitzung ohne
+    Konto gehört niemandem). Ohne Angabe bleibt alles, wie es war.
+    """
+    gesucht = {name.casefold() for name in benutzer if name}
+    if not gesucht:
+        return sessions
+    return [s for s in sessions if str(s.get("user") or "").casefold() in gesucht]
+
+
 def zustand(sessions: list[dict[str, Any]]) -> dict[str, Any]:
     """Der Kachel-Zustand aus den Wiedergaben (rein, testbar).
 
@@ -113,6 +145,9 @@ class PlexIntegration(Integration):
         port = int(self.config.get("port", 32400))
         self._base = f"http://{host}:{port}"
         self._headers = {"X-Plex-Token": token, "Accept": "application/json"}
+        self._benutzer = benutzer_liste(
+            self.config.get("users") or self.config.get("user")
+        )
         self._interval = self.scan_interval()
         self._session = self.http_session(timeout=aiohttp.ClientTimeout(total=15))
 
@@ -146,7 +181,7 @@ class PlexIntegration(Integration):
             entity_id,
             # Felder, die verschwinden können (title bei Stille), stehen
             # ausdrücklich als None im Zustand - die Registry merged.
-            zustand(sessions_lesen(payload)),
+            zustand(nur_benutzer(sessions_lesen(payload), self._benutzer)),
             available=True,
         )
 
