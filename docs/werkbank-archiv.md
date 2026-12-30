@@ -11687,3 +11687,30 @@ aussen sieht man nur den Knopf; es gibt fünf ganz verschiedene Gründe.
   Drei Mutationen machten je die zuständigen Tests rot.
 - **Offen:** Der Bericht beschreibt, was ist - er ändert keine Szene. Ob und wie man «nur Farbe» ablesbar
   machen sollte (die Farbe der Lampe vergleichen), ist eine eigene Frage.
+
+### 806. Ein Ablauf, den eine Szene ruhen lässt, bleibt nicht mehr für immer aus ✓ erledigt
+
+Nutzerfall: Das Bewegungslicht im Gang schaltete weder ein noch aus. `docker exec … ` zeigte «Licht Gang»
+auf «eingeschaltet: False», beide Weihnachts-Szenen nicht aktiv. Der Zustand liegt auf der Platte und
+überlebt Updates - niemand stellte ihn zurück.
+
+- **Ursache 1 - der Rückweg ging beim erneuten Auslösen verloren.** Gilt eine Szene nicht mehr (jemand hat ein
+  Licht angemacht) und wird erneut ausgelöst, rechnet der Hub den Rückweg neu - und sieht «Licht Gang»
+  **schon aus**. Dort ändert die Szene nichts, also steht der Ablauf nicht im neuen Rückweg, und der alte
+  wird überschrieben. Der zweite Druck stellte alles zurück, nur den Gang-Ablauf nicht.
+  `ablauf_rueckweg_behalten` (`core/szenenrueckweg.py`) übernimmt den alten Schritt für einen Ablauf, der noch
+  so steht, wie die Szene ihn gestellt hat; hat jemand ihn seither von Hand umgestellt, gilt das.
+- **Ursache 2 - niemand sah nach.** Eine Szene, die einen Ablauf ruhen lässt, hält ihn nur, solange sie gilt.
+  Neu: ein Zeitgeber je solche Szene (`_ruhe_stellen`/`_ruhe_blick` in `core/scenes.py`, alle 120 s, nach
+  einem Neustart neu gestellt). Gilt die Szene **durchgehend zehn Minuten** nicht mehr (`ruhe_urteil`, rein),
+  springen ihre Abläufe auf den Stand von vorhin zurück; die Lichter bleiben unangetastet, denn die hat
+  inzwischen jemand umgestellt. Ein Ablauf, der schon vor der Szene aus war, bleibt aus. Szenen, die nur
+  auslösen, und Szenen mit «Alles ausschalten» sind ausgenommen.
+- **Prüfwerkzeug:** `szenencheck` nennt in einem eigenen Abschnitt Abläufe, die eine Szene ausschaltet,
+  obwohl sie nicht mehr gilt (`ruhende_ablaeufe`).
+- **Tests:** `tests/test_ablauf_freigabe.py` (14, davon einer, der den Fehlerweg vom Auslösen bis zum
+  zweiten Druck nachfährt), dazu vier in `test_szenenurteil.py`. Sechs Mutationen machten je den
+  zuständigen Test rot.
+- **Offen:** Die Frist ist fest (zehn Minuten). Wer die Bescherung länger ohne Gang-Bewegungslicht feiern
+  will, muss die Szene nur gelten lassen - das Licht ausgeschaltet lassen.
+

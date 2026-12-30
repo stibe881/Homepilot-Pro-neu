@@ -101,3 +101,13 @@ docker logs --since 5m homepilot-hub 2>&1 | grep "löst neu aus"
 Rückweg stehen. Ging er trotzdem verloren, nimmt der zweite Druck zurück, was sich eindeutig
 zurücknehmen lässt (Baum aus, Abläufe wieder ein, Musik an), statt die Szene neu zu starten
 (`ausgang_ohne_rueckweg`). Die Lichter bleiben dann, wie sie sind.
+
+## Ruhende Abläufe (Punkt 806)
+
+«Weihnachten» und «Bescherung» schalten die Abläufe «Licht Eingang» und «Licht Gang» aus, damit das Haus
+dunkel bleibt. Der Hub hält sie nur, solange die Szene gilt: Steht der Raum **zehn Minuten am Stück** nicht
+mehr so (jemand hat ein Licht angemacht), springen die Abläufe auf ihren Stand von vorhin zurück. Die Lichter
+fasst er dabei nicht an. Ein Ablauf, der schon vor der Szene aus war, bleibt aus.
+
+Wer den Verdacht hat, ein Ablauf sei hängen geblieben: `docker exec homepilot-hub python -m homepilot.szenencheck`
+nennt ihn in einem eigenen Abschnitt.

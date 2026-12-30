@@ -21,7 +21,7 @@ import urllib.error
 import urllib.request
 from typing import Any
 
-from .core.szenenurteil import geraete_stand, szenenurteil
+from .core.szenenurteil import geraete_stand, ruhende_ablaeufe, szenenurteil
 from .storencheck import token_und_port
 
 # docker exec ohne Terminal puffert blockweise - jede Zeile sofort raus.
@@ -58,6 +58,18 @@ def zeilen(
         )
         if not urteil["ok"] or urteil["fehlend"]:
             auffaellig.append((scene, urteil))
+    ruhend = ruhende_ablaeufe(
+        scenes, automations, {str(sc.get("id")): bool(sc.get("active")) for sc in scenes}
+    )
+    if ruhend:
+        aus += ["", "Abläufe, die eine Szene ausschaltet - die Szene gilt aber nicht mehr:"]
+        aus += [
+            f"  «{r['ablauf']}» steht aus (Szene «{r['scene']}»). Der Hub schaltet ihn zehn "
+            "Minuten nach dem Verlassen der Szene von selbst wieder ein; steht er "
+            "länger so, hat ihn jemand von Hand ausgeschaltet - in der App unter "
+            "Abläufe wieder einschalten."
+            for r in ruhend
+        ]
     if not auffaellig:
         aus += ["", "Keine auffällige Szene."]
         return aus

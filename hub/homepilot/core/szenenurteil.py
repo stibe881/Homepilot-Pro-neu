@@ -162,3 +162,43 @@ def szenenurteil(
         "Geräte noch nicht in ihrem Zielzustand stehen."
     )
     return ergebnis
+
+
+def ruhende_ablaeufe(
+    scenes: list[dict[str, Any]],
+    automations: list[dict[str, Any]],
+    aktiv: dict[str, bool],
+) -> list[dict[str, str]]:
+    """Abläufe, die eine Szene ausgeschaltet hat und die noch aus sind, obwohl die Szene nicht gilt (rein, testbar).
+
+    Das ist der Fall hinter «das Bewegungslicht geht nicht mehr» (Punkt 806):
+    Die Szene hat den Ablauf ruhen lassen, ist aber nicht mehr aktiv - und
+    niemand schaltet ihn wieder ein. Der Hub holt ihn seit Punkt 806 nach
+    zehn Minuten von selbst zurück; hier steht, was gerade noch wartet oder
+    was ein Hub vor der Änderung hinterliess.
+
+    ``aktiv``: Szenenkennung → gilt sie gerade. Ein Ablauf, den jemand selbst
+    ausgeschaltet hat, steht nur hier, wenn auch eine Szene ihn ausschaltet:
+    Der Bericht kann nicht wissen, wer es war, und sagt deshalb «kann».
+    """
+    stand = {}
+    for ablauf in automations:
+        for schluessel in (ablauf.get("id"), ablauf.get("alias") or ablauf.get("name")):
+            if schluessel:
+                stand[str(schluessel)] = ablauf
+    treffer: list[dict[str, str]] = []
+    for scene in scenes:
+        if aktiv.get(str(scene.get("id"))) or not scene.get("toggles", True):
+            continue
+        for action in scene.get("actions") or []:
+            if str(action.get("command") or "") != "automation_disable":
+                continue
+            ablauf = stand.get(str(action.get("entity_id") or ""))
+            if ablauf is not None and not ablauf.get("enabled", True):
+                treffer.append(
+                    {
+                        "scene": str(scene.get("name") or scene.get("id")),
+                        "ablauf": str(ablauf.get("alias") or ablauf.get("id")),
+                    }
+                )
+    return treffer

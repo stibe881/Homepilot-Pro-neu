@@ -272,6 +272,10 @@ class SceneManager:
         # Der Wächter (Punkt 791): je laufende Szene ein Zeitgeber, der von
         # selbst nachsieht, ob sie verlassen wurde.
         self._waechter: dict[str, asyncio.TimerHandle] = {}
+        # Die Freigabe (Punkt 806): je Szene, die einen Ablauf ruhen lässt, ein
+        # Zeitgeber, der nachsieht, ob sie verlassen wurde - und seit wann.
+        self._ruhe: dict[str, asyncio.TimerHandle] = {}
+        self._ruhe_seit: dict[str, float] = {}
         self.hub = hub
         self.scenes: list[Scene] = []
 
@@ -290,6 +294,14 @@ class SceneManager:
         for laufende in self.scenes:
             if self.merker_fuer(laufende.id) is not None:
                 self._waechter_stellen(laufende.id, szenenausgang.WAECHTER_TAKT)
+        # Die Freigabe für alles, was noch einen Ablauf ruhen lässt: Nach einem
+        # Neustart steht nirgends ein Zeitgeber, der Zustand aber auf der Platte.
+        for eintrag in self._undo_lesen():
+            kennung = str(eintrag.get("scene") or "")
+            if self.get(kennung) is not None and szenenrueckweg.ablauf_befehle(
+                self.undo_fuer(kennung)
+            ):
+                self._ruhe_stellen(kennung, self.RUHE_TAKT)
         # Die Uhren neu stellen - auch nach einem Neustart: Der Rückweg
         # liegt auf der Platte und trägt den Auslöse-Zeitpunkt mit; eine
         # Szene mit Frist, die vor dem Neustart ausgelöst wurde, schaltet
@@ -510,6 +522,127 @@ class SceneManager:
         self._uhr_stoppen(scene.id)
         log.info("Szene '%s' verlassen - kein Gerät der Szene läuft mehr", scene.name)
         return False
+
+    # ── Freigabe ruhender Abläufe (Punkt 806) ──────────────────────────────
+
+    #: Wie oft nachgesehen wird, und wie lange die Szene **durchgehend** nicht
+    #: mehr gelten darf, bevor ihre Abläufe wieder anspringen.
+    RUHE_TAKT = 120.0
+    RUHE_GNADE = 600.0
+
+    def _ruhe_stoppen(self, scene_id: str) -> None:
+        zeitgeber = self._ruhe.pop(scene_id, None)
+        if zeitgeber is not None:
+            zeitgeber.cancel()
+        self._ruhe_seit.pop(scene_id, None)
+
+    def _ruhe_stellen(self, scene_id: str, in_sekunden: float) -> None:
+        """Den Zeitgeber der Freigabe (neu) stellen - je Szene höchstens einer."""
+        zeitgeber = self._ruhe.pop(scene_id, None)
+        if zeitgeber is not None:
+            zeitgeber.cancel()
+        try:
+            schleife = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        self._ruhe[scene_id] = schleife.call_later(
+            max(0.0, in_sekunden), self._ruhe_blick, scene_id
+        )
+
+    def _undo_kuerzen(self, scene_id: str, rest: list[dict[str, Any]]) -> None:
+        """Den Rückweg auf ``rest`` kürzen - mit dem alten Auslöse-Zeitpunkt.
+
+        ``_undo_setzen`` stempelt neu, und die Selbst-Ausschalt-Uhr rechnet ab
+        diesem Stempel: Eine Kürzung darf sie nicht zurückstellen.
+        """
+        eintraege = self._undo_lesen()
+        neu = []
+        for eintrag in eintraege:
+            if eintrag.get("scene") != scene_id:
+                neu.append(eintrag)
+            elif rest:
+                neu.append({**eintrag, "commands": rest})
+        self.hub.data.set(self.UNDO_KEY, neu)
+
+    def _ruhe_blick(self, scene_id: str) -> None:
+        """Ein Blick: Gilt die Szene noch? Sonst springen ihre Abläufe wieder an.
+
+        Eine Szene, die einen Ablauf ruhen lässt («Licht Gang» in der
+        Bescherung), hält ihn nur, solange sie gilt. Wer danach ein Licht von
+        Hand anmacht, hat sie verlassen - und niemand schaltet den Ablauf
+        wieder ein: Das Bewegungslicht im Gang blieb tot, auch nach
+        Updates, denn der Zustand liegt auf der Platte.
+        """
+        self._ruhe.pop(scene_id, None)
+        scene = self.get(scene_id)
+        rueckweg = self.undo_fuer(scene_id)
+        ablaeufe = szenenrueckweg.ablauf_befehle(rueckweg)
+        if (
+            scene is None
+            or not ablaeufe
+            or not scene.toggles
+            or scene.exit_mode == szenenausgang.EXIT_OFF
+        ):
+            self._ruhe_seit.pop(scene_id, None)
+            return
+        try:
+            freigeben, seit = szenenrueckweg.ruhe_urteil(
+                self.ist_aktiv(scene),
+                self._ruhe_seit.get(scene_id),
+                self._jetzt(),
+                self.RUHE_GNADE,
+            )
+            if seit is None:
+                self._ruhe_seit.pop(scene_id, None)
+            else:
+                self._ruhe_seit[scene_id] = seit
+            if freigeben:
+                self._ruhe_freigeben(scene, rueckweg, ablaeufe)
+                return
+        except Exception:
+            # Ein Zeitgeber, der stirbt, liesse den Ablauf für immer ruhen.
+            log.exception("Szene '%s': Freigabe konnte nicht nachsehen", scene_id)
+        self._ruhe_stellen(scene_id, self.RUHE_TAKT)
+
+    def _ruhe_freigeben(
+        self,
+        scene: Scene,
+        rueckweg: list[dict[str, Any]],
+        ablaeufe: list[dict[str, Any]],
+    ) -> None:
+        """Die Abläufe auf ihren Stand von vorhin stellen - sonst nichts anfassen.
+
+        Nur die Abläufe: Die Lichter hat inzwischen jemand umgestellt, und
+        der Stand von vorhin ist für sie keine Antwort mehr. Was sich nicht
+        stellen lässt (der Ablauf wurde gelöscht), bleibt im Rückweg und wird
+        beim nächsten Blick wieder versucht.
+        """
+        rest = [b for b in rueckweg if b not in ablaeufe]
+        offen: list[dict[str, Any]] = []
+        for befehl in ablaeufe:
+            try:
+                self.hub.automations.ablauf_stellen(
+                    str(befehl["entity_id"]),
+                    szenenausgang.ABLAUF_BEFEHLE[befehl["command"]],
+                    f"Szene «{scene.name}» gilt nicht mehr",
+                )
+            except Exception as err:
+                log.warning(
+                    "Szene '%s': Ablauf %s liess sich nicht freigeben (%s)",
+                    scene.name,
+                    befehl.get("entity_id"),
+                    err,
+                )
+                offen.append(befehl)
+        self._ruhe_seit.pop(scene.id, None)
+        self._undo_kuerzen(scene.id, rest + offen)
+        if offen:
+            self._ruhe_stellen(scene.id, self.RUHE_TAKT)
+        log.info(
+            "Szene '%s' gilt nicht mehr - %d Ablauf/Abläufe wieder auf dem Stand von vorhin",
+            scene.name,
+            len(ablaeufe) - len(offen),
+        )
 
     # ── Wächter (Punkt 791) ────────────────────────────────────────────────
 
@@ -980,6 +1113,13 @@ class SceneManager:
                 [str(a.get("entity_id") or "") for a in scene.actions]
             )
             rueckweg = szenenrueckweg.plane_rueckweg(scene.actions, vorher)
+            # Ein Ablauf, den die Szene schon ruhen liess, steht jetzt «schon
+            # aus» und käme nicht mehr in den neuen Rückweg - der alte wird
+            # überschrieben, und der Gang-Ablauf bliebe für immer aus
+            # (Punkt 806).
+            rueckweg = szenenrueckweg.ablauf_rueckweg_behalten(
+                rueckweg, self.undo_fuer(scene_id), vorher, scene.actions
+            )
             # Eine Bridge-Szene (Hue) lässt sich als Ganzes nicht
             # zurücknehmen - plane_rueckweg findet an ihrer eigenen
             # Entität nichts, weil rueckbefehl für die Art "scene" immer
@@ -1000,6 +1140,8 @@ class SceneManager:
                     continue
                 rueckweg.extend(self._bridge_lichter_rueckweg(ziel))
             self._undo_setzen(scene_id, rueckweg)
+            if szenenrueckweg.ablauf_befehle(rueckweg):
+                self._ruhe_stellen(scene_id, self.RUHE_TAKT)
             # Die Selbst-Ausschalt-Uhr läuft ab dem eben gespeicherten
             # Auslöse-Zeitpunkt - derselbe Stempel, den auch ein Neustart
             # wieder vorfindet.

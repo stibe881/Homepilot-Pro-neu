@@ -374,6 +374,72 @@ def plane_rueckweg(
     return list(reversed(befehle))
 
 
+#: Die Rückbefehle, die einen Ablauf betreffen (kein Gerät).
+ABLAUF_RUECK = ("automation_enable", "automation_disable")
+
+
+def ablauf_befehle(rueckweg: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Die Schritte eines Rückwegs, die einen Ablauf stellen (rein, testbar)."""
+    return [b for b in rueckweg if str(b.get("command") or "") in ABLAUF_RUECK]
+
+
+def ablauf_rueckweg_behalten(
+    neu: list[dict[str, Any]],
+    alt: list[dict[str, Any]],
+    vorher: dict[str, dict[str, Any]],
+    actions: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Der neue Rückweg, ergänzt um die Abläufe, die die Szene noch hält (rein, testbar).
+
+    Der Fehler (Punkt 806): Löst man eine Szene erneut aus, obwohl sie nicht
+    mehr gilt (jemand hat ein Licht angemacht), rechnet der Hub den Rückweg
+    neu - und sieht den Ablauf «Licht Gang» **schon ausgeschaltet**. Dort
+    hat die Szene nichts zu ändern, also steht er nicht im neuen Rückweg,
+    und der alte, der ihn wieder eingeschaltet hätte, wird überschrieben.
+    Der zweite Druck schaltet dann alles zurück, nur den Gang-Ablauf nicht -
+    und das Bewegungslicht im Gang bleibt tot, bis jemand es merkt.
+
+    ``alt``: der bisherige Rückweg, ``vorher``: der Stand jetzt. Übernommen
+    wird der alte Schritt nur für einen Ablauf, der noch so steht, wie die
+    Szene ihn gestellt hat: Hat ihn jemand seither von Hand umgestellt, ist
+    das seine Entscheidung und gilt.
+    """
+    ergebnis = list(neu)
+    belegt = {str(b.get("entity_id") or "") for b in ergebnis}
+    alte = {str(b.get("entity_id") or ""): b for b in ablauf_befehle(alt)}
+    for action in actions:
+        if str(action.get("command") or "") not in ABLAUF_RUECK:
+            continue
+        ref = str(action.get("entity_id") or "")
+        if not ref or ref in belegt or ref not in alte:
+            continue
+        ziel = zielzustand(action).get("ablauf")
+        jetzt = (vorher.get(ref) or {}).get("state", {}).get("ablauf")
+        if ziel is not None and jetzt == ziel:
+            ergebnis.append(alte[ref])
+            belegt.add(ref)
+    return ergebnis
+
+
+def ruhe_urteil(
+    gilt: bool, seit: float | None, jetzt: float, gnade: float
+) -> tuple[bool, float | None]:
+    """Soll ein Ablauf, den die Szene ruhen liess, wieder anspringen? (rein, testbar)
+
+    Antwort: ``(freigeben, seit)`` - ``seit`` ist, seit wann die Szene nicht
+    mehr gilt (None: sie gilt). Erst wenn sie **durchgehend** ``gnade``
+    Sekunden nicht mehr gilt, wird freigegeben: Wer ein Licht kurz anmacht
+    und wieder aus, hat die Szene nicht verlassen, und in den ersten
+    Sekunden nach dem Auslösen steht der Raum noch nicht so, wie sie ihn
+    haben will.
+    """
+    if gilt:
+        return False, None
+    if seit is None:
+        return False, jetzt
+    return jetzt - seit >= gnade, seit
+
+
 #: Was einen Schritt ungeschehen macht, wenn man «vorhin» nicht mehr kennt.
 #: Bewusst klein: Nur Befehle, deren Gegenteil eindeutig ist. Ein Licht, das die
 #: Szene ausgeschaltet hat, bleibt aus - ob es vorher brannte, weiss hier niemand.

@@ -5,6 +5,7 @@ from homepilot.core.hub import Hub
 from homepilot.core.szenenurteil import (
     ablauf_eintraege,
     geraete_stand,
+    ruhende_ablaeufe,
     szenenurteil,
 )
 from homepilot.szenencheck import zeilen
@@ -164,3 +165,35 @@ async def test_das_urteil_sagt_voraus_dass_eine_gewoehnliche_szene_zurueckgenomm
         assert (await hub.scenes.toggle("app_an")).get("reverted") is True
     finally:
         await hub.stop()
+
+
+# ── Abläufe, die eine Szene ruhen lässt (Punkt 806) ───────────────────────────
+
+GANG_AUS = {"id": "a1", "alias": "Licht Gang", "enabled": False}
+BESCHERUNG = {
+    "id": "b", "name": "Bescherung", "toggles": True,
+    "actions": [{"entity_id": "a1", "command": "automation_disable"}],
+}
+
+
+def test_ein_ruhender_ablauf_einer_nicht_mehr_geltenden_szene_wird_genannt() -> None:
+    assert ruhende_ablaeufe([BESCHERUNG], [GANG_AUS], {"b": False}) == [
+        {"scene": "Bescherung", "ablauf": "Licht Gang"}
+    ]
+
+
+def test_gilt_die_szene_noch_ruht_der_ablauf_mit_recht() -> None:
+    assert ruhende_ablaeufe([BESCHERUNG], [GANG_AUS], {"b": True}) == []
+
+
+def test_ein_eingeschalteter_ablauf_oder_eine_szene_die_nur_ausloest_wird_nicht_genannt() -> None:
+    an = {**GANG_AUS, "enabled": True}
+    assert ruhende_ablaeufe([BESCHERUNG], [an], {"b": False}) == []
+    nur = {**BESCHERUNG, "toggles": False}
+    assert ruhende_ablaeufe([nur], [GANG_AUS], {"b": False}) == []
+
+
+def test_der_bericht_nennt_den_ruhenden_ablauf_in_einem_eigenen_abschnitt() -> None:
+    szene = {**BESCHERUNG, "active": False, "revertable": False, "exit_mode": "restore"}
+    text = "\n".join(zeilen([szene], [LAMPE], [GANG_AUS]))
+    assert "«Licht Gang» steht aus (Szene «Bescherung»)" in text
