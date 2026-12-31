@@ -197,3 +197,31 @@ def test_der_bericht_nennt_den_ruhenden_ablauf_in_einem_eigenen_abschnitt() -> N
     szene = {**BESCHERUNG, "active": False, "revertable": False, "exit_mode": "restore"}
     text = "\n".join(zeilen([szene], [LAMPE], [GANG_AUS]))
     assert "«Licht Gang» steht aus (Szene «Bescherung»)" in text
+
+
+def test_ein_schritt_im_danach_ohne_geraet_wird_gemeldet() -> None:
+    szene = _szene(
+        [{"entity_id": "hue.bett", "command": "turn_on"}],
+        exit_actions=[{"entity_id": "hue.weg", "command": "turn_off"}],
+    )
+    urteil = szenenurteil(szene, _stand(LAMPE), False, False)
+    assert urteil["fehlend_danach"] == ["hue.weg (turn_off)"]
+    assert urteil["fehlend"] == []
+
+
+def test_der_bericht_nennt_das_danach_und_den_grund_beim_verlassen_ohne_rueckweg() -> None:
+    mit_danach = {
+        **_szene(
+            [{"entity_id": "hue.bett", "command": "turn_on"}],
+            exit_actions=[{"entity_id": "hue.weg", "command": "turn_off"}],
+        ),
+        "id": "d", "name": "Mit Danach", "active": False, "revertable": False,
+    }
+    verlaesst = {
+        **_szene([{"entity_id": "hue.bett", "command": "turn_on"}]),
+        "id": "v", "name": "Verlässt", "active": True, "revertable": False,
+    }
+    text = "\n".join(zeilen([mit_danach, verlaesst], [LAMPE], []))
+    assert "Schritte im «Danach» ohne Gerät" in text and "hue.weg (turn_off)" in text
+    assert "Verlässt" in text and "Der Zustand von vorhin ist nicht gespeichert" in text
+    assert "hue.bett → turn_off" in text

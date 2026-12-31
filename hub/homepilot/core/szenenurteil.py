@@ -87,6 +87,14 @@ def szenenurteil(
     """
     actions = [a for a in (scene.get("actions") or []) if a.get("entity_id")]
     fehlend = [_schritt(a) for a in actions if str(a.get("entity_id")) not in geraete]
+    # Das «Danach» (Punkt 791): Die Büro-Abläufe schalten dort die Lampen der
+    # Sync Box aus. Zeigt ein Schritt dort ins Leere, bleiben die Ambilights an -
+    # und im Protokoll steht es nur als «nicht geschaltet».
+    fehlend_danach = [
+        _schritt(a)
+        for a in (scene.get("exit_actions") or [])
+        if a.get("entity_id") and str(a.get("entity_id")) not in geraete
+    ]
     unpruefbar = [
         _schritt(a)
         for a in actions
@@ -97,6 +105,7 @@ def szenenurteil(
         "ok": True,
         "grund": "",
         "fehlend": fehlend,
+        "fehlend_danach": fehlend_danach,
         "unpruefbar": unpruefbar,
     }
 

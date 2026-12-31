@@ -56,7 +56,12 @@ def zeilen(
             f"{modus:<13} {'ja' if scene.get('active') else 'nein':<12} "
             f"{urteil['druck']}{'' if urteil['ok'] else '  <-- !'}"
         )
-        if not urteil["ok"] or urteil["fehlend"]:
+        if (
+            not urteil["ok"]
+            or urteil["fehlend"]
+            or urteil["fehlend_danach"]
+            or urteil["druck"] == "verlässt ohne Rückweg"
+        ):
             auffaellig.append((scene, urteil))
     ruhend = ruhende_ablaeufe(
         scenes, automations, {str(sc.get("id")): bool(sc.get("active")) for sc in scenes}
@@ -76,8 +81,13 @@ def zeilen(
     aus += ["", "Auffällig:"]
     for scene, urteil in auffaellig:
         aus.append(f"\n  {scene.get('name') or scene.get('id')}")
-        if not urteil["ok"]:
+        if not urteil["ok"] or urteil["druck"] == "verlässt ohne Rückweg":
             aus.append(f"    {urteil['grund']}")
+        if urteil["fehlend_danach"]:
+            aus.append(
+                "    Schritte im «Danach» ohne Gerät (die laufen ins Leere, etwa die "
+                "Ambilights bleiben an): " + ", ".join(urteil["fehlend_danach"])
+            )
         if urteil["fehlend"]:
             aus.append(
                 "    Schritte ohne Gerät (gibt es nicht mehr?): "

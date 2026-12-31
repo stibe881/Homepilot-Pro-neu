@@ -11713,4 +11713,7 @@ auf «eingeschaltet: False», beide Weihnachts-Szenen nicht aktiv. Der Zustand l
   zuständigen Test rot.
 - **Offen:** Die Frist ist fest (zehn Minuten). Wer die Bescherung länger ohne Gang-Bewegungslicht feiern
   will, muss die Szene nur gelten lassen - das Licht ausgeschaltet lassen.
+- **Nachtrag (Prüfung am Haus):** `szenencheck` prüft jetzt auch das «Danach» der Szenen auf Schritte ohne
+  Gerät (dort schalten die Büro-Abläufe die Lampen der Sync Box aus - zeigt ein Schritt ins Leere, bleiben die
+  Ambilights an) und nennt beim «verlässt ohne Rückweg» den Grund samt den Schritten, die der Druck zurücknimmt.
 
